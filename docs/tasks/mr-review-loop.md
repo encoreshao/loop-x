@@ -335,6 +335,9 @@ before their merge request opens (`crates/core/src/mr_gates.rs`):
   counted on Harness → Gates → **Human merge requests** (MRs checked, and how
   many would have been blocked; the latest commit of each MR wins). GitHub
   pull requests get the secret scan only.
+- Each posted review also emits `mr_review.reviewed` with each posted
+  finding's severity and category only (no path or text). Monday's Daily
+  digest turns a week of them into a Review quality block.
 
 ## How it runs
 

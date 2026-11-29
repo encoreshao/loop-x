@@ -18,6 +18,12 @@ the loop's notification routing.
   `requires: ["issues"]`).
 - One item per day (`digest:<date>`), so a second run the same day is a no-op;
   the dashboard's "Run now" passes `--force` to run again.
+- On Mondays the message ends with **Review quality this week**, built in code
+  from the last 7 days of `mr_review.reviewed` events, not by the model: MRs
+  reviewed and findings per project with its top categories, and a suggested
+  `.loopx/checks` rule or `path_instructions` entry for any category that came
+  up 3 or more times in one project. With no MR reviews that week, the block
+  is left out.
 
 ## Safety boundary
 

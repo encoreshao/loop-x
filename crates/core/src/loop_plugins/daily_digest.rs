@@ -12,7 +12,9 @@ use crate::connectors::{Account, ApiOpts, Connector, ConnectorSource, LoadFailur
 use crate::loopkit::{self, LoopContext, LoopPlugin, Outcome, PluginError, Status, WorkItem};
 use crate::loops_config::{py_str, py_truthy};
 use crate::{events, pydumps};
-use chrono::{DateTime, Duration, Local, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc};
+use chrono::{
+    DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, SecondsFormat, TimeZone, Utc,
+};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -98,6 +100,26 @@ impl DailyDigest {
     pub fn with_events_dir(mut self, dir: PathBuf) -> Self {
         self.events_dir = Some(dir);
         self
+    }
+
+    /// On Mondays, the last 7 days of MR Review findings by project and category.
+    fn review_week(&self, ctx: &LoopContext) -> Option<String> {
+        if local_now(ctx).weekday() != chrono::Weekday::Mon {
+            return None;
+        }
+        let since = local_midnight(ctx, -7).with_timezone(&Utc);
+        let dir = self.events_dir.as_deref().or(ctx.events_dir.as_deref());
+        let events: Vec<Value> =
+            events::iter_events(dir, Some(&since.date_naive().to_string()), None)
+                .into_iter()
+                .filter(|e| {
+                    e.get("timestamp")
+                        .and_then(Value::as_str)
+                        .and_then(crate::seen_store::parse_iso)
+                        .is_some_and(|t| t >= since)
+                })
+                .collect();
+        crate::review::stats::weekly_block(&crate::review::stats::weekly(&events))
     }
 
     /// `collect(ctx, ...)`: the payload handed to the model.
@@ -813,10 +835,15 @@ impl LoopPlugin for DailyDigest {
     }
 
     fn digest(&self, outcomes: &[Outcome], ctx: &LoopContext) -> Option<String> {
-        outcomes
+        let mut text = outcomes
             .iter()
             .find(|o| o.status == Status::Done)
-            .map(|o| format_digest(&o.data, &local_now(ctx).date_naive().to_string()))
+            .map(|o| format_digest(&o.data, &local_now(ctx).date_naive().to_string()))?;
+        if let Some(block) = self.review_week(ctx) {
+            text.push_str("\n\n");
+            text.push_str(&block);
+        }
+        Some(text)
     }
 }
 
@@ -1415,6 +1442,46 @@ mod tests {
             default_inbox(&c).unwrap(),
             json!({"urgent_by_inbox": {"a": 2, "b": 0}, "urgent_total": 2})
         );
+    }
+
+    #[test]
+    fn mondays_digest_ends_with_last_weeks_review_quality() {
+        with_tz("UTC", || {
+            let d = tempfile::tempdir().unwrap();
+            let line = |ts: &str, project: &str| {
+                format!(
+                    "{}\n",
+                    json!({"timestamp": ts, "event_type": crate::review::stats::REVIEWED_EVENT,
+                           "project": project, "data": {"findings": [
+                               {"severity": "major", "category": "correctness"}]}})
+                )
+            };
+            std::fs::write(
+                d.path().join("2026-10-02.jsonl"),
+                line("2026-10-02T10:00:00Z", "g/app"),
+            )
+            .unwrap();
+            std::fs::write(
+                d.path().join("2026-09-20.jsonl"),
+                line("2026-09-20T10:00:00Z", "g/old"),
+            )
+            .unwrap();
+            let p = plugin(Source::default()).with_events_dir(d.path().to_path_buf());
+            let done = || Outcome::new("k", Status::Done, "ok").with_data(empty_answer());
+            let monday = p
+                .digest(
+                    &[done()],
+                    &ctx_at(Utc.with_ymd_and_hms(2026, 10, 5, 9, 30, 0).unwrap()),
+                )
+                .unwrap();
+            assert!(
+                monday.contains("\n\n*Review quality this week*\n\u{2022} g/app: 1 MR reviewed"),
+                "{monday}"
+            );
+            assert!(!monday.contains("g/old"), "{monday}");
+            let tuesday = p.digest(&[done()], &ctx()).unwrap();
+            assert!(!tuesday.contains("Review quality"), "{tuesday}");
+        });
     }
 
     #[test]

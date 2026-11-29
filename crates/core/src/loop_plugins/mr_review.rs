@@ -211,16 +211,8 @@ impl DependencyCheck {
     }
 }
 
-/// `mr_review.gates_completed`: rule ids and advisory ids only, never a path,
-/// matched text or advisory title.
-fn emit_gates_event(
-    item: &WorkItem,
-    security: Option<&crate::loop_result::VerificationResult>,
-    dependency: &DependencyCheck,
-    posted: bool,
-    ctx: &LoopContext,
-) {
-    let Some(security) = security else { return };
+/// The MR reference (`group/app!7`) and its project, as events name them.
+fn event_ref(item: &WorkItem) -> (String, String) {
     let payload = &item.payload;
     let reference = item
         .meta
@@ -241,6 +233,40 @@ fn emit_gates_event(
         .rsplit_once(['!', '#'])
         .map_or(reference.as_str(), |(p, _)| p)
         .to_string();
+    (reference, project)
+}
+
+/// [`review::stats::REVIEWED_EVENT`]: severity and category per posted finding, no text.
+fn emit_reviewed_event(item: &WorkItem, findings: &[Value], ctx: &LoopContext) {
+    let findings: Vec<Value> = findings
+        .iter()
+        .map(|f| json!({"severity": f["severity"], "category": f["category"]}))
+        .collect();
+    crate::runner_util::emit_best_effort(
+        review::stats::REVIEWED_EVENT,
+        Some(&ctx.run_id),
+        crate::events::EventFields {
+            issue_run_id: None,
+            project: Some(event_ref(item).1),
+            issue_iid: None,
+            data: Some(json!({"findings": findings})),
+        },
+        ctx.events_dir.as_deref(),
+    );
+}
+
+/// `mr_review.gates_completed`: rule ids and advisory ids only, never a path,
+/// matched text or advisory title.
+fn emit_gates_event(
+    item: &WorkItem,
+    security: Option<&crate::loop_result::VerificationResult>,
+    dependency: &DependencyCheck,
+    posted: bool,
+    ctx: &LoopContext,
+) {
+    let Some(security) = security else { return };
+    let payload = &item.payload;
+    let (reference, project) = event_ref(item);
     let list = |r: &crate::loop_result::VerificationResult, k: &str| {
         r.evidence
             .get(k)
@@ -2587,6 +2613,7 @@ impl LoopPlugin for MrReview {
             Err(e) => return Err(e.into_plugin()),
         };
         emit(true);
+        emit_reviewed_event(item, &kept, ctx);
         if gitlab {
             ledger.record(&head, delta_from.is_none(), &addressed, &kept);
             if let Err(e) = ledger.save(&state_root, &mr_key) {
@@ -5136,6 +5163,32 @@ ATTACH can stall traffic.\n\n**Suggested fix:** Set `lock_timeout` first."
             .into_iter()
             .filter(|e| e["event_type"] == "mr_review.gates_completed")
             .collect()
+    }
+
+    #[test]
+    fn a_posted_review_emits_each_findings_severity_and_category_only() {
+        let (_events, ctx) = ev_ctx();
+        let posted = Arc::new(Mutex::new(vec![]));
+        with_poster(posted)
+            .after_item(
+                &gated_item(&key_diff()),
+                &json!({"summary": "s", "verdict": "comment", "findings": [
+                    {"path": "config/app.rb", "line": 2, "severity": "major", "category": "security",
+                     "title": "Hard-coded key", "body": "secret text"}]}),
+                &ctx,
+            )
+            .unwrap();
+        let evs: Vec<Value> = crate::events::iter_events(ctx.events_dir.as_deref(), None, None)
+            .into_iter()
+            .filter(|e| e["event_type"] == review::stats::REVIEWED_EVENT)
+            .collect();
+        assert_eq!(evs.len(), 1, "{evs:?}");
+        assert_eq!(evs[0]["project"], "group/app");
+        assert_eq!(
+            evs[0]["data"],
+            json!({"findings": [{"severity": "blocker", "category": "security"}]}),
+            "the key gate raises the finding; the event records what was posted"
+        );
     }
 
     #[test]
