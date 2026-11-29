@@ -13,6 +13,7 @@ const USAGE: &str = "Usage: loopx review [--base <branch> | --uncommitted] [--di
                     [--no-tools] [--no-verify] [--budget-usd N]
        loopx review config [--file <path>] [--project <alias>]
        loopx review tools [refresh]
+       loopx review skill
 
 `loopx review` reviews the current branch (all changes since it left --base, default
 origin's default branch) or only --uncommitted changes, with the MR Review loop's
@@ -26,7 +27,13 @@ value comes from (default, loop settings, repo, projects.json). --file defaults 
 personal `review` block from projects.json.
 
 `tools` lists the linters MR reviews can run as hints and the age of the cached
-semgrep rules; `tools refresh` downloads the semgrep rule packs now.";
+semgrep rules; `tools refresh` downloads the semgrep rule packs now.
+
+`skill` prints a SKILL.md that teaches a coding agent (Claude Code, Codex) to run
+`loopx review` on its own work and fix what it finds, e.g.
+`mkdir -p ~/.claude/skills/loopx-review && loopx review skill > ~/.claude/skills/loopx-review/SKILL.md`.";
+
+const SKILL: &str = include_str!("../../../templates/skills/loopx-review/SKILL.md");
 
 fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter()
@@ -168,6 +175,10 @@ pub fn run(args: &[String]) -> ExitCode {
     if args.first().map(String::as_str) == Some("tools") {
         return tools(args);
     }
+    if args.first().map(String::as_str) == Some("skill") {
+        print!("{SKILL}");
+        return ExitCode::SUCCESS;
+    }
     if args.first().is_none_or(|a| a.starts_with("--")) && !args.iter().any(|a| a == "--help") {
         return local(args);
     }
@@ -224,5 +235,27 @@ pub fn run(args: &[String]) -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shipped_skill_only_uses_flags_the_command_accepts() {
+        assert!(SKILL.starts_with("---\nname: loopx-review\n"), "{SKILL}");
+        assert!(SKILL.contains("loopx review --format ndjson --gate major"));
+        let flags: std::collections::BTreeSet<&str> = SKILL
+            .split(|c: char| c.is_whitespace() || c == '`')
+            .filter(|w| {
+                w.starts_with("--") && w[2..].starts_with(|c: char| c.is_ascii_alphabetic())
+            })
+            .map(|w| w.trim_end_matches([',', '.', ')']))
+            .collect();
+        assert!(!flags.is_empty());
+        for f in flags {
+            assert!(USAGE.contains(f), "{f} is not a `loopx review` flag");
+        }
     }
 }

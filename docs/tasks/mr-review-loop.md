@@ -57,7 +57,13 @@ linters, and the `sonnet` verification pass. Nothing is posted.
 
 A coding agent can loop on it: implement, run
 `loopx review --format ndjson --gate major`, fix each finding's `fix_prompt`,
-and run again, at most twice.
+and run again, at most twice. `loopx review skill` prints a `SKILL.md`
+(`templates/skills/loopx-review/`) that teaches Claude Code or Codex that loop:
+
+```bash
+mkdir -p ~/.claude/skills/loopx-review
+loopx review skill > ~/.claude/skills/loopx-review/SKILL.md
+```
 
 ## The same review in LoopX's coding loops
 
