@@ -936,20 +936,30 @@ pub fn build_verifiers(
                     .get("max_cost_usd")
                     .and_then(Value::as_f64)
                     .unwrap_or(0.5);
-                verifiers.push(Box::new(
-                    crate::pre_review::AgentReviewVerifier::new(
-                        name,
-                        issue.work(),
-                        invoker,
-                        issue.costs.clone().unwrap_or_default(),
-                    )
-                    .with_cli(&issue.cli)
-                    .with_model(model)
-                    .with_budget(cap, issue.issue_budget_usd)
-                    .with_errors_advisory(
-                        spec.get("observe_errors").and_then(Value::as_bool) == Some(true),
-                    ),
-                ));
+                let mut review = crate::pre_review::AgentReviewVerifier::new(
+                    name,
+                    issue.work(),
+                    invoker,
+                    issue.costs.clone().unwrap_or_default(),
+                )
+                .with_cli(&issue.cli)
+                .with_model(model)
+                .with_budget(cap, issue.issue_budget_usd)
+                .with_errors_advisory(
+                    spec.get("observe_errors").and_then(Value::as_bool) == Some(true),
+                )
+                .with_verify_model(
+                    match spec.get("verify_model").and_then(Value::as_str) {
+                        Some("off") => None,
+                        Some(m) => Some(m.to_string()),
+                        None => Some(crate::review::verify::DEFAULT_MODEL.to_string()),
+                    },
+                );
+                if spec.get("tools").and_then(Value::as_bool) != Some(false) {
+                    review =
+                        review.with_tools(std::sync::Arc::new(crate::review::local::tool_report));
+                }
+                verifiers.push(Box::new(review));
             }
             _ => {
                 let shown = spec_type.map_or("None".to_string(), py_repr);

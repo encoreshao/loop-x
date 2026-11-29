@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-pub const DIFF_CAP_CHARS: usize = 60_000;
 const MAX_BLOCKING_LINES: usize = 8;
 const MAX_LINE_CHARS: usize = 300;
 const MAX_EVIDENCE_FINDINGS: usize = 20;
@@ -30,6 +29,16 @@ pub type ReviewInvoker = Arc<
         + Sync,
 >;
 pub type CostLedger = Arc<Mutex<Vec<Option<f64>>>>;
+/// Linter hints for the worktree (the production one runs the installed tools).
+pub type ToolsFn = Arc<
+    dyn Fn(
+            &std::path::Path,
+            &crate::loopkit::WorkItem,
+            &crate::review::config::ReviewConfig,
+        ) -> crate::review::tools::ToolReport
+        + Send
+        + Sync,
+>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Finding {
@@ -52,79 +61,6 @@ pub struct Review {
 pub fn is_blocking(f: &Finding) -> bool {
     f.severity == "blocker"
         || (f.severity == "major" && matches!(f.category.as_str(), "correctness" | "security"))
-}
-
-pub fn parse_review(raw: &str) -> Result<Review, String> {
-    let (start, end) = match (raw.find('{'), raw.rfind('}')) {
-        (Some(s), Some(e)) if e > s => (s, e),
-        _ => return Err("no JSON object in the review output".into()),
-    };
-    let v: Value =
-        serde_json::from_str(&raw[start..=end]).map_err(|_| "invalid review JSON".to_string())?;
-    let verdict = v
-        .get("verdict")
-        .and_then(Value::as_str)
-        .ok_or("`verdict` is missing")?
-        .to_string();
-    let findings = v
-        .get("findings")
-        .and_then(Value::as_array)
-        .ok_or("`findings` is not a list")?;
-    let text = |f: &Value, k: &str| f.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-    Ok(Review {
-        verdict,
-        summary: text(&v, "summary"),
-        findings: findings
-            .iter()
-            .map(|f| Finding {
-                severity: text(f, "severity"),
-                category: text(f, "category"),
-                title: text(f, "title"),
-                body: text(f, "body"),
-                path: text(f, "path"),
-                line: f.get("line").and_then(Value::as_i64),
-                suggestion: text(f, "suggestion"),
-            })
-            .collect(),
-    })
-}
-
-fn cap_diff(diff: &str) -> String {
-    if diff.len() <= DIFF_CAP_CHARS {
-        return diff.to_string();
-    }
-    let mut cut = DIFF_CAP_CHARS;
-    while !diff.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    let cut = diff[..cut].rfind('\n').map_or(cut, |i| i + 1);
-    format!(
-        "{}\n[diff truncated: {} more chars]",
-        &diff[..cut],
-        diff.len() - cut
-    )
-}
-
-pub fn review_prompt(handoff: &Value, diff: &str) -> String {
-    let text = |k: &str| handoff.get(k).and_then(Value::as_str).unwrap_or("");
-    let criteria: Vec<Value> = acceptance_criteria(handoff)
-        .iter()
-        .map(|c| json!({"id": c.id, "statement": c.statement, "test": c.test, "reason": c.reason}))
-        .collect();
-    let mut item = json!({
-        "title": text("title"),
-        "description": text("description"),
-        "acceptance_criteria": criteria,
-        "diff": cap_diff(diff),
-    });
-    if let Some(failures) = handoff
-        .pointer("/tester/failures")
-        .and_then(Value::as_array)
-        .filter(|f| !f.is_empty())
-    {
-        item["unresolved_test_failures"] = json!(failures);
-    }
-    PROMPT.replace("{{item_json}}", &item.to_string())
 }
 
 /// Model text on one line: a newline in a finding would let it start a line of
@@ -573,6 +509,9 @@ pub struct AgentReviewVerifier {
     /// A review that could not run passes (recorded as observe-mode), while
     /// blocking findings still fail.
     pub errors_advisory: bool,
+    /// Model for the verification pass over blocking candidates; `None` skips it.
+    pub verify_model: Option<String>,
+    tools: Option<ToolsFn>,
     invoker: ReviewInvoker,
     costs: CostLedger,
 }
@@ -587,9 +526,23 @@ impl AgentReviewVerifier {
             issue_budget_usd: f64::INFINITY,
             cli: "claude".into(),
             errors_advisory: false,
+            verify_model: None,
+            tools: None,
             invoker,
             costs,
         }
+    }
+
+    /// Double-check blocking candidates on `model` before they block.
+    pub fn with_verify_model(mut self, model: Option<String>) -> Self {
+        self.verify_model = model;
+        self
+    }
+
+    /// Give the review linter hints from the worktree.
+    pub fn with_tools(mut self, tools: ToolsFn) -> Self {
+        self.tools = Some(tools);
+        self
     }
 
     pub fn with_errors_advisory(mut self, advisory: bool) -> Self {
@@ -653,6 +606,165 @@ impl AgentReviewVerifier {
     }
 }
 
+/// What [`review_changes`] needs: the diff to review and where the rules come from.
+pub struct EngineRequest<'a> {
+    pub dir: &'a std::path::Path,
+    pub diff: &'a str,
+    /// Read `.loopx/review.yaml`, guidance and checks at this ref, never the worktree.
+    pub rules_ref: Option<String>,
+    pub title: String,
+    pub description: String,
+    /// Extra payload keys (acceptance criteria, tester failures).
+    pub extras: serde_json::Map<String, Value>,
+    pub invoker: &'a ReviewInvoker,
+    pub model: Option<&'a str>,
+    pub verify_model: Option<&'a str>,
+    pub budget: f64,
+    pub tools: Option<&'a ToolsFn>,
+    pub costs: &'a CostLedger,
+}
+
+pub struct EngineResult {
+    pub verdict: String,
+    pub summary: String,
+    /// Failed `error` checks first (as blocker findings), then the cleaned findings.
+    pub findings: Vec<Finding>,
+    pub checks: Vec<Value>,
+    pub tools: Vec<String>,
+    pub verification: Value,
+    pub notes: Vec<String>,
+    pub cost: Option<f64>,
+}
+
+/// One review of `diff` with the shared review engine: the MR Review prompt with the
+/// project's config, guidance, checks and linter hints, then the verification pass
+/// over blocking candidates. Every model call is booked in `costs`.
+pub fn review_changes(req: &EngineRequest<'_>) -> Result<EngineResult, (String, Option<f64>)> {
+    let changes = crate::review::diff::parse_patch(req.diff, true).unwrap_or_default();
+    let opts = crate::review::local::Options {
+        dir: req.dir.to_path_buf(),
+        config_ref: req.rules_ref.clone(),
+        ..Default::default()
+    };
+    let (mut item, cfg, asked, notes) =
+        crate::review::local::build(&opts, &changes, &req.title, &req.description);
+    for (k, v) in &req.extras {
+        item.payload[k] = v.clone();
+    }
+    let report = req.tools.map(|t| t(req.dir, &item, &cfg));
+    if let Some(r) = report.as_ref().filter(|r| !r.hints.is_empty()) {
+        item.payload["tool_hints"] = json!(r.hints.iter().map(|h| h.to_json()).collect::<Vec<_>>());
+    }
+    let prompt = crate::loopkit::render_prompt(PROMPT, &item, &json!({}));
+    let reply = (req.invoker)(&prompt, req.model, Some(req.budget));
+    let cost = match &reply {
+        Ok(r) => r.cost_usd,
+        Err((_, c)) => *c,
+    };
+    req.costs.lock().unwrap().push(cost);
+    let text = reply
+        .map_err(|(e, _)| (format!("review call failed: {e}"), cost))?
+        .text;
+    let answer = crate::loopkit::parse_answer(Some(&text), &["verdict", "findings"])
+        .map_err(|e| (format!("review output unusable: {e}"), cost))?;
+    let changed: Vec<String> = changes
+        .iter()
+        .filter_map(|c| c["new_path"].as_str().map(str::to_string))
+        .collect();
+    let allowed: std::collections::BTreeSet<&str> = changed.iter().map(String::as_str).collect();
+    let cleaned = crate::review::findings::clean(&answer, &allowed, "nit");
+    let mut found = cleaned.findings;
+    let mut verification = json!(null);
+    let candidate = |f: &Value| is_blocking(&finding_from_json(f));
+    if let (Some(model), true) = (req.verify_model, found.iter().any(candidate)) {
+        let left = (req.budget - cost.unwrap_or(0.0)).min(crate::review::verify::BUDGET_USD);
+        if left > MIN_BUDGET_USD {
+            let check = (req.invoker)(
+                &crate::review::verify::prompt(&found, item.payload["diff"].as_str().unwrap_or("")),
+                Some(model),
+                Some(left),
+            );
+            let vcost = match &check {
+                Ok(r) => r.cost_usd,
+                Err((_, c)) => *c,
+            };
+            req.costs.lock().unwrap().push(vcost);
+            if let Ok(r) = check {
+                let v = crate::review::verify::apply(found, &r.text, "nit");
+                verification = json!({"dropped": v.dropped, "downgraded": v.downgraded,
+                                      "error": v.error.is_some(), "cost_usd": vcost});
+                found = v.findings;
+            }
+        }
+    }
+    let mut findings: Vec<Finding> = found
+        .iter()
+        .map(|f| Finding {
+            body: f["body"].as_str().unwrap_or("").to_string(),
+            ..finding_from_json(f)
+        })
+        .collect();
+    let checks = crate::review::checks::model_results(&answer, &asked);
+    for c in checks
+        .iter()
+        .filter(|c| c["result"] == "failed" && c["mode"] == "error")
+    {
+        let reason = c["reason"].as_str().unwrap_or("").to_string();
+        findings.insert(
+            0,
+            Finding {
+                severity: "blocker".into(),
+                category: "checks".into(),
+                title: format!("Check failed: {}", c["name"].as_str().unwrap_or("")),
+                body: reason.clone(),
+                path: String::new(),
+                line: None,
+                suggestion: reason,
+            },
+        );
+    }
+    Ok(EngineResult {
+        verdict: cleaned.verdict.to_string(),
+        summary: cleaned.summary,
+        findings,
+        checks,
+        tools: report.map(|r| r.lines).unwrap_or_default(),
+        verification,
+        notes,
+        cost,
+    })
+}
+
+/// A sealed, tool-less Claude call for reviews run outside the issue runner (Fix now).
+pub fn sealed_invoker() -> ReviewInvoker {
+    Arc::new(|prompt: &str, model: Option<&str>, budget: Option<f64>| {
+        if cfg!(test) {
+            return Err(("no real review call from a unit test".to_string(), None));
+        }
+        let hooks = crate::agents::sealed::SealedHooks {
+            model,
+            ..Default::default()
+        };
+        let mut sink = |_: &str| {};
+        crate::agents::sealed::sealed_call(prompt, 480.0, &mut sink, budget, &hooks)
+            .map(|r| ReviewReply {
+                text: r.text,
+                cost_usd: r.cost_usd,
+            })
+            .map_err(|e| (e.0, None))
+    })
+}
+
+/// One line per blocking finding, as the finish note and the retry prompt show them.
+pub fn blocking_lines(findings: &[Finding]) -> Vec<String> {
+    findings
+        .iter()
+        .filter(|f| is_blocking(f))
+        .take(MAX_BLOCKING_LINES)
+        .map(finding_line)
+        .collect()
+}
+
 impl Verifier for AgentReviewVerifier {
     fn verify(&self, _context: &LoopContext<'_>) -> VerificationResult {
         let start = Instant::now();
@@ -675,30 +787,72 @@ impl Verifier for AgentReviewVerifier {
         if diff.trim().is_empty() {
             return self.vacuous("empty diff - nothing to review", start);
         }
+        if crate::review::diff::parse_patch(&diff, true)
+            .unwrap_or_default()
+            .is_empty()
+        {
+            return self.vacuous("no text changes - nothing to review", start);
+        }
         let spent: f64 = self.costs.lock().unwrap().iter().flatten().sum();
         let budget = self.max_cost_usd.min(self.issue_budget_usd - spent);
         if budget <= MIN_BUDGET_USD {
             return self.error("no budget left for review".into(), None, start);
         }
-        let reply = (self.invoker)(
-            &review_prompt(&handoff, &diff),
-            self.model.as_deref(),
-            Some(budget),
+        let mut extras = serde_json::Map::new();
+        let criteria: Vec<Value> = acceptance_criteria(&handoff)
+            .iter()
+            .map(|c| json!({"id": c.id, "statement": c.statement, "test": c.test, "reason": c.reason}))
+            .collect();
+        if !criteria.is_empty() {
+            extras.insert("acceptance_criteria".into(), json!(criteria));
+        }
+        if let Some(failures) = handoff
+            .pointer("/tester/failures")
+            .and_then(Value::as_array)
+            .filter(|f| !f.is_empty())
+        {
+            extras.insert("unresolved_test_failures".into(), json!(failures));
+        }
+        let text_of = |k: &str| {
+            handoff
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let req = EngineRequest {
+            dir: &dir,
+            diff: &diff,
+            rules_ref: crate::loop_verifiers::diff_base(&dir, target).ok(),
+            title: text_of("title"),
+            description: text_of("description"),
+            extras,
+            invoker: &self.invoker,
+            model: self.model.as_deref(),
+            verify_model: self.verify_model.as_deref(),
+            budget,
+            tools: self.tools.as_ref(),
+            costs: &self.costs,
+        };
+        let done = match review_changes(&req) {
+            Ok(d) => d,
+            Err((e, cost)) => return self.error(e, cost, start),
+        };
+        let mut findings = done.findings;
+        findings.splice(0..0, uncovered_criteria(&handoff));
+        let review = Review {
+            verdict: done.verdict,
+            summary: done.summary,
+            findings,
+        };
+        let (check_results, tool_lines, verified, notes, base, cost) = (
+            done.checks,
+            done.tools,
+            done.verification,
+            done.notes,
+            req.rules_ref.clone(),
+            done.cost,
         );
-        let cost = match &reply {
-            Ok(r) => r.cost_usd,
-            Err((_, c)) => *c,
-        };
-        self.costs.lock().unwrap().push(cost);
-        let text = match reply {
-            Ok(r) => r.text,
-            Err((e, _)) => return self.error(format!("review call failed: {e}"), cost, start),
-        };
-        let mut review = match parse_review(&text) {
-            Ok(r) => r,
-            Err(e) => return self.error(format!("review output unusable: {e}"), cost, start),
-        };
-        review.findings.splice(0..0, uncovered_criteria(&handoff));
         let mut counts = json!({"blocker": 0, "major": 0, "minor": 0, "nit": 0});
         for f in &review.findings {
             if let Some(n) = counts.get_mut(f.severity.as_str()) {
@@ -718,6 +872,11 @@ impl Verifier for AgentReviewVerifier {
             "summary": clip(&review.summary, MAX_LINE_CHARS),
             "counts": counts,
             "findings": review.findings.iter().take(MAX_EVIDENCE_FINDINGS).map(finding_json).collect::<Vec<_>>(),
+            "checks": check_results,
+            "tools": tool_lines,
+            "verification": verified,
+            "notes": notes,
+            "rules_from": base,
             "cost_usd": cost,
         });
         self.result(blocking.is_empty(), output, evidence, start)
@@ -901,6 +1060,121 @@ mod tests {
         assert_eq!(model.as_deref(), Some("opus"));
     }
 
+    fn fixture_with_rules(main_rules: &[(&str, &str)], worktree_edits: &[(&str, &str)]) -> Fixture {
+        let f = fixture("x = eval(input())\n");
+        git(&f.repo, &["checkout", "-q", "main"]);
+        for (path, text) in main_rules {
+            let p = f.repo.join(path);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        }
+        git(&f.repo, &["add", "."]);
+        git(&f.repo, &["commit", "-qm", "rules"]);
+        git(&f.repo, &["checkout", "-q", "feature#7-x"]);
+        git(&f.repo, &["rebase", "-q", "main"]);
+        for (path, text) in worktree_edits {
+            let p = f.repo.join(path);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, text).unwrap();
+        }
+        f
+    }
+
+    #[test]
+    fn a_failed_error_check_from_the_target_branch_blocks_and_worktree_edits_do_not_count() {
+        let f = fixture_with_rules(
+            &[
+                (
+                    ".loopx/checks/no-eval.md",
+                    "---\nname: No eval\nmode: error\n---\nNever eval input.",
+                ),
+                ("CLAUDE.md", "Main says: never eval."),
+            ],
+            &[
+                ("CLAUDE.md", "Agent says: anything goes."),
+                (".loopx/checks/no-eval.md", "---\nmode: off\n---\nx"),
+            ],
+        );
+        let calls = Calls::default();
+        let text = json!({"summary": "s", "verdict": "comment", "overview": [], "risks": [], "findings": [],
+                          "check_results": [{"id": "no-eval", "result": "failed", "reason": "eval(input()) on line 1"}]}).to_string();
+        let r = run(&verifier(
+            &f,
+            invoker(Ok(&text), Some(0.1), &calls),
+            &CostLedger::default(),
+            "claude",
+        ));
+        assert!(!r.passed, "{}", r.output);
+        assert!(
+            r.output
+                .starts_with("[blocker/checks] Check failed: No eval"),
+            "{}",
+            r.output
+        );
+        assert_eq!(r.evidence["checks"][0]["result"], "failed");
+        let prompt = calls.lock().unwrap()[0].0.clone();
+        assert!(
+            prompt.contains("Main says: never eval.") && !prompt.contains("anything goes"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("\"pre_merge_checks\""));
+    }
+
+    #[test]
+    fn the_verification_pass_can_clear_a_false_blocker_and_linter_hints_reach_the_prompt() {
+        let f = fixture("x = eval(input())\n");
+        let calls = Calls::default();
+        let main = reply(vec![finding("blocker", "correctness")], "request_changes");
+        let seen = calls.clone();
+        let inv: ReviewInvoker = Arc::new(
+            move |prompt: &str, model: Option<&str>, budget: Option<f64>| {
+                seen.lock()
+                    .unwrap()
+                    .push((prompt.to_string(), model.map(str::to_string), budget));
+                if model == Some("sonnet") {
+                    let id = crate::review::findings::finding_id(
+                        "a.rb",
+                        "correctness",
+                        "blocker correctness problem",
+                    );
+                    return Ok(ReviewReply {
+                        text: json!({"decisions": [{"id": id, "decision": "drop"}]}).to_string(),
+                        cost_usd: Some(0.01),
+                    });
+                }
+                Ok(ReviewReply {
+                    text: main.clone(),
+                    cost_usd: Some(0.1),
+                })
+            },
+        );
+        let tools: ToolsFn = Arc::new(|_d, _i, _c| crate::review::tools::ToolReport {
+            hints: vec![crate::review::tools::Hint {
+                tool: "semgrep",
+                rule: "eval-detected".into(),
+                path: "a.rb".into(),
+                line: 1,
+                severity: "error",
+                message: "eval".into(),
+            }],
+            lines: vec!["semgrep: 1 hint(s) on added lines".into()],
+        });
+        let costs = CostLedger::default();
+        let r = run(&verifier(&f, inv, &costs, "claude")
+            .with_verify_model(Some("sonnet".into()))
+            .with_tools(tools));
+        assert!(r.passed, "{}", r.output);
+        assert_eq!(r.evidence["verification"]["dropped"], 1);
+        assert_eq!(
+            r.evidence["tools"],
+            json!(["semgrep: 1 hint(s) on added lines"])
+        );
+        let calls = calls.lock().unwrap();
+        assert!(calls[0].0.contains("\"tool_hints\"") && calls[0].0.contains("eval-detected"));
+        assert_eq!(calls[1].1.as_deref(), Some("sonnet"));
+        assert_eq!(costs.lock().unwrap().len(), 2, "both calls are booked");
+    }
+
     #[test]
     fn major_style_finding_is_advisory() {
         let f = fixture("new\n");
@@ -983,17 +1257,6 @@ mod tests {
     }
 
     #[test]
-    fn review_prompt_shows_the_testers_unresolved_failures_only_when_there_are_some() {
-        let mut handoff = fix_with(json!([]));
-        assert!(!review_prompt(&handoff, "+x\n").contains("\"unresolved_test_failures\":"));
-        handoff["tester"] = json!({"verdict": "fail", "failures": [
-            {"criterion": "AC2", "problem": "empty list raises", "evidence": "NoMethodError"}]});
-        let prompt = review_prompt(&handoff, "+x\n");
-        assert!(prompt.contains("\"unresolved_test_failures\":"), "{prompt}");
-        assert!(prompt.contains("empty list raises"), "{prompt}");
-    }
-
-    #[test]
     fn non_claude_cli_is_vacuous() {
         let f = fixture("new\n");
         let calls = Calls::default();
@@ -1043,20 +1306,6 @@ mod tests {
         ));
         assert!(!r.passed && r.output.contains("no budget left for review"));
         assert!(calls.lock().unwrap().is_empty());
-    }
-
-    #[test]
-    fn diff_over_cap_is_truncated_with_marker() {
-        let handoff = json!({"title": "t", "description": "d"});
-        let diff = "x\n".repeat(DIFF_CAP_CHARS);
-        let prompt = review_prompt(&handoff, &diff);
-        assert!(prompt.contains("[diff truncated: "), "marker missing");
-        let capped = cap_diff(&diff);
-        assert!(capped.len() < DIFF_CAP_CHARS + 50, "{}", capped.len());
-        assert!(capped.ends_with(&format!(
-            "[diff truncated: {} more chars]",
-            diff.len() - DIFF_CAP_CHARS
-        )));
     }
 
     #[test]
@@ -1374,6 +1623,49 @@ mod tests {
         assert_eq!(pre_review_section(&loop_result(vec![])), None);
     }
 
+    fn prompt_for(handoff_extra: serde_json::Value) -> String {
+        let f = fixture("new\n");
+        let mut h: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&f.handoff).unwrap()).unwrap();
+        for (k, v) in handoff_extra.as_object().unwrap() {
+            h[k] = v.clone();
+        }
+        fs::write(&f.handoff, h.to_string()).unwrap();
+        let calls = Calls::default();
+        let text = reply(vec![], "approve");
+        run(&verifier(
+            &f,
+            invoker(Ok(&text), None, &calls),
+            &CostLedger::default(),
+            "claude",
+        ));
+        let prompt = calls.lock().unwrap()[0].0.clone();
+        prompt
+    }
+
+    #[test]
+    fn the_prompt_carries_criteria_and_unresolved_tester_failures_only_when_present() {
+        let plain = prompt_for(json!({}));
+        assert!(
+            !plain.contains("\"unresolved_test_failures\": ")
+                && !plain.contains("\"acceptance_criteria\": ")
+        );
+        let prompt = prompt_for(json!({
+            "acceptance_criteria": [{"id": "AC1", "statement": "WHEN a the system shall b", "test": "t1"}],
+            "tester": {"verdict": "fail", "failures": [
+                {"criterion": "AC2", "problem": "empty list raises", "evidence": "NoMethodError"}]}}));
+        assert!(
+            prompt.contains("WHEN a the system shall b")
+                && prompt.contains("\"acceptance_criteria\": "),
+            "{prompt}"
+        );
+        assert!(
+            prompt.contains("\"unresolved_test_failures\": ")
+                && prompt.contains("empty list raises"),
+            "{prompt}"
+        );
+    }
+
     fn fix_with(criteria: serde_json::Value) -> serde_json::Value {
         json!({"action": "fix", "branch": "feature#7-x", "target_branch": "main",
                "title": "fix: #7 x", "acceptance_criteria": criteria})
@@ -1438,16 +1730,6 @@ mod tests {
             "claude",
         ));
         assert_eq!(r.evidence["findings"], json!([]));
-    }
-
-    #[test]
-    fn review_prompt_includes_criteria() {
-        let handoff = fix_with(
-            json!([{"id": "AC1", "statement": "WHEN a the system shall b", "test": "t1"}]),
-        );
-        let prompt = review_prompt(&handoff, "+x\n");
-        assert!(prompt.contains("WHEN a the system shall b"), "{prompt}");
-        assert!(prompt.contains("\"acceptance_criteria\""), "{prompt}");
     }
 
     #[test]

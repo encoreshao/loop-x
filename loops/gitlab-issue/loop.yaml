@@ -86,9 +86,13 @@ verifiers:
   - name: ui_check
     type: ui_check
     observe: true
-  # The reviewer: a blocker, or a major correctness/security finding, fails
-  # the iteration and goes back to the coder as feedback; a review that could
-  # not run stays advisory.
+  # The reviewer: the same engine as MR Review and `loopx review`. It uses the
+  # project's .loopx/review.yaml, guidance files and .loopx/checks read at the
+  # branch's merge base (never the agent's worktree), linter hints, and a
+  # verify_model double-check of blocking candidates ("off" to disable;
+  # tools: false skips linters). A blocker, a major correctness/security
+  # finding, or a failed `mode: error` check fails the iteration and goes back
+  # to the coder as feedback; a review that could not run stays advisory.
   - name: agent_review
     type: agent_review
     model: opus

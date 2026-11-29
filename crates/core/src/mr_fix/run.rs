@@ -151,6 +151,18 @@ pub struct CheckResult {
     pub summary: String,
 }
 
+/// What the review of the fix's own commits decided.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReviewGate {
+    /// Not run (why), e.g. a non-Claude CLI.
+    Skipped(String),
+    Passed(String),
+    /// One line per blocking finding: the push is refused.
+    Blocked(Vec<String>),
+    /// The review could not run; the push goes ahead on the checks alone.
+    Failed(String),
+}
+
 /// The MR's worktree and what the runner does in it.
 pub trait Workspace {
     /// Create or sync the worktree on `source_branch`; returns its path.
@@ -170,6 +182,10 @@ pub trait Workspace {
     fn push(&self, dir: &Path, source_branch: &str) -> Result<(), String>;
     /// Remove the worktree (the MR was merged or closed).
     fn remove(&self) -> Result<(), String>;
+    /// Review `base..HEAD` (the fix's own commits) before the push.
+    fn review(&self, _dir: &Path, _base: &str) -> ReviewGate {
+        ReviewGate::Skipped("no reviewer".into())
+    }
 }
 
 /// Called by the agent session with its plan; `Ok` once the start note is posted.
@@ -585,6 +601,26 @@ fn gate(
     let _ = writeln!(out, "checks: {}", checks.summary);
     if !checks.passed {
         return Err(format!("checks failed: {}", checks.summary));
+    }
+    match ws.review(dir, base) {
+        ReviewGate::Blocked(lines) => {
+            return Err(format!(
+                "the review found blocking problems: {}",
+                lines.join("; ")
+            ))
+        }
+        ReviewGate::Passed(s) => {
+            let _ = writeln!(out, "review: passed ({s})");
+        }
+        ReviewGate::Failed(e) => {
+            let _ = writeln!(
+                out,
+                "review: could not run ({e}); pushing on the checks alone"
+            );
+        }
+        ReviewGate::Skipped(why) => {
+            let _ = writeln!(out, "review: skipped ({why})");
+        }
     }
     ws.push(dir, branch)
         .map_err(|e| format!("the push was rejected: {e}"))?;
@@ -1216,6 +1252,7 @@ mod tests {
         prepared: bool,
         forbidden: Vec<String>,
         prepare_err: Option<String>,
+        review: Option<ReviewGate>,
     }
 
     struct FakeWs {
@@ -1295,6 +1332,15 @@ mod tests {
         fn forbidden_changes(&self, _dir: &Path, base: &str) -> Result<Vec<String>, String> {
             assert_eq!(base, "base");
             Ok(self.s.borrow().forbidden.clone())
+        }
+        fn review(&self, _dir: &Path, base: &str) -> ReviewGate {
+            assert_eq!(base, "base");
+            self.events.borrow_mut().push("review".into());
+            self.s
+                .borrow()
+                .review
+                .clone()
+                .unwrap_or(ReviewGate::Skipped("fake".into()))
         }
     }
 
@@ -1699,6 +1745,7 @@ mod tests {
                 "note:start",
                 "commit",
                 "checks",
+                "review",
                 "push",
                 "note:finish",
                 "reply:d1",
@@ -1709,6 +1756,46 @@ mod tests {
         assert!(start.starts_with(AGENT_PREFIX));
         assert!(start.contains("**Major** Set lock_timeout before the ALTER"));
         assert_eq!(ws.s.borrow().pushed, ["feat/x"]);
+    }
+
+    #[test]
+    fn a_blocking_review_of_the_fix_means_no_push_and_says_why() {
+        let ev = Events::default();
+        let mr = FakeMr::new(&ev, two_threads());
+        let ws = FakeWs::new(&ev);
+        ws.s.borrow_mut().review = Some(ReviewGate::Blocked(vec![
+            "[blocker/correctness] db/m.rb:4 lock_timeout set after the ALTER".into(),
+        ]));
+        let agent = good_agent(&ws, &ev);
+        let (r, _) = go(&mr, &ws, &agent);
+        assert_eq!(r.state, "failed");
+        assert!(
+            r.summary.contains("the review found blocking problems"),
+            "{}",
+            r.summary
+        );
+        assert!(ws.s.borrow().pushed.is_empty());
+        let events = ev.borrow();
+        let checks = events.iter().position(|e| e == "checks").unwrap();
+        assert_eq!(events[checks + 1], "review", "{events:?}");
+        assert!(mr.notes.borrow()[0].contains("lock_timeout set after the ALTER"));
+    }
+
+    #[test]
+    fn a_passing_or_failed_review_still_pushes() {
+        for gate in [
+            ReviewGate::Passed("no findings".into()),
+            ReviewGate::Failed("timeout".into()),
+        ] {
+            let ev = Events::default();
+            let mr = FakeMr::new(&ev, two_threads());
+            let ws = FakeWs::new(&ev);
+            ws.s.borrow_mut().review = Some(gate.clone());
+            let agent = good_agent(&ws, &ev);
+            let (r, _) = go(&mr, &ws, &agent);
+            assert_eq!(r.state, "done", "{gate:?}: {}", r.summary);
+            assert_eq!(ws.s.borrow().pushed, ["feat/x"]);
+        }
     }
 
     #[test]

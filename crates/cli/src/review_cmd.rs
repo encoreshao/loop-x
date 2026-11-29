@@ -117,6 +117,7 @@ fn local(args: &[String]) -> ExitCode {
         uncommitted: args.iter().any(|a| a == "--uncommitted"),
         no_tools: args.iter().any(|a| a == "--no-tools"),
         no_verify: args.iter().any(|a| a == "--no-verify"),
+        config_ref: None,
     };
     let Some(template) = local::template(None) else {
         eprintln!("the MR review prompt is missing from this build");

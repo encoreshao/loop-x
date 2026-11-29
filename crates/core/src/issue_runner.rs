@@ -6618,17 +6618,25 @@ mod tests {
                                  "title": "empty page count is off by one", "body": "b", "suggestion": "use ceil"}]}),
             json!({"summary": "s", "verdict": "approve", "overview": [], "risks": [], "findings": []}),
         ])));
-        h.set_review(Arc::new(move |_: &str, _: Option<&str>, _: Option<f64>| {
-            let reply = reviews
-                .lock()
-                .unwrap()
-                .pop_front()
-                .expect("an unscripted review");
-            Ok(crate::pre_review::ReviewReply {
-                text: reply.to_string(),
-                cost_usd: Some(0.1),
-            })
-        }));
+        h.set_review(Arc::new(
+            move |_: &str, model: Option<&str>, _: Option<f64>| {
+                if model == Some("sonnet") {
+                    return Ok(crate::pre_review::ReviewReply {
+                        text: json!({"decisions": []}).to_string(),
+                        cost_usd: Some(0.01),
+                    });
+                }
+                let reply = reviews
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("an unscripted review");
+                Ok(crate::pre_review::ReviewReply {
+                    text: reply.to_string(),
+                    cost_usd: Some(0.1),
+                })
+            },
+        ));
         let run = h.run(vec![
             Step::Main(h.plan()),
             Step::Main(h.fix()),

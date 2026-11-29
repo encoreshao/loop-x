@@ -59,6 +59,39 @@ A coding agent can loop on it: implement, run
 `loopx review --format ndjson --gate major`, fix each finding's `fix_prompt`,
 and run again, at most twice.
 
+## The same review in LoopX's coding loops
+
+Both coding loops run this review automatically on their own work before
+anything is pushed.
+
+**Issue loop** (`agent_review` verifier in `loops/gitlab-issue/loop.yaml`). After
+the project's lint and tests pass, it reviews the fix branch's diff:
+
+- **What it reads:** `.loopx/review.yaml`, guidance files and `.loopx/checks`
+  at the branch's merge base with the target, never the agent's worktree, so
+  the agent can't soften the rules that review it.
+- **What else it gets:** linter hints from the worktree, plus the issue's
+  acceptance criteria and the tester's unresolved failures.
+- **Second check:** a `sonnet` double-check of blocking candidates.
+- **What blocks:** a blocker, a major correctness or security finding, a
+  failed `mode: error` check, or an uncovered acceptance criterion fails the
+  iteration. The agent gets the findings as feedback and tries again, then it
+  goes to you.
+- **Settings:** `verify_model: off` and `tools: false` on the verifier turn
+  those parts off. A review that can't run stays advisory (`observe_errors`).
+- **Evidence:** the result, including checks, tools and verification, is
+  recorded for the MR's Pre-review section and Harness › Gates.
+
+**Fix now and MR autofix** (`mr_fix`). After the agent's commits pass the
+project checks, the runner reviews only those commits (`base..HEAD`), with the
+rules read at the MR head the fix started from, on Opus with a $0.50 cap, plus
+the `sonnet` double-check. A blocking finding means nothing is pushed, and the
+finish note lists why. If the review can't run, the push goes ahead on the
+checks alone, and the log says so.
+
+The issue loop's MR-feedback rounds (`mr_feedback`) keep their own validator
+phase.
+
 ## Learning from replies
 
 1. **Recording replies.** Each GitLab review lists the MR's discussions once.

@@ -531,6 +531,61 @@ impl Workspace for GitWorkspace {
         crate::worktree::remove_mr_worktree(&self.repo_path, &self.mr_iid, &self.worktree_root)
             .map_err(|f| f.message)
     }
+    fn review(&self, dir: &Path, base: &str) -> super::run::ReviewGate {
+        use super::run::ReviewGate;
+        if cfg!(test) {
+            return ReviewGate::Skipped("unit test".into());
+        }
+        if crate::ai_cli_config::selected_cli() != "claude" {
+            return ReviewGate::Skipped("the read-only review needs the claude CLI".into());
+        }
+        let range = format!("{base}..HEAD");
+        let diff = match self.git(
+            dir,
+            &[
+                "-c",
+                "core.quotePath=false",
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                &range,
+            ],
+        ) {
+            Ok(d) => d,
+            Err(e) => return ReviewGate::Failed(e),
+        };
+        let costs = crate::pre_review::CostLedger::default();
+        let invoker = crate::pre_review::sealed_invoker();
+        let tools: crate::pre_review::ToolsFn =
+            std::sync::Arc::new(crate::review::local::tool_report);
+        let req = crate::pre_review::EngineRequest {
+            dir,
+            diff: &diff,
+            rules_ref: Some(base.to_string()),
+            title: "Changes made to address review feedback".into(),
+            description: "An agent changed this merge request to address its review threads or failing CI. Review only these commits.".into(),
+            extras: serde_json::Map::new(),
+            invoker: &invoker,
+            model: Some("opus"),
+            verify_model: Some(crate::review::verify::DEFAULT_MODEL),
+            budget: 0.5,
+            tools: Some(&tools),
+            costs: &costs,
+        };
+        match crate::pre_review::review_changes(&req) {
+            Err((e, _)) => ReviewGate::Failed(e),
+            Ok(r) => {
+                let lines = crate::pre_review::blocking_lines(&r.findings);
+                if lines.is_empty() {
+                    ReviewGate::Passed(format!("{} finding(s), none blocking", r.findings.len()))
+                } else {
+                    ReviewGate::Blocked(lines)
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]

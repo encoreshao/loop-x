@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- LoopX's coding loops now run the same review as `loopx review` on their own work. The issue loop's review gate uses your `.loopx/review.yaml`, guidance, `.loopx/checks` (read from the target branch, so the agent can't change them), linter hints and the double-check. A blocking finding or a failed `error` check sends the fix back to the agent, and then to you if it still fails. Fix now and MR autofix review their commits after the checks pass, and push nothing when the review finds a blocking problem.
 - Harness › Gates has a Review quality card built from MR Review's findings: how many merge requests it reviewed and findings it posted, how many later looked fixed, and how many people replied to.
 - `loopx review` reviews your local branch, or only uncommitted changes with `--uncommitted`, before you open a merge request. It uses the same prompt, `.loopx/review.yaml`, guidance, checks, linters and double-check as MR Review, and nothing is posted. `--format ndjson` gives coding agents one finding per line with a fix prompt, and `--gate major` exits with code 2 when a finding is that serious.
 - MR Review learns from replies to its findings. Replies in threads opened by its published findings feed the weekly preferences pass, which proposes lasting preferences under Needs you, such as "Don't flag missing timeouts on tiny tables". Preferences you accept are given to later reviews.
