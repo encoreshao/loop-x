@@ -203,7 +203,7 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
         Ok("scheduled" | "catch-up" | "event")
     );
     // A loop on its own account has its own limits: the shared pause and usage
-    // check are about the default account.
+    // check are about the account runs start on.
     let own_account = entry.ai_config_dir.is_some();
     if scheduled && !own_account {
         if let Some(why) = quota_pause(opts) {
@@ -393,24 +393,32 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     // Set after the login shell's rc files, so a profile can't point the CLI
     // back at the default account.
     let cli = ai_cli_config::selected_cli();
+    // Claude Code spawned anywhere below this run uses the account chosen here.
+    let start = account_switch::primary(&ai_cli_config::load_config(
+        &ai_cli_config::default_config_path(),
+    ));
+    let fixed = format!("{}=1", account_switch::ACCOUNT_FIXED_ENV);
+    let start_env: Vec<String> = start
+        .config_dir
+        .iter()
+        .map(|d| format!("CLAUDE_CONFIG_DIR={}", d.display()))
+        .chain([fixed.clone()])
+        .collect();
     let account = match (&entry.ai_config_dir, account_var(&cli)) {
-        (Some(dir), Some(var)) => vec![format!("{var}={}", dir.display())],
+        (Some(dir), Some(var)) => vec![format!("{var}={}", dir.display()), fixed.clone()],
         (Some(_), None) => {
             append_unified_log(
                 &format!("[{}] WARNING: {loop_name} has its own AI CLI account, but {cli} can't switch accounts; using its default one", stamp()),
                 &unified,
             );
-            Vec::new()
+            start_env
         }
-        _ => Vec::new(),
+        _ => start_env,
     };
     // A run that hits its usage limit continues on another signed-in account,
     // at most once per account, with a handoff note instead of its old session.
     let mut switched: Vec<String> = Vec::new();
-    let mut tried = vec![account_switch::Account {
-        name: "Default".into(),
-        config_dir: None,
-    }];
+    let mut tried = vec![start];
     let exit = loop {
         let env_args = if switched.is_empty() {
             &account
@@ -473,9 +481,6 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
             eprintln!("loopx: could not write the account handoff note: {e}");
             break exit;
         }
-        let Some(dir) = &next.config_dir else {
-            break exit;
-        };
         append_unified_log(
             &format!(
                 "[{}] ---- {loop_name} ---- account `{}` hit its usage limit; continuing on `{}` ----",
@@ -486,10 +491,12 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
             &unified,
         );
         log_start.set(std::fs::metadata(&log_path).map_or(0, |m| m.len()));
-        switched = vec![
-            format!("CLAUDE_CONFIG_DIR={}", dir.display()),
-            format!("LOOPX_HANDOFF_NOTE={}", note_path.display()),
-        ];
+        switched = match &next.config_dir {
+            Some(dir) => vec![format!("CLAUDE_CONFIG_DIR={}", dir.display())],
+            None => vec!["-u".into(), "CLAUDE_CONFIG_DIR".into()],
+        };
+        switched.push(format!("LOOPX_HANDOFF_NOTE={}", note_path.display()));
+        switched.push(fixed.clone());
         tried.push(next);
     };
     if exit == PRECHECK_SKIPPED_EXIT
@@ -545,7 +552,7 @@ fn switch_target(
     let threshold = quota::pause_threshold(&config).unwrap_or(90.0);
     let candidates: Vec<_> = account_switch::accounts(&config)
         .into_iter()
-        .filter(|a| a.config_dir.is_some() && !tried.contains(a))
+        .filter(|a| !tried.contains(a))
         .map(|a| {
             let usage = probe(&a);
             (a, usage)
@@ -572,10 +579,14 @@ fn quota_pause(opts: &RunLoopOpts) -> Option<String> {
     if cli != "claude" {
         return None;
     }
-    let threshold = quota::pause_threshold(&ai_cli_config::load_config(
-        &ai_cli_config::default_config_path(),
-    ))?;
-    let windows = match (opts.usage_probe?)() {
+    let config = ai_cli_config::load_config(&ai_cli_config::default_config_path());
+    let threshold = quota::pause_threshold(&config)?;
+    let start = account_switch::primary(&config);
+    let usage = match start.config_dir {
+        None => (opts.usage_probe?)(),
+        Some(_) => (opts.account_usage?)(&start),
+    };
+    let windows = match usage {
         Ok(w) => w,
         Err(e) => {
             eprintln!("loopx: usage check skipped: {e}");
@@ -997,7 +1008,10 @@ mod tests {
     fn usage_of_the_work_account(
         a: &account_switch::Account,
     ) -> Result<Vec<crate::quota::Window>, String> {
-        assert!(a.config_dir.is_some(), "the full account is never probed");
+        assert!(
+            a.config_dir.is_some(),
+            "the full default account is never probed"
+        );
         usage_40()
     }
 
@@ -1107,6 +1121,96 @@ mod tests {
         // Once on the default account, once on `work`, then it stops.
         assert_eq!(std::fs::read_to_string(&runs).unwrap().lines().count(), 2);
         assert!(d.path().join("quota_pause.json").exists());
+    }
+
+    fn primary_setup(d: &Path) -> PathBuf {
+        setup(d, false, 30);
+        let work = d.join("work");
+        std::fs::write(
+            d.join("ai_cli.json"),
+            format!(
+                r#"{{"cli": "claude", "pause_above_percent": 90, "auto_switch_accounts": true,
+                    "primary_account": "work",
+                    "claude_accounts": [{{"name": "work", "config_dir": "{}"}}]}}"#,
+                work.display()
+            ),
+        )
+        .unwrap();
+        work
+    }
+
+    fn usage_93_if_work(a: &account_switch::Account) -> Result<Vec<crate::quota::Window>, String> {
+        if a.config_dir.is_some() {
+            usage_93()
+        } else {
+            usage_40()
+        }
+    }
+
+    #[test]
+    fn a_run_starts_on_the_chosen_account_and_its_usage_gates_scheduled_runs() {
+        let d = tempfile::tempdir().unwrap();
+        let work = primary_setup(d.path());
+        let seen = d.path().join("seen");
+        let mut o = opts(
+            d.path(),
+            fake_exe(
+                d.path(),
+                &format!("echo \"$CLAUDE_CONFIG_DIR\" > {}", seen.display()),
+            ),
+        );
+        o.usage_probe = Some(usage_40);
+        o.account_usage = Some(usage_93_if_work);
+        let code = with_env(d.path(), || {
+            std::env::remove_var("CLAUDE_CONFIG_DIR");
+            with_reason("scheduled", || run_loop_now(&o, "issue-loop", &[]))
+        });
+        assert_eq!(
+            code, QUOTA_PAUSED_EXIT,
+            "the default account's room doesn't count"
+        );
+        assert!(!seen.exists());
+
+        std::fs::remove_file(d.path().join("quota_pause.json")).unwrap();
+        let code = with_env(d.path(), || {
+            std::env::remove_var("CLAUDE_CONFIG_DIR");
+            with_reason("manual", || run_loop_now(&o, "issue-loop", &[]))
+        });
+        assert_eq!(code, 0);
+        assert_eq!(
+            std::fs::read_to_string(&seen).unwrap().trim(),
+            work.display().to_string()
+        );
+    }
+
+    #[test]
+    fn a_run_on_the_chosen_account_that_hits_the_limit_continues_on_the_default_one() {
+        let d = tempfile::tempdir().unwrap();
+        let work = primary_setup(d.path());
+        let seen = d.path().join("seen");
+        let mut o = opts(
+            d.path(),
+            fake_exe(
+                d.path(),
+                &format!(
+                    "if [ -n \"$CLAUDE_CONFIG_DIR\" ]; then echo 'Claude AI usage limit reached'; exit 1; fi\n\
+                     echo \"default|$LOOPX_HANDOFF_NOTE\" > {}",
+                    seen.display()
+                ),
+            ),
+        );
+        o.account_usage = Some(usage_93_if_work);
+        let code = with_env(d.path(), || {
+            std::env::set_var("CLAUDE_CONFIG_DIR", &work);
+            let code = with_reason("manual", || run_loop_now(&o, "issue-loop", &[]));
+            std::env::remove_var("CLAUDE_CONFIG_DIR");
+            code
+        });
+        assert_eq!(code, 0);
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        let note = seen.trim().strip_prefix("default|").unwrap();
+        let note = std::fs::read_to_string(note).unwrap();
+        assert!(note.contains("work") && note.contains("Default"), "{note}");
     }
 
     #[test]

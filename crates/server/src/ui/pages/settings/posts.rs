@@ -43,6 +43,7 @@ pub fn register(r: &mut Registry) {
     r.post("/ai-cli/auto-switch", ai_cli_auto_switch);
     r.post("/ai-cli/accounts/add", ai_cli_account_add);
     r.post("/ai-cli/accounts/enable", ai_cli_account_enable);
+    r.post("/ai-cli/accounts/primary", ai_cli_account_primary);
     r.post("/ai-cli/accounts/remove", ai_cli_account_remove);
     r.post("/instructions", instructions);
     r.post("/settings/preferences/forget", forget_preference);
@@ -507,6 +508,16 @@ fn ai_cli_account_enable(ctx: &UiCtx) -> UiResponse {
     )
 }
 
+fn ai_cli_account_primary(ctx: &UiCtx) -> UiResponse {
+    result(
+        ai_cli_config::set_primary_claude_account(
+            ctx.form().first("primary_account").unwrap_or(""),
+            &ctx.state.ai_cli_config_path(),
+        ),
+        "/settings?tab=ai-cli",
+    )
+}
+
 fn ai_cli_account_remove(ctx: &UiCtx) -> UiResponse {
     result(
         ai_cli_config::remove_claude_account(
@@ -727,7 +738,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(d.path().join("ai_cli.json")).unwrap()).unwrap()
         };
         // Every route is CSRF-checked.
-        for url in ["/ai-cli/auto-switch", "/ai-cli/accounts/add", "/ai-cli/accounts/enable", "/ai-cli/accounts/remove"] {
+        for url in ["/ai-cli/auto-switch", "/ai-cli/accounts/add", "/ai-cli/accounts/enable", "/ai-cli/accounts/primary", "/ai-cli/accounts/remove"] {
             assert_eq!(post(&st, url, "name=work&config_dir=%2Fa&enabled=on").status, 403, "{url}");
         }
         let add = "csrf_token=tok&name=work&config_dir=%7E%2F.claude-work";
@@ -740,6 +751,10 @@ mod tests {
         assert_eq!(cfg()["auto_switch_accounts"], json!(true));
         assert_eq!(post(&st, "/ai-cli/auto-switch", "csrf_token=tok").status, 303);
         assert!(cfg().get("auto_switch_accounts").is_none());
+        assert_eq!(post(&st, "/ai-cli/accounts/primary", "csrf_token=tok&primary_account=work").status, 303);
+        assert_eq!(cfg()["primary_account"], json!("work"));
+        assert_eq!(post(&st, "/ai-cli/accounts/primary", "csrf_token=tok&primary_account=").status, 303);
+        assert!(cfg().get("primary_account").is_none());
         assert_eq!(post(&st, "/ai-cli/accounts/enable", "csrf_token=tok&name=work").status, 303);
         assert_eq!(cfg()["claude_accounts"][0]["enabled"], json!(false));
         assert_eq!(post(&st, "/ai-cli/accounts/enable", "csrf_token=tok&name=work&enabled=on").status, 303);
@@ -765,6 +780,7 @@ mod tests {
         std::fs::write(
             d.path().join("ai_cli.json"),
             r#"{"cli": "claude", "auto_switch_accounts": true,
+                "primary_account": "a&b",
                 "claude_accounts": [{"name": "a&b", "config_dir": "~/.claude-work"},
                                     {"name": "spare", "config_dir": "/spare", "enabled": false}]}"#,
         )
@@ -777,6 +793,9 @@ mod tests {
         assert!(full.contains("a&amp;b") && full.contains("~/.claude-work"), "{full}");
         assert!(full.contains("action='/ai-cli/accounts/remove'"), "{full}");
         assert!(full.contains("action='/ai-cli/accounts/enable'"), "{full}");
+        assert!(full.contains("action='/ai-cli/accounts/primary'"), "{full}");
+        assert!(full.contains("<option value='a&amp;b' selected>a&amp;b</option>"), "{full}");
+        assert!(!full.contains("<option value='spare'"), "an account that is off can't be chosen: {full}");
         assert_eq!(full.matches("class='md-switch'").count(), 3, "{full}");
         assert!(full.contains("claude-acct-row is-off"), "{full}");
         assert!(!full.contains("No other accounts yet."), "{full}");

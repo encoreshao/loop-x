@@ -1412,6 +1412,7 @@
   "Usage unavailable: {reason}": "使用量を取得できません: {reason}",
   "Claude accounts": "Claudeアカウント",
   "No other accounts yet.": "他のアカウントはまだありません。",
+  "Runs start on": "実行を開始するアカウント",
   "Switch accounts automatically": "アカウントを自動で切り替える",
   "Use {name}": "{name} を使う",
   "Config folder": "設定フォルダ",

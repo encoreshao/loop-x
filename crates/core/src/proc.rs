@@ -113,6 +113,7 @@ fn run_inner(
     stall: Option<&Stall>,
     group: bool,
 ) -> std::io::Result<(ProcOutput, bool)> {
+    crate::account_switch::apply_start_account(cmd);
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     cmd.stdin(if input.is_some() {
         Stdio::piped()

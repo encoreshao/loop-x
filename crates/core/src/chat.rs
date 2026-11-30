@@ -1450,16 +1450,17 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
     let argv = command.build_command(prompt, &(rt.tools_description)());
     let (program, rest) = argv.split_first().expect("non-empty argv");
     use std::os::unix::process::CommandExt;
-    let spawned = Command::new(program)
-        .args(rest)
+    let mut chat = Command::new(program);
+    chat.args(rest)
         .process_group(0)
         .current_dir(root)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .envs(rt.env.iter().map(|(k, v)| (k, v)))
-        .env("LOOP_CHAT_SESSION", session_id)
-        .spawn();
+        .env("LOOP_CHAT_SESSION", session_id);
+    crate::account_switch::apply_start_account(&mut chat);
+    let spawned = chat.spawn();
     let mut child = match spawned {
         Ok(c) => c,
         Err(e) => return fail(crate::runner_util::could_not_start(cli, program, &e)),
@@ -1748,14 +1749,15 @@ fn maybe_title_chat_session(rt: &ChatRuntime, session_id: &str, reply_text: &str
 pub fn generate_chat_title(rt: &ChatRuntime, session_id: &str, user_text: &str, reply_text: &str) {
     let argv = rt.command.build_title_command(user_text, reply_text);
     let (program, rest) = argv.split_first().expect("non-empty argv");
-    let Ok(out) = Command::new(program)
+    let mut title = Command::new(program);
+    title
         .args(rest)
         .envs(rt.env.iter().map(|(k, v)| (k, v)))
         .current_dir(&rt.repo_root)
         .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .output()
-    else {
+        .stderr(Stdio::null());
+    crate::account_switch::apply_start_account(&mut title);
+    let Ok(out) = title.output() else {
         return;
     };
     if !out.status.success() {

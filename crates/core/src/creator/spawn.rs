@@ -149,6 +149,7 @@ fn spawn_agent_in(
         .stdin(Stdio::null())
         .stdout(Stdio::from(out))
         .stderr(Stdio::from(err));
+    crate::account_switch::apply_start_account(&mut command);
     unsafe {
         command.pre_exec(|| {
             libc::setsid();

@@ -29,7 +29,10 @@ pub fn register(r: &mut Registry) {
 
 /// The card, empty but for a spinner; its script loads the fragment.
 pub fn card(ctx: &UiCtx) -> String {
-    let accounts = account_switch::accounts(&ai_cli_config::load_config(&ctx.state.ai_cli_config_path()));
+    let config = ai_cli_config::load_config(&ctx.state.ai_cli_config_path());
+    let accounts = account_switch::accounts(&config);
+    let start = account_switch::primary(&config);
+    let first = if start.config_dir.is_some() { start.name.clone() } else { String::new() };
     let switcher = if accounts.len() < 2 {
         String::new()
     } else {
@@ -39,11 +42,12 @@ pub fn card(ctx: &UiCtx) -> String {
             .map(|(i, a)| {
                 // The default account is the empty name, so the request carries no `account`.
                 let (value, label) = if i == 0 { (String::new(), ctx.t("Default")) } else { (a.name.clone(), a.name.clone()) };
+                let on = value == first;
                 format!(
                     "<button type='button' class='pref-segmented-option{}' data-claude-pick='{}' aria-pressed='{}'>{}</button>",
-                    if i == 0 { " is-active" } else { "" },
+                    if on { " is-active" } else { "" },
                     h(&value),
-                    i == 0,
+                    on,
                     h(&label)
                 )
             })
@@ -74,7 +78,7 @@ pub fn card(ctx: &UiCtx) -> String {
   var button = card.querySelector('[data-claude-refresh]');
   var spinner = body.innerHTML;
   var busy = false;
-  var account = '';
+  var account = {first};
   function load() {{
     if (busy) return;
     busy = true;
@@ -112,6 +116,7 @@ pub fn card(ctx: &UiCtx) -> String {
 </script></section>",
         icon = consts::ds("_SECTION_ICON_AI_CLI"),
         switcher = switcher,
+        first = serde_json::to_string(&first).unwrap_or_default().replace('<', "\\u003c"),
         title = h(&ctx.t("Claude account & usage")),
         subtitle = h(&ctx.t("The account Claude Code is signed in as and how much of your subscription is used, as /status and /usage show it. The Subscription usage setting is what pauses scheduled runs.")),
         loading = h(&ctx.t("Loading your Claude account and usage")),
@@ -327,6 +332,21 @@ mod tests {
         assert!(html.contains("data-claude-pick='' aria-pressed='true'"), "{html}");
         assert!(html.contains("data-claude-pick='Work' aria-pressed='false'"), "{html}");
         assert!(html.contains("data-claude-pick='A&amp;B'"), "names are escaped: {html}");
+    }
+
+    #[test]
+    fn the_switcher_opens_on_the_account_runs_start_on() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        std::fs::write(
+            st.ai_cli_config_path(),
+            r#"{"primary_account": "Work", "claude_accounts": [{"name": "Work", "config_dir": "/w"}]}"#,
+        )
+        .unwrap();
+        let html = card(&UiCtx::new(&st, &UiRequest::get("/settings?tab=ai-cli")));
+        assert!(html.contains("data-claude-pick='' aria-pressed='false'"), "{html}");
+        assert!(html.contains("data-claude-pick='Work' aria-pressed='true'"), "{html}");
+        assert!(html.contains("var account = \"Work\";"), "{html}");
     }
 
     #[test]

@@ -1412,6 +1412,7 @@
   "Usage unavailable: {reason}": "Utilisation indisponible : {reason}",
   "Claude accounts": "Comptes Claude",
   "No other accounts yet.": "Aucun autre compte pour l'instant.",
+  "Runs start on": "Les exécutions démarrent sur",
   "Switch accounts automatically": "Changer de compte automatiquement",
   "Use {name}": "Utiliser {name}",
   "Config folder": "Dossier de configuration",

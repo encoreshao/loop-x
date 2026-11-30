@@ -1895,8 +1895,12 @@ ul.plain li { font-size: 0.9rem; }
 .claude-facts { margin-bottom: 1.5rem; }
 .usage-meters { gap: 1.25rem; margin-bottom: 0; }
 /* Settings -> AI CLI -> Claude accounts: the switch, the signed-in accounts, the add form. */
-.claude-accts .claude-acct-switch { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1.25rem 0 0; padding: 0.85rem 1rem; border: 1px solid var(--md-outline-variant); border-radius: 12px; }
-.claude-acct-switch-label { font-size: 0.95rem; }
+.claude-acct-prefs { margin: 1.25rem 0 0; border: 1px solid var(--md-outline-variant); border-radius: 12px; }
+.claude-accts .claude-acct-pref { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.5rem; margin: 0; padding: 0.6rem 1rem; box-sizing: border-box; }
+.claude-acct-pref + .claude-acct-pref { border-top: 1px solid var(--md-outline-variant); }
+.claude-acct-pref-label { font-size: 0.95rem; }
+.claude-acct-pref .custom-select { flex: 0 1 240px; }
+.claude-acct-pref .custom-select-trigger { height: 2.25rem; }
 .claude-acct-actions { display: flex; align-items: center; gap: 1rem; flex: 0 0 auto; }
 .claude-acct-toggle, .claude-acct-remove { display: flex; align-items: center; margin: 0; }
 .claude-acct-remove .btn { height: 2.25rem; padding-top: 0; padding-bottom: 0; }
@@ -1922,7 +1926,7 @@ ul.plain li { font-size: 0.9rem; }
 .claude-acct-add .btn { height: 2.75rem; padding-top: 0; padding-bottom: 0; font-size: 0.9rem; white-space: nowrap; }
 @media (max-width: 720px) {
   .claude-acct-add { grid-template-columns: 1fr; }
-  .claude-accts .claude-acct-switch { flex-wrap: wrap; }
+  .claude-accts .claude-acct-pref { flex-wrap: wrap; }
 }
 .lazy-stale { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.75rem; font-size: 0.8rem; color: var(--md-on-surface-variant); }
 .mr-count { font-weight: 400; font-size: 0.9rem; color: var(--md-on-surface-variant); }

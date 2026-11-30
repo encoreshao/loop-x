@@ -316,6 +316,7 @@ fn agent_command(
     for k in super::real::SCRUBBED_ENV {
         cmd.env_remove(k);
     }
+    crate::account_switch::apply_start_account(&mut cmd);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

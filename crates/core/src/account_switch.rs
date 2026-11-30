@@ -1,6 +1,7 @@
 //! Moving a Claude Code run to another signed-in account when the one it is on
 //! reaches its usage limit. Each extra account is its own `CLAUDE_CONFIG_DIR`;
-//! the default account (no variable) is always the first candidate.
+//! runs start on the chosen account (`primary_account`), the default one (no
+//! variable) unless another is chosen.
 
 use crate::quota::Window;
 use serde_json::Value;
@@ -43,6 +44,59 @@ pub fn accounts(ai_cli_config: &serde_json::Map<String, Value>) -> Vec<Account> 
     }
     out
 }
+
+/// The account runs start on: `primary_account` while it is registered and
+/// on, else the default one.
+pub fn primary(ai_cli_config: &serde_json::Map<String, Value>) -> Account {
+    let mut all = accounts(ai_cli_config);
+    let wanted = ai_cli_config.get("primary_account").and_then(Value::as_str);
+    match all
+        .iter()
+        .skip(1)
+        .position(|a| Some(a.name.as_str()) == wanted)
+    {
+        Some(i) => all.swap_remove(i + 1),
+        None => all.swap_remove(0),
+    }
+}
+
+/// Set on a process whose Claude account its parent already chose (a pinned
+/// loop, or a run moved to another account), so nothing below it re-applies
+/// the start account.
+pub const ACCOUNT_FIXED_ENV: &str = "LOOPX_CLAUDE_ACCOUNT_FIXED";
+
+/// Gives `cmd` the start account's `CLAUDE_CONFIG_DIR`, unless its account is
+/// already decided: by `cmd` itself, by this process's environment, or by a
+/// parent that set [`ACCOUNT_FIXED_ENV`].
+pub fn apply_start_account(cmd: &mut std::process::Command) {
+    if cfg!(test) {
+        return;
+    }
+    let path = crate::ai_cli_config::default_config_path();
+    apply_start_account_with(
+        cmd,
+        &crate::ai_cli_config::load_config(&path),
+        &|k: &str| std::env::var_os(k),
+    );
+}
+
+fn apply_start_account_with(
+    cmd: &mut std::process::Command,
+    ai_cli_config: &serde_json::Map<String, Value>,
+    process_env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) {
+    let decided = [CONFIG_DIR_ENV, ACCOUNT_FIXED_ENV];
+    if cmd.get_envs().any(|(k, _)| decided.iter().any(|d| k == *d))
+        || decided.iter().any(|d| process_env(d).is_some())
+    {
+        return;
+    }
+    if let Some(dir) = primary(ai_cli_config).config_dir {
+        cmd.env(CONFIG_DIR_ENV, dir);
+    }
+}
+
+const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
 /// `~/x` under `$HOME`; anything else as is.
 fn expand_home(dir: &str) -> PathBuf {
@@ -190,6 +244,74 @@ mod tests {
         assert_eq!(got[0].config_dir, None);
         assert_eq!(got[1].name, "work");
         assert_eq!(got[1].config_dir, Some(PathBuf::from("/w")));
+    }
+
+    #[test]
+    fn runs_start_on_the_chosen_account_while_it_is_on_and_on_the_default_otherwise() {
+        let cfg = |extra: serde_json::Value| {
+            let mut c = serde_json::json!({"claude_accounts": [
+                {"name": "work", "config_dir": "/w"},
+                {"name": "off", "config_dir": "/o", "enabled": false}
+            ]});
+            c.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            c
+        };
+        let start = |c: serde_json::Value| primary(c.as_object().unwrap()).name;
+        assert_eq!(start(cfg(serde_json::json!({}))), "Default");
+        assert_eq!(
+            start(cfg(serde_json::json!({"primary_account": "work"}))),
+            "work"
+        );
+        assert_eq!(
+            start(cfg(serde_json::json!({"primary_account": "off"}))),
+            "Default"
+        );
+        assert_eq!(
+            start(cfg(serde_json::json!({"primary_account": "gone"}))),
+            "Default"
+        );
+    }
+
+    #[test]
+    fn a_new_process_gets_the_start_account_unless_its_account_is_already_decided() {
+        let cfg = serde_json::json!({
+            "primary_account": "work",
+            "claude_accounts": [{"name": "work", "config_dir": "/w"}]
+        });
+        let cfg = cfg.as_object().unwrap();
+        let dir_of = |cmd: &std::process::Command| {
+            cmd.get_envs()
+                .find(|(k, _)| *k == "CLAUDE_CONFIG_DIR")
+                .and_then(|(_, v)| v.map(PathBuf::from))
+        };
+        let nothing = |_: &str| None;
+
+        let mut cmd = std::process::Command::new("claude");
+        apply_start_account_with(&mut cmd, cfg, &nothing);
+        assert_eq!(dir_of(&cmd), Some(PathBuf::from("/w")));
+
+        let mut pinned = std::process::Command::new("claude");
+        pinned.env("CLAUDE_CONFIG_DIR", "/pinned");
+        apply_start_account_with(&mut pinned, cfg, &nothing);
+        assert_eq!(dir_of(&pinned), Some(PathBuf::from("/pinned")));
+
+        let mut default = std::process::Command::new("claude");
+        default.env_remove("CLAUDE_CONFIG_DIR");
+        apply_start_account_with(&mut default, cfg, &nothing);
+        assert_eq!(dir_of(&default), None);
+
+        for var in ["CLAUDE_CONFIG_DIR", ACCOUNT_FIXED_ENV] {
+            let inherited = |k: &str| (k == var).then(|| std::ffi::OsString::from("1"));
+            let mut cmd = std::process::Command::new("claude");
+            apply_start_account_with(&mut cmd, cfg, &inherited);
+            assert_eq!(dir_of(&cmd), None, "{var}");
+        }
+
+        let mut cmd = std::process::Command::new("claude");
+        apply_start_account_with(&mut cmd, &serde_json::Map::new(), &nothing);
+        assert_eq!(dir_of(&cmd), None, "the default account needs no variable");
     }
 
     #[test]

@@ -1412,6 +1412,7 @@
   "Usage unavailable: {reason}": "无法获取用量：{reason}",
   "Claude accounts": "Claude 账户",
   "No other accounts yet.": "还没有其他账户。",
+  "Runs start on": "运行使用的账户",
   "Switch accounts automatically": "自动切换账户",
   "Use {name}": "使用 {name}",
   "Config folder": "配置文件夹",

@@ -168,6 +168,7 @@ pub fn set_claude_account_enabled(name: &str, on: bool, path: &Path) -> Result<S
         entry.remove("enabled");
     } else {
         entry.insert("enabled".into(), json!(false));
+        forget_primary(name, path)?;
     }
     store_accounts(path, accounts)?;
     Ok(if on {
@@ -175,6 +176,35 @@ pub fn set_claude_account_enabled(name: &str, on: bool, path: &Path) -> Result<S
     } else {
         format!("Turned off the Claude account {name}")
     })
+}
+
+/// Chooses the account runs start on; empty is the default account.
+pub fn set_primary_claude_account(name: &str, path: &Path) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        update_config(path, "primary_account", None)?;
+        return Ok("Runs start on the default Claude account".into());
+    }
+    let usable = registered_accounts(&load_config(path)).iter().any(|a| {
+        a.get("name").and_then(Value::as_str) == Some(name)
+            && a.get("enabled") != Some(&Value::Bool(false))
+    });
+    if !usable {
+        return Err(format!("No account named {name} that is turned on"));
+    }
+    update_config(path, "primary_account", Some(json!(name)))?;
+    Ok(format!("Runs start on the Claude account {name}"))
+}
+
+fn forget_primary(name: &str, path: &Path) -> Result<(), String> {
+    if load_config(path)
+        .get("primary_account")
+        .and_then(Value::as_str)
+        == Some(name)
+    {
+        update_config(path, "primary_account", None)?;
+    }
+    Ok(())
 }
 
 /// Forgets a registered account; the folder itself is left alone.
@@ -185,6 +215,7 @@ pub fn remove_claude_account(name: &str, path: &Path) -> Result<String, String> 
     if accounts.len() == before {
         return Err(format!("No account named {name}"));
     }
+    forget_primary(name, path)?;
     store_accounts(path, accounts)?;
     Ok(format!("Removed the Claude account {name}"))
 }
@@ -356,6 +387,28 @@ mod tests {
             json!([{"name": "work", "config_dir": "/srv/a"}])
         );
         assert!(set_claude_account_enabled("nope", true, &p).is_err());
+    }
+
+    #[test]
+    fn the_start_account_must_be_registered_and_on_and_is_forgotten_with_it() {
+        let d = tempfile::tempdir().unwrap();
+        let p = write(d.path(), r#"{"cli": "claude"}"#);
+        add_claude_account("work", "/srv/a", &p).unwrap();
+        add_claude_account("side", "/srv/b", &p).unwrap();
+        set_primary_claude_account("work", &p).unwrap();
+        assert_eq!(read(&p)["primary_account"], json!("work"));
+        set_primary_claude_account("", &p).unwrap();
+        assert!(read(&p).get("primary_account").is_none());
+        assert!(set_primary_claude_account("nope", &p).is_err());
+
+        set_primary_claude_account("work", &p).unwrap();
+        set_claude_account_enabled("work", false, &p).unwrap();
+        assert!(read(&p).get("primary_account").is_none());
+        assert!(set_primary_claude_account("work", &p).is_err());
+
+        set_primary_claude_account("side", &p).unwrap();
+        remove_claude_account("side", &p).unwrap();
+        assert!(read(&p).get("primary_account").is_none());
     }
 
     #[test]

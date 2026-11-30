@@ -8,7 +8,7 @@ use crate::ui::pyfmt;
 use crate::ui::routes::UiCtx;
 use crate::ui::template::{Scope, Template};
 use loopx_core::settings_store as store;
-use loopx_core::{ai_cli_config, ai_cli_safety, outbox, slack_report};
+use loopx_core::{account_switch, ai_cli_config, ai_cli_safety, outbox, slack_report};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -358,8 +358,9 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
     }
 }
 
-/// "Claude accounts": the extra signed-in accounts a run can move to when the
-/// one it is on reaches its usage limit, and the switch that turns that on.
+/// "Claude accounts": the account runs start on, the extra signed-in accounts a
+/// run can move to when the one it is on reaches its usage limit, and the
+/// switch that turns that on.
 fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
     let config = ai_cli_config::load_config(&ctx.state.ai_cli_config_path());
     let on = config.get("auto_switch_accounts") == Some(&serde_json::Value::Bool(true));
@@ -387,6 +388,12 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
             )
         })
         .collect();
+    let primary = config.get("primary_account").and_then(Value::as_str).map(String::from);
+    let start_options: Vec<(String, String)> = account_switch::accounts(&config)
+        .into_iter()
+        .skip(1)
+        .map(|a| (a.name.clone(), a.name))
+        .collect();
     let list = if rows.is_empty() {
         format!("<p class='claude-acct-empty'>{}</p>", pyfmt::escape(&ctx.t("No other accounts yet.")))
     } else {
@@ -395,8 +402,11 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
     format!(
         "<section class='card claude-accts'><div class='section-header'>{icon}<h2>{title}</h2></div>\
 <p class='section-subtitle'>{subtitle}</p>\
-<form method='post' action='/ai-cli/auto-switch' class='claude-acct-switch'>{csrf}\
-<span class='claude-acct-switch-label' aria-hidden='true'>{switch_label}</span>{switch}</form>\
+<div class='claude-acct-prefs'>\
+<form method='post' action='/ai-cli/accounts/primary' class='claude-acct-pref' onchange='this.requestSubmit()'>{csrf}\
+<span class='claude-acct-pref-label'>{start_label}</span>{start_select}</form>\
+<form method='post' action='/ai-cli/auto-switch' class='claude-acct-pref'>{csrf}\
+<span class='claude-acct-pref-label' aria-hidden='true'>{switch_label}</span>{switch}</form></div>\
 <h3 class='claude-acct-heading'>{accounts}</h3>{list}\
 <h3 class='claude-acct-heading'>{add_heading}</h3>\
 <form method='post' action='/ai-cli/accounts/add' class='claude-acct-add'>{csrf}\
@@ -406,6 +416,8 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
         icon = consts::ds("_SECTION_ICON_AI_CLI"),
         title = pyfmt::escape(&ctx.t("Claude accounts")),
         subtitle = pyfmt::escape(&ctx.t("When a run reaches its usage limit, continue it on another signed-in account instead of pausing, with a short note about where it stopped. A loop pinned to its own account never switches. Add each other account by the config folder you signed it in with (its CLAUDE_CONFIG_DIR); the folder needs a .credentials.json so its usage can be read.")),
+        start_label = pyfmt::escape(&ctx.t("Runs start on")),
+        start_select = custom_select("primary_account", &start_options, primary.as_deref(), Some(&ctx.t("Default"))),
         switch_label = pyfmt::escape(&ctx.t("Switch accounts automatically")),
         switch = md_switch(&ctx.t("Switch accounts automatically"), on),
         accounts = pyfmt::escape(&ctx.t("Signed-in accounts")),

@@ -75,9 +75,10 @@ pub fn read_account_in(path: &str, config_dir: Option<&Path>) -> Result<AccountS
         .ok_or("claude is not installed or not on your login shell's PATH")?;
     let mut cmd = Command::new(program);
     cmd.args(["auth", "status"]);
-    if let Some(dir) = config_dir {
-        cmd.env("CLAUDE_CONFIG_DIR", dir);
-    }
+    match config_dir {
+        Some(dir) => cmd.env("CLAUDE_CONFIG_DIR", dir),
+        None => cmd.env_remove("CLAUDE_CONFIG_DIR"),
+    };
     let out = proc::run(&mut cmd, None, Some(COMMAND_TIMEOUT))
         .map_err(|e| format!("could not run claude auth status: {e}"))?;
     if out.timed_out {
