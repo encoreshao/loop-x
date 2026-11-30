@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Settings › AI CLI › Claude accounts always lists your Claude Code sign-in (`~/.claude`) as the Default account, so one subscription needs no setup, and marks the account in use. `~/.claude` can no longer be added a second time.
 - Settings › AI CLI › Claude accounts › Runs start on: pick which signed-in account LoopX uses for Claude Code everywhere: loop runs, the dashboard chat, MR fixes, Slack replies and creator jobs. Scheduled runs pause on that account's usage, and when it reaches its limit a run can continue on the default account. A loop pinned to its own account is unchanged.
 - Settings › AI CLI › Claude accounts: each signed-in account has an on/off switch, and an account that is off is never switched to or offered. "Switch accounts automatically" is now a switch that saves as soon as you flip it.
 - On Mondays the Daily digest ends with a Review quality block for the past week: MRs reviewed and findings per project by category, plus a suggested `.loopx/checks` rule or path instruction for any category that came up 3 or more times.

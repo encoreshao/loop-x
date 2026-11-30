@@ -98,6 +98,15 @@ fn apply_start_account_with(
 
 const CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
+/// Whether `dir` is `~/.claude`, the folder of the default account.
+pub fn is_default_dir(dir: &str) -> bool {
+    let dir = dir.trim().trim_end_matches('/');
+    match std::env::var_os("HOME") {
+        Some(home) => expand_home(dir) == PathBuf::from(home).join(".claude"),
+        None => dir == "~/.claude",
+    }
+}
+
 /// `~/x` under `$HOME`; anything else as is.
 fn expand_home(dir: &str) -> PathBuf {
     match (dir.strip_prefix("~/"), std::env::var_os("HOME")) {

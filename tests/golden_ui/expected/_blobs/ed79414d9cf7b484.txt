@@ -1919,7 +1919,9 @@ ul.plain li { font-size: 0.9rem; }
 .claude-acct-row + .claude-acct-row { border-top: 1px solid var(--md-outline-variant); }
 .claude-acct-id { display: grid; gap: 0.15rem; min-width: 0; }
 .claude-acct-id code { font-size: 0.8rem; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
-.claude-acct-empty { margin: 0; font-size: 0.9rem; color: var(--md-on-surface-variant); }
+.claude-acct-id strong { display: inline-flex; align-items: center; gap: 0.5rem; }
+.claude-acct-row.is-builtin { min-height: 3.6rem; box-sizing: border-box; }
+.claude-acct-badge { display: inline-flex; align-items: center; height: 1.25rem; padding: 0 0.5rem; border-radius: 999px; background: color-mix(in srgb, var(--md-primary) 14%, transparent); color: var(--md-primary); font-size: 0.7rem; font-weight: 600; letter-spacing: 0.02em; }
 .claude-acct-add { display: grid; grid-template-columns: 1fr 1fr auto; gap: 0.75rem 1rem; align-items: end; margin: 0; }
 .claude-acct-add label { display: grid; gap: 0.35rem; margin: 0; min-width: 0; font-size: 0.85rem; color: var(--md-on-surface-variant); }
 .claude-accts .claude-acct-add input[type='text'] { width: 100%; box-sizing: border-box; height: 2.75rem; padding: 0 0.9rem; border-radius: 12px; font-size: 0.95rem; }

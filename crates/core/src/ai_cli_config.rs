@@ -147,6 +147,9 @@ pub fn add_claude_account(name: &str, config_dir: &str, path: &Path) -> Result<S
     if accounts.iter().any(|a| text(a, "name") == name) {
         return Err(format!("There is already an account named {name}"));
     }
+    if crate::account_switch::is_default_dir(dir) {
+        return Err("~/.claude is the Default account, which is always listed".into());
+    }
     if accounts.iter().any(|a| text(a, "config_dir") == dir) {
         return Err("That config folder is already registered".into());
     }
@@ -423,6 +426,8 @@ mod tests {
             ("other", ""),
             ("other", "relative/dir"),
             ("other", "/srv/a"),
+            ("other", "~/.claude"),
+            ("other", "~/.claude/"),
         ] {
             assert!(add_claude_account(name, dir, &p).is_err(), "{name} {dir}");
         }

@@ -364,6 +364,19 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
 fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
     let config = ai_cli_config::load_config(&ctx.state.ai_cli_config_path());
     let on = config.get("auto_switch_accounts") == Some(&serde_json::Value::Bool(true));
+    let start = account_switch::primary(&config);
+    let badge = |on: bool| {
+        if on {
+            format!("<span class='claude-acct-badge'>{}</span>", pyfmt::escape(&ctx.t("In use")))
+        } else {
+            String::new()
+        }
+    };
+    let builtin = format!(
+        "<li class='claude-acct-row is-builtin'><div class='claude-acct-id'><strong>{name}{badge}</strong><code>~/.claude</code></div></li>",
+        name = pyfmt::escape(&ctx.t("Default")),
+        badge = badge(start.config_dir.is_none()),
+    );
     let rows: String = config
         .get("claude_accounts")
         .and_then(Value::as_array)
@@ -374,7 +387,7 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
             let name = pyfmt::escape(text("name"));
             let enabled = a.get("enabled") != Some(&Value::Bool(false));
             format!(
-                "<li class='claude-acct-row{off}'><div class='claude-acct-id'><strong>{name}</strong><code>{dir}</code></div>\
+                "<li class='claude-acct-row{off}'><div class='claude-acct-id'><strong>{name}{badge}</strong><code>{dir}</code></div>\
 <div class='claude-acct-actions'>\
 <form method='post' action='/ai-cli/accounts/enable' class='claude-acct-toggle'>{csrf}\
 <input type='hidden' name='name' value='{name}'>{switch}</form>\
@@ -382,6 +395,7 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
 <input type='hidden' name='name' value='{name}'>\
 <button type='submit' class='btn btn-neutral'>{remove}</button></form></div></li>",
                 off = if enabled { "" } else { " is-off" },
+                badge = badge(start.config_dir.is_some() && start.name == text("name")),
                 dir = pyfmt::escape(text("config_dir")),
                 switch = md_switch(&ctx.tf("Use {name}", &[("name", text("name"))]), enabled),
                 remove = pyfmt::escape(&ctx.t("Remove")),
@@ -394,11 +408,7 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
         .skip(1)
         .map(|a| (a.name.clone(), a.name))
         .collect();
-    let list = if rows.is_empty() {
-        format!("<p class='claude-acct-empty'>{}</p>", pyfmt::escape(&ctx.t("No other accounts yet.")))
-    } else {
-        format!("<ul class='claude-acct-list'>{rows}</ul>")
-    };
+    let list = format!("<ul class='claude-acct-list'>{builtin}{rows}</ul>");
     format!(
         "<section class='card claude-accts'><div class='section-header'>{icon}<h2>{title}</h2></div>\
 <p class='section-subtitle'>{subtitle}</p>\

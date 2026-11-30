@@ -774,7 +774,11 @@ mod tests {
         let empty = page(&st);
         assert!(empty.contains("Claude accounts"), "{empty}");
         assert!(empty.contains("action='/ai-cli/accounts/add'"), "{empty}");
-        assert!(empty.contains("No other accounts yet."), "{empty}");
+        // The built-in sign-in is listed without being added, and can't be removed.
+        assert!(empty.contains("claude-acct-row is-builtin"), "{empty}");
+        assert_eq!(empty.matches("class='claude-acct-badge'").count(), 1, "{empty}");
+        assert!(empty.contains("<code>~/.claude</code>"), "{empty}");
+        assert!(!empty.contains("action='/ai-cli/accounts/remove'"), "{empty}");
         assert!(!empty.contains("aria-label='Switch accounts automatically' checked"), "{empty}");
 
         std::fs::write(
@@ -798,7 +802,11 @@ mod tests {
         assert!(!full.contains("<option value='spare'"), "an account that is off can't be chosen: {full}");
         assert_eq!(full.matches("class='md-switch'").count(), 3, "{full}");
         assert!(full.contains("claude-acct-row is-off"), "{full}");
-        assert!(!full.contains("No other accounts yet."), "{full}");
+        assert_eq!(full.matches("class='claude-acct-badge'").count(), 1, "only the start account: {full}");
+        assert!(full.contains("claude-acct-row is-builtin"), "{full}");
+        let builtin = full.split("claude-acct-row is-builtin").nth(1).unwrap();
+        let builtin = &builtin[..builtin.find("</li>").unwrap()];
+        assert!(!builtin.contains("class='claude-acct-badge'"), "{builtin}");
 
         std::fs::write(d.path().join("ai_cli.json"), r#"{"cli": "codex"}"#).unwrap();
         assert!(!page(&st).contains("action='/ai-cli/accounts/add'"));
