@@ -90,6 +90,8 @@ pub struct Proposal {
     pub section: SectionKey,
     pub old: String,
     pub new: String,
+    /// The proposed section summary.
+    pub summary: String,
     pub source_hash: String,
 }
 
@@ -465,6 +467,7 @@ fn propose_inner(
         section: key,
         old: old_body,
         new: new.body,
+        summary: new.summary,
         source_hash: hash,
     }))
 }
@@ -726,6 +729,58 @@ pub struct SyncStore {
     pub queued: QueuedMap,
 }
 
+/// The issue run behind a queued refresh, for the Slack message's links.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Trigger {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_iid: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mr_url: Option<String>,
+}
+
+/// Triggers a queued section keeps (the newest).
+const MAX_TRIGGERS: usize = 3;
+
+impl Trigger {
+    /// The issue `iid` of `alias`, with its web URL when `projects.json` (`None`:
+    /// the per-machine one) has one.
+    pub fn issue(alias: &str, iid: u64, config_path: Option<&Path>) -> Trigger {
+        Trigger {
+            issue_iid: Some(iid),
+            issue_url: issue_web_url(alias, iid, config_path),
+            mr_url: None,
+        }
+    }
+
+    fn merge_into(self, list: &mut Vec<Trigger>) {
+        match list
+            .iter_mut()
+            .find(|t| self.issue_iid.is_some() && t.issue_iid == self.issue_iid)
+        {
+            Some(t) => {
+                t.issue_url = self.issue_url.or(t.issue_url.take());
+                t.mr_url = self.mr_url.or(t.mr_url.take());
+            }
+            None if self != Trigger::default() => list.push(self),
+            None => {}
+        }
+        let extra = list.len().saturating_sub(MAX_TRIGGERS);
+        list.drain(..extra);
+    }
+}
+
+fn issue_web_url(alias: &str, iid: u64, config_path: Option<&Path>) -> Option<String> {
+    let path = config_path
+        .map(Path::to_path_buf)
+        .unwrap_or_else(crate::config::default_config_path);
+    let cfg = crate::config::Config::load(&path).ok()?;
+    let project = cfg.project(alias).ok()?;
+    let (_, url) = crate::issue_runner::project_slack_target(alias, &project, None);
+    url.map(|u| format!("{u}/-/issues/{iid}"))
+}
+
 /// One section waiting for an event-driven refresh.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct QueuedSection {
@@ -741,6 +796,9 @@ pub struct QueuedSection {
     /// while the weekly sync switch is off.
     #[serde(default)]
     pub forced: bool,
+    /// The issue runs that queued it, newest last.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub triggers: Vec<Trigger>,
 }
 
 pub type QueuedMap = BTreeMap<String, Vec<QueuedSection>>;
@@ -823,11 +881,18 @@ pub fn next_run(settings: &SyncSettings, now: DateTime<Utc>) -> DateTime<Utc> {
 /// Add `keys` to `alias`'s queue (deduped, `queued_at` refreshed). Does nothing,
 /// and writes no file, when the weekly sync switch is off, the store is
 /// unreadable or `keys` is empty.
-fn enqueue(path: &Path, alias: &str, keys: &[SectionKey], memory: bool, now: DateTime<Utc>) {
+fn enqueue(
+    path: &Path,
+    alias: &str,
+    keys: &[SectionKey],
+    memory: bool,
+    trigger: Option<&Trigger>,
+    now: DateTime<Utc>,
+) {
     if keys.is_empty() || !load(path).is_ok_and(|s| s.settings.enabled) {
         return;
     }
-    enqueue_always(path, alias, keys, memory, false, now);
+    enqueue_always(path, alias, keys, memory, false, trigger, now);
 }
 
 /// [`enqueue`] without the weekly-switch gate (for `forced`, a person's own action).
@@ -837,23 +902,33 @@ fn enqueue_always(
     keys: &[SectionKey],
     memory: bool,
     forced: bool,
+    trigger: Option<&Trigger>,
     now: DateTime<Utc>,
 ) {
     let _ = with_store(path, |s| {
         let q = s.queued.entry(alias.to_string()).or_default();
         for k in keys {
-            match q.iter_mut().find(|x| x.section == k.slug()) {
-                Some(x) => {
+            let x = match q.iter().position(|x| x.section == k.slug()) {
+                Some(i) => {
+                    let x = &mut q[i];
                     x.queued_at = now;
                     x.memory |= memory;
                     x.forced |= forced;
+                    x
                 }
-                None => q.push(QueuedSection {
-                    section: k.slug().to_string(),
-                    queued_at: now,
-                    memory,
-                    forced,
-                }),
+                None => {
+                    q.push(QueuedSection {
+                        section: k.slug().to_string(),
+                        queued_at: now,
+                        memory,
+                        forced,
+                        triggers: Vec::new(),
+                    });
+                    q.last_mut().expect("just pushed")
+                }
+            };
+            if let Some(t) = trigger {
+                t.clone().merge_into(&mut x.triggers);
             }
         }
     });
@@ -875,6 +950,7 @@ pub fn queue_wiki_refresh_at(path: &Path, alias: &str, root: Option<&Path>, now:
                 &crate::profile_wiki::WIKI_SECTIONS,
                 true,
                 true,
+                None,
                 now,
             );
         }
@@ -893,14 +969,26 @@ fn never_fail(f: impl FnOnce()) {
 /// every error is swallowed, so a hook problem cannot fail the run.
 /// The store is the one beside `root` ([`store_path_for`]); nothing is resolved at
 /// all when no file changed.
-pub fn on_run_finished(alias: &str, changed_files: &[String], root: Option<&Path>) {
+pub fn on_run_finished(
+    alias: &str,
+    changed_files: &[String],
+    root: Option<&Path>,
+    trigger: Option<&Trigger>,
+) {
     if changed_files.is_empty() {
         return;
     }
     never_fail(|| {
         let keys = queue_event_refresh(alias, changed_files, root);
         if !keys.is_empty() {
-            enqueue(&store_path_for(root), alias, &keys, false, Utc::now());
+            enqueue(
+                &store_path_for(root),
+                alias,
+                &keys,
+                false,
+                trigger,
+                Utc::now(),
+            );
         }
     });
 }
@@ -910,6 +998,7 @@ pub fn on_run_finished_at(
     alias: &str,
     changed_files: &[String],
     root: Option<&Path>,
+    trigger: Option<&Trigger>,
     now: DateTime<Utc>,
 ) {
     never_fail(|| {
@@ -917,30 +1006,27 @@ pub fn on_run_finished_at(
             return;
         }
         let keys = queue_event_refresh(alias, changed_files, root);
-        enqueue(path, alias, &keys, false, now);
+        enqueue(path, alias, &keys, false, trigger, now);
     });
 }
 
 /// A run recorded a new task memory: queue the Gotchas section (same rules as
 /// [`on_run_finished`]). Nothing is queued for a project with no profile yet.
-pub fn on_memory_added(alias: &str, root: Option<&Path>) {
-    never_fail(|| {
-        if matches!(project_profile::load(alias, root), Ok(Some(_))) {
-            enqueue(
-                &store_path_for(root),
-                alias,
-                &[SectionKey::Gotchas],
-                true,
-                Utc::now(),
-            );
-        }
-    });
+/// `trigger` is the issue the lesson came from.
+pub fn on_memory_added(alias: &str, root: Option<&Path>, trigger: Option<&Trigger>) {
+    on_memory_added_at(&store_path_for(root), alias, root, trigger, Utc::now());
 }
 
-pub fn on_memory_added_at(path: &Path, alias: &str, root: Option<&Path>, now: DateTime<Utc>) {
+pub fn on_memory_added_at(
+    path: &Path,
+    alias: &str,
+    root: Option<&Path>,
+    trigger: Option<&Trigger>,
+    now: DateTime<Utc>,
+) {
     never_fail(|| {
         if matches!(project_profile::load(alias, root), Ok(Some(_))) {
-            enqueue(path, alias, &[SectionKey::Gotchas], true, now);
+            enqueue(path, alias, &[SectionKey::Gotchas], true, trigger, now);
         }
     });
 }
@@ -988,6 +1074,7 @@ pub fn queue_branch_refresh(
     target: &str,
     branch: &str,
     root: Option<&Path>,
+    trigger: Option<Trigger>,
 ) {
     let (alias, repo, target, branch) = (
         alias.to_string(),
@@ -999,7 +1086,14 @@ pub fn queue_branch_refresh(
     let _ = std::thread::Builder::new()
         .name("profile-queue".into())
         .spawn(move || {
-            queue_branch_refresh_blocking(&alias, &repo, &target, &branch, root.as_deref())
+            queue_branch_refresh_blocking(
+                &alias,
+                &repo,
+                &target,
+                &branch,
+                root.as_deref(),
+                trigger.as_ref(),
+            )
         });
 }
 
@@ -1011,9 +1105,15 @@ pub fn queue_branch_refresh_blocking(
     target: &str,
     branch: &str,
     root: Option<&Path>,
+    trigger: Option<&Trigger>,
 ) {
     never_fail(|| {
-        on_run_finished(alias, &branch_changed_files(repo, target, branch), root);
+        on_run_finished(
+            alias,
+            &branch_changed_files(repo, target, branch),
+            root,
+            trigger,
+        );
     });
 }
 
@@ -1076,8 +1176,8 @@ pub fn process_queue_with_progress(
                 .push((alias.clone(), "checkout not found".into()));
             res.rows.push(crate::profile_notify::QueueRow {
                 alias: alias.clone(),
-                section: None,
                 failed: Some(crate::profile_notify::reason("checkout not found")),
+                ..Default::default()
             });
             continue;
         }
@@ -1100,8 +1200,8 @@ pub fn process_queue_with_progress(
                     let line = safe_failure_line(&e);
                     res.rows.push(crate::profile_notify::QueueRow {
                         alias: alias.clone(),
-                        section: None,
                         failed: Some(crate::profile_notify::reason(&line)),
+                        ..Default::default()
                     });
                     res.failures.push((alias.clone(), line));
                     continue;
@@ -1161,23 +1261,26 @@ pub fn process_queue_with_progress(
             }));
             let fixed = tracked.failure();
             drop(job);
-            let row = |failed| crate::profile_notify::QueueRow {
+            let row = |failed, summary| crate::profile_notify::QueueRow {
                 alias: alias.clone(),
                 section: Some(key),
                 failed,
+                summary,
+                triggers: e.triggers.clone(),
             };
             let err = match r {
-                Ok(Ok(Some(_))) => {
-                    res.rows.push(row(None));
+                Ok(Ok(Some(p))) => {
+                    res.rows.push(row(None, p.summary));
                     continue;
                 }
                 Ok(Ok(None)) => continue,
                 Ok(Err(e)) => e,
                 Err(_) => "internal error".into(),
             };
-            res.rows.push(row(Some(
-                fixed.unwrap_or_else(|| crate::profile_notify::reason(&err)),
-            )));
+            res.rows.push(row(
+                Some(fixed.unwrap_or_else(|| crate::profile_notify::reason(&err))),
+                String::new(),
+            ));
             if let Outcome::Failed(line) = failure(&err) {
                 res.failures.push((alias.clone(), line));
             }
@@ -2378,6 +2481,7 @@ mod tests {
                 queued_at: at,
                 memory,
                 forced: false,
+                triggers: Vec::new(),
             }],
         )])
     }
@@ -2567,6 +2671,7 @@ mod tests {
                 queued_at: now(),
                 memory: false,
                 forced: false,
+                triggers: Vec::new(),
             }],
         )]);
         let res = process_queue_with_progress(
@@ -2608,11 +2713,11 @@ mod tests {
         let f = Fx::new(Origin::Agent);
         let (_d, p) = qstore();
         let r = Some(f.root.path());
-        on_run_finished_at(&p, &f.alias, &["Cargo.toml".into()], r, now());
+        on_run_finished_at(&p, &f.alias, &["Cargo.toml".into()], r, None, now());
         assert_eq!(slugs(&p, &f.alias), vec!["stack"]);
         assert_eq!(load(&p).unwrap().queued[&f.alias][0].queued_at, now());
         // Deduped, and it survives a restart (reload from disk).
-        on_run_finished_at(&p, &f.alias, &["./Cargo.toml".into()], r, now());
+        on_run_finished_at(&p, &f.alias, &["./Cargo.toml".into()], r, None, now());
         assert_eq!(slugs(&p, &f.alias), vec!["stack"]);
     }
 
@@ -2621,8 +2726,8 @@ mod tests {
         let f = Fx::new(Origin::Agent);
         let (_d, p) = qstore();
         let r = Some(f.root.path());
-        on_run_finished_at(&p, &f.alias, &["README.md".into()], r, now());
-        on_run_finished_at(&p, &f.alias, &[], r, now());
+        on_run_finished_at(&p, &f.alias, &["README.md".into()], r, None, now());
+        on_run_finished_at(&p, &f.alias, &[], r, None, now());
         assert!(!p.exists());
     }
 
@@ -2630,12 +2735,12 @@ mod tests {
     fn new_task_memory_queues_gotchas() {
         let f = Fx::new(Origin::Agent);
         let (_d, p) = qstore();
-        on_memory_added_at(&p, &f.alias, Some(f.root.path()), now());
+        on_memory_added_at(&p, &f.alias, Some(f.root.path()), None, now());
         assert_eq!(slugs(&p, &f.alias), vec!["gotchas"]);
         assert!(load(&p).unwrap().queued[&f.alias][0].memory);
         // No profile, nothing to refresh.
         let (_d2, p2) = qstore();
-        on_memory_added_at(&p2, "no-such-alias", Some(f.root.path()), now());
+        on_memory_added_at(&p2, "no-such-alias", Some(f.root.path()), None, now());
         assert!(!p2.exists());
     }
 
@@ -2646,8 +2751,8 @@ mod tests {
         let (_d, p) = qstore();
         with_store(&p, |s| s.settings.enabled = false).unwrap();
         let before = fs::read_to_string(&p).unwrap();
-        on_run_finished_at(&p, &f.alias, &["Cargo.toml".into()], r, now());
-        on_memory_added_at(&p, &f.alias, r, now());
+        on_run_finished_at(&p, &f.alias, &["Cargo.toml".into()], r, None, now());
+        on_memory_added_at(&p, &f.alias, r, None, now());
         assert_eq!(fs::read_to_string(&p).unwrap(), before);
         assert!(load(&p).unwrap().queued.is_empty());
     }
@@ -2658,10 +2763,10 @@ mod tests {
         let r = Some(f.root.path());
         let (d, p) = qstore();
         fs::write(&p, "{nope").unwrap();
-        on_run_finished_at(&p, &f.alias, &["Cargo.toml".into()], r, now());
+        on_run_finished_at(&p, &f.alias, &["Cargo.toml".into()], r, None, now());
         assert_eq!(fs::read_to_string(&p).unwrap(), "{nope");
         let blocked = d.path().join("profile_sync.json").join("x.json");
-        on_run_finished_at(&blocked, &f.alias, &["Cargo.toml".into()], r, now());
+        on_run_finished_at(&blocked, &f.alias, &["Cargo.toml".into()], r, None, now());
         fs::write(&p, r#"{"sync_requested": true}"#).unwrap();
         assert!(load(&p).unwrap().queued.is_empty());
     }
@@ -2716,14 +2821,12 @@ mod tests {
         let r = run_queue(&f, &q, &agent);
         assert_eq!(agent.calls(), 1);
         assert_eq!(r.done, vec![(f.alias.clone(), "stack".to_string())]);
+        assert_eq!(r.rows.len(), 1, "{:?}", r.rows);
         assert_eq!(
-            r.rows,
-            vec![crate::profile_notify::QueueRow {
-                alias: f.alias.clone(),
-                section: Some(SectionKey::Stack),
-                failed: None,
-            }]
+            (&r.rows[0].alias, r.rows[0].section, r.rows[0].failed),
+            (&f.alias, Some(SectionKey::Stack), None)
         );
+        assert!(!r.rows[0].summary.is_empty(), "{:?}", r.rows);
         // Replaying the same queue is deduped by the proposal hash: nothing to say.
         let again = run_queue(&f, &q, &agent);
         assert_eq!(agent.calls(), 1);
@@ -2747,7 +2850,7 @@ mod tests {
         let f = Fx::new(Origin::Agent);
         let agent = f.sourceless();
         let (_d, p) = qstore();
-        on_memory_added_at(&p, &f.alias, Some(f.root.path()), now());
+        on_memory_added_at(&p, &f.alias, Some(f.root.path()), None, now());
         let q = load(&p).unwrap().queued;
         let r = run_queue(&f, &q, &agent);
         assert_eq!(agent.calls(), 1);
@@ -2757,6 +2860,57 @@ mod tests {
         let a2 = Fake::new("x").for_section("gotchas");
         assert!(run_queue(&f, &other, &a2).done.is_empty());
         assert_eq!(a2.calls(), 0);
+    }
+
+    #[test]
+    fn the_issue_and_merge_request_that_queued_a_section_reach_its_message() {
+        let f = Fx::new(Origin::Agent);
+        let agent = f.sourceless();
+        let (_d, p) = qstore();
+        let first = Trigger {
+            issue_iid: Some(12),
+            issue_url: Some("https://g.example/web/-/issues/12".into()),
+            mr_url: None,
+        };
+        on_memory_added_at(&p, &f.alias, Some(f.root.path()), Some(&first), now());
+        let same_issue_mr = Trigger {
+            issue_iid: Some(12),
+            mr_url: Some("https://g.example/web/-/merge_requests/34".into()),
+            ..Trigger::default()
+        };
+        on_memory_added_at(
+            &p,
+            &f.alias,
+            Some(f.root.path()),
+            Some(&same_issue_mr),
+            now(),
+        );
+        let q = load(&p).unwrap().queued;
+        let r = run_queue(&f, &q, &agent);
+        assert_eq!(
+            r.rows[0].triggers,
+            vec![Trigger {
+                issue_iid: Some(12),
+                issue_url: Some("https://g.example/web/-/issues/12".into()),
+                mr_url: Some("https://g.example/web/-/merge_requests/34".into()),
+            }]
+        );
+        assert!(!r.rows[0].summary.is_empty());
+    }
+
+    #[test]
+    fn a_section_keeps_only_its_newest_triggers() {
+        let mut list = Vec::new();
+        for n in 1..=5 {
+            Trigger {
+                issue_iid: Some(n),
+                ..Trigger::default()
+            }
+            .merge_into(&mut list);
+        }
+        Trigger::default().merge_into(&mut list);
+        let iids: Vec<_> = list.iter().map(|t| t.issue_iid.unwrap()).collect();
+        assert_eq!(iids, vec![3, 4, 5]);
     }
 
     #[test]
@@ -2772,6 +2926,7 @@ mod tests {
                 alias: f.alias.clone(),
                 section: Some(SectionKey::Stack),
                 failed: Some("the AI call failed"),
+                ..Default::default()
             }],
             "the fixed reason of the step it failed at, never the error text"
         );
@@ -2857,10 +3012,10 @@ mod tests {
                 ("HOME", Some(poisoned.path())),
                 ("LOOP_ENGINEERING_HOME", None),
             ]);
-            on_memory_added("web", Some(&root));
-            on_run_finished("web", &["Cargo.toml".to_string()], Some(&root));
-            on_run_finished("web", &[], None);
-            queue_branch_refresh_blocking("web", "/does/not/exist", "main", "b", Some(&root));
+            on_memory_added("web", Some(&root), None);
+            on_run_finished("web", &["Cargo.toml".to_string()], Some(&root), None);
+            on_run_finished("web", &[], None, None);
+            queue_branch_refresh_blocking("web", "/does/not/exist", "main", "b", Some(&root), None);
         }
         assert_eq!(
             files_under(poisoned.path()),
@@ -3253,7 +3408,7 @@ mod tests {
         assert_eq!(slugs, ["overview", "stack", "integrations", "conventions"]);
         assert!(q[&f.alias].iter().all(|x| x.forced && x.memory));
         // Ordinary event queueing still respects the switch.
-        on_memory_added_at(&store, &f.alias, Some(f.root.path()), now());
+        on_memory_added_at(&store, &f.alias, Some(f.root.path()), None, now());
         assert!(!load(&store).unwrap().queued[&f.alias]
             .iter()
             .any(|x| x.section == "gotchas"));

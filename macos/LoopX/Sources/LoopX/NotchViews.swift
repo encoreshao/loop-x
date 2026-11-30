@@ -366,8 +366,8 @@ struct ApprovalCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let t = approval.title { Text(t).font(.system(size: 12, weight: .medium)).foregroundStyle(.white).lineLimit(1) }
-            if let b = approval.branch {
-                Text("\(b) → \(approval.targetBranch ?? "main")").font(.system(size: 10, design: .monospaced))
+            if let line = approval.branchLine {
+                Text(line).font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.white.opacity(0.6)).lineLimit(1)
             }
             if let s = approval.summary, !s.isEmpty {

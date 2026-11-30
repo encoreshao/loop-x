@@ -221,7 +221,10 @@ pub fn memory_store(args: &[String]) -> ExitCode {
                 Ok(r) => {
                     if r.created {
                         // Queue-only and best-effort: never fails the command.
-                        loopx_core::profile_sync::on_memory_added(alias, None);
+                        let from = u64::try_from(issue_iid)
+                            .ok()
+                            .map(|n| loopx_core::profile_sync::Trigger::issue(alias, n, None));
+                        loopx_core::profile_sync::on_memory_added(alias, None, from.as_ref());
                     }
                     println!(
                         "{}",

@@ -5,17 +5,18 @@
 //! reads the `notify_slack` switch from the sync store, checks the text for
 //! anything secret-shaped and hands the report to an injected sender.
 //!
-//! A message carries only aliases, section names, counts, durations, a state and
-//! a reason from the fixed list in `profile_progress::FAIL_REASONS`: never repo
-//! text, agent output, file contents or an error's own words. It has no link: no
-//! other LoopX Slack message links to the local dashboard.
+//! A message carries aliases, section names, counts, durations, a state, a reason
+//! from the fixed list in `profile_progress::FAIL_REASONS`, a proposal's one-line
+//! summary (already secret-checked as a draft, and never turned into a link) and
+//! links to the issue and merge request that queued it. Never file contents or an
+//! error's own words, and no link to the local dashboard.
 //!
 //! Sending is best effort and never fails or blocks a job: the production sender
 //! ([`slack_sender`]) posts from a short detached thread with a bounded timeout to
 //! the default webhook, and does nothing when no webhook is configured.
 
 use crate::profile_progress::{self, FAIL_REASONS};
-use crate::profile_sync::{self, Outcome};
+use crate::profile_sync::{self, Outcome, Trigger};
 use crate::project_profile::{contains_secret, Origin, Profile, SectionKey};
 use crate::slack_report::{fmt_duration, Field, Link, Report, Section, State, Status};
 use std::path::{Path, PathBuf};
@@ -63,13 +64,17 @@ pub enum RowResult {
 }
 
 /// One entry of an event-queue batch.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QueueRow {
     pub alias: String,
     /// `None` when the project failed before any section (its checkout is gone).
     pub section: Option<SectionKey>,
     /// `None`: a proposal was raised.
     pub failed: Option<&'static str>,
+    /// The proposed section summary; empty for a failure.
+    pub summary: String,
+    /// The issue runs that queued this section.
+    pub triggers: Vec<Trigger>,
 }
 
 /// A profile job that ended.
@@ -83,8 +88,8 @@ pub enum Finished {
     Refresh {
         alias: String,
         section: SectionKey,
-        /// `Ok(true)`: a proposal was raised; `Ok(false)`: nothing new.
-        result: Result<bool, &'static str>,
+        /// `Ok(Some(summary))`: a proposal was raised; `Ok(None)`: nothing new.
+        result: Result<Option<String>, &'static str>,
         took: Duration,
     },
     BuildAll {
@@ -139,6 +144,109 @@ fn plural(n: usize, one: &str, many: &str) -> String {
         format!("1 {one}")
     } else {
         format!("{n} {many}")
+    }
+}
+
+/// Longest proposal summary a message shows.
+const SUMMARY_CHARS: usize = 280;
+/// Longest summary on one line of a batch.
+const LINE_SUMMARY_CHARS: usize = 160;
+
+/// `text` on one line, at most `max` characters, with no `<`/`>` so agent text
+/// can never become a Slack link or mention.
+fn one_line(text: &str, max: usize) -> String {
+    let flat = text
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('<', "\u{2039}")
+        .replace('>', "\u{203a}");
+    if flat.chars().count() <= max {
+        return flat;
+    }
+    let cut: String = flat.chars().take(max - 1).collect();
+    format!("{}\u{2026}", cut.trim_end())
+}
+
+fn proposal_summary(summary: &str, name: &str) -> String {
+    match one_line(summary, SUMMARY_CHARS) {
+        s if s.is_empty() => format!("A new {name} section."),
+        s => s,
+    }
+}
+
+fn http(url: &Option<String>) -> Option<&str> {
+    url.as_deref()
+        .filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+}
+
+/// "!45" from a merge request URL, else "merge request".
+fn mr_label(url: &str) -> String {
+    match url.trim_end_matches('/').rsplit('/').next() {
+        Some(n) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => format!("!{n}"),
+        _ => "merge request".into(),
+    }
+}
+
+/// Issue and merge request fields for the first trigger that has each.
+fn trigger_fields(triggers: &[Trigger]) -> Vec<Field> {
+    let mut out = Vec::new();
+    if let Some(t) = triggers.iter().find(|t| t.issue_iid.is_some()) {
+        out.push(Field {
+            label: "Issue".into(),
+            value: format!("#{}", t.issue_iid.unwrap_or_default()),
+            url: http(&t.issue_url).map(str::to_string),
+        });
+    }
+    if let Some(url) = triggers.iter().find_map(|t| http(&t.mr_url)) {
+        out.push(Field {
+            label: "Merge request".into(),
+            value: mr_label(url),
+            url: Some(url.to_string()),
+        });
+    }
+    out
+}
+
+/// " (<issue|#12>, <mr|!34>)" for a batch line; empty with no triggers.
+fn trigger_links(triggers: &[Trigger]) -> String {
+    let mut links: Vec<String> = Vec::new();
+    for t in triggers {
+        if let Some(iid) = t.issue_iid {
+            links.push(match http(&t.issue_url) {
+                Some(u) => format!("<{u}|#{iid}>"),
+                None => format!("#{iid}"),
+            });
+        }
+        if let Some(u) = http(&t.mr_url) {
+            links.push(format!("<{u}|{}>", mr_label(u)));
+        }
+    }
+    links.dedup();
+    if links.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", links.join(", "))
+    }
+}
+
+const REVIEW_HINT: &str = "Approve or dismiss it in LoopX \u{203a} Memory";
+
+/// One proposal waiting for review: what changed and which issue and MR caused it.
+fn proposal_message(alias: &str, name: &str, summary: &str, triggers: &[Trigger]) -> Report {
+    Report {
+        title: format!("Profile update to review \u{b7} {alias} \u{b7} {name}"),
+        status: Some(Status {
+            state: State::NeedsYou,
+            text: "Waiting for review".into(),
+        }),
+        summary: Some(proposal_summary(summary, name)),
+        fields: trigger_fields(triggers),
+        sections: Vec::new(),
+        footer: vec![Link {
+            text: REVIEW_HINT.into(),
+            url: None,
+        }],
     }
 }
 
@@ -251,15 +359,8 @@ pub fn report(f: &Finished) -> Option<Report> {
                 took_field(*took),
             ];
             match result {
-                Ok(true) => message(
-                    format!("Profile section proposed \u{b7} {alias} \u{b7} {name}"),
-                    State::Done,
-                    "Waiting for review",
-                    format!("A new {name} section waits under Proposals on the Memory page."),
-                    fields,
-                    Vec::new(),
-                ),
-                Ok(false) => message(
+                Ok(Some(summary)) => proposal_message(alias, name, summary, &[]),
+                Ok(None) => message(
                     format!("Profile section checked \u{b7} {alias} \u{b7} {name}"),
                     State::Done,
                     "No change proposed",
@@ -349,10 +450,10 @@ pub fn report(f: &Finished) -> Option<Report> {
                 .iter()
                 .filter(|(_, o)| matches!(o, Outcome::Drafted | Outcome::Proposed(1..)))
                 .count();
-            let status = if failed == 0 {
-                "Finished".to_string()
-            } else {
-                format!("{failed} failed")
+            let (state, status) = match (failed, proposals) {
+                (0, 0) => (State::Done, "Finished".to_string()),
+                (0, _) => (State::NeedsYou, "Waiting for review".to_string()),
+                _ => (mixed_state(worked, failed), format!("{failed} failed")),
             };
             message(
                 format!(
@@ -360,19 +461,29 @@ pub fn report(f: &Finished) -> Option<Report> {
                     plural(proposals, "proposal", "proposals"),
                     plural(outcomes.len(), "project", "projects")
                 ),
-                mixed_state(worked, failed),
+                state,
                 &status,
                 String::new(),
                 vec![took_field(*took)],
                 lines,
             )
         }
-        Finished::Queue { rows, took } => {
+        Finished::Queue { rows, took: _ } => {
             if rows.is_empty() {
                 return None;
             }
             let failed = rows.iter().filter(|r| r.failed.is_some()).count();
             let proposed = rows.len() - failed;
+            if let ([row], Some(key)) = (rows.as_slice(), rows[0].section) {
+                if row.failed.is_none() {
+                    return Some(proposal_message(
+                        &row.alias,
+                        key.heading(),
+                        &row.summary,
+                        &row.triggers,
+                    ));
+                }
+            }
             let lines = rows
                 .iter()
                 .map(|r| {
@@ -381,27 +492,49 @@ pub fn report(f: &Finished) -> Option<Report> {
                         None => r.alias.clone(),
                     };
                     match r.failed {
-                        None => format!("{what} \u{2014} proposed"),
+                        None => {
+                            let name = r.section.map(|k| k.heading()).unwrap_or_default();
+                            let summary = match one_line(&r.summary, LINE_SUMMARY_CHARS) {
+                                s if s.is_empty() => format!("A new {name} section."),
+                                s => s,
+                            };
+                            format!("*{what}*{} \u{2014} {summary}", trigger_links(&r.triggers))
+                        }
                         Some(why) => format!("{what} \u{2014} failed: {why}"),
                     }
                 })
                 .collect();
-            let status = if failed == 0 {
-                "Waiting for review".to_string()
-            } else {
-                format!("{failed} failed")
-            };
-            message(
-                format!(
-                    "Profile updates from recent runs: {}, {failed} failed",
-                    plural(proposed, "proposal", "proposals")
+            let (title, state, status) = match (proposed, failed) {
+                (_, 0) => (
+                    format!("{proposed} profile updates to review"),
+                    State::NeedsYou,
+                    "Waiting for review".to_string(),
                 ),
-                mixed_state(proposed, failed),
-                &status,
-                String::new(),
-                vec![took_field(*took)],
-                lines,
-            )
+                (0, _) => (
+                    format!(
+                        "Profile updates failed: {}",
+                        plural(failed, "section", "sections")
+                    ),
+                    State::Failed,
+                    format!("{failed} failed"),
+                ),
+                _ => (
+                    format!(
+                        "{} to review, {failed} failed",
+                        plural(proposed, "profile update", "profile updates")
+                    ),
+                    State::Warning,
+                    format!("{failed} failed"),
+                ),
+            };
+            let mut r = message(title, state, &status, String::new(), Vec::new(), lines);
+            if proposed > 0 {
+                r.footer = vec![Link {
+                    text: REVIEW_HINT.into(),
+                    url: None,
+                }];
+            }
+            r
         }
     })
 }
@@ -565,16 +698,18 @@ mod tests {
         let ok = report(&Finished::Refresh {
             alias: "api".into(),
             section: SectionKey::Stack,
-            result: Ok(true),
+            result: Ok(Some("Rust 1.80 and Axum".into())),
             took: secs(40),
         })
         .unwrap();
-        assert_eq!(ok.title, "Profile section proposed \u{b7} api \u{b7} Stack");
-        assert_eq!(ok.status.as_ref().unwrap().state, State::Done);
+        assert_eq!(ok.title, "Profile update to review \u{b7} api \u{b7} Stack");
+        assert_eq!(ok.status.as_ref().unwrap().state, State::NeedsYou);
+        assert_eq!(ok.summary.as_deref(), Some("Rust 1.80 and Axum"));
+        assert!(ok.fields.is_empty(), "{:?}", ok.fields);
         let same = report(&Finished::Refresh {
             alias: "api".into(),
             section: SectionKey::Stack,
-            result: Ok(false),
+            result: Ok(None),
             took: secs(40),
         })
         .unwrap();
@@ -695,6 +830,16 @@ mod tests {
         assert!(t.contains("c \u{2014} 3 proposals"), "{t}");
         assert!(t.contains("d \u{2014} failed: error"), "{t}");
         assert!(!t.contains("/Users/me") && !t.contains("s0"), "{t}");
+        let proposed_only = report(&Finished::Sync {
+            outcomes: vec![("c".into(), Outcome::Proposed(2))],
+            took: secs(60),
+        })
+        .unwrap();
+        let status = proposed_only.status.as_ref().unwrap();
+        assert_eq!(
+            (status.state, status.text.as_str()),
+            (State::NeedsYou, "Waiting for review")
+        );
         // Every project skipped, or nothing raised: no message at all.
         let quiet: Vec<(String, Outcome)> = vec![
             ("a".into(), Outcome::Skipped),
@@ -712,23 +857,113 @@ mod tests {
         .is_none());
     }
 
+    fn from_issue(iid: u64, mr: Option<u64>) -> Trigger {
+        Trigger {
+            issue_iid: Some(iid),
+            issue_url: Some(format!("https://gitlab.example.com/g/web/-/issues/{iid}")),
+            mr_url: mr.map(|n| format!("https://gitlab.example.com/g/web/-/merge_requests/{n}")),
+        }
+    }
+
+    fn proposed(alias: &str, key: SectionKey, summary: &str, triggers: Vec<Trigger>) -> QueueRow {
+        QueueRow {
+            alias: alias.into(),
+            section: Some(key),
+            failed: None,
+            summary: summary.into(),
+            triggers,
+        }
+    }
+
     #[test]
-    fn a_queue_batch_is_one_message_only_with_a_proposal_or_a_failure() {
+    fn one_proposal_reads_as_what_changed_and_which_issue_and_mr_caused_it() {
+        let r = report(&Finished::Queue {
+            rows: vec![proposed(
+                "web",
+                SectionKey::Gotchas,
+                "Setup traps: submodules and pinned gems",
+                vec![from_issue(123, Some(45))],
+            )],
+            took: secs(10),
+        })
+        .unwrap();
+        assert_eq!(
+            r.title,
+            "Profile update to review \u{b7} web \u{b7} Gotchas"
+        );
+        let status = r.status.as_ref().unwrap();
+        assert_eq!(
+            (status.state, status.text.as_str()),
+            (State::NeedsYou, "Waiting for review")
+        );
+        assert_eq!(
+            r.summary.as_deref(),
+            Some("Setup traps: submodules and pinned gems")
+        );
+        let t = text(&r);
+        assert!(
+            t.contains("*Issue:* <https://gitlab.example.com/g/web/-/issues/123|#123>"),
+            "{t}"
+        );
+        assert!(
+            t.contains(
+                "*Merge request:* <https://gitlab.example.com/g/web/-/merge_requests/45|!45>"
+            ),
+            "{t}"
+        );
+        assert!(!t.contains("Took") && !t.contains("0 failed"), "{t}");
+        assert!(
+            t.contains("Approve or dismiss it in LoopX \u{203a} Memory"),
+            "{t}"
+        );
+    }
+
+    #[test]
+    fn a_proposal_with_no_issue_behind_it_has_no_link_fields() {
+        let r = report(&Finished::Queue {
+            rows: vec![proposed("web", SectionKey::Stack, "", Vec::new())],
+            took: secs(10),
+        })
+        .unwrap();
+        assert!(r.fields.is_empty(), "{:?}", r.fields);
+        assert_eq!(r.summary.as_deref(), Some("A new Stack section."));
+        let known_iid_only = report(&Finished::Queue {
+            rows: vec![proposed(
+                "web",
+                SectionKey::Stack,
+                "x",
+                vec![Trigger {
+                    issue_iid: Some(7),
+                    ..Trigger::default()
+                }],
+            )],
+            took: secs(10),
+        })
+        .unwrap();
+        assert!(text(&known_iid_only).contains("*Issue:* #7"));
+    }
+
+    #[test]
+    fn a_queue_batch_lists_each_update_with_its_links_and_summary() {
         let rows = vec![
-            QueueRow {
-                alias: "web".into(),
-                section: Some(SectionKey::Stack),
-                failed: None,
-            },
+            proposed(
+                "web",
+                SectionKey::Stack,
+                "Moved to <https://evil.example|click> Rails 8",
+                vec![from_issue(12, Some(34))],
+            ),
+            proposed("api", SectionKey::Gotchas, "Seeds need a reset", Vec::new()),
             QueueRow {
                 alias: "api".into(),
-                section: Some(SectionKey::Gotchas),
+                section: Some(SectionKey::Conventions),
                 failed: Some("the AI call failed"),
+                ..QueueRow::default()
             },
             QueueRow {
                 alias: "old".into(),
                 section: None,
                 failed: Some("checkout missing"),
+                ..QueueRow::default()
             },
         ];
         let r = report(&Finished::Queue {
@@ -736,22 +971,55 @@ mod tests {
             took: secs(30),
         })
         .unwrap();
-        assert_eq!(
-            r.title,
-            "Profile updates from recent runs: 1 proposal, 2 failed"
-        );
+        assert_eq!(r.title, "2 profile updates to review, 2 failed");
+        assert_eq!(r.status.as_ref().unwrap().state, State::Warning);
         let t = text(&r);
-        assert!(t.contains("web \u{b7} Stack \u{2014} proposed"), "{t}");
         assert!(
-            t.contains("api \u{b7} Gotchas \u{2014} failed: the AI call failed"),
+            t.contains("*web \u{b7} Stack* (<https://gitlab.example.com/g/web/-/issues/12|#12>, <https://gitlab.example.com/g/web/-/merge_requests/34|!34>) \u{2014} Moved to"),
+            "{t}"
+        );
+        assert!(
+            !t.contains("<https://evil.example"),
+            "AI text never becomes a link: {t}"
+        );
+        assert!(
+            t.contains("*api \u{b7} Gotchas* \u{2014} Seeds need a reset"),
+            "{t}"
+        );
+        assert!(
+            t.contains("api \u{b7} Conventions \u{2014} failed: the AI call failed"),
             "{t}"
         );
         assert!(t.contains("old \u{2014} failed: checkout missing"), "{t}");
+        assert!(!t.contains("Took"), "{t}");
+        let all_waiting = report(&Finished::Queue {
+            rows: vec![
+                proposed("web", SectionKey::Stack, "a", Vec::new()),
+                proposed("api", SectionKey::Stack, "b", Vec::new()),
+            ],
+            took: secs(1),
+        })
+        .unwrap();
+        assert_eq!(all_waiting.title, "2 profile updates to review");
+        assert_eq!(all_waiting.status.as_ref().unwrap().state, State::NeedsYou);
         assert!(report(&Finished::Queue {
             rows: vec![],
             took: secs(1)
         })
         .is_none());
+    }
+
+    #[test]
+    fn a_long_summary_is_cut_to_one_short_line() {
+        let long = format!("{}\nsecond line", "word ".repeat(100));
+        let r = report(&Finished::Queue {
+            rows: vec![proposed("web", SectionKey::Stack, &long, Vec::new())],
+            took: secs(1),
+        })
+        .unwrap();
+        let s = r.summary.unwrap();
+        assert!(s.chars().count() <= 280, "{}", s.len());
+        assert!(s.ends_with('\u{2026}') && !s.contains('\n'), "{s}");
     }
 
     fn store_with(dir: &Path, notify: Option<bool>) -> PathBuf {

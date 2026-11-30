@@ -41,6 +41,8 @@ pub struct Report {
 #[serde(rename_all = "snake_case")]
 pub enum State {
     Done,
+    /// Finished, but something now waits on a person (an approval).
+    NeedsYou,
     Warning,
     Failed,
 }
@@ -374,6 +376,7 @@ pub fn sample() -> Report {
 fn status_emoji(state: State) -> &'static str {
     match state {
         State::Done => ":white_check_mark:",
+        State::NeedsYou => ":raised_hand:",
         State::Warning => ":warning:",
         State::Failed => ":x:",
     }
@@ -792,6 +795,11 @@ mod tests {
 
     fn types(blocks: &[Value]) -> Vec<&str> {
         blocks.iter().map(|b| b["type"].as_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn something_waiting_on_a_person_is_not_shown_as_done() {
+        assert_eq!(status_emoji(State::NeedsYou), ":raised_hand:");
     }
 
     #[test]

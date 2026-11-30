@@ -87,6 +87,35 @@ import Testing
         #expect(n.approvals.count == 1)
     }
 
+    @Test func theTitleNamesWhatIsBeingApproved() {
+        func title(_ kind: String) -> String {
+            let a = Approval(id: "x", kind: kind, project: "web")
+            return NotchState.make(from: Snapshot(approvals: ApprovalsBlock(pending: [a])), now: now).title
+        }
+        #expect(title("open_mr") == "Approve merge request?")
+        #expect(title("profile-section") == "Approve profile update?")
+        #expect(title("guide-page") == "Approve guide page?")
+        #expect(title("todo_reply") == "Send this reply?")
+        #expect(title("something-new") == "Approval needed")
+    }
+
+    @Test func aWaitingMergeRequestIsNeverHiddenBehindAProfileProposal() {
+        let proposal = Approval(id: "p", kind: "profile-section", project: "web")
+        let guide = Approval(id: "g", kind: "guide-page", project: "web")
+        let mr = Approval(id: "m", kind: "open_mr", project: "web", issueIid: 7)
+        let n = NotchState.make(from: Snapshot(approvals: ApprovalsBlock(pending: [proposal, guide, mr])), now: now)
+        #expect(n.title == "Approve merge request?")
+        #expect(n.actions == [.approve(id: "m"), .deny(id: "m")])
+        #expect(n.approvals.map(\.id) == ["m", "p", "g"])
+    }
+
+    @Test func aBranchLineOnlyWhenThereIsABranch() {
+        #expect(Approval(id: "a", branch: "fix/7", targetBranch: "develop").branchLine == "fix/7 → develop")
+        #expect(Approval(id: "a", branch: "fix/7").branchLine == "fix/7 → main")
+        #expect(Approval(id: "a", kind: "profile-section", branch: "", targetBranch: "").branchLine == nil)
+        #expect(Approval(id: "a").branchLine == nil)
+    }
+
     @Test func severalApprovalsSummariseButActOnTheOldest() {
         let s = Snapshot(appState: .awaitingApproval, approvals: ApprovalsBlock(pending: [approval("a"), approval("b")]))
         let n = NotchState.make(from: s, now: now)

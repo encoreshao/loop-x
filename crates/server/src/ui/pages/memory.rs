@@ -2947,8 +2947,8 @@ fn refresh_section(ctx: &UiCtx) -> UiResponse {
         let fixed = job.failure();
         drop(job);
         let (outcome, result) = match res {
-            Ok(Some(_)) => (JobOutcome::Proposed, Ok(true)),
-            Ok(None) => (JobOutcome::NothingNew, Ok(false)),
+            Ok(Some(p)) => (JobOutcome::Proposed, Ok(Some(p.summary))),
+            Ok(None) => (JobOutcome::NothingNew, Ok(None)),
             Err(e) => (JobOutcome::Failed(failure_line(&e)), Err(fixed.unwrap_or_else(|| profile_notify::reason(&e)))),
         };
         record(&env.home, &t.alias, Job { at: env.now(), kind: JobKind::Refresh(key), outcome });
@@ -5945,9 +5945,9 @@ mod tests {
         sb.save(&profile(alias, &[(SectionKey::Stack, section("Old", "Old body"))]));
         sb.post_to("/insights/memory/section/refresh", &format!("project={alias}&section=stack"));
         wait_idle(alias);
-        assert_eq!(out.titles(), [format!("Profile section proposed \u{b7} {alias} \u{b7} Stack")]);
+        assert_eq!(out.titles(), [format!("Profile update to review \u{b7} {alias} \u{b7} Stack")]);
         assert!(out.0.lock().unwrap()[0].1);
-        assert!(!out.text(0).contains("Fresh"), "no section text");
+        assert!(out.text(0).contains("Fresh"), "the proposed summary: {}", out.text(0));
     }
 
     #[test]

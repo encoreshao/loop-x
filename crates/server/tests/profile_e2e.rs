@@ -528,7 +528,14 @@ fn profile_lifecycle_end_to_end() {
 
     // (i) the event queue: queued by a finished run, processed only once Stale.
     let now = local(16, 9, 5);
-    sync::on_run_finished_at(&store, "web", &["Makefile".to_string()], Some(&root), now);
+    sync::on_run_finished_at(
+        &store,
+        "web",
+        &["Makefile".to_string()],
+        Some(&root),
+        None,
+        now,
+    );
     let queued = sync::load(&store).unwrap().queued;
     assert_eq!(queued["web"].len(), 1);
     let calls = agent.calls();

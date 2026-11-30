@@ -2502,8 +2502,10 @@ pub fn finalize_gated_issue(
             }
         };
     bundle = b;
+    let mut issue_web: Option<String> = None;
     if let Some(url) = url {
         issue_label = slack_issue_link(alias, issue_iid, Some(&url));
+        issue_web = Some(format!("{url}/-/issues/{issue_iid}"));
     }
     // A `code_host` project (GitHub, ...) goes through its connector account.
     let resolved_host;
@@ -2540,6 +2542,7 @@ pub fn finalize_gated_issue(
     if let Some(h) = host {
         let url = h.tracker.issue_url(issue_n);
         issue_label = format!("<{url}|{alias} #{issue_iid}>");
+        issue_web = Some(url);
     }
     let notes_path = format!("projects/{}/issues/{issue_iid}", quote(&project_id));
     let real_gitlab = RealGitlab { instance };
@@ -2915,6 +2918,11 @@ pub fn finalize_gated_issue(
         &target,
         &branch,
         ctx.memory_root.as_deref(),
+        Some(crate::profile_sync::Trigger {
+            issue_iid: issue_iid.parse().ok(),
+            issue_url: issue_web,
+            mr_url: mr_url.clone(),
+        }),
     );
     emit(
         "issue.completed",
@@ -4195,7 +4203,15 @@ fn run_doctor(
         match memory_store::add_task_memory(issue.alias, iid, lesson, &tags, Some("setup"), memory)
         {
             // A new lesson may belong in the profile's Gotchas (queue-only, best-effort).
-            Ok(r) if r.created => crate::profile_sync::on_memory_added(issue.alias, memory),
+            Ok(r) if r.created => crate::profile_sync::on_memory_added(
+                issue.alias,
+                memory,
+                Some(&crate::profile_sync::Trigger::issue(
+                    issue.alias,
+                    iid as u64,
+                    ctx.config_path.as_deref(),
+                )),
+            ),
             Ok(_) => {}
             Err(e) => log(&format!("recording its learning failed: {e}")),
         }

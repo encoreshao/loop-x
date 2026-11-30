@@ -447,6 +447,7 @@ mod tests {
                 queued_at: local(11, 9, 0),
                 memory: false,
                 forced: false,
+                triggers: Vec::new(),
             };
             s.queued
                 .insert(f.alias.clone(), vec![q("stack"), q("gotchas")]);
@@ -473,6 +474,7 @@ mod tests {
                     queued_at: local(11, 9, 0),
                     memory: false,
                     forced: false,
+                    triggers: Vec::new(),
                 }],
             );
         })
@@ -493,6 +495,7 @@ mod tests {
                     queued_at: local(11, 9, 0),
                     memory: false,
                     forced: false,
+                    triggers: Vec::new(),
                 }],
             );
         })
@@ -603,6 +606,7 @@ mod tests {
             queued_at: at,
             memory: true,
             forced: false,
+            triggers: Vec::new(),
         };
         let alias = f.alias.clone();
         sync::with_store(&f.store(), |s| {
@@ -748,6 +752,7 @@ mod tests {
             queued_at: local(11, 9, 0),
             memory: false,
             forced: false,
+            triggers: Vec::new(),
         };
         sync::with_store(&f.store(), |s| {
             s.queued.insert(f.alias.clone(), vec![q("stack")]);
@@ -761,10 +766,7 @@ mod tests {
         let sent = Sent::default();
         assert!(tick_notify(&f, gone, &Drafts, &sent));
         assert_eq!(sent.borrow().len(), 1);
-        assert_eq!(
-            sent.borrow()[0].title,
-            "Profile updates from recent runs: 0 proposals, 1 failed"
-        );
+        assert_eq!(sent.borrow()[0].title, "Profile updates failed: 1 section");
         // A queued entry for a project with no profile is dropped quietly.
         sync::with_store(&f.store(), |s| {
             s.queued.insert(f.alias.clone(), vec![q("stack")]);
@@ -785,6 +787,7 @@ mod tests {
                 queued_at: local(11, 9, 0),
                 memory: true,
                 forced,
+                triggers: Vec::new(),
             };
             s.queued.insert(
                 f.alias.clone(),

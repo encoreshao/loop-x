@@ -49,6 +49,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Memory's Slack message for a profile update now says what changed and why: "Profile update to review · project · section", the proposed summary, and links to the issue and merge request that triggered it, marked ✋ Waiting for review. Several updates list one line each; run time and "0 failed" are gone.
 - MR Review no longer sends lockfiles, vendored and generated code, build output, minified files, source maps, snapshots or binary assets to the model. The secret scan and dependency audit still check every file, and an MR that only changes such files is not reviewed. A plain pattern in `path_filters` brings a file type back.
 - Mac app start screen: a larger LoopX logo, the name under it and one line, "Autonomous agents, human in the loop.", in place of the headline and paragraph. It follows the Mac's light or dark appearance, and the images are rendered sharp for Retina displays.
 - The cache hit rate (`loopx cost`, Insights › Cost) now counts tokens written to the cache as input, so it is no longer overstated.
@@ -64,6 +65,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- The Mac island no longer asks "Approve merge request?" for every approval: a Memory profile proposal says "Approve profile update?" (likewise guide pages and todo replies), and the empty branch line is gone. A merge request waiting for approval is always shown before profile and guide proposals, so a proposal can no longer hide it.
 - Agents page: the Up next and Recent headings and the empty-section messages ("Nothing is running", "Nothing is waiting", "No runs yet") are now translated into Japanese, Chinese and French.
 - A loop run that was killed or force-quit no longer stays "running" on its page forever: the run queue marks it failed (or stopped), every scheduler tick fails any "running" loop whose process is gone, and the issue loop's progress updates keep the run's pid so Stop can still end it.
 - Chat: a new chat with Claude as the AI CLI gets its AI-written title again instead of keeping the first line of your question. The title request handed its prompt to Claude as a blocked-tool name, so Claude exited without answering.

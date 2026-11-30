@@ -72,7 +72,9 @@ public struct NotchState: Equatable, Sendable {
 
     private static func headline(from s: Snapshot, now: Date, dismissed: Set<String>,
                                  alertWindow: TimeInterval) -> NotchState {
-        let pending = s.approvals.pending.filter(\.isPending)
+        // Stable: a run waiting on its merge request comes before any profile or guide proposal.
+        let open = s.approvals.pending.filter(\.isPending)
+        let pending = open.filter { !$0.isProposal } + open.filter(\.isProposal)
         if s.appState == .awaitingApproval || !pending.isEmpty {
             let first = pending.first
             let sub: String?
@@ -80,7 +82,7 @@ public struct NotchState: Equatable, Sendable {
             else { sub = first.map { describe(project: $0.project, iid: $0.issueIid, fallback: $0.title) } }
             var actions: [NotchAction] = []
             if let first { actions = [.approve(id: first.id), .deny(id: first.id)] }
-            return NotchState(kind: .awaitingApproval, title: "Approve merge request?", subtitle: sub,
+            return NotchState(kind: .awaitingApproval, title: first?.prompt ?? "Approve merge request?", subtitle: sub,
                               style: NotchStyle(accent: .purple, symbol: "hand.raised.fill", pulses: true,
                                                 autoExpands: true, autoCollapseAfter: nil),
                               actions: actions, approvals: pending, alertKey: nil)

@@ -142,6 +142,24 @@ public struct Approval: Codable, Equatable, Sendable, Identifiable {
     }
 
     public var isPending: Bool { status == "pending" }
+    /// "branch → target", or nil when the approval has no branch (a profile or guide proposal).
+    public var branchLine: String? {
+        guard let b = branch, !b.isEmpty else { return nil }
+        let target = targetBranch.flatMap { $0.isEmpty ? nil : $0 } ?? "main"
+        return "\(b) → \(target)"
+    }
+    /// A suggested profile or guide edit: nothing waits on it, unlike a run's merge request.
+    public var isProposal: Bool { kind == "profile-section" || kind == "guide-page" }
+    /// The question the island asks for this approval.
+    public var prompt: String {
+        switch kind {
+        case "open_mr": return "Approve merge request?"
+        case "profile-section": return "Approve profile update?"
+        case "guide-page": return "Approve guide page?"
+        case "todo_reply": return "Send this reply?"
+        default: return "Approval needed"
+        }
+    }
     public var expiry: Date? { expiresAt.flatMap(Timestamps.parse) }
     /// Whether "Changes…" makes sense: profile and guide proposals have no agent run
     /// to send back, so they are only allowed or denied.

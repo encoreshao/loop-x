@@ -142,8 +142,15 @@ fn queue_profile_refresh(repo_path: &str, target: &str, branch: &str) {
         .find(|p| std::fs::canonicalize(&p.work_dir).unwrap_or(p.work_dir.clone()) == want)
         .map(|p| p.alias);
     if let Some(alias) = alias {
+        let from = loopx_core::providers::branch::issue_of_branch(branch)
+            .map(|n| loopx_core::profile_sync::Trigger::issue(&alias, n, None));
         loopx_core::profile_sync::queue_branch_refresh_blocking(
-            &alias, repo_path, target, branch, None,
+            &alias,
+            repo_path,
+            target,
+            branch,
+            None,
+            from.as_ref(),
         );
     }
 }
