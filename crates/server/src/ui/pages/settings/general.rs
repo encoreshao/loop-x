@@ -370,16 +370,20 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
         .flatten()
         .map(|a| {
             let text = |key: &str| a.get(key).and_then(Value::as_str).unwrap_or("");
-            let name = text("name");
+            let name = pyfmt::escape(text("name"));
+            let enabled = a.get("enabled") != Some(&Value::Bool(false));
             format!(
-                "<li class='claude-acct-row'><div class='claude-acct-id'><strong>{}</strong><code>{}</code></div>\
-<form method='post' action='/ai-cli/accounts/remove' class='daemon-action-form'>{csrf}\
-<input type='hidden' name='name' value='{}'>\
-<button type='submit' class='btn btn-neutral'>{}</button></form></li>",
-                pyfmt::escape(name),
-                pyfmt::escape(text("config_dir")),
-                pyfmt::escape(name),
-                pyfmt::escape(&ctx.t("Remove")),
+                "<li class='claude-acct-row{off}'><div class='claude-acct-id'><strong>{name}</strong><code>{dir}</code></div>\
+<div class='claude-acct-actions'>\
+<form method='post' action='/ai-cli/accounts/enable' class='claude-acct-toggle'>{csrf}\
+<input type='hidden' name='name' value='{name}'>{switch}</form>\
+<form method='post' action='/ai-cli/accounts/remove' class='claude-acct-remove'>{csrf}\
+<input type='hidden' name='name' value='{name}'>\
+<button type='submit' class='btn btn-neutral'>{remove}</button></form></div></li>",
+                off = if enabled { "" } else { " is-off" },
+                dir = pyfmt::escape(text("config_dir")),
+                switch = md_switch(&ctx.tf("Use {name}", &[("name", text("name"))]), enabled),
+                remove = pyfmt::escape(&ctx.t("Remove")),
             )
         })
         .collect();
@@ -392,8 +396,7 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
         "<section class='card claude-accts'><div class='section-header'>{icon}<h2>{title}</h2></div>\
 <p class='section-subtitle'>{subtitle}</p>\
 <form method='post' action='/ai-cli/auto-switch' class='claude-acct-switch'>{csrf}\
-<label class='claude-acct-check'><input type='checkbox' name='enabled'{checked}><span>{switch}</span></label>\
-<button type='submit' class='btn btn-neutral'>{save}</button></form>\
+<span class='claude-acct-switch-label' aria-hidden='true'>{switch_label}</span>{switch}</form>\
 <h3 class='claude-acct-heading'>{accounts}</h3>{list}\
 <h3 class='claude-acct-heading'>{add_heading}</h3>\
 <form method='post' action='/ai-cli/accounts/add' class='claude-acct-add'>{csrf}\
@@ -403,14 +406,23 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
         icon = consts::ds("_SECTION_ICON_AI_CLI"),
         title = pyfmt::escape(&ctx.t("Claude accounts")),
         subtitle = pyfmt::escape(&ctx.t("When a run reaches its usage limit, continue it on another signed-in account instead of pausing, with a short note about where it stopped. A loop pinned to its own account never switches. Add each other account by the config folder you signed it in with (its CLAUDE_CONFIG_DIR); the folder needs a .credentials.json so its usage can be read.")),
-        checked = if on { " checked" } else { "" },
-        switch = pyfmt::escape(&ctx.t("Switch accounts automatically")),
-        save = pyfmt::escape(&ctx.t("Save")),
+        switch_label = pyfmt::escape(&ctx.t("Switch accounts automatically")),
+        switch = md_switch(&ctx.t("Switch accounts automatically"), on),
         accounts = pyfmt::escape(&ctx.t("Signed-in accounts")),
         add_heading = pyfmt::escape(&ctx.t("Add an account")),
         name = pyfmt::escape(&ctx.t("Name")),
         folder = pyfmt::escape(&ctx.t("Config folder")),
         add = pyfmt::escape(&ctx.t("Add account")),
+    )
+}
+
+/// An on/off switch that saves its form as soon as it is flipped; it posts
+/// `enabled=on` only while on.
+fn md_switch(label: &str, on: bool) -> String {
+    format!(
+        "<label class='md-switch'><input type='checkbox' role='switch' name='enabled' aria-label='{}'{} onchange='this.form.requestSubmit()'><span class='md-switch-track' aria-hidden='true'></span></label>",
+        pyfmt::escape(label),
+        if on { " checked" } else { "" },
     )
 }
 

@@ -14,7 +14,8 @@ pub struct Account {
     pub config_dir: Option<PathBuf>,
 }
 
-/// The default account followed by `ai_cli.json`'s `claude_accounts`.
+/// The default account followed by `ai_cli.json`'s `claude_accounts`, minus
+/// those turned off (`"enabled": false`).
 pub fn accounts(ai_cli_config: &serde_json::Map<String, Value>) -> Vec<Account> {
     let text = |v: &Value, key: &str| {
         v.get(key)
@@ -32,7 +33,7 @@ pub fn accounts(ai_cli_config: &serde_json::Map<String, Value>) -> Vec<Account> 
         .and_then(Value::as_array)
         .into_iter()
         .flatten();
-    for entry in registered {
+    for entry in registered.filter(|e| e.get("enabled") != Some(&Value::Bool(false))) {
         if let (Some(name), Some(dir)) = (text(entry, "name"), text(entry, "config_dir")) {
             out.push(Account {
                 name,
@@ -189,6 +190,19 @@ mod tests {
         assert_eq!(got[0].config_dir, None);
         assert_eq!(got[1].name, "work");
         assert_eq!(got[1].config_dir, Some(PathBuf::from("/w")));
+    }
+
+    #[test]
+    fn a_turned_off_account_is_never_used() {
+        let cfg = serde_json::json!({"claude_accounts": [
+            {"name": "off", "config_dir": "/o", "enabled": false},
+            {"name": "on", "config_dir": "/n", "enabled": true}
+        ]});
+        let names: Vec<_> = accounts(cfg.as_object().unwrap())
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(names, ["Default", "on"]);
     }
 
     #[test]

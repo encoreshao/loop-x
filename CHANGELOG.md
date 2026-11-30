@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Settings › AI CLI › Claude accounts: each signed-in account has an on/off switch, and an account that is off is never switched to or offered. "Switch accounts automatically" is now a switch that saves as soon as you flip it.
 - On Mondays the Daily digest ends with a Review quality block for the past week: MRs reviewed and findings per project by category, plus a suggested `.loopx/checks` rule or path instruction for any category that came up 3 or more times.
 - `loopx review skill` prints a skill for Claude Code, Codex and similar agents: after a change, run `loopx review --format ndjson --gate major`, fix what it finds, and re-run at most twice.
 - LoopX's coding loops now run the same review as `loopx review` on their own work. The issue loop's review gate uses your `.loopx/review.yaml`, guidance, `.loopx/checks` (read from the target branch, so the agent can't change them), linter hints and the double-check. A blocking finding or a failed `error` check sends the fix back to the agent, and then to you if it still fails. Fix now and MR autofix review their commits after the checks pass, and push nothing when the review finds a blocking problem.

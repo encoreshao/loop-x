@@ -42,6 +42,7 @@ pub fn register(r: &mut Registry) {
     r.post("/ai-cli/concurrency", ai_cli_concurrency);
     r.post("/ai-cli/auto-switch", ai_cli_auto_switch);
     r.post("/ai-cli/accounts/add", ai_cli_account_add);
+    r.post("/ai-cli/accounts/enable", ai_cli_account_enable);
     r.post("/ai-cli/accounts/remove", ai_cli_account_remove);
     r.post("/instructions", instructions);
     r.post("/settings/preferences/forget", forget_preference);
@@ -494,6 +495,18 @@ fn ai_cli_account_add(ctx: &UiCtx) -> UiResponse {
     )
 }
 
+fn ai_cli_account_enable(ctx: &UiCtx) -> UiResponse {
+    let form = ctx.form();
+    result(
+        ai_cli_config::set_claude_account_enabled(
+            form.first("name").unwrap_or(""),
+            form.first("enabled").is_some(),
+            &ctx.state.ai_cli_config_path(),
+        ),
+        "/settings?tab=ai-cli",
+    )
+}
+
 fn ai_cli_account_remove(ctx: &UiCtx) -> UiResponse {
     result(
         ai_cli_config::remove_claude_account(
@@ -714,7 +727,7 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(d.path().join("ai_cli.json")).unwrap()).unwrap()
         };
         // Every route is CSRF-checked.
-        for url in ["/ai-cli/auto-switch", "/ai-cli/accounts/add", "/ai-cli/accounts/remove"] {
+        for url in ["/ai-cli/auto-switch", "/ai-cli/accounts/add", "/ai-cli/accounts/enable", "/ai-cli/accounts/remove"] {
             assert_eq!(post(&st, url, "name=work&config_dir=%2Fa&enabled=on").status, 403, "{url}");
         }
         let add = "csrf_token=tok&name=work&config_dir=%7E%2F.claude-work";
@@ -727,6 +740,10 @@ mod tests {
         assert_eq!(cfg()["auto_switch_accounts"], json!(true));
         assert_eq!(post(&st, "/ai-cli/auto-switch", "csrf_token=tok").status, 303);
         assert!(cfg().get("auto_switch_accounts").is_none());
+        assert_eq!(post(&st, "/ai-cli/accounts/enable", "csrf_token=tok&name=work").status, 303);
+        assert_eq!(cfg()["claude_accounts"][0]["enabled"], json!(false));
+        assert_eq!(post(&st, "/ai-cli/accounts/enable", "csrf_token=tok&name=work&enabled=on").status, 303);
+        assert!(cfg()["claude_accounts"][0].get("enabled").is_none());
         assert_eq!(post(&st, "/ai-cli/accounts/remove", "csrf_token=tok&name=work").status, 303);
         assert!(cfg().get("claude_accounts").is_none());
     }
@@ -743,19 +760,25 @@ mod tests {
         assert!(empty.contains("Claude accounts"), "{empty}");
         assert!(empty.contains("action='/ai-cli/accounts/add'"), "{empty}");
         assert!(empty.contains("No other accounts yet."), "{empty}");
-        assert!(!empty.contains("name='enabled' checked"), "{empty}");
+        assert!(!empty.contains("aria-label='Switch accounts automatically' checked"), "{empty}");
 
         std::fs::write(
             d.path().join("ai_cli.json"),
             r#"{"cli": "claude", "auto_switch_accounts": true,
-                "claude_accounts": [{"name": "a&b", "config_dir": "~/.claude-work"}]}"#,
+                "claude_accounts": [{"name": "a&b", "config_dir": "~/.claude-work"},
+                                    {"name": "spare", "config_dir": "/spare", "enabled": false}]}"#,
         )
         .unwrap();
         let full = page(&st);
         assert!(full.contains("action='/ai-cli/auto-switch'"), "{full}");
-        assert!(full.contains("name='enabled' checked"), "{full}");
+        assert!(full.contains("aria-label='Switch accounts automatically' checked"), "{full}");
+        assert!(full.contains("aria-label='Use a&amp;b' checked"), "{full}");
+        assert!(!full.contains("aria-label='Use spare' checked"), "{full}");
         assert!(full.contains("a&amp;b") && full.contains("~/.claude-work"), "{full}");
         assert!(full.contains("action='/ai-cli/accounts/remove'"), "{full}");
+        assert!(full.contains("action='/ai-cli/accounts/enable'"), "{full}");
+        assert_eq!(full.matches("class='md-switch'").count(), 3, "{full}");
+        assert!(full.contains("claude-acct-row is-off"), "{full}");
         assert!(!full.contains("No other accounts yet."), "{full}");
 
         std::fs::write(d.path().join("ai_cli.json"), r#"{"cli": "codex"}"#).unwrap();

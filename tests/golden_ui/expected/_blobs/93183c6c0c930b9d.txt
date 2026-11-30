@@ -1896,8 +1896,19 @@ ul.plain li { font-size: 0.9rem; }
 .usage-meters { gap: 1.25rem; margin-bottom: 0; }
 /* Settings -> AI CLI -> Claude accounts: the switch, the signed-in accounts, the add form. */
 .claude-accts .claude-acct-switch { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 1.25rem 0 0; padding: 0.85rem 1rem; border: 1px solid var(--md-outline-variant); border-radius: 12px; }
-.claude-acct-check { display: inline-flex; align-items: center; gap: 0.6rem; margin: 0; font-size: 0.95rem; cursor: pointer; }
-.claude-acct-check input { margin: 0; }
+.claude-acct-switch-label { font-size: 0.95rem; }
+.claude-acct-actions { display: flex; align-items: center; gap: 1rem; flex: 0 0 auto; }
+.claude-acct-toggle, .claude-acct-remove { display: flex; align-items: center; margin: 0; }
+.claude-acct-remove .btn { height: 2.25rem; padding-top: 0; padding-bottom: 0; }
+.claude-acct-row.is-off .claude-acct-id { opacity: 0.5; transition: opacity 250ms ease; }
+/* An iOS-style on/off switch; the checkbox stays in the form, the track draws it. */
+.md-switch { position: relative; display: inline-flex; flex: 0 0 auto; width: 42px; height: 26px; margin: 0; cursor: pointer; }
+.md-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.md-switch-track { position: relative; width: 42px; height: 26px; border-radius: 999px; background: var(--md-outline-variant); transition: background-color 250ms ease; pointer-events: none; }
+.md-switch-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); transition: transform 250ms cubic-bezier(0.32, 0.72, 0, 1); }
+.md-switch input:checked + .md-switch-track { background: #34c759; }
+.md-switch input:checked + .md-switch-track::after { transform: translateX(16px); }
+.md-switch input:focus-visible + .md-switch-track { outline: 2px solid transparent; box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 60%, transparent); }
 .claude-acct-heading { margin: 1.75rem 0 0.75rem; font-size: 0.8rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--md-on-surface-variant); }
 .claude-acct-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--md-outline-variant); border-radius: 12px; overflow: hidden; }
 .claude-acct-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.8rem 1rem; }

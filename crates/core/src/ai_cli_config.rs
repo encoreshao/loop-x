@@ -155,6 +155,28 @@ pub fn add_claude_account(name: &str, config_dir: &str, path: &Path) -> Result<S
     Ok(format!("Added the Claude account {name}"))
 }
 
+/// Turns a registered account on or off; an account that is off is never
+/// switched to or offered. On is stored as the absence of the flag.
+pub fn set_claude_account_enabled(name: &str, on: bool, path: &Path) -> Result<String, String> {
+    let mut accounts = registered_accounts(&load_config(path));
+    let entry = accounts
+        .iter_mut()
+        .find(|a| a.get("name").and_then(Value::as_str) == Some(name))
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| format!("No account named {name}"))?;
+    if on {
+        entry.remove("enabled");
+    } else {
+        entry.insert("enabled".into(), json!(false));
+    }
+    store_accounts(path, accounts)?;
+    Ok(if on {
+        format!("Turned on the Claude account {name}")
+    } else {
+        format!("Turned off the Claude account {name}")
+    })
+}
+
 /// Forgets a registered account; the folder itself is left alone.
 pub fn remove_claude_account(name: &str, path: &Path) -> Result<String, String> {
     let mut accounts = registered_accounts(&load_config(path));
@@ -316,6 +338,24 @@ mod tests {
         remove_claude_account("side", &p).unwrap();
         assert!(read(&p).get("claude_accounts").is_none());
         assert!(remove_claude_account("side", &p).is_err());
+    }
+
+    #[test]
+    fn an_account_is_turned_off_with_a_flag_and_back_on_without_it() {
+        let d = tempfile::tempdir().unwrap();
+        let p = write(d.path(), r#"{"cli": "claude"}"#);
+        add_claude_account("work", "/srv/a", &p).unwrap();
+        set_claude_account_enabled("work", false, &p).unwrap();
+        assert_eq!(
+            read(&p)["claude_accounts"],
+            json!([{"name": "work", "config_dir": "/srv/a", "enabled": false}])
+        );
+        set_claude_account_enabled("work", true, &p).unwrap();
+        assert_eq!(
+            read(&p)["claude_accounts"],
+            json!([{"name": "work", "config_dir": "/srv/a"}])
+        );
+        assert!(set_claude_account_enabled("nope", true, &p).is_err());
     }
 
     #[test]
