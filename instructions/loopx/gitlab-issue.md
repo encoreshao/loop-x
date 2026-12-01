@@ -362,6 +362,42 @@ loopx status write running --current-issue "<alias> #<issue_iid>" --current-step
    ```
    Step 5 left you inside this issue's worktree; the next issue starts its own worktree from scratch and must not inherit this one as its working directory. Every command in this file names its scripts by absolute path so this is belt-and-braces rather than load-bearing, but do it anyway so the invariant "cwd is `<loop_dir>` at the start of each issue" always holds.
 
+### Writing the issue comment and the merge request description
+
+Only in a run where the harness gate is ON: these are the handoff's `summary` and `description`. Write both the way the issue's assignee would write them by hand for a colleague: first person, plain words, short sentences. No template phrasing ("This MR introduces…", "In summary", "Key results"), no emoji headers, no restating the issue back to its author. There is no fixed skeleton: choose the style that fits this change, and vary the opening, the labels and the order from one issue to the next. Comments and merge requests the assignee wrote by hand on this project show their tone; match it, never copy it.
+
+**1. Name the kind of change** from the issue, its labels and your diff. A label such as `hotfix`, `bug`, `feature`, `ui` or `refactor` is a strong hint. The kind also picks the title prefix.
+
+- **hotfix**: production is broken or blocked right now (`fix`).
+- **bugfix**: wrong behaviour, not urgent (`fix`).
+- **feature**: something users could not do before (`feat`).
+- **ui**: the change is mostly what the screen looks like or how it is laid out (`feat`, or `fix` for a visual bug).
+- **refactor**: same behaviour, better code (`refactor`).
+- **perf**: same behaviour, faster or lighter (`perf`).
+- **chore**: dependencies, config, CI, cleanup, docs or tests only (`chore`, `docs`, `test`).
+
+**2. The issue comment (`summary`)** is for the person who filed the issue and everyone watching it. Tell them what changed for them, in their terms: the outcome, never the mechanics. No commands, file, class or method names, branches, commits, test counts or check results: the merge request carries those. Write `{mr}` where the merge request link belongs; the loop replaces it with `!<iid>`, and adds the link on its own line if you leave it out. Most comments are 1-4 lines; never more than about 6. Pick the style that fits:
+
+- *Quick note*: one or two sentences. `Fixed in {mr}: exports with an empty date range now download instead of failing.`
+- *What you can do now*: a short lead line, then 2-3 bullets of what users can now do (a feature with several outcomes).
+- *Before / now*: `Before: … Now: …`, for a behaviour or UI change that is easiest to see side by side.
+- *Heads-up*: for a hotfix, who was hit, that {mr} fixes it, and anything to do or watch after the deploy (a backfill, retrying failed jobs).
+- *Nothing visible*: for a refactor, perf or chore, one line on why it matters and that behaviour stays the same, or the speed-up with its number.
+
+When someone on the thread asked a question or suggested something, answer them in the same comment and `@mention` them.
+
+**3. The merge request description (`description`)** is for the reviewer: within 30 seconds they should know what changed, why, and where to look. Start with the line `Closes #<iid>`, then choose a shape for the kind. The headings are suggestions: rename, merge or drop them, and skip any that would be empty.
+
+- **hotfix**: *Impact* (who was hit, since when), *Fix*, *Risk and rollback*, *After deploy*.
+- **bugfix**: small ones in two or three sentences (the cause, the fix, how you proved it); larger ones as *Cause*, *Fix*, *Where to look*.
+- **feature**: *What's new* (from the user's side), *How it works* (only the decisions the diff doesn't make obvious), *Try it* (steps to see it), *Not in this MR* (when you left part of the request out).
+- **ui**: one or two lines on what looks different and where; the loop adds the screenshots below. Then *Try it*: the page and the state to open.
+- **refactor**: *Why*, *What moved*, *Behaviour* (unchanged, and how you know), *Review tips* (for example: the move is mechanical, review commit by commit).
+- **perf**: *Before → after* with the numbers and how you measured them, then *Change*.
+- **chore**: a few bullets, no headings.
+
+In every shape: bullets or short paragraphs; never a list of every file you touched; point the reviewer at the one or two places that deserve their attention; mention a related merge request, commit or earlier attempt from the thread in one line when there is one. End with a short *Verified* part: the commands you ran (as `code`) and anything you checked by hand. That is the only place commands go. The loop appends the screenshots, the acceptance criteria and its pre-review results itself: don't repeat them.
+
 ### UI changes: before/after screenshots
 
 Only for a fix that visibly changes the UI, in a run where the harness gate is ON (the images travel in the handoff). Skip it for `use_worktree: false` projects (no scratch files may be created in that checkout), and skip it when nothing visible changes. Screenshots are a bonus: they never block or fail a fix. A screenshot step that is denied or fails is never a reason to stop or escalate: say what happened in `screenshots_note` and carry on with the issue (the Failure policy's stop rule does not apply here). Below, `<screens>` is `<loop_dir>/outputs/screens/<alias>-<issue_iid>`.
