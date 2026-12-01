@@ -1,5 +1,6 @@
 //! Opt-in spec approval for the gate-mode issue loop. An issue in a
-//! `spec_gate: true` project, or labelled `loop:spec-first`, first gets a spec
+//! `spec_gate: true` project, labelled `loop:spec-first`, or whose description
+//! asks for a plan before any code ([`asks_for_plan_first`]), first gets a spec
 //! posted on it; the loop writes no code until someone approves the spec on
 //! Needs you or, on GitLab, adds `loop:spec-approved` after the spec was posted
 //! (per the issue's label events). Per-issue state lives at
@@ -8,9 +9,11 @@
 //! `loopx gitlab post-*-comment` refuses quick-action lines such as `/label`.
 
 use chrono::{DateTime, Utc};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const SPEC_FIRST_LABEL: &str = "loop:spec-first";
 pub const SPEC_APPROVED_LABEL: &str = "loop:spec-approved";
@@ -35,6 +38,30 @@ pub struct IssueLabels {
     /// When `loop:spec-first` was last added; re-adding it after a dismissal
     /// asks for a new spec.
     pub spec_first_added_at: Option<DateTime<Utc>>,
+    /// The description asks for an investigation or plan before any code.
+    pub asks_for_plan_first: bool,
+}
+
+/// Whether `text` (an issue description) asks for an investigation or a plan
+/// to review before any code is written. Fenced code (pasted logs) is skipped.
+pub fn asks_for_plan_first(text: &str) -> bool {
+    static FENCE: OnceLock<Regex> = OnceLock::new();
+    static ASKS: OnceLock<Regex> = OnceLock::new();
+    let fence = FENCE.get_or_init(|| Regex::new(r"(?s)```.*?(```|\z)").unwrap());
+    let asks = ASKS.get_or_init(|| {
+        let clause_end = r"\s*(?:[.!,;:)]|please\b|$)";
+        let patterns = [
+            r"\bspec-first\b|\b(?:write|draft|share|post|propose)\s+(?:a\s+|the\s+)?spec\b[^.\n,;]{0,20}\bfirst\b".into(),
+            format!(r"\b(?:plan|proposal)\b[^.\n,;]{{0,40}}\bfirst\b{clause_end}"),
+            format!(
+                r"\b(?:investigat\w*|analy[sz]\w*|root[- ]cause)\b[^.\n,;]{{0,60}}\bfirst\b{clause_end}"
+            ),
+            r"\b(?:plan|proposal|approach)\b[^.\n]{0,40}\bbefore\s+(?:any\s+)?(?:cod|implement|writ|fix|chang|open)\w*".into(),
+            r"\b(?:do\s+not|don['’]?t|no)\s+(?:start\s+|write\s+|open\s+(?:an?\s+)?)?(?:cod\w*|implement\w*|chang\w*\s+(?:the\s+|any\s+)?code|mr|merge\s+request)\b[^.\n]{0,40}\b(?:yet|until|before)\b".into(),
+        ];
+        Regex::new(&format!("(?mi){}", patterns.join("|"))).unwrap()
+    });
+    asks.is_match(&fence.replace_all(text, "\n"))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -249,7 +276,7 @@ pub fn mark_implemented(
 /// an issue no longer opted in (no flag, no spec-first label) is off.
 pub fn gate(flag: bool, labels: Option<&IssueLabels>, state: Option<&SpecState>) -> Gate {
     let has = |name: &str| labels.is_some_and(|l| l.names.iter().any(|x| x == name));
-    let opted_in = flag || has(SPEC_FIRST_LABEL);
+    let opted_in = flag || has(SPEC_FIRST_LABEL) || labels.is_some_and(|l| l.asks_for_plan_first);
     let Some(s) = state else {
         return if opted_in {
             Gate::NeedSpec { notes: None }
@@ -349,6 +376,7 @@ mod tests {
             names: names.iter().map(|s| s.to_string()).collect(),
             approved_added_at,
             spec_first_added_at: None,
+            asks_for_plan_first: false,
         }
     }
 
@@ -616,6 +644,65 @@ mod tests {
         assert!(dismiss(d.path(), "web", "7", "dashboard", now()).is_err());
         assert!(decide(d.path(), "web", "7", true, "", "dashboard", now()).is_err());
         assert!(dismiss(d.path(), "..", "7", "dashboard", now()).is_err());
+    }
+
+    #[test]
+    fn an_issue_that_asks_for_a_plan_first_needs_a_spec() {
+        let asks = IssueLabels {
+            asks_for_plan_first: true,
+            ..labels(&["bug"])
+        };
+        assert_eq!(
+            gate(false, Some(&asks), None),
+            Gate::NeedSpec { notes: None }
+        );
+        assert_eq!(
+            gate(false, Some(&asks), Some(&state(SpecStatus::Awaiting))),
+            Gate::Awaiting
+        );
+        assert_eq!(
+            gate(false, Some(&asks), Some(&state(SpecStatus::Dismissed))),
+            Gate::Off
+        );
+        assert_eq!(
+            gate(false, Some(&asks), Some(&state(SpecStatus::Implemented))),
+            Gate::Off
+        );
+    }
+
+    #[test]
+    fn recognises_a_request_for_a_plan_before_code() {
+        for text in [
+            "A new error has emerged in the org-normalization workflow; need to investigate it and make a fix plan first",
+            "Please do a plan review first, then implement.",
+            "Write a spec first please",
+            "spec-first",
+            "Please make a plan first please",
+            "Don’t write code until the plan is approved",
+            "Investigate the root cause first.",
+            "Share a plan before coding.",
+            "Don't change code yet, just propose an approach.",
+            "Do not open an MR until we agree on the approach",
+            "Please propose a plan for review before implementing",
+            "We need a fix plan to review first:\n- steps",
+        ] {
+            assert!(asks_for_plan_first(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn ignores_ordinary_issue_text_and_code() {
+        for text in [
+            "Fix the plan selection on the first page",
+            "The pricing plan shows the wrong first month",
+            "Users can't see their plan details",
+            "Fix the failing spec first.",
+            "Investigate why the first job fails and fix it",
+            "```\nplan first\n```\nThe import crashes.",
+            "",
+        ] {
+            assert!(!asks_for_plan_first(text), "{text}");
+        }
     }
 
     #[test]

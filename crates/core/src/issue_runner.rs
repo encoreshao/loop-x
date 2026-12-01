@@ -2162,6 +2162,7 @@ fn issue_labels(
             .map_err(|e| e.to_string())
             .and_then(|r| r.tracker.issue(n).map_err(|e| e.to_string()))
             .map(|issue| spec_gate::IssueLabels {
+                asks_for_plan_first: spec_gate::asks_for_plan_first(&issue.body),
                 names: issue.labels,
                 approved_added_at: None,
                 spec_first_added_at: None,
@@ -2204,6 +2205,9 @@ fn issue_labels(
                 Ok(spec_gate::IssueLabels {
                     approved_added_at: added(spec_gate::SPEC_APPROVED_LABEL),
                     spec_first_added_at: added(spec_gate::SPEC_FIRST_LABEL),
+                    asks_for_plan_first: spec_gate::asks_for_plan_first(
+                        issue["description"].as_str().unwrap_or(""),
+                    ),
                     names,
                 })
             })
@@ -6561,6 +6565,16 @@ mod tests {
             labels: Option<Vec<&'static str>>,
             approved_added_at: Option<chrono::DateTime<Utc>>,
         ) -> Arc<Mutex<usize>> {
+            self.set_issue(labels, approved_added_at, false)
+        }
+
+        /// As `set_labels_at`, with whether the description asks for a plan first.
+        fn set_issue(
+            &mut self,
+            labels: Option<Vec<&'static str>>,
+            approved_added_at: Option<chrono::DateTime<Utc>>,
+            asks_for_plan_first: bool,
+        ) -> Arc<Mutex<usize>> {
             let (notes, slack) = (self.t.notes.clone(), self.t.slack.clone());
             let reads = Arc::new(Mutex::new(0));
             let counter = reads.clone();
@@ -6576,6 +6590,7 @@ mod tests {
                         names: l.iter().map(|s| s.to_string()).collect(),
                         approved_added_at,
                         spec_first_added_at: None,
+                        asks_for_plan_first,
                     })
                 })),
             }));
@@ -9781,6 +9796,29 @@ mod tests {
             crate::spec_gate::SpecStatus::Awaiting
         );
         assert_eq!(*reads.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn an_issue_asking_for_a_plan_first_gets_a_spec_not_a_merge_request() {
+        let mut h = Doctored::new();
+        h.configure_spec(false);
+        h.set_issue(Some(vec!["Type: Bug"]), None, true);
+        let run = h.run(vec![Step::Main(spec_handoff())]);
+        assert_eq!(
+            run.gate_outcome.as_deref(),
+            Some("spec_posted"),
+            "{}",
+            h.notes()
+        );
+        assert!(
+            h.feedback(0).contains("Spec mode is ON"),
+            "{}",
+            h.feedback(0)
+        );
+        assert!(h.notes().starts_with("**Proposed spec**"), "{}", h.notes());
+
+        let run = h.run(vec![]);
+        assert_eq!(run.gate_outcome.as_deref(), Some("awaiting_spec_approval"));
     }
 
     #[test]

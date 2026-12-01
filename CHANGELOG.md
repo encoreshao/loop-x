@@ -65,6 +65,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- The issue loop no longer opens a merge request when the issue asks for a plan first. A description such as "investigate it and make a fix plan first", "plan review first" or "don't change code yet" (even after a long pasted backtrace) now gets a proposed spec posted on the issue, and no code is written until someone approves it in LoopX or adds `loop:spec-approved`. The same request in a comment gets the investigation and proposed plan as a reply instead of a fix.
 - The issue loop now answers review comments on a merge request it opened in the last 7 days. Before, an issue was skipped as quiet unless someone commented on the issue itself, so feedback left on the merge request waited a week. The loop checks each comment against the code first: it changes code when the feedback holds up, explains its change or answers the question when it doesn't need code, and asks in the thread when a comment is unclear.
 - The Mac island no longer asks "Approve merge request?" for every approval: a Memory profile proposal says "Approve profile update?" (likewise guide pages and todo replies), and the empty branch line is gone. A merge request waiting for approval is always shown before profile and guide proposals, so a proposal can no longer hide it.
 - Agents page: the Up next and Recent headings and the empty-section messages ("Nothing is running", "Nothing is waiting", "No runs yet") are now translated into Japanese, Chinese and French.
