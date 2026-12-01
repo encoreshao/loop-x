@@ -2496,5 +2496,7 @@
   "Findings with replies": "返信のある指摘",
   "Replies feed the weekly learned preferences.": "返信は毎週の学習済み設定に反映されます。",
   "Review quality": "レビューの質",
-  "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "MR Reviewの指摘記録（全期間）から：指摘した内容、後続のコミットで対応された内容、返信があった内容。"
+  "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "MR Reviewの指摘記録（全期間）から：指摘した内容、後続のコミットで対応された内容、返信があった内容。",
+  "Updated 1 section {when}": "{when} に 1 セクションを更新",
+  "Updated {n} sections {when}": "{when} に {n} セクションを更新"
 }

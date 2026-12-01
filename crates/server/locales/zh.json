@@ -2496,5 +2496,7 @@
   "Findings with replies": "有回复的问题",
   "Replies feed the weekly learned preferences.": "回复会用于每周学习的偏好。",
   "Review quality": "审查质量",
-  "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "来自 MR Review 的问题记录（全部时间）：提出了什么、后续提交处理了什么、有人回复了什么。"
+  "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "来自 MR Review 的问题记录（全部时间）：提出了什么、后续提交处理了什么、有人回复了什么。",
+  "Updated 1 section {when}": "{when}更新了 1 个部分",
+  "Updated {n} sections {when}": "{when}更新了 {n} 个部分"
 }

@@ -49,6 +49,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Memory no longer asks you to approve profile updates after a merge request. The issue's lessons and changed files are batched and refreshed once a day at the profile sync hour (default 09:00, so the morning after the MR); the AI decides whether a section is worth updating and applies it on its own, and Slack says "Profile updated" instead of "to review". The weekly sync works the same way. Sections you wrote yourself are never touched, and the Refresh button on the Memory page still gives you a proposal to approve.
 - Memory's Slack message for a profile update now says what changed and why: "Profile update to review · project · section", the proposed summary, and links to the issue and merge request that triggered it, marked ✋ Waiting for review. Several updates list one line each; run time and "0 failed" are gone.
 - MR Review no longer sends lockfiles, vendored and generated code, build output, minified files, source maps, snapshots or binary assets to the model. The secret scan and dependency audit still check every file, and an MR that only changes such files is not reviewed. A plain pattern in `path_filters` brings a file type back.
 - Mac app start screen: a larger LoopX logo, the name under it and one line, "Autonomous agents, human in the loop.", in place of the headline and paragraph. It follows the Mac's light or dark appearance, and the images are rendered sharp for Retina displays.

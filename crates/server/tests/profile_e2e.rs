@@ -3,7 +3,6 @@
 //! the weekly tick and the event queue. Temp dirs and fakes only: no AI CLI, no
 //! network, never the real `~/.loopx`.
 
-use axum::http::Method;
 use chrono::{DateTime, Duration, Local, TimeZone, Utc};
 use loopx_core::approvals;
 use loopx_core::profile_build::{build_profile, Agent};
@@ -139,20 +138,6 @@ fn get(state: &UiState, url: &str) -> String {
         .unwrap();
     assert_eq!(r.status, 200, "{url}");
     String::from_utf8(r.body).unwrap()
-}
-
-fn post(state: &UiState, url: &str, body: &str) -> String {
-    let req = UiRequest::new(Method::POST, url)
-        .with_header("content-type", "application/x-www-form-urlencoded")
-        .with_body(format!("csrf_token=tok&{body}"));
-    let r = state.registry.dispatch(state, &req).unwrap();
-    assert_eq!(r.status, 303, "{url} {body}");
-    r.headers
-        .iter()
-        .find(|(k, _)| k.eq_ignore_ascii_case("location"))
-        .unwrap()
-        .1
-        .clone()
 }
 
 #[test]
@@ -329,10 +314,11 @@ fn profile_lifecycle_end_to_end() {
     let slot = local(16, 9, 1);
     let calls_before = agent.calls();
     agent.set(draft("web", &[SectionKey::Stack], "Rails with puma"));
+    let hist_before = pp::history("web", Some(&root)).len();
     let results = sync::sync_all(&projects(), &agent, slot, Some(&root), &approvals_dir);
     assert_eq!(
         results.iter().find(|(a, _)| a == "web").unwrap().1,
-        Outcome::Proposed(1)
+        Outcome::Updated(1)
     );
     assert_eq!(
         results.iter().find(|(a, _)| a == "api").unwrap().1,
@@ -341,32 +327,40 @@ fn profile_lifecycle_end_to_end() {
     assert_eq!(agent.calls(), calls_before + 1);
     let section_prompt = agent.prompts.lock().unwrap().last().unwrap().clone();
     assert!(!section_prompt.contains(SECRET));
-    let pending: Vec<_> = approvals::list(&approvals_dir, None, slot)
+    // (f) applied without review, recorded as decided by the loop itself.
+    let decided: Vec<_> = approvals::all(&approvals_dir)
         .into_iter()
         .filter(|a| a["kind"] == sync::KIND)
         .collect();
-    assert_eq!(pending.len(), 1, "exactly one proposal");
-    let id = pending[0]["id"].as_str().unwrap().to_string();
-    assert_eq!(pending[0]["status"], "pending");
-    // Nothing in the approved profile changed yet.
-    assert_eq!(load("web").sections[&SectionKey::Stack].body, "Storefront");
-    // Running it again neither duplicates nor calls the agent.
+    assert_eq!(decided.len(), 1, "exactly one recorded update");
+    let id = decided[0]["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        (&decided[0]["status"], &decided[0]["decided_by"]),
+        (
+            &serde_json::json!("approved"),
+            &serde_json::json!(sync::AUTO_DECIDER)
+        )
+    );
+    let after = load("web");
+    assert_eq!(after.sections[&SectionKey::Stack].body, "Rails with puma");
+    assert!(
+        pp::history("web", Some(&root)).len() > hist_before,
+        "no history snapshot"
+    );
+    assert_eq!(
+        sync::apply_proposal(&id, Some(&root), &approvals_dir).unwrap(),
+        ApplyOutcome::AlreadyApplied
+    );
+    // Running it again finds nothing stale and never calls the agent.
     let again = sync::sync_all(&projects(), &agent, slot, Some(&root), &approvals_dir);
     assert_eq!(
         again.iter().find(|(a, _)| a == "web").unwrap().1,
-        Outcome::Proposed(0)
+        Outcome::Skipped
     );
     assert_eq!(
         agent.calls(),
         calls_before + 1,
         "the second sync must not call the agent"
-    );
-    assert_eq!(
-        approvals::list(&approvals_dir, None, slot)
-            .iter()
-            .filter(|a| a["kind"] == sync::KIND)
-            .count(),
-        1
     );
     // (e) the human Conventions text survived the sync untouched.
     let conv = &load("web").sections[&SectionKey::Conventions];
@@ -374,15 +368,8 @@ fn profile_lifecycle_end_to_end() {
         (conv.origin, conv.body.as_str()),
         (Origin::Human, "Always squash merge.")
     );
-
-    // (g) pages with the proposal pending.
-    let overview = get(&state, "/insights?view=memory");
-    assert!(overview.contains("1 pending proposal"), "{overview}");
-    assert!(!overview.contains(SECRET));
     let proj = get(&state, "/insights?view=memory&project=web");
     assert!(!proj.contains(SECRET));
-    let props = get(&state, "/insights?view=memory&project=web&page=proposals");
-    assert!(props.contains("Rails with puma") && !props.contains(SECRET));
     let gpage = get(&state, "/insights?view=memory&graph=1");
     assert!(!gpage.contains(SECRET));
     assert!(gpage.contains("class='mg-svg"), "{gpage}");
@@ -393,37 +380,6 @@ fn profile_lifecycle_end_to_end() {
     assert!(
         gpage.contains("depends-on"),
         "the edge kind is missing from the graph page"
-    );
-
-    // (f) approve through the dashboard's own route (the harness works).
-    let hist_before = pp::history("web", Some(&root)).len();
-    let loc = post(
-        &state,
-        "/insights/memory/proposal/decide",
-        &format!("project=web&id={id}&decision=approve"),
-    );
-    assert!(loc.ends_with("notice=approved"), "{loc}");
-    let after = load("web");
-    assert_eq!(after.sections[&SectionKey::Stack].body, "Rails with puma");
-    assert_eq!(
-        after.sections[&SectionKey::Conventions].body,
-        "Always squash merge."
-    );
-    assert!(
-        pp::history("web", Some(&root)).len() > hist_before,
-        "no history snapshot"
-    );
-    assert_eq!(
-        approvals::get(&approvals_dir, &id).unwrap()["status"],
-        "approved"
-    );
-    assert_eq!(
-        sync::apply_proposal(&id, Some(&root), &approvals_dir).unwrap(),
-        ApplyOutcome::AlreadyApplied
-    );
-    assert_eq!(
-        load("web").sections[&SectionKey::Stack].body,
-        "Rails with puma"
     );
 
     // (g) after apply: the stale badge is gone and the proposal count is zero.
@@ -526,7 +482,8 @@ fn profile_lifecycle_end_to_end() {
     ));
     assert!(!nofile.exists());
 
-    // (i) the event queue: queued by a finished run, processed only once Stale.
+    // (i) the event queue: queued by a finished run, refreshed in the next day's
+    // batch once Stale, and applied without review.
     let now = local(16, 9, 5);
     sync::on_run_finished_at(
         &store,
@@ -544,29 +501,25 @@ fn profile_lifecycle_end_to_end() {
         &[SectionKey::Stack],
         "Rails with puma and sidekiq",
     ));
-    // The checkout does not have the change yet: still Fresh, so still queued.
-    tick_at(now, &mut st);
-    assert_eq!(agent.calls(), calls, "a fresh section is not refreshed");
-    assert_eq!(sync::load(&store).unwrap().queued["web"].len(), 1);
-    // Now the file changes: Stale, so the next tick proposes and clears the queue.
+    // Even once Stale, the same day's ticks leave it for tomorrow's batch.
     write(
         &web_dir,
         "Makefile",
         "test:\n\techo ok\nlint:\n\techo lint\nbuild:\n\techo build\n",
     );
-    tick_at(now + Duration::minutes(1), &mut st);
+    tick_at(now + Duration::hours(6), &mut st);
+    assert_eq!(agent.calls(), calls, "not before the next daily batch");
+    assert_eq!(sync::load(&store).unwrap().queued["web"].len(), 1);
+    tick_at(local(17, 9, 1), &mut st);
     assert_eq!(agent.calls(), calls + 1);
     assert!(sync::load(&store).unwrap().queued.is_empty());
-    let proposals: Vec<_> = approvals::list(&approvals_dir, None, slot)
-        .into_iter()
-        .filter(|a| a["kind"] == sync::KIND && a["status"] == "pending")
-        .collect();
-    assert_eq!(proposals.len(), 1);
-    assert_eq!(proposals[0]["target"]["section"], "stack");
+    assert!(approvals::all(&approvals_dir)
+        .iter()
+        .all(|a| a["kind"] != sync::KIND || a["status"] != "pending"));
     assert_eq!(
         load("web").sections[&SectionKey::Stack].body,
-        "Rails with puma",
-        "still unapplied"
+        "Rails with puma and sidekiq",
+        "applied without review"
     );
     assert!(!get(&state, "/insights?view=memory").contains(SECRET));
 }

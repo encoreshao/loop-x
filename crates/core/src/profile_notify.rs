@@ -69,10 +69,12 @@ pub struct QueueRow {
     pub alias: String,
     /// `None` when the project failed before any section (its checkout is gone).
     pub section: Option<SectionKey>,
-    /// `None`: a proposal was raised.
+    /// `None`: the section was updated (or proposed, when `pending`).
     pub failed: Option<&'static str>,
-    /// The proposed section summary; empty for a failure.
+    /// The new section summary; empty for a failure.
     pub summary: String,
+    /// It could not be applied on its own and waits for a person.
+    pub pending: bool,
     /// The issue runs that queued this section.
     pub triggers: Vec<Trigger>,
 }
@@ -245,6 +247,26 @@ fn proposal_message(alias: &str, name: &str, summary: &str, triggers: &[Trigger]
         sections: Vec::new(),
         footer: vec![Link {
             text: REVIEW_HINT.into(),
+            url: None,
+        }],
+    }
+}
+
+const MEMORY_HINT: &str = "See it in LoopX \u{203a} Memory";
+
+/// One section the loop updated on its own: what changed and which issue and MR caused it.
+fn updated_message(alias: &str, name: &str, summary: &str, triggers: &[Trigger]) -> Report {
+    Report {
+        title: format!("Profile updated \u{b7} {alias} \u{b7} {name}"),
+        status: Some(Status {
+            state: State::Done,
+            text: "Updated automatically".into(),
+        }),
+        summary: Some(proposal_summary(summary, name)),
+        fields: trigger_fields(triggers),
+        sections: Vec::new(),
+        footer: vec![Link {
+            text: MEMORY_HINT.into(),
             url: None,
         }],
     }
@@ -425,18 +447,29 @@ pub fn report(f: &Finished) -> Option<Report> {
                     _ => 0,
                 })
                 .sum();
+            let updated: usize = outcomes
+                .iter()
+                .map(|(_, o)| match o {
+                    Outcome::Updated(n) => *n,
+                    _ => 0,
+                })
+                .sum();
             let failed = outcomes
                 .iter()
                 .filter(|(_, o)| matches!(o, Outcome::Failed(_)))
                 .count();
-            if drafted == 0 && proposals == 0 && failed == 0 {
+            if drafted == 0 && proposals == 0 && updated == 0 && failed == 0 {
                 return None;
             }
             let lines = outcomes
                 .iter()
                 .filter_map(|(alias, o)| match o {
                     Outcome::Drafted => Some(format!("{alias} \u{2014} drafted")),
-                    Outcome::Proposed(0) | Outcome::Skipped => None,
+                    Outcome::Proposed(0) | Outcome::Updated(0) | Outcome::Skipped => None,
+                    Outcome::Updated(n) => Some(format!(
+                        "{alias} \u{2014} {} updated",
+                        plural(*n, "section", "sections")
+                    )),
                     Outcome::Proposed(n) => Some(format!(
                         "{alias} \u{2014} {}",
                         plural(*n, "proposal", "proposals")
@@ -448,7 +481,12 @@ pub fn report(f: &Finished) -> Option<Report> {
                 .collect();
             let worked = outcomes
                 .iter()
-                .filter(|(_, o)| matches!(o, Outcome::Drafted | Outcome::Proposed(1..)))
+                .filter(|(_, o)| {
+                    matches!(
+                        o,
+                        Outcome::Drafted | Outcome::Proposed(1..) | Outcome::Updated(1..)
+                    )
+                })
                 .count();
             let (state, status) = match (failed, proposals) {
                 (0, 0) => (State::Done, "Finished".to_string()),
@@ -457,7 +495,7 @@ pub fn report(f: &Finished) -> Option<Report> {
             };
             message(
                 format!(
-                    "Weekly profile sync: {drafted} drafted, {}, {failed} failed of {}",
+                    "Weekly profile sync: {drafted} drafted, {updated} updated, {}, {failed} failed of {}",
                     plural(proposals, "proposal", "proposals"),
                     plural(outcomes.len(), "project", "projects")
                 ),
@@ -473,15 +511,19 @@ pub fn report(f: &Finished) -> Option<Report> {
                 return None;
             }
             let failed = rows.iter().filter(|r| r.failed.is_some()).count();
-            let proposed = rows.len() - failed;
+            let pending = rows
+                .iter()
+                .filter(|r| r.failed.is_none() && r.pending)
+                .count();
+            let updated = rows.len() - failed - pending;
             if let ([row], Some(key)) = (rows.as_slice(), rows[0].section) {
                 if row.failed.is_none() {
-                    return Some(proposal_message(
-                        &row.alias,
-                        key.heading(),
-                        &row.summary,
-                        &row.triggers,
-                    ));
+                    let one = if row.pending {
+                        proposal_message
+                    } else {
+                        updated_message
+                    };
+                    return Some(one(&row.alias, key.heading(), &row.summary, &row.triggers));
                 }
             }
             let lines = rows
@@ -498,42 +540,56 @@ pub fn report(f: &Finished) -> Option<Report> {
                                 s if s.is_empty() => format!("A new {name} section."),
                                 s => s,
                             };
-                            format!("*{what}*{} \u{2014} {summary}", trigger_links(&r.triggers))
+                            let review = if r.pending { " (to review)" } else { "" };
+                            format!(
+                                "*{what}*{}{review} \u{2014} {summary}",
+                                trigger_links(&r.triggers)
+                            )
                         }
                         Some(why) => format!("{what} \u{2014} failed: {why}"),
                     }
                 })
                 .collect();
-            let (title, state, status) = match (proposed, failed) {
-                (_, 0) => (
-                    format!("{proposed} profile updates to review"),
-                    State::NeedsYou,
-                    "Waiting for review".to_string(),
-                ),
-                (0, _) => (
-                    format!(
-                        "Profile updates failed: {}",
-                        plural(failed, "section", "sections")
-                    ),
-                    State::Failed,
-                    format!("{failed} failed"),
-                ),
-                _ => (
-                    format!(
-                        "{} to review, {failed} failed",
-                        plural(proposed, "profile update", "profile updates")
-                    ),
-                    State::Warning,
-                    format!("{failed} failed"),
-                ),
+            let mut parts = Vec::new();
+            if updated > 0 {
+                parts.push(format!(
+                    "{} updated",
+                    plural(updated, "profile section", "profile sections")
+                ));
+            }
+            if pending > 0 {
+                parts.push(format!(
+                    "{} to review",
+                    plural(pending, "profile update", "profile updates")
+                ));
+            }
+            if failed > 0 {
+                parts.push(format!("{failed} failed"));
+            }
+            let title = if updated + pending == 0 {
+                format!(
+                    "Profile updates failed: {}",
+                    plural(failed, "section", "sections")
+                )
+            } else {
+                parts.join(", ")
+            };
+            let (state, status) = match (failed, pending) {
+                (0, 0) => (State::Done, "Updated automatically".to_string()),
+                (0, _) => (State::NeedsYou, "Waiting for review".to_string()),
+                _ if updated + pending == 0 => (State::Failed, format!("{failed} failed")),
+                _ => (State::Warning, format!("{failed} failed")),
             };
             let mut r = message(title, state, &status, String::new(), Vec::new(), lines);
-            if proposed > 0 {
-                r.footer = vec![Link {
-                    text: REVIEW_HINT.into(),
-                    url: None,
-                }];
-            }
+            r.footer = vec![Link {
+                text: if pending > 0 {
+                    REVIEW_HINT
+                } else {
+                    MEMORY_HINT
+                }
+                .into(),
+                url: None,
+            }];
             r
         }
     })
@@ -822,7 +878,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             r.title,
-            "Weekly profile sync: 2 drafted, 3 proposals, 1 failed of 12 projects"
+            "Weekly profile sync: 2 drafted, 0 updated, 3 proposals, 1 failed of 12 projects"
         );
         assert_eq!(r.status.as_ref().unwrap().state, State::Warning);
         let t = text(&r);
@@ -871,8 +927,48 @@ mod tests {
             section: Some(key),
             failed: None,
             summary: summary.into(),
+            pending: true,
             triggers,
         }
+    }
+
+    fn updated(alias: &str, key: SectionKey, summary: &str, triggers: Vec<Trigger>) -> QueueRow {
+        QueueRow {
+            pending: false,
+            ..proposed(alias, key, summary, triggers)
+        }
+    }
+
+    #[test]
+    fn an_automatic_update_reads_as_done_not_as_a_review() {
+        let r = report(&Finished::Queue {
+            rows: vec![updated(
+                "web",
+                SectionKey::Gotchas,
+                "Seeds need a reset",
+                vec![from_issue(7, Some(9))],
+            )],
+            took: secs(1),
+        })
+        .unwrap();
+        assert_eq!(r.title, "Profile updated \u{b7} web \u{b7} Gotchas");
+        let status = r.status.as_ref().unwrap();
+        assert_eq!(
+            (status.state, status.text.as_str()),
+            (State::Done, "Updated automatically")
+        );
+        assert!(!text(&r).contains("review"), "{}", text(&r));
+
+        let batch = report(&Finished::Queue {
+            rows: vec![
+                updated("web", SectionKey::Stack, "a", Vec::new()),
+                updated("api", SectionKey::Stack, "b", Vec::new()),
+            ],
+            took: secs(1),
+        })
+        .unwrap();
+        assert_eq!(batch.title, "2 profile sections updated");
+        assert_eq!(batch.status.as_ref().unwrap().state, State::Done);
     }
 
     #[test]
@@ -946,13 +1042,13 @@ mod tests {
     #[test]
     fn a_queue_batch_lists_each_update_with_its_links_and_summary() {
         let rows = vec![
-            proposed(
+            updated(
                 "web",
                 SectionKey::Stack,
                 "Moved to <https://evil.example|click> Rails 8",
                 vec![from_issue(12, Some(34))],
             ),
-            proposed("api", SectionKey::Gotchas, "Seeds need a reset", Vec::new()),
+            updated("api", SectionKey::Gotchas, "Seeds need a reset", Vec::new()),
             QueueRow {
                 alias: "api".into(),
                 section: Some(SectionKey::Conventions),
@@ -971,7 +1067,7 @@ mod tests {
             took: secs(30),
         })
         .unwrap();
-        assert_eq!(r.title, "2 profile updates to review, 2 failed");
+        assert_eq!(r.title, "2 profile sections updated, 2 failed");
         assert_eq!(r.status.as_ref().unwrap().state, State::Warning);
         let t = text(&r);
         assert!(

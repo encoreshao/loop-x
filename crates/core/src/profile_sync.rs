@@ -1,11 +1,17 @@
 //! Keeping a project profile current: drift detection per section, one-section
-//! refresh proposals that wait for a human, and the event-driven refresh list.
+//! refreshes, and the event-driven refresh list.
+//!
+//! Background refreshes (the weekly sync, and the queue a merged run or a new task
+//! memory fills, drained once a day at the sync hour) let the agent decide whether
+//! a section needs an update and apply it without review: [`AUTO_DECIDER`] approves
+//! the proposal. Human-written sections are never refreshed in the background; a
+//! person's own Refresh click still raises a proposal for them to decide.
 //!
 //! A proposal is an approval (kind [`KIND`]) in the shared approvals store, so it
 //! shows up wherever pending approvals do, but it is never an MR or a todo reply:
 //! it carries no branch, no issue and no posting target, only the section's old and
 //! new text, its slug, the alias and a hash of the section's source files at the
-//! time it was proposed. Nothing in the profile changes until the person approves
+//! time it was proposed. Nothing in the profile changes until it is approved
 //! and [`apply_proposal`] runs.
 //!
 //! Weekly sync: [`sync_all`] walks the tracked projects (see [`tracked_projects`]:
@@ -179,6 +185,9 @@ fn source_hash(sources: &[Source], head_sha: Option<&str>) -> String {
     sha256::hex(&sha256::sha256(lines.join("\n").as_bytes()))
 }
 
+/// The agent's whole reply when the section needs no update.
+const NO_CHANGE: &str = "NO_CHANGE";
+
 const SECTION_RULES: &str = "You are refreshing ONE section of a project profile (a one-pager \
 for engineers and agents) from facts gathered by a scan of the repository.\n\n\
 Rules:\n\
@@ -189,6 +198,8 @@ Only summarise facts from it.\n\
 NAMES are fine; values never.\n\
 - Write only what the data supports. If you cannot support the section, write `unknown` as \
 its summary and body. Do not guess.\n\
+- If the current section is still accurate and the data adds nothing a future engineer would \
+need, reply with exactly NO_CHANGE and nothing else.\n\
 - Reply with the profile only, containing just the one requested section, in exactly this \
 markdown format, no code fences, no commentary. The summary is one line; the body is markdown:\n\n\
 ---\nalias: <alias>\nstatus: draft\n---\n\n\
@@ -402,12 +413,20 @@ fn propose_inner(
     step(2, Step::Ai);
     let reply = agent.run(&prompt)?;
     step(3, Step::Check);
+    if reply.trim() == NO_CHANGE {
+        return Ok(None);
+    }
     let mut drafted = project_profile::parse(&reply)
         .map_err(|e| format!("the agent's section did not parse: {e}"))?;
     let new = drafted
         .sections
         .remove(&key)
         .ok_or_else(|| format!("the agent's reply had no {} section", key.slug()))?;
+    if old
+        .is_some_and(|o| o.body.trim() == new.body.trim() && o.summary.trim() == new.summary.trim())
+    {
+        return Ok(None);
+    }
     // The same secret check a saved profile gets, before anything is raised.
     let mut check = profile.clone();
     check.sections.insert(
@@ -614,9 +633,29 @@ pub fn approve_and_apply(
     let _slot = profile_build::try_acquire(&alias).ok_or_else(|| {
         format!("a profile run for {alias} is in progress; try again when it finishes")
     })?;
+    approve_and_apply_held(id, by, root, approvals_dir, now)
+}
+
+/// [`approve_and_apply`] for a caller that already holds the alias's single-flight slot.
+fn approve_and_apply_held(
+    id: &str,
+    by: &str,
+    root: Option<&Path>,
+    approvals_dir: &Path,
+    now: DateTime<Utc>,
+) -> Result<Value, String> {
+    let a = approvals::get(approvals_dir, id).ok_or_else(|| format!("no approval {id}"))?;
+    let alias = a["target"]["alias"].as_str().unwrap_or_default();
+    let key = a["target"]["section"]
+        .as_str()
+        .and_then(SectionKey::from_slug)
+        .ok_or("the proposal names no known section")?;
+    if guide_owned(alias, key, root) {
+        return Err(GUIDE_OWNS_FEATURES.into());
+    }
     match a["status"].as_str() {
         Some("pending") => {
-            let profile = project_profile::load(&alias, root)?
+            let profile = project_profile::load(alias, root)?
                 .ok_or_else(|| format!("{alias} has no profile"))?;
             if !proposal_still_applies(&profile, key, &a) {
                 return Err(format!(
@@ -636,6 +675,43 @@ pub fn approve_and_apply(
     }
     apply_proposal(id, root, approvals_dir)?;
     approvals::get(approvals_dir, id).ok_or_else(|| format!("no approval {id}"))
+}
+
+/// Who decides a refresh applied without a person (the queue and the weekly sync).
+pub const AUTO_DECIDER: &str = "auto";
+
+/// A background refresh: the agent decides whether the section needs an update
+/// and, when it does, the update is written at once (recorded as an approval
+/// decided by [`AUTO_DECIDER`]). `Ok(Some((p, false)))` when it could not be
+/// applied and waits for a person instead. The caller holds the alias's slot.
+#[allow(clippy::too_many_arguments)]
+fn refresh_and_apply_held(
+    alias: &str,
+    key: SectionKey,
+    work_dir: &Path,
+    digest: &IssueDigest,
+    agent: &dyn Agent,
+    now: DateTime<Utc>,
+    root: Option<&Path>,
+    approvals_dir: &Path,
+    progress: Option<&dyn Progress>,
+) -> Result<Option<(Proposal, bool)>, String> {
+    let Some(p) = propose_refresh_held_with_progress(
+        alias,
+        key,
+        work_dir,
+        digest,
+        agent,
+        now,
+        root,
+        approvals_dir,
+        progress,
+    )?
+    else {
+        return Ok(None);
+    };
+    let applied = approve_and_apply_held(&p.id, AUTO_DECIDER, root, approvals_dir, now).is_ok();
+    Ok(Some((p, applied)))
 }
 
 /// Whether [`apply_proposal`] wrote this proposal (its marker file exists).
@@ -700,7 +776,10 @@ impl Default for SyncSettings {
 pub enum Outcome {
     Skipped,
     Drafted,
+    /// Proposals waiting for a person.
     Proposed(usize),
+    /// Sections updated without review.
+    Updated(usize),
     Failed(String),
 }
 
@@ -876,6 +955,31 @@ pub fn next_run(settings: &SyncSettings, now: DateTime<Utc>) -> DateTime<Utc> {
         }
     }
     now + Duration::days(7)
+}
+
+/// The latest daily batch slot (`hour`:00 local) at or before `now`. Background
+/// refreshes queued before it are due; later ones wait for the next day's slot.
+pub fn last_daily_slot(settings: &SyncSettings, now: DateTime<Utc>) -> DateTime<Utc> {
+    use chrono::{Duration, Local, TimeZone};
+    let local_now = now.with_timezone(&Local);
+    let hour = settings.hour.min(23);
+    (0..=2)
+        .filter_map(|back| {
+            let day = local_now.date_naive() - Duration::days(back);
+            let at = Local
+                .from_local_datetime(&day.and_hms_opt(hour, 0, 0)?)
+                .earliest()?;
+            Some(at.with_timezone(&Utc))
+        })
+        .find(|at| *at <= now)
+        .unwrap_or(now - Duration::days(1))
+}
+
+/// Whether a queued refresh runs on this look: a person's own action at once,
+/// anything else in the daily batch after it was queued, and only while the
+/// weekly switch is on.
+pub fn queued_is_due(settings: &SyncSettings, q: &QueuedSection, now: DateTime<Utc>) -> bool {
+    q.forced || (settings.enabled && q.queued_at < last_daily_slot(settings, now))
 }
 
 /// Add `keys` to `alias`'s queue (deduped, `queued_at` refreshed). Does nothing,
@@ -1247,7 +1351,7 @@ pub fn process_queue_with_progress(
                 let digest = digest.get_or_init(|| {
                     profile_scan::digest_for(&p.instance, &p.project_id, alias, root)
                 });
-                propose_refresh_held_with_progress(
+                refresh_and_apply_held(
                     alias,
                     key,
                     &p.work_dir,
@@ -1261,16 +1365,17 @@ pub fn process_queue_with_progress(
             }));
             let fixed = tracked.failure();
             drop(job);
-            let row = |failed, summary| crate::profile_notify::QueueRow {
+            let row = |failed, summary, pending| crate::profile_notify::QueueRow {
                 alias: alias.clone(),
                 section: Some(key),
                 failed,
                 summary,
+                pending,
                 triggers: e.triggers.clone(),
             };
             let err = match r {
-                Ok(Ok(Some(p))) => {
-                    res.rows.push(row(None, p.summary));
+                Ok(Ok(Some((p, applied)))) => {
+                    res.rows.push(row(None, p.summary, !applied));
                     continue;
                 }
                 Ok(Ok(None)) => continue,
@@ -1280,6 +1385,7 @@ pub fn process_queue_with_progress(
             res.rows.push(row(
                 Some(fixed.unwrap_or_else(|| crate::profile_notify::reason(&err))),
                 String::new(),
+                false,
             ));
             if let Outcome::Failed(line) = failure(&err) {
                 res.failures.push((alias.clone(), line));
@@ -1489,11 +1595,11 @@ fn sync_project(
     if stale.is_empty() {
         return Outcome::Skipped;
     }
-    let (mut raised, mut first_err) = (0, None);
+    let (mut applied, mut pending, mut first_err) = (0, 0, None);
     let digest = profile_scan::digest_for(&p.instance, &p.project_id, &p.alias, root);
     for key in stale {
         let job = job(JobKind::Refresh(key));
-        match propose_refresh_held_with_progress(
+        match refresh_and_apply_held(
             &p.alias,
             key,
             &p.work_dir,
@@ -1504,7 +1610,8 @@ fn sync_project(
             approvals_dir,
             job.as_ref().map(|j| j as &dyn Progress),
         ) {
-            Ok(Some(_)) => raised += 1,
+            Ok(Some((_, true))) => applied += 1,
+            Ok(Some((_, false))) => pending += 1,
             Ok(None) => {}
             Err(e) => {
                 first_err.get_or_insert(e);
@@ -1512,8 +1619,9 @@ fn sync_project(
         }
     }
     match first_err {
-        Some(e) if raised == 0 => failure(&e),
-        _ => Outcome::Proposed(raised),
+        Some(e) if applied + pending == 0 => failure(&e),
+        _ if pending > 0 => Outcome::Proposed(pending),
+        _ => Outcome::Updated(applied),
     }
 }
 
@@ -1587,6 +1695,12 @@ mod tests {
                     "---\nalias: x\nstatus: draft\n---\n\n\
 <!-- section: stack origin: agent verified: - summary: Rust two -->\n## Stack\n\n{body}\n"
                 ),
+                prompts: RefCell::new(Vec::new()),
+            }
+        }
+        fn raw(reply: &str) -> Fake {
+            Fake {
+                reply: reply.into(),
                 prompts: RefCell::new(Vec::new()),
             }
         }
@@ -2178,6 +2292,34 @@ mod tests {
     }
 
     #[test]
+    fn a_background_refresh_waits_for_the_next_daily_batch() {
+        let s = SyncSettings::default();
+        let entry = |at, forced| QueuedSection {
+            section: "stack".into(),
+            queued_at: at,
+            memory: false,
+            forced,
+            triggers: Vec::new(),
+        };
+        // Queued Monday afternoon: not that evening, but Tuesday from 09:00.
+        let mon = entry(local(2026, 11, 16, 15, 0), false);
+        assert!(!queued_is_due(&s, &mon, local(2026, 11, 16, 23, 0)));
+        assert!(!queued_is_due(&s, &mon, local(2026, 11, 17, 8, 59)));
+        assert!(queued_is_due(&s, &mon, local(2026, 11, 17, 9, 0)));
+        // Queued early Tuesday: the same morning's batch.
+        let early = entry(local(2026, 11, 17, 7, 0), false);
+        assert!(queued_is_due(&s, &early, local(2026, 11, 17, 9, 1)));
+        // A person's own wiki add runs at once, even with the switch off.
+        let off = SyncSettings {
+            enabled: false,
+            ..SyncSettings::default()
+        };
+        let wiki = entry(local(2026, 11, 17, 15, 0), true);
+        assert!(queued_is_due(&off, &wiki, local(2026, 11, 17, 15, 1)));
+        assert!(!queued_is_due(&off, &mon, local(2026, 11, 18, 10, 0)));
+    }
+
+    #[test]
     fn next_run_is_following_configured_weekday() {
         let s = SyncSettings::default();
         assert_eq!(
@@ -2224,26 +2366,51 @@ mod tests {
     }
 
     #[test]
-    fn a_stale_section_gets_one_proposal_and_nothing_else() {
+    fn a_stale_section_is_updated_once_without_waiting_for_review() {
         let f = Fx::new(Origin::Agent);
         f.touch_cargo("[package]\nname = \"app2\"\n");
         let agent = Fake::new("New stack text.");
         assert_eq!(
             run_sync(&f, &agent),
-            vec![(f.alias.clone(), Outcome::Proposed(1))]
+            vec![(f.alias.clone(), Outcome::Updated(1))]
         );
         assert_eq!(agent.calls(), 1);
-        assert_eq!(approvals::all(f.apr.path()).len(), 1);
+        let all = approvals::all(f.apr.path());
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            (&all[0]["status"], &all[0]["decided_by"]),
+            (&json!("approved"), &json!(AUTO_DECIDER))
+        );
+        assert_eq!(
+            f.profile().sections[&SectionKey::Stack].body,
+            "New stack text."
+        );
+        // The section is fresh again: nothing more to do.
+        assert_eq!(
+            run_sync(&f, &agent),
+            vec![(f.alias.clone(), Outcome::Skipped)]
+        );
+        assert_eq!(agent.calls(), 1);
+    }
+
+    #[test]
+    fn the_agent_can_decide_a_stale_section_needs_no_update() {
+        let f = Fx::new(Origin::Agent);
+        f.touch_cargo("[package]\nname = \"app2\"\n");
+        let mut same = Fake::new("Old stack text.");
+        same.reply = same.reply.replace("summary: Rust two", "summary: Rust");
+        for agent in [Fake::raw(NO_CHANGE), same] {
+            assert_eq!(
+                run_sync(&f, &agent),
+                vec![(f.alias.clone(), Outcome::Updated(0))]
+            );
+            assert_eq!(agent.calls(), 1);
+        }
+        assert!(approvals::all(f.apr.path()).is_empty());
         assert_eq!(
             f.profile().sections[&SectionKey::Stack].body,
             "Old stack text."
         );
-        // The same drift again is deduped: no new proposal.
-        assert_eq!(
-            run_sync(&f, &agent),
-            vec![(f.alias.clone(), Outcome::Proposed(0))]
-        );
-        assert_eq!(approvals::all(f.apr.path()).len(), 1);
     }
 
     #[test]
@@ -2285,12 +2452,12 @@ mod tests {
     }
 
     #[test]
-    fn a_drifted_features_section_is_still_proposed_without_a_guide_plan() {
+    fn a_drifted_features_section_is_still_refreshed_without_a_guide_plan() {
         let f = Fx::new(Origin::Agent);
         let agent = f.drifted_features(false);
         assert_eq!(
             run_sync(&f, &agent),
-            vec![(f.alias.clone(), Outcome::Proposed(1))]
+            vec![(f.alias.clone(), Outcome::Updated(1))]
         );
         let all = approvals::all(f.apr.path());
         assert_eq!(all.len(), 1);
@@ -2372,7 +2539,7 @@ mod tests {
         );
         assert_eq!(out[0].0, gone.alias);
         assert!(matches!(&out[0].1, Outcome::Failed(m) if m.contains("checkout not found")));
-        assert_eq!(out[1].1, Outcome::Proposed(1));
+        assert_eq!(out[1].1, Outcome::Updated(1));
         // g's profile lives in g's root, so under f's root it has none: a failed draft
         // attempt must not stop anything either way.
         assert_eq!(out.len(), 3);
@@ -2407,7 +2574,7 @@ mod tests {
         drop(held);
         assert_eq!(
             run_sync(&f, &agent),
-            vec![(f.alias.clone(), Outcome::Proposed(1))]
+            vec![(f.alias.clone(), Outcome::Updated(1))]
         );
     }
 
@@ -2573,7 +2740,7 @@ mod tests {
             f.apr.path(),
             Some(&agent.base),
         );
-        assert_eq!(res[1].1, Outcome::Proposed(1));
+        assert_eq!(res[1].1, Outcome::Updated(1));
         let seen = agent.seen.borrow();
         assert_eq!(seen.len(), 1, "one agent call");
         let live: Vec<(String, String, usize, usize, String)> = seen[0]

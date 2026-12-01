@@ -1661,6 +1661,11 @@ fn head_card(ctx: &UiCtx, p: &Project, profile: Option<(&Profile, &Check)>) -> S
                     "Proposed {n} updates {when}",
                     &[("n", &n.to_string()), ("when", &ago(ctx, s.at))],
                 ),
+                Outcome::Updated(1) => ctx.tf("Updated 1 section {when}", &[("when", &ago(ctx, s.at))]),
+                Outcome::Updated(n) => ctx.tf(
+                    "Updated {n} sections {when}",
+                    &[("n", &n.to_string()), ("when", &ago(ctx, s.at))],
+                ),
             };
             rows.push((ctx.t("Weekly sync"), text));
         }

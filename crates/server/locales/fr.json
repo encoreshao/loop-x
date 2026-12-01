@@ -2496,5 +2496,7 @@
   "Findings with replies": "Remarques avec réponses",
   "Replies feed the weekly learned preferences.": "Les réponses alimentent les préférences apprises chaque semaine.",
   "Review quality": "Qualité des revues",
-  "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "D'après le registre de remarques de MR Review, depuis le début : ce qu'il a signalé, ce que les commits suivants ont traité et ce à quoi on a répondu."
+  "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "D'après le registre de remarques de MR Review, depuis le début : ce qu'il a signalé, ce que les commits suivants ont traité et ce à quoi on a répondu.",
+  "Updated 1 section {when}": "1 section mise à jour {when}",
+  "Updated {n} sections {when}": "{n} sections mises à jour {when}"
 }

@@ -77,22 +77,20 @@ pub fn tick_with_notify(
     let mut ran_queue = false;
     let mut projects = Some(projects);
     let mut loaded: Option<Vec<TrackedProject>> = None;
-    // With the switch off only entries a person asked for (a wiki page they added)
-    // are processed; the rest of the queue waits.
-    let eligible: sync::QueuedMap = if store.settings.enabled {
-        store.queued.clone()
-    } else {
-        store
-            .queued
-            .iter()
-            .map(|(a, q)| {
-                (
-                    a.clone(),
-                    q.iter().filter(|x| x.forced).cloned().collect::<Vec<_>>(),
-                )
-            })
-            .collect()
-    };
+    // A wiki page a person added runs at once; the rest waits for the daily batch.
+    let eligible: sync::QueuedMap = store
+        .queued
+        .iter()
+        .map(|(a, q)| {
+            (
+                a.clone(),
+                q.iter()
+                    .filter(|x| sync::queued_is_due(&store.settings, x, now))
+                    .cloned()
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
     if eligible.values().any(|v| !v.is_empty()) {
         let list = loaded.insert(projects.take().map_or_else(Vec::new, |f| f()));
         let began = std::time::Instant::now();
@@ -444,7 +442,7 @@ mod tests {
         sync::with_store(&f.store(), |s| {
             let q = |slug: &str| sync::QueuedSection {
                 section: slug.into(),
-                queued_at: local(11, 9, 0),
+                queued_at: local(10, 9, 0),
                 memory: false,
                 forced: false,
                 triggers: Vec::new(),
@@ -462,6 +460,29 @@ mod tests {
     }
 
     #[test]
+    fn a_refresh_queued_today_waits_for_tomorrows_batch() {
+        let f = Fx::new();
+        let (a, mut st) = (Counting(Cell::new(0)), TickState::default());
+        sync::with_store(&f.store(), |s| {
+            s.queued.insert(
+                f.alias.clone(),
+                vec![sync::QueuedSection {
+                    section: "stack".into(),
+                    queued_at: local(11, 9, 30),
+                    memory: false,
+                    forced: false,
+                    triggers: Vec::new(),
+                }],
+            );
+        })
+        .unwrap();
+        assert!(!f.tick(&a, local(11, 18, 0), &mut st));
+        assert_eq!(sync::load(&f.store()).unwrap().queued.len(), 1);
+        assert!(f.tick(&a, local(12, 9, 0), &mut st));
+        assert!(sync::load(&f.store()).unwrap().queued.is_empty());
+    }
+
+    #[test]
     fn a_disabled_switch_leaves_the_queue_alone() {
         let f = Fx::new();
         let (a, mut st) = (Counting(Cell::new(0)), TickState::default());
@@ -471,7 +492,7 @@ mod tests {
                 f.alias.clone(),
                 vec![sync::QueuedSection {
                     section: "stack".into(),
-                    queued_at: local(11, 9, 0),
+                    queued_at: local(10, 9, 0),
                     memory: false,
                     forced: false,
                     triggers: Vec::new(),
@@ -492,7 +513,7 @@ mod tests {
                 f.alias.clone(),
                 vec![sync::QueuedSection {
                     section: "stack".into(),
-                    queued_at: local(11, 9, 0),
+                    queued_at: local(10, 9, 0),
                     memory: false,
                     forced: false,
                     triggers: Vec::new(),
@@ -610,7 +631,7 @@ mod tests {
         };
         let alias = f.alias.clone();
         sync::with_store(&f.store(), |s| {
-            s.queued.insert(alias.clone(), vec![entry(local(11, 9, 0))]);
+            s.queued.insert(alias.clone(), vec![entry(local(10, 9, 0))]);
         })
         .unwrap();
         let store = f.store();
@@ -618,7 +639,7 @@ mod tests {
             || {
                 sync::with_store(&store, |s| {
                     s.queued
-                        .insert(alias.clone(), vec![entry(local(11, 9, 30))]);
+                        .insert(alias.clone(), vec![entry(local(10, 9, 30))]);
                 })
                 .unwrap();
             },
@@ -627,7 +648,7 @@ mod tests {
         f.tick_with(&a, local(11, 10, 0));
         assert_eq!(a.1.get(), 1);
         let s = sync::load(&f.store()).unwrap();
-        assert_eq!(s.queued[&f.alias], vec![entry(local(11, 9, 30))]);
+        assert_eq!(s.queued[&f.alias], vec![entry(local(10, 9, 30))]);
     }
 
     /// An agent that answers with a whole valid profile.
@@ -707,7 +728,7 @@ mod tests {
         assert_eq!(sent.len(), 1, "one message for the whole pass");
         assert_eq!(
             sent[0].title,
-            "Weekly profile sync: 2 drafted, 0 proposals, 1 failed of 3 projects"
+            "Weekly profile sync: 2 drafted, 0 updated, 0 proposals, 1 failed of 3 projects"
         );
         let text = loopx_core::slack_report::plain_text(&sent[0]);
         assert!(
@@ -749,7 +770,7 @@ mod tests {
         let f = Fx::new();
         let q = |slug: &str| sync::QueuedSection {
             section: slug.into(),
-            queued_at: local(11, 9, 0),
+            queued_at: local(10, 9, 0),
             memory: false,
             forced: false,
             triggers: Vec::new(),
@@ -784,7 +805,7 @@ mod tests {
             s.settings.enabled = false;
             let q = |slug: &str, forced: bool| sync::QueuedSection {
                 section: slug.into(),
-                queued_at: local(11, 9, 0),
+                queued_at: local(10, 9, 0),
                 memory: true,
                 forced,
                 triggers: Vec::new(),
