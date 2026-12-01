@@ -9,14 +9,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// Marker appended to every note the loop posts.
-pub const LOOP_SIGNATURE: &str = "<sub>— posted by loopx</sub>";
+/// Marker appended to every note the loop posts; GitLab doesn't render it.
+pub const LOOP_SIGNATURE: &str = "<!-- loopx -->";
+
+const LEGACY_SIGNATURE: &str = "<sub>— posted by loopx</sub>";
 
 /// Whether a note body is one the loop posted: it ends with the signature.
 /// A reviewer quoting the loop's note carries the signature mid-text, and
 /// is still the reviewer's feedback.
 pub fn is_signed(body: &str) -> bool {
-    body.trim_end().ends_with(LOOP_SIGNATURE)
+    let body = body.trim_end();
+    body.ends_with(LOOP_SIGNATURE) || body.ends_with(LEGACY_SIGNATURE)
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +111,17 @@ impl IssueThreads {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_signature_is_invisible_and_older_visible_ones_still_count() {
+        assert!(LOOP_SIGNATURE.starts_with("<!--") && LOOP_SIGNATURE.ends_with("-->"));
+        assert!(is_signed(&format!("Fixed.\n\n{LOOP_SIGNATURE}\n")));
+        assert!(is_signed("Fixed.\n\n<sub>— posted by loopx</sub>"));
+        assert!(!is_signed(
+            "> Fixed.\n> <sub>— posted by loopx</sub>\n\nNo."
+        ));
+        assert!(!is_signed("Fixed."));
+    }
 
     #[test]
     fn state_round_trips_and_corrupt_file_is_empty() {
