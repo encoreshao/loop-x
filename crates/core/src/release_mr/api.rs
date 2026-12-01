@@ -53,6 +53,14 @@ pub trait ReleaseApi {
     fn current_username(&self) -> Result<String, String>;
     /// Creates the MR and returns its web URL.
     fn create_mr(&self, project: &str, mr: &NewMr) -> Result<String, String>;
+    /// Replaces the title and description of the MR `iid`.
+    fn update_mr(
+        &self,
+        project: &str,
+        iid: u64,
+        title: &str,
+        description: &str,
+    ) -> Result<(), String>;
 }
 
 use crate::gitlab::{quote, Client};
@@ -255,6 +263,22 @@ impl ReleaseApi for GitlabApi {
             .map_err(|e| e.to_string())?;
         Ok(text(&made, "web_url"))
     }
+
+    fn update_mr(
+        &self,
+        project: &str,
+        iid: u64,
+        title: &str,
+        description: &str,
+    ) -> Result<(), String> {
+        self.client
+            .put_json(
+                &format!("projects/{}/merge_requests/{iid}", quote(project)),
+                &json!({"title": title, "description": description}),
+            )
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
 }
 
 /// A scriptable [`ReleaseApi`] for tests in this module tree.
@@ -272,6 +296,7 @@ pub struct FakeApi {
     pub create_url: String,
     pub create_error: Option<String>,
     pub created: std::cell::RefCell<Vec<NewMr>>,
+    pub updated: std::cell::RefCell<Vec<(u64, String, String)>>,
     pub commit_mr_calls: std::cell::Cell<usize>,
 }
 
@@ -312,6 +337,12 @@ impl ReleaseApi for FakeApi {
         }
         self.created.borrow_mut().push(mr.clone());
         Ok(self.create_url.clone())
+    }
+    fn update_mr(&self, _: &str, iid: u64, title: &str, description: &str) -> Result<(), String> {
+        self.updated
+            .borrow_mut()
+            .push((iid, title.into(), description.into()));
+        Ok(())
     }
 }
 

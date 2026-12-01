@@ -2498,5 +2498,15 @@
   "Review quality": "审查质量",
   "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "来自 MR Review 的问题记录（全部时间）：提出了什么、后续提交处理了什么、有人回复了什么。",
   "Updated 1 section {when}": "{when}更新了 1 个部分",
-  "Updated {n} sections {when}": "{when}更新了 {n} 个部分"
+  "Updated {n} sections {when}": "{when}更新了 {n} 个部分",
+  "Ask for a change to the description": "请求修改描述",
+  "Ask for a change, e.g. make it shorter or merge the first two areas": "提出修改，例如：写短一点，或合并前两个领域",
+  "Rewriting the description…": "正在重写描述…",
+  "Could not reach the server": "无法连接服务器",
+  "Description updated.": "描述已更新。",
+  "Update merge request": "更新合并请求",
+  "Merge request updated: {url}": "合并请求已更新：{url}",
+  "Could not update the merge request: {detail}": "无法更新合并请求：{detail}",
+  "This release MR is no longer available": "此发布 MR 已不可用",
+  "Loading branches…": "正在加载分支…"
 }

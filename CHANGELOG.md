@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- MR Review › Release MR: the review sheet has a chat box. Ask for a change ("make it shorter", "merge the first two areas") and the agent rewrites the title and description in place, never tagging anyone new. For a merge request that was already created, Update merge request sends the revised text to GitLab.
 - Settings › AI CLI › Claude accounts always lists your Claude Code sign-in (`~/.claude`) as the Default account, so one subscription needs no setup, and marks the account in use. `~/.claude` can no longer be added a second time.
 - Settings › AI CLI › Claude accounts › Runs start on: pick which signed-in account LoopX uses for Claude Code everywhere: loop runs, the dashboard chat, MR fixes, Slack replies and creator jobs. Scheduled runs pause on that account's usage, and when it reaches its limit a run can continue on the default account. A loop pinned to its own account is unchanged.
 - Settings › AI CLI › Claude accounts: each signed-in account has an on/off switch, and an account that is off is never switched to or offered. "Switch accounts automatically" is now a switch that saves as soon as you flip it.
@@ -49,6 +50,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Release MR: the branch pickers show `staging` → `main` right away while the project's branches load, and `main` is now preferred over `master` as the target. The review sheet names the project by its full GitLab path, and its buttons sit in the top-right corner.
+- Terminal: the log fills the window and grows or shrinks with it.
 - Memory no longer asks you to approve profile updates after a merge request. The issue's lessons and changed files are batched and refreshed once a day at the profile sync hour (default 09:00, so the morning after the MR); the AI decides whether a section is worth updating and applies it on its own, and Slack says "Profile updated" instead of "to review". The weekly sync works the same way. Sections you wrote yourself are never touched, and the Refresh button on the Memory page still gives you a proposal to approve.
 - Memory's Slack message for a profile update now says what changed and why: "Profile update to review · project · section", the proposed summary, and links to the issue and merge request that triggered it, marked ✋ Waiting for review. Several updates list one line each; run time and "0 failed" are gone.
 - MR Review no longer sends lockfiles, vendored and generated code, build output, minified files, source maps, snapshots or binary assets to the model. The secret scan and dependency audit still check every file, and an MR that only changes such files is not reviewed. A plain pattern in `path_filters` brings a file type back.

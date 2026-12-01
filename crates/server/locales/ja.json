@@ -2498,5 +2498,15 @@
   "Review quality": "レビューの質",
   "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "MR Reviewの指摘記録（全期間）から：指摘した内容、後続のコミットで対応された内容、返信があった内容。",
   "Updated 1 section {when}": "{when} に 1 セクションを更新",
-  "Updated {n} sections {when}": "{when} に {n} セクションを更新"
+  "Updated {n} sections {when}": "{when} に {n} セクションを更新",
+  "Ask for a change to the description": "説明文の変更を依頼",
+  "Ask for a change, e.g. make it shorter or merge the first two areas": "変更を依頼（例：もっと短く、最初の 2 つの領域をまとめて）",
+  "Rewriting the description…": "説明文を書き直しています…",
+  "Could not reach the server": "サーバーに接続できませんでした",
+  "Description updated.": "説明文を更新しました。",
+  "Update merge request": "マージリクエストを更新",
+  "Merge request updated: {url}": "マージリクエストを更新しました: {url}",
+  "Could not update the merge request: {detail}": "マージリクエストを更新できませんでした: {detail}",
+  "This release MR is no longer available": "このリリース MR はもう利用できません",
+  "Loading branches…": "ブランチを読み込んでいます…"
 }

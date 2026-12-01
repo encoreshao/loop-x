@@ -172,6 +172,30 @@ pub fn confirm(
     Ok(url)
 }
 
+/// Sends a created MR's revised title and description to GitLab; returns its URL.
+pub fn publish(api: &dyn ReleaseApi, dir: &Path, job_id: &str) -> Result<String, ReleaseError> {
+    let job = job::get(dir, job_id).ok_or_else(|| ReleaseError::Other("no such job".into()))?;
+    if job.state != "created" {
+        return Err(ReleaseError::Other(
+            "this merge request was not created here".into(),
+        ));
+    }
+    let iid = mr_iid(&job.mr_url)
+        .ok_or_else(|| ReleaseError::Other("the merge request link is unknown".into()))?;
+    api.update_mr(&job.project, iid, &job.title, &job.description)?;
+    job::update(dir, job_id, |j| j.unpublished = false)?;
+    Ok(job.mr_url)
+}
+
+fn mr_iid(url: &str) -> Option<u64> {
+    url.split("/-/merge_requests/")
+        .nth(1)?
+        .split(['/', '?', '#'])
+        .next()?
+        .parse()
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,5 +420,32 @@ mod tests {
             confirm(&api, d.path(), &id, "  ", "d").is_err(),
             "an empty title is refused"
         );
+    }
+
+    #[test]
+    fn publish_sends_the_revised_text_of_a_created_mr_and_clears_the_mark() {
+        let d = tempfile::tempdir().unwrap();
+        let (api, id) = ready_job(d.path());
+        assert!(
+            publish(&api, d.path(), &id).is_err(),
+            "a preview has no MR yet"
+        );
+        confirm(&api, d.path(), &id, "Release: x", "d").unwrap();
+        job::update(d.path(), &id, |j| {
+            j.description = "revised".into();
+            j.unpublished = true;
+        })
+        .unwrap();
+        assert_eq!(
+            publish(&api, d.path(), &id).unwrap(),
+            "https://g/app/-/merge_requests/10"
+        );
+        assert_eq!(
+            api.updated.borrow()[0],
+            (10, "Release: x".to_string(), "revised".to_string())
+        );
+        assert!(!job::get(d.path(), &id).unwrap().unpublished);
+        assert_eq!(mr_iid("https://g/a/-/merge_requests/7#note"), Some(7));
+        assert_eq!(mr_iid("javascript:x"), None);
     }
 }

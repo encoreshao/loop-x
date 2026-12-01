@@ -5,6 +5,7 @@ pub mod api;
 pub mod authors;
 pub mod collect;
 pub mod job;
+pub mod refine;
 pub mod render;
 pub mod run;
 pub mod summarize;

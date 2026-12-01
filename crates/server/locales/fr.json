@@ -2498,5 +2498,15 @@
   "Review quality": "Qualité des revues",
   "From MR Review's findings ledger, all time: what it raised, what later commits addressed, and what people replied to.": "D'après le registre de remarques de MR Review, depuis le début : ce qu'il a signalé, ce que les commits suivants ont traité et ce à quoi on a répondu.",
   "Updated 1 section {when}": "1 section mise à jour {when}",
-  "Updated {n} sections {when}": "{n} sections mises à jour {when}"
+  "Updated {n} sections {when}": "{n} sections mises à jour {when}",
+  "Ask for a change to the description": "Demander une modification de la description",
+  "Ask for a change, e.g. make it shorter or merge the first two areas": "Demandez une modification, par ex. raccourcir ou fusionner les deux premiers domaines",
+  "Rewriting the description…": "Réécriture de la description…",
+  "Could not reach the server": "Impossible de joindre le serveur",
+  "Description updated.": "Description mise à jour.",
+  "Update merge request": "Mettre à jour la merge request",
+  "Merge request updated: {url}": "Merge request mise à jour : {url}",
+  "Could not update the merge request: {detail}": "Impossible de mettre à jour la merge request : {detail}",
+  "This release MR is no longer available": "Cette MR de release n’est plus disponible",
+  "Loading branches…": "Chargement des branches…"
 }

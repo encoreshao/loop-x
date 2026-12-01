@@ -42,8 +42,23 @@ pub struct ReleaseJob {
     /// A short human line about the latest step, e.g. "42 commits".
     #[serde(default)]
     pub detail: String,
+    /// The person's revision requests from the sheet's chat, oldest first.
+    #[serde(default)]
+    pub chat: Vec<ChatTurn>,
+    /// A created MR whose text was revised here since it was last sent to GitLab.
+    #[serde(default)]
+    pub unpublished: bool,
     #[serde(skip)]
     pub log_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ChatTurn {
+    pub request: String,
+    #[serde(default)]
+    pub note: String,
+    #[serde(default)]
+    pub at: String,
 }
 
 pub const STEP_COUNT: usize = 5;
@@ -234,6 +249,8 @@ pub fn start(
         mr_url: String::new(),
         step: 0,
         detail: String::new(),
+        chat: Vec::new(),
+        unpublished: false,
     };
     write_record(dir, &rec)?;
     match spawn(&rec.log_path) {

@@ -8,7 +8,8 @@ use crate::ui::pages::loops_common::flash_html;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use loopx_core::config::Config;
 use loopx_core::release_mr::api::{GitlabApi, ReleaseApi};
-use loopx_core::release_mr::job::{self, Mode, ReleaseJob};
+use loopx_core::agents::sealed::SealedHooks;
+use loopx_core::release_mr::job::{self, ChatTurn, Mode, ReleaseJob};
 use loopx_core::release_mr::run as runner;
 use serde_json::Value;
 use std::path::PathBuf;
@@ -23,6 +24,8 @@ pub fn register(r: &mut Registry) {
     r.post("/loops/mr-review-loop/release/confirm", confirm);
     r.post("/loops/mr-review-loop/release/discard", discard);
     r.post("/loops/mr-review-loop/release/stop", stop);
+    r.post("/loops/mr-review-loop/release/refine", refine);
+    r.post("/loops/mr-review-loop/release/publish", publish);
 }
 
 // ---- projects and the real GitLab ---------------------------------------------------------------
@@ -89,11 +92,11 @@ fn branches(ctx: &UiCtx) -> UiResponse {
     }
 }
 
-/// The branch pair a release usually wants: `staging` into `master` (else `main`).
+/// The branch pair a release usually wants: `staging` into `main` (else `master`).
 fn default_pair(names: &[String], configured: &str, default_branch: &str) -> (String, String) {
     let has = |n: &str| names.iter().any(|x| x == n);
     let source = ["staging", configured, "develop"].iter().find(|c| !c.is_empty() && has(c)).map(|s| s.to_string()).or_else(|| names.first().cloned()).unwrap_or_default();
-    let target = ["master", "main", default_branch]
+    let target = ["main", "master", default_branch]
         .iter()
         .find(|c| !c.is_empty() && has(c) && **c != source)
         .map(|s| s.to_string())
@@ -226,6 +229,88 @@ fn stop(ctx: &UiCtx) -> UiResponse {
     } else {
         fail(ctx, &ctx.t("This release MR is not running"))
     }
+}
+
+// ---- revising through the chat -------------------------------------------------------------------
+
+fn refine(ctx: &UiCtx) -> UiResponse {
+    refine_with(ctx, &SealedHooks::default())
+}
+
+fn refine_with(ctx: &UiCtx, hooks: &SealedHooks<'_>) -> UiResponse {
+    let err = |msg: String| UiResponse::json(200, &serde_json::json!({"ok": false, "error": msg}));
+    if !ctx.state.spawn_processes {
+        return err(ctx.t("This server does not start agent jobs"));
+    }
+    if !cli_ready(ctx) {
+        return err(ctx.t("No AI CLI is available. Install and sign in to your AI CLI in Settings to create release merge requests."));
+    }
+    let form = ctx.form();
+    let (id, request) = (form.first("job").unwrap_or_default(), form.first("request").unwrap_or_default());
+    let base = form.first("description").map(|d| (form.first("title").unwrap_or_default(), d));
+    match loopx_core::release_mr::refine::refine(&jobs_dir(ctx), id, request, base, hooks) {
+        Ok(j) => UiResponse::json(
+            200,
+            &serde_json::json!({
+                "ok": true,
+                "title": j.title,
+                "description": j.description,
+                "html": markdown_html(&j.description),
+                "turn": j.chat.last().map(|t| chat_turn(ctx, t)).unwrap_or_default(),
+                "unpublished": j.unpublished,
+            }),
+        ),
+        Err(e) => err(e.to_string()),
+    }
+}
+
+fn publish(ctx: &UiCtx) -> UiResponse {
+    let id = ctx.form().first("job").unwrap_or_default().to_string();
+    let Some(rec) = job::get(&jobs_dir(ctx), &id) else {
+        return fail(ctx, &ctx.t("This release MR is no longer available"));
+    };
+    let Some(project) = project_of(ctx, &rec.alias) else {
+        return fail(ctx, &ctx.t("Unknown project"));
+    };
+    match real_api(ctx, &project) {
+        Ok(api) => publish_with(ctx, &api),
+        Err(e) => fail(ctx, &ctx.tf("Could not update the merge request: {detail}", &[("detail", &e)])),
+    }
+}
+
+fn publish_with(ctx: &UiCtx, api: &dyn ReleaseApi) -> UiResponse {
+    let id = ctx.form().first("job").unwrap_or_default().to_string();
+    match runner::publish(api, &jobs_dir(ctx), &id) {
+        Ok(url) => UiResponse::flash_redirect(true, &ctx.tf("Merge request updated: {url}", &[("url", &url)]), &format!("{BACK}&job={id}")),
+        Err(e) => fail(ctx, &ctx.tf("Could not update the merge request: {detail}", &[("detail", &e.to_string())])),
+    }
+}
+
+fn chat_turn(ctx: &UiCtx, t: &ChatTurn) -> String {
+    let note = if t.note.is_empty() { ctx.t("Description updated.") } else { t.note.clone() };
+    format!("<div class='rel-turn'><p class='rel-ask'>{}</p><p class='rel-answer'>{}</p></div>", h(&t.request), h(&note))
+}
+
+/// The chat under a generated description: earlier requests and a box to ask for the next change.
+fn chat_box(ctx: &UiCtx, j: &ReleaseJob) -> String {
+    let turns: String = j.chat.iter().map(|t| chat_turn(ctx, t)).collect();
+    format!(
+        "<section class='rel-chat' aria-label='{label}'><div class='rel-chat-log' aria-live='polite'>{turns}</div>\
+<form class='rel-chat-form' data-url='/loops/mr-review-loop/release/refine' data-busy='{busy}' data-failed='{failed}'>{csrf}<input type='hidden' name='job' value='{id}'>\
+<textarea name='request' class='rel-chat-input' rows='1' maxlength='2000' placeholder='{ph}' aria-label='{label}'></textarea>\
+<button type='submit' class='btn btn-primary rel-chat-send'>{send}</button></form></section>",
+        label = h(&ctx.t("Ask for a change to the description")),
+        ph = h(&ctx.t("Ask for a change, e.g. make it shorter or merge the first two areas")),
+        busy = h(&ctx.t("Rewriting the description\u{2026}")),
+        failed = h(&ctx.t("Could not reach the server")),
+        send = h(&ctx.t("Send")),
+        csrf = ctx.csrf_input(),
+        id = h(&j.id),
+    )
+}
+
+fn can_chat(j: &ReleaseJob) -> bool {
+    !j.description.is_empty() && (j.state == "ready" || (j.state == "created" && j.mr_url.starts_with("http")))
 }
 
 // ---- the panel -----------------------------------------------------------------------------------------
@@ -367,28 +452,35 @@ fn markdown_preview(ctx: &UiCtx) -> UiResponse {
     UiResponse::html(markdown_html(&text))
 }
 
+/// The project the release is for, by its full GitLab path, so it is never mistaken for another.
+fn project_label(j: &ReleaseJob) -> String {
+    let path = if j.project.is_empty() { &j.alias } else { &j.project };
+    format!("<span class='rel-project' title='{}'>{}</span> \u{b7} ", h(&j.alias), h(path))
+}
+
 fn sheet(ctx: &UiCtx, j: &ReleaseJob) -> String {
     let csrf = ctx.csrf_input();
     format!(
         "<aside class='rel-sheet' role='dialog' aria-label='{label}'>\
-<div class='rel-sheet-head'><h3>{label}</h3><p class='rel-meta'><code>{src} \u{2192} {dst}</code> \u{b7} {hint}</p></div>\
+<div class='rel-sheet-head'><div class='rel-sheet-heading'><h3>{label}</h3><p class='rel-meta'>{project}<code>{src} \u{2192} {dst}</code> \u{b7} {hint}</p></div>\
+<div class='rel-actions rel-sheet-actions'><button type='submit' form='rel-confirm' class='btn btn-primary'>{create}</button>\
+<button type='submit' form='rel-discard' class='btn btn-neutral'>{discard}</button>\
+<a class='btn btn-neutral' href='{BACK}&amp;sheet=0'>{close}</a></div></div>\
 <form id='rel-confirm' method='post' action='/loops/mr-review-loop/release/confirm' class='rel-sheet-form'>{csrf}<input type='hidden' name='job' value='{id}'>\
 <label class='rel-field'><span>{title_l}</span><input type='text' name='title' class='rel-input rel-title' value='{title}' maxlength='255'></label>\
 <div class='rel-field rel-grow'><div class='rel-desc-head'><span>{desc_l}</span>\
 <div class='rel-seg' role='group'><button type='button' data-mode='preview' class='on'>{preview_l}</button><button type='button' data-mode='edit'>{edit_l}</button></div></div>\
 <div class='rel-desc is-preview'><div class='rel-preview markdown' data-md-url='/loops/mr-review-loop/release/markdown'>{rendered}</div>\
-<textarea name='description' class='rel-text' spellcheck='false'>{desc}</textarea></div></div></form>\
-<form id='rel-discard' method='post' action='/loops/mr-review-loop/release/discard'>{csrf}<input type='hidden' name='job' value='{id}'></form>\
-<div class='rel-actions rel-sheet-foot'><button type='submit' form='rel-confirm' class='btn btn-primary'>{create}</button>\
-<button type='submit' form='rel-discard' class='btn btn-neutral'>{discard}</button>\
-<a class='btn btn-neutral' href='{BACK}&amp;sheet=0'>{close}</a></div></aside>",
+<textarea name='description' class='rel-text' spellcheck='false'>{desc}</textarea></div></div></form>{chat}\
+<form id='rel-discard' method='post' action='/loops/mr-review-loop/release/discard'>{csrf}<input type='hidden' name='job' value='{id}'></form></aside>",
         label = h(&ctx.t("Review the release MR")),
         hint = h(&ctx.t("The merge request is created with exactly this text.")),
-        src = h(&j.source), dst = h(&j.target), id = h(&j.id),
+        src = h(&j.source), dst = h(&j.target), id = h(&j.id), project = project_label(j),
         title_l = h(&ctx.t("Title")), title = h(&j.title),
         desc_l = h(&ctx.t("Description")), desc = h(&j.description), rendered = markdown_html(&j.description),
         preview_l = h(&ctx.t("Preview")), edit_l = h(&ctx.t("Edit")),
         create = h(&ctx.t("Create MR")), discard = h(&ctx.t("Discard")), close = h(&ctx.t("Close")),
+        chat = chat_box(ctx, j),
     )
 }
 
@@ -396,12 +488,12 @@ fn sheet(ctx: &UiCtx, j: &ReleaseJob) -> String {
 fn view_sheet(ctx: &UiCtx, j: &ReleaseJob) -> String {
     format!(
         "<aside class='rel-sheet' role='dialog' aria-label='{label}'>\
-<div class='rel-sheet-head'><h3>{title}</h3><p class='rel-meta'><code>{src} \u{2192} {dst}</code> \u{b7} {alias} \u{b7} {when}</p></div>\
-<div class='rel-desc is-preview rel-grow'><div class='rel-preview markdown'>{rendered}</div></div>\
-<div class='rel-actions rel-sheet-foot'><a class='btn btn-neutral' href='{BACK}&amp;sheet=0'>{close}</a></div></aside>",
+<div class='rel-sheet-head'><div class='rel-sheet-heading'><h3 class='rel-sheet-title'>{title}</h3><p class='rel-meta'>{project}<code>{src} \u{2192} {dst}</code> \u{b7} {when}</p></div>\
+<div class='rel-actions rel-sheet-actions'>{update}<a class='btn btn-neutral' href='{BACK}&amp;sheet=0'>{close}</a></div></div>\
+<div class='rel-desc is-preview rel-grow'><div class='rel-preview markdown'>{rendered}</div></div>{chat}</aside>",
         label = h(&ctx.t("Release MR text")),
         title = h(&if j.title.is_empty() { brief(ctx, j) } else { j.title.clone() }),
-        src = h(&j.source), dst = h(&j.target), alias = h(&j.alias), when = when(j),
+        src = h(&j.source), dst = h(&j.target), project = project_label(j), when = when(j),
         rendered = if j.description.is_empty() {
             let note = if j.state == "uptodate" { ctx.t("The target already has every commit of the source, so there is nothing to release.") } else { j.summary.clone() };
             format!("<p>{}</p>", h(&note))
@@ -409,6 +501,16 @@ fn view_sheet(ctx: &UiCtx, j: &ReleaseJob) -> String {
             markdown_html(&j.description)
         },
         close = h(&ctx.t("Close")),
+        chat = if can_chat(j) { chat_box(ctx, j) } else { String::new() },
+        update = if can_chat(j) {
+            format!(
+                "<form method='post' action='/loops/mr-review-loop/release/publish' class='rel-publish'{hidden}>{}<input type='hidden' name='job' value='{}'><button type='submit' class='btn btn-primary'>{}</button></form>",
+                ctx.csrf_input(), h(&j.id), h(&ctx.t("Update merge request")),
+                hidden = if j.unpublished { "" } else { " hidden" },
+            )
+        } else {
+            String::new()
+        },
     )
 }
 
@@ -416,7 +518,11 @@ fn view_sheet(ctx: &UiCtx, j: &ReleaseJob) -> String {
 /// "merging X into Y" line and show the progress of the selected project and branch pair. Progress is asked
 /// for again only while that job is running; once it is done nothing refreshes. The sheet's Preview/Edit
 /// switch renders the description through the server so it matches the rest of the dashboard.
-const FORM_SCRIPT: &str = "<script>(function(){var a=document.getElementById('rel-alias'),b=document.getElementById('rel-branches'),r=document.getElementById('rel-route'),pb=document.getElementById('rel-progress');if(a&&b){var seq=0,pseq=0,timer=null,K='rel-pick';function sel(n){return b.querySelector('[name='+n+']')}function save(){try{var s=sel('source'),t=sel('target');sessionStorage.setItem(K,JSON.stringify({a:a.value,s:s&&s.value,t:t&&t.value}))}catch(e){}}function saved(){try{return JSON.parse(sessionStorage.getItem(K)||'null')}catch(e){return null}}function route(){var s=sel('source'),t=sel('target');if(!r)return;r.textContent=s&&t?(r.dataset.pre||'')+' '+s.value+' '+(r.dataset.mid||'')+' '+t.value+(/^(master|main|production|prod)$/i.test(t.value)?' (production)':t.value==='staging'?' (staging)':''):''}function pick(el,v){if(el&&v){for(var i=0;i<el.options.length;i++){if(el.options[i].value===v){el.value=v}}}}function progress(){clearTimeout(timer);var s=sel('source'),t=sel('target');if(!pb||!a.value||!s||!t){if(pb)pb.innerHTML='';return}var n=++pseq;fetch('/loops/mr-review-loop/release/progress?alias='+encodeURIComponent(a.value)+'&source='+encodeURIComponent(s.value)+'&target='+encodeURIComponent(t.value),{credentials:'same-origin'}).then(function(x){return x.text()}).then(function(h){if(n!==pseq)return;pb.innerHTML=h;if(h.indexOf(\"data-state='running'\")>-1)timer=setTimeout(progress,2000)}).catch(function(){timer=setTimeout(progress,5000)})}function load(keep){var n=++seq;if(!a.value){b.innerHTML='';route();progress();return}fetch('/loops/mr-review-loop/release/branches?alias='+encodeURIComponent(a.value),{credentials:'same-origin'}).then(function(x){return x.text()}).then(function(h){if(n!==seq)return;b.innerHTML=h;var p=saved();if(keep&&p&&p.a===a.value){pick(sel('source'),p.s);pick(sel('target'),p.t)}route();save();progress()}).catch(function(){})}a.addEventListener('change',function(){load(false)});b.addEventListener('change',function(){route();save();progress()});var p0=saved();if(p0){pick(a,p0.a)}load(true)}var d=document.querySelector('.rel-desc');if(d){var box=d.querySelector('.rel-preview'),ta=d.querySelector('textarea'),seg=d.parentNode.querySelectorAll('.rel-seg button'),tok=document.querySelector('#rel-confirm [name=csrf_token]');function mode(m){d.classList.toggle('is-preview',m==='preview');for(var i=0;i<seg.length;i++){seg[i].classList.toggle('on',seg[i].dataset.mode===m)}}for(var i=0;i<seg.length;i++){seg[i].addEventListener('click',function(){var m=this.dataset.mode;if(m==='edit'){mode('edit');ta.focus();return}fetch(box.dataset.mdUrl,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'csrf_token='+encodeURIComponent(tok?tok.value:'')+'&text='+encodeURIComponent(ta.value)}).then(function(x){return x.text()}).then(function(h){box.innerHTML=h;mode('preview')}).catch(function(){mode('preview')})})}}})();</script>";
+const FORM_SCRIPT: &str = "<script>(function(){var a=document.getElementById('rel-alias'),b=document.getElementById('rel-branches'),r=document.getElementById('rel-route'),pb=document.getElementById('rel-progress');if(a&&b){var seq=0,pseq=0,timer=null,K='rel-pick';function sel(n){return b.querySelector('[name='+n+']')}function save(){try{var s=sel('source'),t=sel('target');sessionStorage.setItem(K,JSON.stringify({a:a.value,s:s&&s.value,t:t&&t.value}))}catch(e){}}function saved(){try{return JSON.parse(sessionStorage.getItem(K)||'null')}catch(e){return null}}function route(){var s=sel('source'),t=sel('target');if(!r)return;r.classList.toggle('is-loading',b.getAttribute('aria-busy')==='true');if(b.getAttribute('aria-busy')==='true'){r.textContent=r.dataset.loading||'';return}r.textContent=s&&t?(r.dataset.pre||'')+' '+s.value+' '+(r.dataset.mid||'')+' '+t.value+(/^(master|main|production|prod)$/i.test(t.value)?' (production)':t.value==='staging'?' (staging)':''):''}function pick(el,v){if(el&&v){for(var i=0;i<el.options.length;i++){if(el.options[i].value===v){el.value=v}}}}function progress(){clearTimeout(timer);var s=sel('source'),t=sel('target');if(!pb||!a.value||!s||!t){if(pb)pb.innerHTML='';return}var n=++pseq;fetch('/loops/mr-review-loop/release/progress?alias='+encodeURIComponent(a.value)+'&source='+encodeURIComponent(s.value)+'&target='+encodeURIComponent(t.value),{credentials:'same-origin'}).then(function(x){return x.text()}).then(function(h){if(n!==pseq)return;pb.innerHTML=h;if(h.indexOf(\"data-state='running'\")>-1)timer=setTimeout(progress,2000)}).catch(function(){timer=setTimeout(progress,5000)})}function load(keep){var n=++seq;if(!a.value){b.innerHTML='';b.removeAttribute('aria-busy');route();progress();return}var tp=document.getElementById('rel-branches-loading');if(tp){b.innerHTML=tp.innerHTML}b.setAttribute('aria-busy','true');route();fetch('/loops/mr-review-loop/release/branches?alias='+encodeURIComponent(a.value),{credentials:'same-origin'}).then(function(x){return x.text()}).then(function(h){if(n!==seq)return;b.innerHTML=h;b.removeAttribute('aria-busy');var p=saved();if(keep&&p&&p.a===a.value){pick(sel('source'),p.s);pick(sel('target'),p.t)}route();save();progress()}).catch(function(){if(n!==seq)return;b.removeAttribute('aria-busy');route()})}a.addEventListener('change',function(){load(false)});b.addEventListener('change',function(){route();save();progress()});var p0=saved();if(p0){pick(a,p0.a)}load(true)}var d=document.querySelector('.rel-desc');if(d){var box=d.querySelector('.rel-preview'),ta=d.querySelector('textarea'),seg=d.parentNode.querySelectorAll('.rel-seg button'),tok=document.querySelector('#rel-confirm [name=csrf_token]');function mode(m){d.classList.toggle('is-preview',m==='preview');for(var i=0;i<seg.length;i++){seg[i].classList.toggle('on',seg[i].dataset.mode===m)}}for(var i=0;i<seg.length;i++){seg[i].addEventListener('click',function(){var m=this.dataset.mode;if(m==='edit'){mode('edit');ta.focus();return}fetch(box.dataset.mdUrl,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'csrf_token='+encodeURIComponent(tok?tok.value:'')+'&text='+encodeURIComponent(ta.value)}).then(function(x){return x.text()}).then(function(h){box.innerHTML=h;mode('preview')}).catch(function(){mode('preview')})})}}})();</script>";
+
+/// The sheet's chat: Enter sends, the description is rewritten on the server and the sheet shows the new
+/// text in place (the editable fields too, so Create MR uses it); a revised created MR offers Update.
+const CHAT_SCRIPT: &str = "<script>(function(){var f=document.querySelector('.rel-chat-form');if(!f)return;var log=f.parentNode.querySelector('.rel-chat-log'),ta=f.querySelector('textarea'),btn=f.querySelector('button'),sheet=f.closest('.rel-sheet'),c=document.getElementById('rel-confirm');function grow(){ta.style.height='';ta.style.height=Math.min(Math.max(ta.scrollHeight,40),160)+'px'}function end(){log.scrollTop=log.scrollHeight}end();ta.addEventListener('input',grow);ta.addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();f.requestSubmit()}});f.addEventListener('submit',function(e){e.preventDefault();var q=ta.value.trim();if(!q||btn.disabled)return;var body=new URLSearchParams(new FormData(f));if(c){body.set('title',c.querySelector('[name=title]').value);body.set('description',c.querySelector('[name=description]').value)}var turn=document.createElement('div'),ask=document.createElement('p'),ans=document.createElement('p'),sp=document.createElement('span');turn.className='rel-turn';ask.className='rel-ask';ask.textContent=q;ans.className='rel-answer is-busy';sp.className='rel-spin';ans.appendChild(sp);ans.appendChild(document.createTextNode(f.dataset.busy));turn.appendChild(ask);turn.appendChild(ans);log.appendChild(turn);end();btn.disabled=true;ta.disabled=true;function failed(m){ans.className='rel-answer is-error';ans.textContent=m||f.dataset.failed}fetch(f.dataset.url,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body.toString()}).then(function(x){return x.json()}).then(function(r){if(!r.ok){failed(r.error);return}turn.outerHTML=r.turn;ta.value='';var pv=sheet.querySelector('.rel-preview');if(pv)pv.innerHTML=r.html;if(c){c.querySelector('[name=title]').value=r.title;c.querySelector('[name=description]').value=r.description}var h=sheet.querySelector('.rel-sheet-title');if(h)h.textContent=r.title;var u=sheet.querySelector('.rel-publish');if(u&&r.unpublished)u.hidden=false}).catch(function(){failed()}).then(function(){btn.disabled=false;ta.disabled=false;grow();ta.focus();end()})})})();</script>";
 
 /// The Release MR view: the Create a release MR card (and, when one is waiting, the review sheet).
 pub fn view_body(ctx: &UiCtx, flash: Option<&str>, ok: bool) -> String {
@@ -442,8 +548,9 @@ pub fn panel(ctx: &UiCtx) -> String {
         "<section class='card rel-card'>{heading}\
 <form method='post' action='/loops/mr-review-loop/release/start' class='rel-form'>{csrf}\
 <div class='rel-row'><label class='rel-field'><span>{project}</span><select name='alias' id='rel-alias' class='rel-input'>{options}</select></label>\
-<div id='rel-branches' class='rel-branches'></div></div>\
-<p class='rel-route' id='rel-route' data-pre='{pre}' data-mid='{mid}' aria-live='polite'></p>\
+<div id='rel-branches' class='rel-branches' aria-busy='true'>{loading_branches}</div></div>\
+<template id='rel-branches-loading'>{loading_branches}</template>\
+<p class='rel-route' id='rel-route' data-pre='{pre}' data-mid='{mid}' data-loading='{loading}' aria-live='polite'></p>\
 <div class='rel-actions'><button type='submit' name='mode' value='create' class='btn btn-primary'{disabled}>{create}</button>\
 <button type='submit' name='mode' value='preview' class='btn btn-neutral'{disabled}>{preview}</button></div>\
 <p class='rel-hint'>{hint}</p></form>{reason}\
@@ -454,6 +561,12 @@ pub fn panel(ctx: &UiCtx) -> String {
         preview = h(&ctx.t("Preview first")),
         pre = h(&ctx.t("Merging")),
         mid = h(&ctx.t("into")),
+        loading = h(&ctx.t("Loading branches\u{2026}")),
+        loading_branches = format!(
+            "{}<span class='rel-arrow' aria-hidden='true'>\u{2192}</span>{}",
+            select(ctx, "source", "Merge from", &["staging".to_string()], "staging"),
+            select(ctx, "target", "Into", &["main".to_string()], "main")
+        ),
         hint = h(&ctx.t("Create MR opens the merge request right away. Preview first lets you edit the title and description before anything is created.")),
     )
 }
@@ -483,7 +596,7 @@ pub fn overlays(ctx: &UiCtx) -> String {
         _ if ctx.query().first("sheet") == Some("0") => String::new(),
         _ => jobs.iter().find(|j| j.state == "ready").map(|j| sheet(ctx, j)).unwrap_or_default(),
     };
-    format!("{sheet_html}{FORM_SCRIPT}")
+    format!("{sheet_html}{FORM_SCRIPT}{CHAT_SCRIPT}")
 }
 
 #[cfg(test)]
@@ -501,6 +614,7 @@ mod tests {
         default_branch: String,
         open_mr: Option<String>,
         created: RefCell<Vec<NewMr>>,
+        updated: RefCell<Vec<(u64, String, String)>>,
         heads: std::collections::HashMap<String, String>,
     }
     impl ReleaseApi for Fake {
@@ -531,6 +645,10 @@ mod tests {
         fn create_mr(&self, _: &str, mr: &NewMr) -> Result<String, String> {
             self.created.borrow_mut().push(mr.clone());
             Ok("https://g/app/-/merge_requests/10".into())
+        }
+        fn update_mr(&self, _: &str, iid: u64, title: &str, description: &str) -> Result<(), String> {
+            self.updated.borrow_mut().push((iid, title.into(), description.into()));
+            Ok(())
         }
     }
 
@@ -612,7 +730,7 @@ mod tests {
     }
 
     #[test]
-    fn the_branch_fragment_defaults_to_staging_into_master() {
+    fn the_branch_fragment_defaults_to_staging_into_main_else_master() {
         let d = tempfile::tempdir().unwrap();
         seed_projects(d.path());
         let html = branch_fragment(d.path(), &fake());
@@ -626,14 +744,14 @@ mod tests {
     }
 
     #[test]
-    fn the_target_prefers_master_then_main_and_never_equals_the_source() {
+    fn the_target_prefers_main_then_master_and_never_equals_the_source() {
         let d = tempfile::tempdir().unwrap();
         seed_projects(d.path());
-        // Both exist: master wins even when GitLab's default branch is something else.
+        // Both exist: main wins even when GitLab's default branch is something else.
         let mut api = fake();
         api.branches = vec!["develop".into(), "main".into(), "master".into(), "staging".into()];
         api.default_branch = "develop".into();
-        assert!(branch_fragment(d.path(), &api).contains("<option value='master' selected>"));
+        assert!(branch_fragment(d.path(), &api).contains("<option value='main' selected>"));
         // Only main.
         api.branches = vec!["develop".into(), "main".into(), "staging".into()];
         let html = branch_fragment(d.path(), &api);
@@ -999,5 +1117,121 @@ mod tests {
         assert!(!block.contains("rel-error") && !block.contains("Could not create"), "{block}");
         let open = overlays(&UiCtx::new(&st, &UiRequest::get(&format!("{BACK}&job={id}"))));
         assert!(open.contains("nothing to release"), "{open}");
+    }
+
+    #[test]
+    fn the_branch_selects_show_staging_into_main_while_the_real_branches_load() {
+        let d = tempfile::tempdir().unwrap();
+        seed_projects(d.path());
+        let st = state(d.path());
+        let html = panel(&UiCtx::new(&st, &UiRequest::get(BACK)));
+        assert!(html.contains("id='rel-branches' class='rel-branches' aria-busy='true'"), "{html}");
+        assert!(html.contains("<option value='staging' selected>") && html.contains("<option value='main' selected>"), "{html}");
+        assert!(html.contains("<template id='rel-branches-loading'>") && html.contains("data-loading='Loading branches"), "{html}");
+        assert!(overlays(&UiCtx::new(&st, &UiRequest::get(BACK))).contains("rel-branches-loading"), "a project switch shows the placeholder again");
+    }
+
+    #[test]
+    fn both_sheets_name_the_project_by_its_full_path() {
+        let d = tempfile::tempdir().unwrap();
+        seed_projects(d.path());
+        let id = ready_job(d.path());
+        let st = state(d.path());
+        let ready = overlays(&UiCtx::new(&st, &UiRequest::get(BACK)));
+        assert!(ready.contains("<span class='rel-project' title='app'>g/app</span>"), "{ready}");
+        job::update(&job::jobs_dir(d.path()), &id, |j| j.state = "discarded".into()).unwrap();
+        let view = overlays(&UiCtx::new(&st, &UiRequest::get(&format!("{BACK}&job={id}"))));
+        assert!(view.contains("<span class='rel-project' title='app'>g/app</span>"), "{view}");
+    }
+
+    fn agent_hooks_reply(reply: &str, f: impl FnOnce(&SealedHooks<'_>)) {
+        let out = serde_json::json!({"result": reply, "response": reply}).to_string();
+        let runner = move |_: &[String], _: &str, _: f64, _: &std::path::Path| {
+            Ok(loopx_core::proc::ProcOutput { code: Some(0), stdout: out.clone(), stderr: String::new(), timed_out: false })
+        };
+        let cli = || "claude".to_string();
+        f(&SealedHooks { runner: Some(&runner), cli_fn: Some(&cli), command_fn: None, model: None })
+    }
+
+    const REVISION: &str = r###"{"title":"Release: order export","description":"## Highlights\n\n- **Order export**: CSV.","note":"Added a heading."}"###;
+
+    #[test]
+    fn a_ready_sheet_has_a_chat_that_rewrites_the_description_from_the_edited_text() {
+        let d = tempfile::tempdir().unwrap();
+        seed_projects(d.path());
+        let id = ready_job(d.path());
+        let st = state(d.path());
+        let html = overlays(&UiCtx::new(&st, &UiRequest::get(BACK)));
+        assert!(html.contains("class='rel-chat-form' data-url='/loops/mr-review-loop/release/refine'") && html.contains("<textarea name='request'"), "{html}");
+        let body = format!("csrf_token=tok&job={id}&request=add+a+heading&title=Release%3A+x&description=edited+by+hand");
+        let req = form_req("/loops/mr-review-loop/release/refine", &body);
+        let mut r = None;
+        agent_hooks_reply(REVISION, |h| r = Some(refine_with(&post_ctx(&st, &req), h)));
+        let v: Value = serde_json::from_str(&r.unwrap().body_text()).unwrap();
+        assert_eq!(v["ok"], true, "{v}");
+        assert_eq!(v["title"], "Release: order export");
+        assert!(v["html"].as_str().unwrap().contains("<h2") && v["turn"].as_str().unwrap().contains("add a heading"), "{v}");
+        let again = overlays(&UiCtx::new(&st, &UiRequest::get(BACK)));
+        assert!(again.contains("<p class='rel-ask'>add a heading</p><p class='rel-answer'>Added a heading.</p>"), "the chat is kept: {again}");
+        assert!(again.contains("Release: order export"), "{again}");
+        let denied = st.registry.dispatch(&st, &UiRequest::new(Method::POST, "/loops/mr-review-loop/release/refine").with_body(format!("job={id}&request=x"))).unwrap();
+        assert_eq!(denied.status, 403);
+    }
+
+    #[test]
+    fn a_failed_revision_reports_the_reason_and_keeps_the_text() {
+        let d = tempfile::tempdir().unwrap();
+        seed_projects(d.path());
+        let id = ready_job(d.path());
+        let st = state(d.path());
+        let req = form_req("/loops/mr-review-loop/release/refine", &format!("csrf_token=tok&job={id}&request=shorter"));
+        let mut r = None;
+        agent_hooks_reply("not json", |h| r = Some(refine_with(&post_ctx(&st, &req), h)));
+        let v: Value = serde_json::from_str(&r.unwrap().body_text()).unwrap();
+        assert_eq!(v["ok"], false);
+        assert!(v["error"].as_str().unwrap().contains("not a valid revision"), "{v}");
+        assert_eq!(job::get(&job::jobs_dir(d.path()), &id).unwrap().title, "Release: order <export>");
+    }
+
+    #[test]
+    fn a_revised_created_mr_offers_update_and_publishing_sends_it_to_gitlab() {
+        let d = tempfile::tempdir().unwrap();
+        seed_projects(d.path());
+        let id = ready_job(d.path());
+        let jd = job::jobs_dir(d.path());
+        job::update(&jd, &id, |j| {
+            j.state = "created".into();
+            j.mr_url = "https://g/app/-/merge_requests/10".into();
+        })
+        .unwrap();
+        let st = state(d.path());
+        let view = overlays(&UiCtx::new(&st, &UiRequest::get(&format!("{BACK}&job={id}"))));
+        assert!(view.contains("class='rel-chat-form'") && view.contains("class='rel-publish' hidden"), "{view}");
+        let req = form_req("/loops/mr-review-loop/release/refine", &format!("csrf_token=tok&job={id}&request=add+a+heading"));
+        agent_hooks_reply(REVISION, |h| {
+            let v: Value = serde_json::from_str(&refine_with(&post_ctx(&st, &req), h).body_text()).unwrap();
+            assert_eq!(v["unpublished"], true, "{v}");
+        });
+        let view = overlays(&UiCtx::new(&st, &UiRequest::get(&format!("{BACK}&job={id}"))));
+        assert!(view.contains("class='rel-publish'>") && view.contains(">Update merge request</button>"), "{view}");
+        let api = fake();
+        let req = form_req("/loops/mr-review-loop/release/publish", &format!("csrf_token=tok&job={id}"));
+        assert!(location(&publish_with(&post_ctx(&st, &req), &api)).contains("ok=1"));
+        assert_eq!(api.updated.borrow()[0].0, 10);
+        assert!(api.updated.borrow()[0].2.contains("## Highlights"));
+        assert!(!job::get(&jd, &id).unwrap().unpublished);
+        let denied = st.registry.dispatch(&st, &UiRequest::new(Method::POST, "/loops/mr-review-loop/release/publish").with_body(format!("job={id}"))).unwrap();
+        assert_eq!(denied.status, 403);
+    }
+
+    #[test]
+    fn finished_jobs_without_an_mr_have_no_chat() {
+        let d = tempfile::tempdir().unwrap();
+        seed_projects(d.path());
+        let id = ready_job(d.path());
+        job::update(&job::jobs_dir(d.path()), &id, |j| j.state = "discarded".into()).unwrap();
+        let st = state(d.path());
+        let view = overlays(&UiCtx::new(&st, &UiRequest::get(&format!("{BACK}&job={id}"))));
+        assert!(!view.contains("class='rel-chat-form'") && !view.contains("class='rel-publish'"), "{view}");
     }
 }
