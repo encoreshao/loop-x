@@ -65,6 +65,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- The issue loop now answers review comments on a merge request it opened in the last 7 days. Before, an issue was skipped as quiet unless someone commented on the issue itself, so feedback left on the merge request waited a week. The loop checks each comment against the code first: it changes code when the feedback holds up, explains its change or answers the question when it doesn't need code, and asks in the thread when a comment is unclear.
 - The Mac island no longer asks "Approve merge request?" for every approval: a Memory profile proposal says "Approve profile update?" (likewise guide pages and todo replies), and the empty branch line is gone. A merge request waiting for approval is always shown before profile and guide proposals, so a proposal can no longer hide it.
 - Agents page: the Up next and Recent headings and the empty-section messages ("Nothing is running", "Nothing is waiting", "No runs yet") are now translated into Japanese, Chinese and French.
 - A loop run that was killed or force-quit no longer stays "running" on its page forever: the run queue marks it failed (or stopped), every scheduler tick fails any "running" loop whose process is gone, and the issue loop's progress updates keep the run's pid so Stop can still end it.

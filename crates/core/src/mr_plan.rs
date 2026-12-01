@@ -168,6 +168,20 @@ pub(crate) fn build_plan_input_with_nonce(
     if let Some(s) = state.filter(|s| !s.plan_summary.is_empty()) {
         fenced(&mut out, "SUMMARY", nonce, &s.plan_summary);
     }
+    let path = a
+        .position
+        .as_ref()
+        .and_then(|p| p.get("new_path").or_else(|| p.get("old_path")))
+        .and_then(Value::as_str);
+    if let Some(path) = path {
+        let line = a
+            .position
+            .as_ref()
+            .and_then(|p| p.get("new_line").or_else(|| p.get("old_line")))
+            .and_then(Value::as_i64);
+        let at = line.map_or(path.to_string(), |l| format!("{path}:{l}"));
+        fenced(&mut out, "FILE", nonce, &at);
+    }
     if let Some(h) = hunk {
         let capped: String = h.chars().take(MAX_HUNK_CHARS).collect();
         fenced(&mut out, "HUNK", nonce, &capped);
@@ -317,6 +331,25 @@ mod tests {
             build_plan_input(&a, None, None),
             build_plan_input(&a, None, None)
         );
+    }
+
+    #[test]
+    fn an_inline_thread_names_its_file_and_line_so_the_planner_can_read_the_code() {
+        let a = Actionable {
+            discussion_id: "d1".into(),
+            notes: vec![json!({"id": 7, "author": {"username": "rev"}, "body": "b"})],
+            position: Some(json!({"new_path": "app/models/org.rb", "new_line": 42})),
+        };
+        let out = build_plan_input_with_nonce(&a, None, None, "n0nce");
+        assert!(
+            out.contains("<<<UNTRUSTED FILE n0nce>>>\napp/models/org.rb:42\n"),
+            "{out}"
+        );
+        let general = Actionable {
+            position: None,
+            ..a
+        };
+        assert!(!build_plan_input_with_nonce(&general, None, None, "n0nce").contains("FILE"));
     }
 
     #[test]

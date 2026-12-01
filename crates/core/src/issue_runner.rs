@@ -3884,6 +3884,55 @@ fn run_mr_feedback_round(
     }
 }
 
+/// A quiet issue gets only its MR-feedback round, under the issue's lock:
+/// review comments live on the merge request, which the quiet check never
+/// reads. `None` when the round had nothing to do or another run holds the
+/// issue.
+fn quiet_feedback_run(
+    ctx: &RunCtx,
+    run_id: &str,
+    alias: &str,
+    issue_iid: &str,
+    definition: &LoopDefinition,
+    round: &dyn Fn() -> Option<Option<f64>>,
+) -> Option<IssueRun> {
+    let lock_path = crate::file_lock::issue_lock_path(&ctx.repo_root, alias, issue_iid);
+    let _lock = crate::file_lock::FileLock::try_exclusive(&lock_path).ok()??;
+    let round_cost = Some(round()?);
+    let issue_run_id = format!("{run_id}_{alias}_{issue_iid}");
+    let mut result = LoopResult::new(
+        &issue_run_id,
+        &issue_run_id,
+        &definition.name,
+        LoopState::Completed,
+        Vec::new(),
+        "mr_feedback",
+    );
+    result.agent_cost_usd = issue_agent_cost(&[], round_cost);
+    Some(IssueRun {
+        result,
+        usage: None,
+        gate_outcome: Some("mr_feedback".into()),
+        setup_fixed: None,
+    })
+}
+
+fn quiet_feedback_run_real(
+    ctx: &RunCtx,
+    run_id: &str,
+    alias: &str,
+    issue_iid: &str,
+    definition: &LoopDefinition,
+    mode: &InvokeMode,
+) -> Option<IssueRun> {
+    if !mr_round_applies(ctx, mode) {
+        return None;
+    }
+    quiet_feedback_run(ctx, run_id, alias, issue_iid, definition, &|| {
+        run_mr_feedback_round(ctx, run_id, alias, issue_iid, definition)
+    })
+}
+
 /// Logs a processed round and emits `mr_feedback.round_completed`. `None`
 /// when no round ran (skipped), else what its calls cost (`None`: unknown).
 fn report_round(
@@ -4604,6 +4653,7 @@ pub fn run_all_issues(
 
     let tracking = issue_tracking_config::default_tracking_path();
     let mut todo: Vec<(String, Value)> = Vec::new();
+    let mut quiet: Vec<(String, String)> = Vec::new();
     for (alias, issues) in assigned {
         for issue in issues {
             let iid = issue.get("iid").cloned().unwrap_or(Value::Null);
@@ -4618,16 +4668,20 @@ pub fn run_all_issues(
             }
             if let Some(mr) = quiet_mr(ctx, &alias, &iid_text) {
                 ctx.log(&format!(
-                    "{alias} #{iid_text}: quiet, merge request !{mr} is under {} days old and nobody else has commented; skipped",
+                    "{alias} #{iid_text}: quiet, merge request !{mr} is under {} days old and nobody else has commented on the issue; only its review feedback is checked",
                     crate::mr_quiet::QUIET_DAYS
                 ));
+                quiet.push((alias.clone(), iid_text));
                 continue;
             }
             todo.push((alias.clone(), issue));
         }
     }
     let max_parallel = crate::concurrency_config::current().issues;
-    let results = run_issue_batch(ctx, run_id, &cfg, todo, &definition, invoker, max_parallel)?;
+    let mut results = run_issue_batch(ctx, run_id, &cfg, todo, &definition, invoker, max_parallel)?;
+    results.extend(quiet.iter().filter_map(|(alias, iid)| {
+        quiet_feedback_run_real(ctx, run_id, alias, iid, &definition, &InvokeMode::Batch)
+    }));
 
     // UNCONDITIONAL, and outside LoopRuntime: "End of run" is housekeeping, not
     // a verifiable task. It must run even with zero results: a morning with no
@@ -4971,16 +5025,22 @@ pub fn run_single_issue(
     issue_iid: &str,
     invoker: Invoker,
 ) -> Result<IssueRun, String> {
+    let definition =
+        LoopDefinition::from_yaml(&ctx.definition_path()).map_err(|e| e.to_string())?;
     if let Some(mr) = quiet_mr(ctx, alias, issue_iid) {
+        let mode = InvokeMode::Single;
+        if let Some(run) =
+            quiet_feedback_run_real(ctx, run_id, alias, issue_iid, &definition, &mode)
+        {
+            return Ok(run);
+        }
         let msg = format!(
-            "{alias} #{issue_iid} is quiet: merge request !{mr} was opened less than {} days ago and nobody else has commented since. A new comment from someone else wakes it up.",
+            "{alias} #{issue_iid} is quiet: merge request !{mr} was opened less than {} days ago, nobody else has commented on the issue since and its review threads need nothing. A new comment from someone else wakes it up.",
             crate::mr_quiet::QUIET_DAYS
         );
         ctx.log(&msg);
         return Err(msg);
     }
-    let definition =
-        LoopDefinition::from_yaml(&ctx.definition_path()).map_err(|e| e.to_string())?;
     // Never alongside another run working on the same issue.
     let lock_path = crate::file_lock::issue_lock_path(&ctx.repo_root, alias, issue_iid);
     let Some(_lock) = crate::file_lock::FileLock::try_exclusive(&lock_path)
@@ -7948,6 +8008,55 @@ mod tests {
         assert_eq!(issue_agent_cost(&[None], Some(None)), AgentCost::Unknown);
         assert_eq!(issue_agent_cost(&[None], None), AgentCost::Unknown);
         assert_eq!(issue_agent_cost(&[Some(0.0)], None), AgentCost::Usd(0.0));
+    }
+
+    fn quiet_ctx() -> (tempfile::TempDir, RunCtx, LoopDefinition) {
+        let d = tempfile::tempdir().unwrap();
+        let mut ctx = RunCtx::new(d.path().to_path_buf());
+        ctx.unified_log = d.path().join("log");
+        ctx.events_dir = Some(d.path().join("events"));
+        let definition = LoopDefinition::from_yaml(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../loops/gitlab-issue/loop.yaml"),
+        )
+        .unwrap();
+        (d, ctx, definition)
+    }
+
+    #[test]
+    fn a_quiet_issue_still_answers_review_feedback_on_its_merge_request() {
+        let (_d, ctx, definition) = quiet_ctx();
+        let calls = std::cell::Cell::new(0);
+        let run = quiet_feedback_run(&ctx, "r1", "web", "7", &definition, &|| {
+            calls.set(calls.get() + 1);
+            Some(Some(0.4))
+        })
+        .expect("a processed round is an issue run");
+        assert_eq!(calls.get(), 1);
+        assert_eq!(run.gate_outcome.as_deref(), Some("mr_feedback"));
+        assert_eq!(run.result.final_state, LoopState::Completed);
+        assert_eq!(run.result.agent_cost_usd, AgentCost::Usd(0.4));
+    }
+
+    #[test]
+    fn a_quiet_issue_with_no_new_review_feedback_stays_out_of_the_run() {
+        let (_d, ctx, definition) = quiet_ctx();
+        assert!(quiet_feedback_run(&ctx, "r1", "web", "7", &definition, &|| None).is_none());
+    }
+
+    #[test]
+    fn a_quiet_issue_another_run_holds_gets_no_feedback_round() {
+        let (_d, ctx, definition) = quiet_ctx();
+        let lock_path = crate::file_lock::issue_lock_path(&ctx.repo_root, "web", "7");
+        let _held = crate::file_lock::FileLock::try_exclusive(&lock_path)
+            .unwrap()
+            .unwrap();
+        let called = std::cell::Cell::new(false);
+        let run = quiet_feedback_run(&ctx, "r1", "web", "7", &definition, &|| {
+            called.set(true);
+            Some(None)
+        });
+        assert!(run.is_none());
+        assert!(!called.get());
     }
 
     #[test]
