@@ -60,7 +60,8 @@ pub struct Review {
 
 pub fn is_blocking(f: &Finding) -> bool {
     f.severity == "blocker"
-        || (f.severity == "major" && matches!(f.category.as_str(), "correctness" | "security"))
+        || (f.severity == "major"
+            && matches!(f.category.as_str(), "correctness" | "security" | "data"))
 }
 
 /// Model text on one line: a newline in a finding would let it start a line of
@@ -1192,6 +1193,19 @@ mod tests {
     fn major_security_finding_blocks() {
         let f = fixture("new\n");
         let text = reply(vec![finding("major", "security")], "request_changes");
+        let r = run(&verifier(
+            &f,
+            invoker(Ok(&text), None, &Calls::default()),
+            &CostLedger::default(),
+            "claude",
+        ));
+        assert!(!r.passed);
+    }
+
+    #[test]
+    fn major_data_finding_blocks() {
+        let f = fixture("new\n");
+        let text = reply(vec![finding("major", "data")], "request_changes");
         let r = run(&verifier(
             &f,
             invoker(Ok(&text), None, &Calls::default()),

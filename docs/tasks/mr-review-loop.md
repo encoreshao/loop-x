@@ -79,7 +79,7 @@ the project's lint and tests pass, it reviews the fix branch's diff:
 - **What else it gets:** linter hints from the worktree, plus the issue's
   acceptance criteria and the tester's unresolved failures.
 - **Second check:** a `sonnet` double-check of blocking candidates.
-- **What blocks:** a blocker, a major correctness or security finding, a
+- **What blocks:** a blocker, a major correctness, security or data finding, a
   failed `mode: error` check, or an uncovered acceptance criterion fails the
   iteration. The agent gets the findings as feedback and tries again, then it
   goes to you.
