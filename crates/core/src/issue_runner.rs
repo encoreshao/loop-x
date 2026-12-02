@@ -933,7 +933,7 @@ fn invoke_phase_cli(
     let run_id = std::env::var("LOOP_RUN_ID").ok();
     let prompt =
         prompt::with_env_handoff(prompt::with_run_id(prompt.to_string(), run_id.as_deref()));
-    let extra_dirs = in_place_dirs(&project_config_path(ctx), issue.0);
+    let extra_dirs = issue_dirs(&project_config_path(ctx), issue.0, issue.1);
     let argv = phase_cli_command(
         &ai_cli,
         &prompt,
@@ -992,18 +992,25 @@ fn project_instructions(config_path: &Path, alias: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The checkout of `alias` when it works in place (`use_worktree: false`):
-/// the agent edits it directly, so it must be a writable dir for that issue.
-fn in_place_dirs(config_path: &Path, alias: &str) -> Vec<String> {
-    Config::load(config_path)
-        .and_then(|c| c.project(alias))
-        .ok()
-        .filter(|p| !crate::config::use_worktree(p))
-        .and_then(|p| {
-            p.get("local_path")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        })
+/// The folder the agent works on for this issue, named with `--add-dir`: the checkout when the
+/// project works in place, else the issue worktree, since Claude Code refuses git in a repository
+/// it was not named or does not trust (the worktree does not exist yet; `claude` accepts that).
+fn issue_dirs(config_path: &Path, alias: &str, issue_iid: &str) -> Vec<String> {
+    let Ok(config) = Config::load(config_path) else {
+        return Vec::new();
+    };
+    let Ok(project) = config.project(alias) else {
+        return Vec::new();
+    };
+    let Some(checkout) = project.get("local_path").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    if !crate::config::use_worktree(&project) {
+        return vec![checkout.to_owned()];
+    }
+    config
+        .worktree_root()
+        .map(|root| crate::worktree::worktree_path(checkout, issue_iid, &root))
         .into_iter()
         .collect()
 }
@@ -1056,7 +1063,7 @@ fn invoke_cli_with_prompt(
         run_id.as_deref(),
     ));
     let extra_dirs = issue
-        .map(|(alias, _)| in_place_dirs(&project_config_path(ctx), alias))
+        .map(|(alias, iid)| issue_dirs(&project_config_path(ctx), alias, iid))
         .unwrap_or_default();
     let argv = cli_command_with_mcp(
         &ai_cli,
@@ -7722,17 +7729,21 @@ mod tests {
     }
 
     #[test]
-    fn only_a_worktree_off_project_exposes_its_checkout() {
+    fn the_agent_gets_the_issue_worktree_by_name_and_only_a_worktree_off_project_its_checkout() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("projects.json");
         std::fs::write(
             &p,
-            r#"{"gitlab_instance": "g", "projects": {"a": {"local_path": "/a", "use_worktree": false}, "b": {"local_path": "/b"}}}"#,
+            r#"{"gitlab_instance": "g", "worktree_root": "/wt", "projects": {"a": {"local_path": "/a", "use_worktree": false}, "b": {"local_path": "/src/b"}}}"#,
         )
         .unwrap();
-        assert_eq!(in_place_dirs(&p, "a"), ["/a"]);
-        assert!(in_place_dirs(&p, "b").is_empty());
-        assert!(in_place_dirs(&p, "zzz").is_empty());
+        assert_eq!(issue_dirs(&p, "a", "7"), ["/a"]);
+        assert_eq!(
+            issue_dirs(&p, "b", "7"),
+            ["/wt/b-issue-7"],
+            "Claude Code runs git only in a repository it was named or trusts"
+        );
+        assert!(issue_dirs(&p, "zzz", "7").is_empty());
     }
 
     #[test]

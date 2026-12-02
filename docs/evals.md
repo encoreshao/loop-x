@@ -22,7 +22,9 @@ dashboard tools. That allowlist is **not a hard sandbox**: the fixtures' allowed
 `outputs/handoffs/golden-*`; and the bare `Read Edit Write` allow is not path-scoped,
 so the agent can write into the repo as well as the fixture. Run it only on a
 machine and checkout you are willing to expose to the agent, and check `git status`
-afterwards. Fixtures stay synthetic: never put real issue text or project names in a
+afterwards. Each case deletes its sandbox when it ends; set
+`LOOPX_GOLDEN_KEEP=<dir>` to keep it (agent log, fixture worktree, handoff) under
+`<dir>` for debugging a failure. Fixtures stay synthetic: never put real issue text or project names in a
 case.
 
 The dashboard chat has its own paid suite, since the golden one never exercises the

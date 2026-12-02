@@ -898,7 +898,8 @@ fn run_checks(
 /// what is left of `max_budget_usd`; the case's cost is the CLI's reported
 /// spend summed over attempts; an attempt whose cost is unknown is booked at
 /// the cap it was given. Never panics: a crash fails the case with the spend
-/// booked so far.
+/// booked so far. With `keep`, the sandbox (agent log, fixture worktree, feedback)
+/// and a copy of the handoff stay under it instead of being deleted.
 pub fn run_case_real(
     case: &GoldenCase,
     max_budget_usd: Option<f64>,
@@ -906,6 +907,7 @@ pub fn run_case_real(
     agent_runner: &dyn Fn(&AttemptRequest) -> AgentAttempt,
     max_attempts: usize,
     timeout_seconds: u64,
+    keep: Option<&Path>,
 ) -> CaseOutcome {
     let run_id = format!(
         "golden-{}-{}",
@@ -914,10 +916,13 @@ pub fn run_case_real(
     );
     let handoff_file =
         issue_runner::handoff_path(&run_id, ALIAS, &ISSUE_IID.to_string(), repo_root);
-    let tmp = std::env::temp_dir().join(format!(
-        "golden-eval-{}",
-        &uuid::Uuid::new_v4().simple().to_string()[..12]
-    ));
+    let tmp = keep
+        .map_or_else(std::env::temp_dir, Path::to_path_buf)
+        .join(format!(
+            "golden-eval-{}-{}",
+            case.name,
+            &uuid::Uuid::new_v4().simple().to_string()[..12]
+        ));
     let mut spent = 0.0_f64;
     let mut reasons: Vec<String> = Vec::new();
     let in_flight_cap: std::cell::Cell<Option<f64>> = std::cell::Cell::new(None);
@@ -993,9 +998,20 @@ pub fn run_case_real(
         }
     };
     if let Some(dir) = handoff_file.parent() {
+        if keep.is_some() {
+            let kept = tmp.join("handoff");
+            let _ = std::fs::create_dir_all(&kept);
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let _ = std::fs::copy(entry.path(), kept.join(entry.file_name()));
+            }
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
-    let _ = std::fs::remove_dir_all(&tmp);
+    if keep.is_some() {
+        eprintln!("golden: kept {} in {}", case.name, tmp.display());
+    } else {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
     reasons.extend(grade_reasons);
     CaseOutcome {
         passed: passed && reasons.is_empty(),
@@ -1008,6 +1024,7 @@ pub fn run_case_real(
 /// left of the budget.
 pub fn run_suite_real(cases: &[GoldenCase], budget_usd: f64) -> Summary {
     let root = checkout_root("golden").unwrap_or_else(repo_root);
+    let keep = std::env::var_os("LOOPX_GOLDEN_KEEP").map(PathBuf::from);
     run_suite(
         cases,
         budget_usd,
@@ -1020,6 +1037,7 @@ pub fn run_suite_real(cases: &[GoldenCase], budget_usd: f64) -> Summary {
                 &run_agent_subprocess,
                 DEFAULT_MAX_ATTEMPTS,
                 900,
+                keep.as_deref(),
             ))
         },
     )
@@ -1545,7 +1563,7 @@ mod tests {
                 error: None,
             }
         };
-        let out = run_case_real(&c, Some(1.0), &root, &runner, 2, 30);
+        let out = run_case_real(&c, Some(1.0), &root, &runner, 2, 30, None);
         assert!(out.passed, "{:?}", out.reasons);
         assert_eq!(out.cost_usd, Some(0.07));
         // The handoff directory is cleaned up.
@@ -1559,13 +1577,27 @@ mod tests {
             cost_usd: None,
             error: Some("boom".into()),
         };
-        let out = run_case_real(&c, Some(1.0), &root, &failing, 2, 30);
+        let out = run_case_real(&c, Some(1.0), &root, &failing, 2, 30, None);
         assert!(!out.passed);
         assert_eq!(out.cost_usd, Some(1.0)); // unknown cost booked at the cap
         assert!(out.reasons.contains(&"agent call failed: boom".to_string()));
         assert!(out
             .reasons
             .contains(&"no handoff (missing or malformed)".to_string()));
+
+        let keep = root.join("kept");
+        let out = run_case_real(&c, Some(1.0), &root, &runner, 2, 30, Some(&keep));
+        assert!(out.passed, "{:?}", out.reasons);
+        let kept: Vec<PathBuf> = keep
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert!(kept[0].join("issue.json").is_file(), "the sandbox stays");
+        let handoffs = kept[0].join("handoff").read_dir().unwrap().count();
+        assert_eq!(handoffs, 1, "and keeps a copy of the handoff");
         let _ = std::fs::remove_dir_all(root);
     }
 }
