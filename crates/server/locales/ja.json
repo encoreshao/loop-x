@@ -1227,7 +1227,7 @@
   "Open merge requests where you are the assignee or a reviewer. These are the only ones the loop reviews; drafts are always skipped.": "あなたが担当者またはレビュアーの未完了マージリクエストです。ループがレビューするのはこれらだけで、ドラフトは常にスキップされます。",
   "Nothing is assigned to you right now.": "現在あなたに割り当てられているものはありません。",
   "Created by you": "あなたが作成",
-  "Your own open merge requests. They are listed for reference and never reviewed.": "あなた自身の未完了マージリクエストです。参考として表示され、レビューはされません。",
+  "Your own open merge requests. The loop never reviews them on its own; use Review now for a self-review before a colleague looks.": "あなた自身の未完了マージリクエストです。ループが自動でレビューすることはありません。同僚が見る前にセルフレビューしたいときは「今すぐレビュー」を使ってください。",
   "You have no open merge requests.": "未完了のマージリクエストはありません。",
   "Unknown merge request": "不明なマージリクエスト",
   "Auto review turned on for this merge request": "このマージリクエストの自動レビューをオンにしました",

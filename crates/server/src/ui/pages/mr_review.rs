@@ -1,6 +1,6 @@
 //! The MR Review loop's own parts of `/loops/mr-review-loop`: the Latest results
 //! card (each MR with its title, author and age) and the Merge requests view (the
-//! user's open MRs, live from GitLab, with per-MR Auto review and Review now),
+//! user's open MRs, live from GitLab, with per-MR Auto review and Review now; own MRs get Review now only),
 //! plus the two POSTs behind that view.
 
 use super::connectors as conn;
@@ -284,10 +284,20 @@ fn fix_html(ctx: &UiCtx, mr: &MyMr, fix: &FixEnv) -> String {
 
 fn actions_html(ctx: &UiCtx, mr: &MyMr, state: ReviewState, fix: &FixEnv) -> String {
     let fix = fix_html(ctx, mr, fix);
-    if !mr.reviewable() || mr.draft {
+    if mr.draft {
         return if fix.is_empty() { String::new() } else { format!("<div class='mr-actions'>{fix}</div>") };
     }
     let csrf = ctx.csrf_input();
+    let review = format!(
+        "<form method='post' action='/loops/mr-review-loop/mrs/review' class='daemon-action-form'>{csrf}{}\
+<button type='submit' class='btn btn-tonal'>{}{}</button></form>",
+        hidden_mr(mr),
+        icon("bolt"),
+        h(&ctx.t("Review now"))
+    );
+    if !mr.reviewable() {
+        return format!("<div class='mr-actions'>{review}{fix}</div>");
+    }
     let auto = state != ReviewState::Skipped;
     let label = h(&ctx.t("Auto review"));
     let (cls, next) = if auto { ("is-on", "off") } else { ("is-off", "on") };
@@ -297,13 +307,6 @@ fn actions_html(ctx: &UiCtx, mr: &MyMr, state: ReviewState, fix: &FixEnv) -> Str
 <button type='submit' class='switch {cls}' role='switch' aria-checked='{auto}' aria-label='{label}' title='{label}'>\
 <span class='switch-thumb'></span></button><span class='mr-auto-label'>{label}</span></form>",
         hidden_mr(mr)
-    );
-    let review = format!(
-        "<form method='post' action='/loops/mr-review-loop/mrs/review' class='daemon-action-form'>{csrf}{}\
-<button type='submit' class='btn btn-tonal'>{}{}</button></form>",
-        hidden_mr(mr),
-        icon("bolt"),
-        h(&ctx.t("Review now"))
     );
     format!("<div class='mr-actions'>{toggle}{review}{fix}</div>")
 }
@@ -411,7 +414,7 @@ pub fn mrs_html(ctx: &UiCtx, listed: Result<Vec<AccountMrs>, String>) -> String 
         ),
         mr_card(
             &ctx.t("Created by you"),
-            &ctx.t("Your own open merge requests. They are listed for reference and never reviewed."),
+            &ctx.t("Your own open merge requests. The loop never reviews them on its own; use Review now for a self-review before a colleague looks."),
             "",
             &created,
             &ctx.t("You have no open merge requests."),
@@ -604,18 +607,25 @@ mod tests {
         let st = state(d.path());
         MrPrefs::update(&d.path().join("outputs/loops"), |p| {
             p.skip.insert("work:9!2".into());
+            p.requested.insert("work:9!6".into());
         })
         .unwrap();
+        let own = |iid: &str, draft: bool| {
+            mr(iid, |m| {
+                m.authored = true;
+                m.reviewer = false;
+                m.draft = draft;
+            })
+        };
         let html = render(
             &st,
             Ok(vec![account(vec![
                 mr("1", |_| {}),
                 mr("2", |_| {}),
                 mr("3", |m| m.draft = true),
-                mr("4", |m| {
-                    m.authored = true;
-                    m.reviewer = false;
-                }),
+                own("4", false),
+                own("5", true),
+                own("6", false),
             ])]),
         );
         let (assigned, created) = html.split_once("Created by you").unwrap();
@@ -630,7 +640,10 @@ mod tests {
         assert!(html.contains("<div class='grid mr-view'>"), "hover styles are scoped to this view");
         assert!(assigned.contains("class='btn btn-tonal'"), "Review now is accent-tinted like GitLab's run button");
         assert!(created.contains("MR &lt;4&gt;") && created.contains("Your MR \u{b7} not reviewed"));
-        assert!(!created.contains("Review now"));
+        assert!(created.contains("value='work:9!4'") && created.contains("Review now"), "{created}");
+        assert!(!created.contains("/mrs/auto"), "own MRs are never auto-reviewed, so no toggle");
+        assert!(!created.contains("value='work:9!5'"), "no Review now on an own draft");
+        assert!(created.contains("Queued for review"), "an own MR shows its Review now request");
     }
 
     #[test]
@@ -815,7 +828,7 @@ mod tests {
         assert!(assigned.contains("action='/loops/mr-review-loop/mrs/fix'"), "{assigned}");
         assert!(assigned.contains("Fix now") && assigned.contains("Review now"));
         assert!(created.contains("Fix now") && created.contains("value='work:9!4'"), "{created}");
-        assert!(!created.contains("Review now"));
+        assert!(created.contains("Review now"));
         // A draft gets the button too, disabled, with the reason on hover.
         assert_eq!(html.matches("Fix now").count(), 3, "{html}");
         assert!(!html.contains("value='work:9!3'"), "no live form on the draft");

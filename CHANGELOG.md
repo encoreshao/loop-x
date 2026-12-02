@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- MR Review › Merge requests › Created by you: each of your own open merge requests has a Review now button for a self-review before a colleague looks. The draft notes land on the merge request as usual, and the row shows Queued, Reviewed or Failed. Your own merge requests are still never reviewed automatically.
 - MR Review › Release MR: the review sheet has a chat box. Ask for a change ("make it shorter", "merge the first two areas") and the agent rewrites the title and description in place, never tagging anyone new. For a merge request that was already created, Update merge request sends the revised text to GitLab.
 - Settings › AI CLI › Claude accounts always lists your Claude Code sign-in (`~/.claude`) as the Default account, so one subscription needs no setup, and marks the account in use. `~/.claude` can no longer be added a second time.
 - Settings › AI CLI › Claude accounts › Runs start on: pick which signed-in account LoopX uses for Claude Code everywhere: loop runs, the dashboard chat, MR fixes, Slack replies and creator jobs. Scheduled runs pause on that account's usage, and when it reaches its limit a run can continue on the default account. A loop pinned to its own account is unchanged.

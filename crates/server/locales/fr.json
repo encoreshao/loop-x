@@ -1227,7 +1227,7 @@
   "Open merge requests where you are the assignee or a reviewer. These are the only ones the loop reviews; drafts are always skipped.": "Les merge requests ouvertes dont vous êtes assigné ou relecteur. Ce sont les seules que la boucle relit ; les brouillons sont toujours ignorés.",
   "Nothing is assigned to you right now.": "Rien ne vous est assigné pour le moment.",
   "Created by you": "Créées par vous",
-  "Your own open merge requests. They are listed for reference and never reviewed.": "Vos propres merge requests ouvertes. Elles sont listées pour référence et ne sont jamais relues.",
+  "Your own open merge requests. The loop never reviews them on its own; use Review now for a self-review before a colleague looks.": "Vos propres merge requests ouvertes. La boucle ne les relit jamais d’elle-même ; utilisez Relire maintenant pour une auto-relecture avant qu’un collègue ne s’y penche.",
   "You have no open merge requests.": "Vous n'avez aucune merge request ouverte.",
   "Unknown merge request": "Merge request inconnue",
   "Auto review turned on for this merge request": "Relecture auto activée pour cette merge request",

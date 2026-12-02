@@ -1,5 +1,5 @@
 //! MR Review loop on LoopKit: pre-reviews open, non-draft GitLab merge requests
-//! assigned to the user (as assignee or reviewer, never their own) and leaves
+//! assigned to the user (as assignee or reviewer; their own only on "Review now") and leaves
 //! the findings as *draft* review notes only (mirrors
 //! `bin/loop_plugins/mr_review.py`). The user publishes them from the MR
 //! (Review -> Submit). This plugin never calls bulk_publish, approve, or the
@@ -719,6 +719,23 @@ pub fn mr_ref(account_id: &str, project_id: &str, iid: &str) -> String {
     format!("{account_id}:{project_id}!{iid}")
 }
 
+/// `(ref, project, iid)` of each "Review now" request for `account_id`.
+fn requested_here<'a>(prefs: &'a MrPrefs, account_id: &str) -> Vec<(String, &'a str, &'a str)> {
+    let prefix = format!("{account_id}:");
+    prefs
+        .requested
+        .iter()
+        .filter_map(|r| {
+            let (project, iid) = r.strip_prefix(&prefix)?.split_once('!')?;
+            Some((r.clone(), project, iid))
+        })
+        .collect()
+}
+
+fn digits(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
 fn row_ref(account_id: &str, row: &Value) -> String {
     mr_ref(
         account_id,
@@ -819,7 +836,8 @@ impl MyMr {
         mr_ref(&self.account, &self.project_id, &self.iid)
     }
 
-    /// Is it assigned to the user (and not their own)? Only these are reviewed.
+    /// Is it assigned to the user (and not their own)? Only these are reviewed
+    /// automatically; the user's own only on "Review now".
     pub fn reviewable(&self) -> bool {
         (self.assignee || self.reviewer) && !self.authored
     }
@@ -828,7 +846,7 @@ impl MyMr {
 /// Where an MR stands with the review loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReviewState {
-    /// The user's own MR: never reviewed.
+    /// The user's own MR: reviewed only on "Review now".
     Own,
     Draft,
     /// The user chose to skip it.
@@ -845,8 +863,20 @@ pub enum ReviewState {
 
 pub fn review_state(mr: &MyMr, prefs: &MrPrefs, seen: impl Fn(&str) -> bool) -> ReviewState {
     let r = mr.mr_ref();
+    let reviewed =
+        || !mr.sha.is_empty() && seen(&item_key(&mr.account, &mr.project_id, &mr.iid, &mr.sha));
     if !mr.reviewable() {
-        ReviewState::Own
+        if mr.draft {
+            ReviewState::Own
+        } else if prefs.requested.contains(&r) {
+            ReviewState::Requested
+        } else if prefs.failed.contains_key(&r) {
+            ReviewState::Failed
+        } else if reviewed() {
+            ReviewState::Reviewed
+        } else {
+            ReviewState::Own
+        }
     } else if mr.draft {
         ReviewState::Draft
     } else if prefs.requested.contains(&r) {
@@ -855,7 +885,7 @@ pub fn review_state(mr: &MyMr, prefs: &MrPrefs, seen: impl Fn(&str) -> bool) -> 
         ReviewState::Skipped
     } else if prefs.failed.contains_key(&r) {
         ReviewState::Failed
-    } else if !mr.sha.is_empty() && seen(&item_key(&mr.account, &mr.project_id, &mr.iid, &mr.sha)) {
+    } else if reviewed() {
         ReviewState::Reviewed
     } else {
         ReviewState::Pending
@@ -1586,7 +1616,7 @@ impl MrReview {
             .get("author")
             .filter(|v| py_truthy(v))
             .and_then(|a| a.get("id"));
-        if author_id == me.get("id") {
+        if author_id == me.get("id") && !wanted {
             return Ok(None);
         }
         let key_err = || ConnectorError::Other {
@@ -2069,6 +2099,23 @@ impl MrReview {
                     }
                 }
             }
+            // "Review now" on the user's own pull request: it is in neither list.
+            for (_, repo, n) in requested_here(prefs, account_id) {
+                let Ok(n) = n.parse::<u64>() else { continue };
+                if rows.iter().any(|r| r.repo == repo && r.number == n) {
+                    continue;
+                }
+                let fetched = crate::providers::resolve(
+                    self.connectors.as_ref(),
+                    &repo_binding(account_id, repo),
+                )
+                .and_then(|res| res.code.change_request(n));
+                if let Ok(cr) = fetched {
+                    if cr.state == crate::providers::CrState::Open {
+                        rows.push(cr);
+                    }
+                }
+            }
             Ok((me, rows))
         })();
         let (me, rows) = match listed {
@@ -2082,11 +2129,11 @@ impl MrReview {
             }
         };
         for cr in rows {
-            if cr.author == me || cr.draft || is_draft(&json!({"title": cr.title})) {
-                continue;
-            }
             let r = mr_ref(account_id, &cr.repo, &cr.number.to_string());
             let wanted = prefs.requested.contains(&r);
+            if (cr.author == me && !wanted) || cr.draft || is_draft(&json!({"title": cr.title})) {
+                continue;
+            }
             if !wanted && (prefs.skip.contains(&r) || prefs.failed.contains_key(&r)) {
                 continue;
             }
@@ -2281,6 +2328,22 @@ impl LoopPlugin for MrReview {
                     for row in batch.as_array().into_iter().flatten() {
                         if listed.insert(row_ref(&account.id, row)) {
                             rows.push(row.clone());
+                        }
+                    }
+                }
+                // "Review now" on the user's own MR: it is in neither list.
+                for (r, pid, iid) in requested_here(&prefs, &account.id) {
+                    if listed.contains(&r) || !digits(pid) || !digits(iid) {
+                        continue;
+                    }
+                    let path = format!("/projects/{pid}/merge_requests/{iid}");
+                    match conn.api("GET", &path, &ApiOpts::default()) {
+                        Ok(row) if row.get("state").and_then(Value::as_str) == Some("opened") => {
+                            rows.push(row)
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            load_failures.push((r, format!("could not load: {}", e.class_name())))
                         }
                     }
                 }
@@ -3742,6 +3805,103 @@ mod tests {
         assert_eq!(p["changed_paths"], json!(["app/a.rb"]));
         assert!(p["description"].as_str().unwrap().chars().count() <= 4096);
         assert_eq!(p["truncated"], false);
+    }
+
+    fn requested_ctx(refs: &[&str]) -> (tempfile::TempDir, LoopContext) {
+        let d = tempfile::tempdir().unwrap();
+        let mut ctx = c();
+        ctx.state_dir = Some(d.path().to_path_buf());
+        MrPrefs::update(d.path(), |p| {
+            p.requested.extend(refs.iter().map(|r| r.to_string()));
+        })
+        .unwrap();
+        (d, ctx)
+    }
+
+    #[test]
+    fn review_now_reviews_an_own_mr_that_is_not_assigned_to_me() {
+        let own = |state: &'static str| {
+            Conn::new(move |m, p, _| {
+                if p.starts_with("/merge_requests?") {
+                    return Ok(
+                        json!([{"project_id": 9, "iid": 7, "author": {"id": 2}, "title": "T"}]),
+                    );
+                }
+                if p.ends_with("/merge_requests/8") {
+                    return Ok(
+                        json!({"project_id": 9, "iid": 8, "author": {"id": 1}, "title": "mine",
+                                     "state": state, "sha": "h8", "diff_refs": mr()["diff_refs"]}),
+                    );
+                }
+                d_handler(m, p, None)
+            })
+        };
+        let keys = |conn, refs: &[&str]| {
+            let (_d, ctx) = requested_ctx(refs);
+            plugin_with(conn)
+                .discover(&ctx)
+                .unwrap()
+                .into_iter()
+                .map(|i| i.key)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            keys(own("opened"), &[]),
+            ["mr:work:9!7@h"],
+            "never on its own"
+        );
+        assert_eq!(
+            keys(own("opened"), &["work:9!8"]),
+            ["mr:work:9!8@h8", "mr:work:9!7@h"]
+        );
+        assert_eq!(keys(own("merged"), &["work:9!8"]), ["mr:work:9!7@h"]);
+        assert_eq!(
+            keys(own("opened"), &["other:9!8"]),
+            ["mr:work:9!7@h"],
+            "another account's request is not fetched here"
+        );
+    }
+
+    #[test]
+    fn review_now_reviews_an_own_mr_listed_because_i_assigned_myself() {
+        let (_d, ctx) = requested_ctx(&["work:9!8"]);
+        let conn = Conn::new(|m, p, _| {
+            if p.ends_with("/merge_requests/8") {
+                return Ok(json!({"sha": "h8", "diff_refs": mr()["diff_refs"]}));
+            }
+            d_handler(m, p, None)
+        });
+        let items = plugin_with(conn).discover(&ctx).unwrap();
+        assert_eq!(
+            items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            ["mr:work:9!8@h8", "mr:work:9!7@h"]
+        );
+    }
+
+    #[test]
+    fn review_now_reviews_an_own_github_pull_request() {
+        let conn = Arc::new(Conn {
+            account: Account::new("gh", "github").with_setting("api_url", "https://api.github.com"),
+            calls: Mutex::new(vec![]),
+            handler: Box::new(|m, p, b| match (m, p) {
+                ("GET", "/repos/o/r/pulls/2") => Ok(gh_pr(2, "me")),
+                ("GET", p) if p.starts_with("/repos/o/r/pulls/2/files") => Ok(json!([
+                    {"filename": "app/b.rb", "status": "modified", "patch": "@@ -1 +1,2 @@\n a\n+b\n"}
+                ])),
+                _ => gh_handler(m, p, b),
+            }),
+        });
+        let plain = gh_plugin(conn.clone()).discover(&c()).unwrap();
+        assert_eq!(
+            plain.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            ["mr:gh:o/r!1@h1"]
+        );
+        let (_d, ctx) = requested_ctx(&["gh:o/r!2"]);
+        let items = gh_plugin(conn).discover(&ctx).unwrap();
+        assert_eq!(
+            items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            ["mr:gh:o/r!2@h2", "mr:gh:o/r!1@h1"]
+        );
     }
 
     #[test]
@@ -5605,5 +5765,25 @@ ATTACH can stall traffic.\n\n**Suggested fix:** Set `lock_timeout` first."
             ..mr.clone()
         };
         assert_eq!(review_state(&own, &none, never), ReviewState::Own);
+        assert_eq!(review_state(&own, &prefs, never), ReviewState::Requested);
+        assert_eq!(review_state(&own, &failed, never), ReviewState::Requested);
+        failed.requested.clear();
+        assert_eq!(review_state(&own, &failed, never), ReviewState::Failed);
+        assert_eq!(
+            review_state(&own, &none, |k| k == "mr:w:9!7@h"),
+            ReviewState::Reviewed
+        );
+        let mut skipped = MrPrefs::default();
+        skipped.skip.insert("w:9!7".into());
+        assert_eq!(
+            review_state(&own, &skipped, never),
+            ReviewState::Own,
+            "never auto-reviewed anyway"
+        );
+        let own_draft = MyMr {
+            draft: true,
+            ..own.clone()
+        };
+        assert_eq!(review_state(&own_draft, &prefs, never), ReviewState::Own);
     }
 }

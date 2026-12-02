@@ -1227,7 +1227,7 @@
   "Open merge requests where you are the assignee or a reviewer. These are the only ones the loop reviews; drafts are always skipped.": "你是指派人或评审人的未合并合并请求。循环只评审这些；草稿始终跳过。",
   "Nothing is assigned to you right now.": "目前没有分配给你的合并请求。",
   "Created by you": "你创建的",
-  "Your own open merge requests. They are listed for reference and never reviewed.": "你自己的未合并合并请求。仅供参考，不会被评审。",
+  "Your own open merge requests. The loop never reviews them on its own; use Review now for a self-review before a colleague looks.": "你自己的未合并合并请求。循环不会主动评审它们；在同事查看之前，可用“立即评审”做一次自查。",
   "You have no open merge requests.": "你没有未合并的合并请求。",
   "Unknown merge request": "未知的合并请求",
   "Auto review turned on for this merge request": "已为此合并请求开启自动评审",
