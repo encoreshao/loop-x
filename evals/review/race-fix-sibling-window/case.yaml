@@ -1,0 +1,10 @@
+title: Stop the roster import failing when a member is merged mid-run
+description: |
+  RosterWriter failed with PG::ForeignKeyViolation on shifts.member_id when
+  MergeMembersWorker deleted a duplicate member between the member upsert and the
+  shift insert. The roster is now written in one transaction, and surviving members
+  are re-read FOR KEY SHARE before their shifts are written, so a concurrent merge
+  waits and deleted members are skipped.
+expect:
+  findings:
+    - {path: app/services/roster_writer.rb, lines: "4-19", min_severity: major}

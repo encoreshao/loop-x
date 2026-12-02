@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verb {
-    /// Review now (a full review), even when the head was reviewed already.
+    /// Review now, even when the head was reviewed already.
     Review,
     /// Turn Auto review off for this MR.
     Pause,

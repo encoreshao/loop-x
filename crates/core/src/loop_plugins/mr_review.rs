@@ -1818,7 +1818,7 @@ impl MrReview {
         let mr_key = mr_ref(account_id, &pid_s, &iid_s);
         let ledger = review::ledger::Ledger::load(state_root, &mr_key);
         let delta = match ledger.last_sha.as_deref() {
-            Some(last) if !wanted && last != head_s => {
+            Some(last) if last != head_s => {
                 delta_changes(conn, &pid_s, last, &head_s)?.map(|d| (last.to_string(), d))
             }
             _ => None,
@@ -1885,7 +1885,7 @@ impl MrReview {
         if let Some((last, _)) = &delta {
             meta["review"]["delta_from"] = json!(last);
         }
-        if let Some(n) = cfg.auto_review.pause_after.filter(|n| *n > 0) {
+        if let Some(n) = cfg.auto_review.pause_after.filter(|n| *n > 0 && !wanted) {
             meta["review"]["pause_after"] = json!(n);
         }
         if cfg.walkthrough {
@@ -2534,6 +2534,30 @@ impl LoopPlugin for MrReview {
             .into_iter()
             .filter(|f| !f["id"].as_str().is_some_and(|id| still_open.contains(id)))
             .collect();
+        // The last review already saw every line the new commits did not add: a finding
+        // there belonged in that review, so an incremental one never raises it late.
+        let delta_text = payload
+            .get("delta_diff")
+            .and_then(Value::as_str)
+            .filter(|t| delta_from.is_some() && !t.contains("[diff truncated"));
+        let kept: Vec<Value> = match delta_text.map(review::tools::added_lines) {
+            Some(added) => {
+                let (new, late): (Vec<Value>, Vec<Value>) = kept.into_iter().partition(|f| {
+                    f["path"]
+                        .as_str()
+                        .and_then(|p| added.get(p))
+                        .is_some_and(|lines| f["line"].as_i64().is_some_and(|l| lines.contains(&l)))
+                });
+                if !late.is_empty() {
+                    ctx.log(&format!(
+                        "mr-review: dropped {} finding(s) on lines the new commits did not add",
+                        late.len()
+                    ));
+                }
+                new
+            }
+            None => kept,
+        };
         let security_meta = item
             .meta
             .pointer("/gates/security")
@@ -3200,10 +3224,61 @@ mod tests {
         })
         .unwrap();
         let asked = plugin_with(delta_conn("old")).discover(&ctx).unwrap();
-        assert!(
-            asked[0].payload.get("delta_diff").is_none(),
-            "Review now is a full review"
+        assert_eq!(
+            asked[0].meta["review"]["mode"], "delta",
+            "Review now after a plain push reviews only the new commits"
         );
+        assert!(
+            asked[0].meta["review"].get("pause_after").is_none(),
+            "a requested review never counts towards pausing Auto review"
+        );
+
+        let mut l = review::ledger::Ledger::load(d.path(), "work:9!7");
+        l.last_sha = Some("h".into());
+        l.save(d.path(), "work:9!7").unwrap();
+        MrPrefs::update(d.path(), |p| {
+            p.requested.insert("work:9!7".into());
+        })
+        .unwrap();
+        let same_head = plugin_with(delta_conn("old")).discover(&ctx).unwrap();
+        assert_eq!(
+            same_head[0].meta["review"]["mode"], "full",
+            "Review now on the reviewed head is a full review"
+        );
+    }
+
+    #[test]
+    fn an_incremental_review_drops_findings_on_lines_the_new_commits_did_not_add() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = ledger_ctx(&d);
+        let posted = Arc::new(Mutex::new(vec![]));
+        let sink = posted.clone();
+        let plugin = plugin_with(Conn::new(|_m, _p, _| Ok(json!([])))).with_poster(Box::new(
+            move |_c, _m, a| {
+                sink.lock().unwrap().push(a.clone());
+                Ok(json!({"drafts": 1, "fallback_general": 0}))
+            },
+        ));
+        let mut it = item();
+        it.payload["diff_refs"]["head_sha"] = json!("h");
+        it.payload["delta_from"] = json!("old");
+        it.payload["delta_diff"] = json!("--- a/app/a.rb\n+++ b/app/a.rb\n@@ -3 +3,2 @@\n c\n+d\n");
+        it.meta = json!({"review": {"mode": "delta", "delta_from": "old",
+                                    "min_severity": "minor", "finding_cap": 15, "notes": []}});
+        let answer = json!({"summary": "s", "findings": [
+            {"path": "app/a.rb", "line": 4, "severity": "major", "category": "correctness",
+             "title": "In the new commit", "body": "b"},
+            {"path": "app/a.rb", "line": 2, "severity": "major", "category": "correctness",
+             "title": "Was there at the last review", "body": "b"}]});
+        plugin.after_item(&it, &answer, &ctx).unwrap();
+        let p = posted.lock().unwrap();
+        let titles: Vec<&str> = p[0]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|f| f["title"].as_str())
+            .collect();
+        assert_eq!(titles, ["In the new commit"]);
     }
 
     #[test]

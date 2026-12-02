@@ -181,7 +181,7 @@ With the GitLab webhook set up (`loopx webhook setup`, triggers including
 
   | Command | Effect |
   |---|---|
-  | `loopx review` (or `loopx full review`) | Review now: a full review on this run |
+  | `loopx review` (or `loopx full review`) | Review now on this run (incremental after a plain push, see below) |
   | `loopx pause` | Auto review off for this MR |
   | `loopx resume` | Auto review on (and clears a recorded failure) |
   | `loopx fix` | Starts Fix now; the runner applies its usual eligibility rules |
@@ -220,8 +220,13 @@ is an ancestor (a plain push):
   `diff`. It also sends the still-open earlier findings as `previous_findings`.
   The model reports only new problems and answers `previous`: each earlier id
   `addressed`, `open` or `unclear`.
-- **No** (force-push or rebase), or the user asked with **Review now**: a full
-  review, which starts the ledger over.
+- **No** (force-push or rebase), or **Review now** on the head that was already
+  reviewed: a full review, which starts the ledger over. Review now after a
+  plain push is incremental like any other push, and never counts towards
+  `pause_after`.
+- **Late findings dropped:** an incremental review keeps only findings on lines
+  the new commits added. The last review already saw every other line, so a
+  problem there is not raised a round later.
 - **Delta only touches filtered files:** no review.
 
 **After an incremental review:**

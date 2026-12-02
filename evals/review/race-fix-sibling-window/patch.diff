@@ -1,0 +1,31 @@
+diff --git a/app/services/roster_writer.rb b/app/services/roster_writer.rb
+new file mode 100644
+--- /dev/null
++++ b/app/services/roster_writer.rb
+@@ -0,0 +1,26 @@
++class RosterWriter
++  def write(rows)
++    Member.transaction do
++      members = upsert_members(rows)
++      link_badges(members)
++      members = Member.where(id: members.map(&:id)).order(:id).lock("FOR KEY SHARE").to_a
++      write_shifts(members)
++    end
++  end
++
++  private
++
++  def upsert_members(rows)
++    Member.insert_all(rows.map { |r| r.slice(:email, :name) }, unique_by: :email)
++    Member.where(email: rows.map { |r| r[:email] }).to_a
++  end
++
++  def link_badges(members)
++    BadgeLink.insert_all(members.map { |m| { member_id: m.id, badge_id: m.badge_id } }) if members.any?
++  end
++
++  def write_shifts(members)
++    Shift.where(member_id: members.map(&:id)).delete_all
++    Shift.insert_all(members.flat_map(&:pending_shifts)) if members.any?
++  end
++end
