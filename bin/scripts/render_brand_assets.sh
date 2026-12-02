@@ -13,7 +13,8 @@ set -euo pipefail
 #   wordmark.png, lockup.png   name + tagline, and mark + name + tagline, for dark backgrounds
 #
 # Outputs:
-#   assets/app-icon.png                         the 1024px icon: the mark on the 824px macOS grid (README, release pages)
+#   assets/app-icon.png                         the 1024px icon: the mark on the 824px macOS grid (the .icns source)
+#   assets/logo.png                             the READMEs' logo: the icon tile alone, 512px, transparent rounded corners
 #   assets/brand/AppIcon.iconset                every macOS size, 16-1024px (build_loopx_app.sh -> AppIcon.icns)
 #   assets/favicon.ico, crates/server/assets/favicon.ico   16-64px, the icon tile without the icon-grid padding
 #   crates/server/assets/brand/{mark,name,name-light}.png  what the dashboard serves under /brand/
@@ -64,6 +65,8 @@ magick "$TMP/bg-canvas.png" \( +clone -background black -shadow 35x14+0+10 \) +s
   -background none -layers merge +repage -gravity center -crop 1024x1024+0+0 +repage "$TMP/bg-shadow.png"
 magick "$TMP/bg-shadow.png" \( "$TMP/tile.png" -background none -filter Lanczos -resize 560x560 \) \
   -gravity center -compose Over -composite -strip "PNG32:$ICON"
+
+magick "$TMP/icon-tile.png" -background none -filter Lanczos -resize 512x512 -strip "PNG32:$ASSETS/logo.png"
 
 ICONSET="$BRAND/AppIcon.iconset"
 rm -rf "$ICONSET"
