@@ -50,6 +50,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Inbox Triage's Slack brief shows one line per email thread, with the senders and a summary of the whole conversation, instead of a line per email. Mail that needs you (urgent, awaiting a reply, or with a draft) is grouped first under High priority, then FYI, then one Notifications & subscriptions group. Sender names drop mailing-list relays (`'Sam' via Team` shows as Sam).
 - Issue loop: the comment it posts on an issue after opening a merge request, and the merge request description, are written in the author's own voice and shaped for the kind of change (hotfix, bugfix, feature, UI, refactor, performance, chore) instead of one fixed template. The comment no longer ends with a Checks line, and the acceptance criteria and pre-review results in the merge request are folded into collapsed sections.
 - Replies the issue loop posts on MR review threads read like the author answering a colleague: what was fixed, in the past tense and a sentence or three, without restating the reviewer's point. The visible "— posted by loopx" footer is gone; a hidden marker still lets the loop recognise its own notes.
 - Release MR: the branch pickers show `staging` → `main` right away while the project's branches load, and `main` is now preferred over `master` as the target. The review sheet names the project by its full GitLab path, and its buttons sit in the top-right corner.

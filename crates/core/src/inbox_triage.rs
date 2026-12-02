@@ -694,6 +694,7 @@ mod tests {
             json!({"key": "urgent", "description": cats()[0]["description"], "draft": true})
         );
         assert_eq!(payload["messages"][0]["id"], "m1");
+        assert_eq!(payload["messages"][0]["thread_id"], "t1");
         assert!(payload["messages"][0].get("_message_id_header").is_none());
         assert!(prompt.contains("Body 1"));
     }

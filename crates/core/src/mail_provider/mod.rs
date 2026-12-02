@@ -44,7 +44,7 @@ impl MailMessage {
     /// The fields the model sees (`_PROMPT_FIELDS` order).
     pub fn prompt_value(&self) -> Value {
         json!({
-            "id": self.id, "from": self.from, "to": self.to, "cc": self.cc,
+            "id": self.id, "thread_id": self.thread_id, "from": self.from, "to": self.to, "cc": self.cc,
             "subject": self.subject, "date": self.date, "body_text": self.body_text,
             "prior_thread": self.prior_thread.iter()
                 .map(|p| json!({"from": p.from, "date": p.date, "body_text": p.body_text}))
@@ -170,6 +170,7 @@ mod tests {
             keys,
             [
                 "id",
+                "thread_id",
                 "from",
                 "to",
                 "cc",

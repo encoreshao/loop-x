@@ -271,6 +271,7 @@ pub struct UrgentItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Row {
     pub date: String,
+    pub thread_id: String,
     pub from: String,
     pub subject: String,
     pub category: String,
@@ -644,6 +645,7 @@ fn triage_inbox_inner(
         }
         rows.push(Row {
             date: message.date.clone(),
+            thread_id: message.thread_id.clone(),
             from: message.from.clone(),
             subject: message.subject.clone(),
             category: d.category.clone(),
@@ -779,15 +781,18 @@ pub fn write_history(
     Ok(path)
 }
 
-/// The sender's name without the address: `Alice <a@x.com>` -> `Alice`.
+/// The sender's name without the address, a mailing-list relay or a handle:
+/// `'Pawel (@pawel)' via Team <g@x.com>` -> `Pawel`.
 pub fn sender_name(from: &str) -> String {
-    let name = from
-        .split('<')
-        .next()
-        .unwrap_or(from)
-        .trim()
-        .trim_matches('"')
-        .trim();
+    const QUOTES: [char; 2] = ['"', '\''];
+    let name = from.split('<').next().unwrap_or(from).trim();
+    let name = name.trim_matches(QUOTES).trim();
+    let name = name.rsplit_once(" via ").map_or(name, |(n, _)| n);
+    let name = name.trim().trim_matches(QUOTES).trim();
+    let name = name
+        .strip_suffix(')')
+        .and_then(|n| n.rsplit_once(" (@"))
+        .map_or(name, |(n, _)| n.trim());
     if name.is_empty() {
         from.trim().trim_matches(['<', '>']).to_string()
     } else {
@@ -804,54 +809,144 @@ pub fn brief_text(row: &Row) -> String {
     }
 }
 
-/// The email brief for Slack: what each email says, urgent first, then mail
-/// that needs a reply, then what can wait.
+fn without_reply_prefix(subject: &str) -> &str {
+    let mut s = subject.trim();
+    loop {
+        let Some((head, rest)) = s.split_once(':') else {
+            return s;
+        };
+        if !["re", "fw", "fwd"].contains(&head.trim().to_lowercase().as_str()) {
+            return s;
+        }
+        s = rest.trim();
+    }
+}
+
+/// The brief's groups, most pressing first: what needs the owner (urgent mail,
+/// mail awaiting a reply, and anything with a draft), then FYI, then automated
+/// mail.
+fn rank(row: &Row) -> usize {
+    match row.category.as_str() {
+        "urgent" => 0,
+        "action" => 1,
+        _ if row.draft_link.is_some() => 1,
+        "notifications" | "newsletters" => 3,
+        _ => 2,
+    }
+}
+
+/// One conversation's emails from one inbox, each with its urgent flag.
+struct Thread<'a> {
+    label: &'a str,
+    emails: Vec<(&'a Row, Option<&'a UrgentItem>)>,
+}
+
+impl Thread<'_> {
+    fn rank(&self) -> usize {
+        self.emails.iter().map(|(r, _)| rank(r)).min().unwrap_or(2)
+    }
+
+    fn item(&self, several_inboxes: bool) -> slack_report::Item {
+        use slack_report::{Item, Link};
+        let newest = self
+            .emails
+            .iter()
+            .map(|(r, _)| *r)
+            .max_by(|a, b| a.date.cmp(&b.date))
+            .expect("a thread has an email");
+        let mut senders: Vec<String> = Vec::new();
+        let mut chronological: Vec<&Row> = self.emails.iter().map(|(r, _)| *r).collect();
+        chronological.sort_by(|a, b| a.date.cmp(&b.date));
+        for r in &chronological {
+            let name = sender_name(&r.from);
+            if !senders.contains(&name) {
+                senders.push(name);
+            }
+        }
+        let mut title = senders.join(", ");
+        if several_inboxes {
+            title = format!("{title} ({})", self.label);
+        }
+        let mut text = if self.emails.len() == 1 {
+            brief_text(newest)
+        } else {
+            let subject = without_reply_prefix(&newest.subject);
+            let count = format!("({} emails)", self.emails.len());
+            match brief_text_only(newest).as_str() {
+                "" => format!("{subject} {count}"),
+                w => format!("{subject} {count}: {w}"),
+            }
+        };
+        let draft = chronological
+            .iter()
+            .rev()
+            .find_map(|r| r.draft_link.clone());
+        let flags: Vec<&UrgentItem> = self.emails.iter().filter_map(|(_, f)| *f).collect();
+        if draft.is_none() && !flags.is_empty() {
+            text.push_str(if flags.iter().any(|f| f.draft_failed) {
+                " (couldn't write a draft - please reply yourself)"
+            } else {
+                " (reply needed)"
+            });
+        }
+        Item {
+            title,
+            text,
+            url: None,
+            link: draft.map(|url| Link {
+                text: "Open draft".into(),
+                url: Some(url),
+            }),
+        }
+    }
+}
+
+/// The email brief for Slack: one line per conversation, grouped by what it
+/// asks of the owner.
 fn brief_sections(outcomes: &[&Outcome]) -> Vec<slack_report::Section> {
-    use slack_report::{Item, Link, Section};
-    let several = outcomes.len() > 1;
-    let (mut urgent, mut action, mut rest) = (Vec::new(), Vec::new(), Vec::new());
-    for o in outcomes {
+    use slack_report::Section;
+    let mut threads: Vec<(usize, &str, Thread)> = Vec::new();
+    for (inbox, o) in outcomes.iter().enumerate() {
         // `urgent` was filled in row order, so the two walk together.
         let mut flags = o.urgent.iter();
         for row in &o.rows {
-            let sender = sender_name(&row.from);
-            let title = if several {
-                format!("{sender} ({})", o.label)
+            let flag = if row.category == "urgent" {
+                flags.next()
             } else {
-                sender
+                None
             };
-            let mut text = brief_text(row);
-            let link = row.draft_link.as_ref().map(|l| Link {
-                text: "Open draft".into(),
-                url: Some(l.clone()),
-            });
-            if row.category == "urgent" {
-                let flag = flags.next();
-                if link.is_none() {
-                    text.push_str(if flag.is_some_and(|f| f.draft_failed) {
-                        " (couldn't write a draft - please reply yourself)"
-                    } else {
-                        " (reply needed)"
-                    });
-                }
-            }
-            let item = Item {
-                title,
-                text,
-                url: None,
-                link,
-            };
-            match row.category.as_str() {
-                "urgent" => urgent.push(item),
-                "action" => action.push(item),
-                _ => rest.push(item),
+            let key = row.thread_id.as_str();
+            match threads
+                .iter_mut()
+                .find(|(i, t, _)| *i == inbox && !key.is_empty() && *t == key)
+            {
+                Some((_, _, thread)) => thread.emails.push((row, flag)),
+                None => threads.push((
+                    inbox,
+                    key,
+                    Thread {
+                        label: &o.label,
+                        emails: vec![(row, flag)],
+                    },
+                )),
             }
         }
     }
+    let mut threads: Vec<Thread> = threads.into_iter().map(|(_, _, t)| t).collect();
+    threads.sort_by_key(Thread::rank);
+    let several = outcomes.len() > 1;
+    let (mut high, mut fyi, mut automated) = (Vec::new(), Vec::new(), Vec::new());
+    for t in &threads {
+        match t.rank() {
+            0 | 1 => high.push(t.item(several)),
+            3 => automated.push(t.item(several)),
+            _ => fyi.push(t.item(several)),
+        }
+    }
     [
-        ("Urgent - needs your reply", urgent),
-        ("Needs a reply", action),
-        ("Can wait", rest),
+        ("High priority - needs you", high),
+        ("FYI", fyi),
+        ("Notifications & subscriptions", automated),
     ]
     .into_iter()
     .filter(|(_, items)| !items.is_empty())

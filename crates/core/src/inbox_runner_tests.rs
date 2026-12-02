@@ -740,6 +740,7 @@ fn outcome_ok() -> Outcome {
     }];
     o.rows = vec![Row {
         date: "2026-09-27T08:00:00+00:00".into(),
+        thread_id: "t1".into(),
         from: "Alice <a@x.com>".into(),
         subject: "Prod | down".into(),
         category: "urgent".into(),
@@ -825,7 +826,7 @@ fn digest_covers_every_status() {
     assert!(text.starts_with("*Inbox Triage* :x: "), "{text}");
     assert!(!text.contains("new emails:"), "no counts line: {text}");
     assert!(!text.contains("By inbox"), "no counts table: {text}");
-    assert!(text.contains("Urgent - needs your reply (1)"), "{text}");
+    assert!(text.contains("High priority - needs you (1)"), "{text}");
     assert!(
         text.contains(
             "\u{2022} *Alice (Work)* \u{2014} Prod | down: Database outage since 08:00, customers affected <https://mail/m1|Open draft>"
@@ -875,6 +876,7 @@ fn digest_manual_reply_and_overflow() {
 fn brief_row(from: &str, cat: &str, summary: &str, reason: &str) -> Row {
     Row {
         date: "2026-09-27T08:00:00+00:00".into(),
+        thread_id: String::new(),
         from: from.into(),
         subject: "Quote".into(),
         category: cat.into(),
@@ -884,35 +886,65 @@ fn brief_row(from: &str, cat: &str, summary: &str, reason: &str) -> Row {
     }
 }
 
+fn thread_row(
+    from: &str,
+    thread: &str,
+    date: &str,
+    cat: &str,
+    subject: &str,
+    summary: &str,
+) -> Row {
+    Row {
+        date: date.into(),
+        thread_id: thread.into(),
+        subject: subject.into(),
+        ..brief_row(from, cat, summary, "r")
+    }
+}
+
 #[test]
-fn the_brief_groups_what_each_email_says_by_urgency_and_drops_the_counts() {
+fn the_brief_puts_what_needs_the_owner_first_then_fyi_then_automated_mail() {
     let mut o = outcome_ok();
     o.urgent.clear();
     o.rows = vec![
-        brief_row(
-            "Bob <b@x.com>",
-            "fyi",
-            "Newsletter about pricing changes",
-            "bulk",
-        ),
+        brief_row("Bob <b@x.com>", "newsletters", "Pricing newsletter", "bulk"),
         brief_row("Carol <c@x.com>", "action", "", "asks a question"),
+        brief_row("Eve <e@x.com>", "fyi", "Team offsite moved", "r"),
+        brief_row(
+            "CI <ci@x.com>",
+            "notifications",
+            "Build failed on main",
+            "r",
+        ),
         brief_row(
             "Dan <d@x.com>",
             "action",
             "Wants the contract signed by Friday",
             "r",
         ),
+        brief_row("Fay <f@x.com>", "fyi", "Office closed Monday", "r"),
     ];
+    o.rows[2].draft_link = Some("https://mail/d1".into());
     let text = slack_report::plain_text(&digest_report(&[&o], now()));
     assert!(
-        !text.contains("new email") && !text.contains("can wait."),
+        !text.contains("new email") && !text.contains("Can wait"),
         "{text}"
     );
-    let (needs, wait) = (
-        text.find("Needs a reply (2)").unwrap(),
-        text.find("Can wait (1)").unwrap(),
+    let (high, fyi, auto) = (
+        text.find("High priority - needs you (3)").unwrap(),
+        text.find("FYI (1)").unwrap(),
+        text.find("Notifications &amp; subscriptions (2)").unwrap(),
     );
-    assert!(needs < wait, "{text}");
+    assert!(high < fyi && fyi < auto, "{text}");
+    assert!(
+        text.contains("*Eve* \u{2014} Quote: Team offsite moved <https://mail/d1|Open draft>"),
+        "a drafted reply needs the owner too: {text}"
+    );
+    assert!(text[high..fyi].contains("*Eve*"), "{text}");
+    assert!(
+        text[auto..].contains("*Bob*") && text[auto..].contains("*CI*"),
+        "{text}"
+    );
     assert!(
         text.contains("*Dan* \u{2014} Quote: Wants the contract signed by Friday"),
         "{text}"
@@ -922,13 +954,138 @@ fn the_brief_groups_what_each_email_says_by_urgency_and_drops_the_counts() {
         "a missing summary falls back to the reason: {text}"
     );
     assert!(
-        text.contains("*Bob* \u{2014} Quote: Newsletter about pricing changes"),
-        "{text}"
-    );
-    assert!(
         !text.contains("b@x.com"),
         "addresses stay out of the brief: {text}"
     );
+}
+
+#[test]
+fn urgent_mail_leads_the_high_priority_group() {
+    let mut o = outcome_ok();
+    o.rows.insert(
+        0,
+        brief_row("Dan <d@x.com>", "action", "Wants a quote", "r"),
+    );
+    let text = slack_report::plain_text(&digest_report(&[&o], now()));
+    let (alice, dan) = (text.find("*Alice*").unwrap(), text.find("*Dan*").unwrap());
+    assert!(alice < dan, "{text}");
+    assert!(text.contains("High priority - needs you (2)"), "{text}");
+}
+
+#[test]
+fn a_thread_is_one_line_with_the_newest_summary() {
+    let mut o = outcome_ok();
+    o.urgent.clear();
+    let subject = "Re: acme.web | Server reboot (#568)";
+    o.rows = vec![
+        thread_row(
+            "'Sam (@sam)' via Ops <g@x.com>",
+            "t9",
+            "2026-09-27T08:01:00+00:00",
+            "notifications",
+            subject,
+            "Rebooted the gateway.",
+        ),
+        thread_row(
+            "'Sam (@sam)' via Ops <g@x.com>",
+            "t9",
+            "2026-09-27T08:09:00+00:00",
+            "notifications",
+            subject,
+            "Rebooted gateway, staging and production; done.",
+        ),
+        thread_row(
+            "'Sam (@sam)' via Ops <g@x.com>",
+            "t9",
+            "2026-09-27T08:05:00+00:00",
+            "notifications",
+            subject,
+            "Rebooted staging.",
+        ),
+        thread_row(
+            "Lee Park <z@x.com>",
+            "t7",
+            "2026-09-27T07:00:00+00:00",
+            "fyi",
+            "Re: Remote work plan",
+            "Shares the schedule.",
+        ),
+        thread_row(
+            "Kim Ito <a@x.com>",
+            "t7",
+            "2026-09-27T07:10:00+00:00",
+            "fyi",
+            "Re: Remote work plan",
+            "Approves the plan.",
+        ),
+        thread_row(
+            "Ray Lin <b@x.com>",
+            "t7",
+            "2026-09-27T07:20:00+00:00",
+            "fyi",
+            "Re: Remote work plan",
+            "Ray says thanks.",
+        ),
+    ];
+    let text = slack_report::plain_text(&digest_report(&[&o], now()));
+    assert!(
+        text.contains("Notifications &amp; subscriptions (1)"),
+        "{text}"
+    );
+    assert!(text.contains("FYI (1)"), "{text}");
+    assert!(
+        text.contains(
+            "*Sam* \u{2014} acme.web | Server reboot (#568) (3 emails): Rebooted gateway, staging and production; done."
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "*Lee Park, Kim Ito, Ray Lin* \u{2014} Remote work plan (3 emails): Ray says thanks."
+        ),
+        "{text}"
+    );
+    assert!(!text.contains("Ops <"), "{text}");
+}
+
+#[test]
+fn a_thread_takes_its_most_pressing_category() {
+    let mut o = outcome_ok();
+    o.urgent.clear();
+    o.rows = vec![
+        thread_row(
+            "Ann <a@x.com>",
+            "t1",
+            "2026-09-27T07:00:00+00:00",
+            "fyi",
+            "Plan",
+            "Shares the plan.",
+        ),
+        thread_row(
+            "Bo <b@x.com>",
+            "t1",
+            "2026-09-27T07:30:00+00:00",
+            "action",
+            "Re: Plan",
+            "Asks you to sign off by Friday.",
+        ),
+    ];
+    let text = slack_report::plain_text(&digest_report(&[&o], now()));
+    assert!(
+        text.contains("High priority - needs you (1)") && !text.contains("FYI"),
+        "{text}"
+    );
+}
+
+#[test]
+fn sender_names_drop_quotes_group_relays_and_handles() {
+    assert_eq!(sender_name("'Sam (@sam)' via Ops <g@x.com>"), "Sam");
+    assert_eq!(sender_name("\"Lee Park\" <z@x.com>"), "Lee Park");
+    assert_eq!(
+        sender_name("Jo K. on LinkedIn <n@x.com>"),
+        "Jo K. on LinkedIn"
+    );
+    assert_eq!(sender_name("<a@x.com>"), "a@x.com");
 }
 
 #[test]
