@@ -51,6 +51,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The issue loop's comment on the issue after it opens a merge request leads with the goal (one line on what is now done, with the MR link), then a few bullets of key points, instead of one paragraph.
 - GitLab issue loop: the pre-MR review now also blocks on a major data finding (data loss or corruption), so the coder fixes it and retries instead of opening the merge request with the finding listed as advisory. The planner spells out lock order and post-lock re-checks for race fixes and plans a real concurrent test for them, and the coder no longer claims concurrency guarantees no test shows.
 - Inbox Triage's Slack brief shows one line per email thread, with the senders and a summary of the whole conversation, instead of a line per email. Mail that needs you (urgent, awaiting a reply, or with a draft) is grouped first under High priority, then FYI, then one Notifications & subscriptions group. Sender names drop mailing-list relays (`'Sam' via Team` shows as Sam).
 - Issue loop: the comment it posts on an issue after opening a merge request, and the merge request description, are written in the author's own voice and shaped for the kind of change (hotfix, bugfix, feature, UI, refactor, performance, chore) instead of one fixed template. The comment no longer ends with a Checks line, and the acceptance criteria and pre-review results in the merge request are folded into collapsed sections.

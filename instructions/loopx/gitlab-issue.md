@@ -364,7 +364,7 @@ loopx status write running --current-issue "<alias> #<issue_iid>" --current-step
 
 ### Writing the issue comment and the merge request description
 
-Only in a run where the harness gate is ON: these are the handoff's `summary` and `description`. Write both the way the issue's assignee would write them by hand for a colleague: first person, plain words, short sentences. No template phrasing ("This MR introduces…", "In summary", "Key results"), no emoji headers, no restating the issue back to its author. There is no fixed skeleton: choose the style that fits this change, and vary the opening, the labels and the order from one issue to the next. Comments and merge requests the assignee wrote by hand on this project show their tone; match it, never copy it.
+Only in a run where the harness gate is ON: these are the handoff's `summary` and `description`. Write both the way the issue's assignee would write them by hand for a colleague: first person, plain words, short sentences. No template phrasing ("This MR introduces…", "In summary", "Key results"), no emoji headers, no restating the issue back to its author. The comment always has the goal-first, bulleted shape below; the description has no fixed skeleton: choose the style that fits this change, and vary the opening, the labels and the order from one issue to the next. Comments and merge requests the assignee wrote by hand on this project show their tone; match it, never copy it.
 
 **1. Name the kind of change** from the issue, its labels and your diff. A label such as `hotfix`, `bug`, `feature`, `ui` or `refactor` is a strong hint. The kind also picks the title prefix.
 
@@ -376,13 +376,13 @@ Only in a run where the harness gate is ON: these are the handoff's `summary` an
 - **perf**: same behaviour, faster or lighter (`perf`).
 - **chore**: dependencies, config, CI, cleanup, docs or tests only (`chore`, `docs`, `test`).
 
-**2. The issue comment (`summary`)** is for the person who filed the issue and everyone watching it. Tell them what changed for them, in their terms: the outcome, never the mechanics. No commands, file, class or method names, branches, commits, test counts or check results: the merge request carries those. Write `{mr}` where the merge request link belongs; the loop replaces it with `!<iid>`, and adds the link on its own line if you leave it out. Most comments are 1-4 lines; never more than about 6. Pick the style that fits:
+**2. The issue comment (`summary`)** is for the person who filed the issue and everyone watching it. Tell them what changed for them, in their terms: the outcome, never the mechanics. No commands, file, class or method names, branches, commits, test counts or check results: the merge request carries those. Write it as Markdown with real line breaks, never as one paragraph:
 
-- *Quick note*: one or two sentences. `Fixed in {mr}: exports with an empty date range now download instead of failing.`
-- *What you can do now*: a short lead line, then 2-3 bullets of what users can now do (a feature with several outcomes).
-- *Before / now*: `Before: … Now: …`, for a behaviour or UI change that is easiest to see side by side.
-- *Heads-up*: for a hotfix, who was hit, that {mr} fixes it, and anything to do or watch after the deploy (a backfill, retrying failed jobs).
-- *Nothing visible*: for a refactor, perf or chore, one line on why it matters and that behaviour stays the same, or the speed-up with its number.
+1. **Goal first**: one short line saying what the issue asked for is now done, in the reader's words, ending with `{mr}` (the loop replaces it with `!<iid>`, and adds the link on its own line if you leave it out). `Theme report page now reads wide and clean in {mr}.`
+2. A blank line, then **2-5 bullets**, one key point each, a few words to one short sentence: what users now see or can do. Lead with the change, not "Now you…". `- Content uses the full page width, no more narrow strip`
+3. Optionally one last line for a heads-up (a hotfix's who was hit and what to do after the deploy, a backfill, a follow-up left out).
+
+For a change with one outcome, one or two bullets is fine; for a refactor, perf or chore, one bullet on why it matters and that behaviour stays the same (or the speed-up with its number). Never more than about 8 lines in all.
 
 When someone on the thread asked a question or suggested something, answer them in the same comment and `@mention` them.
 
