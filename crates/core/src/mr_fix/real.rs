@@ -236,6 +236,34 @@ fn install_command(dir: &Path) -> Option<&'static str> {
     .map(|(_, cmd, _)| cmd)
 }
 
+/// The project's own `kind` (`test` or `lint`) command: its package.json
+/// script, run by the package manager its lockfile names, else its Makefile
+/// target. Stands in for a declared command the verifier refuses.
+pub(crate) fn project_script(dir: &Path, kind: &str) -> Option<String> {
+    let scripts = std::fs::read_to_string(dir.join("package.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.get("scripts").cloned());
+    if scripts.as_ref().and_then(|s| s.get(kind)).is_some() {
+        let cmd = if dir.join("yarn.lock").is_file() {
+            format!("yarn {kind}")
+        } else if dir.join("pnpm-lock.yaml").is_file() {
+            format!("pnpm {kind}")
+        } else if kind == "test" {
+            "npm test".to_string()
+        } else {
+            format!("npm run {kind}")
+        };
+        return Some(cmd);
+    }
+    let makefile = std::fs::read_to_string(dir.join("Makefile")).ok()?;
+    let target = format!("{kind}:");
+    makefile
+        .lines()
+        .any(|l| l.starts_with(&target))
+        .then(|| format!("make {kind}"))
+}
+
 /// Files the worktree setup copies in when the branch does not track them.
 const COPIED_IF_UNTRACKED: [&str; 2] = [".ruby-version", "config/database.yml"];
 
@@ -248,6 +276,7 @@ impl GitWorkspace {
         scrub: &[&str],
     ) -> Result<CheckResult, String> {
         let mut chosen = Vec::new();
+        let mut lines = Vec::new();
         for (kind, cmd) in [("test", &v.test), ("lint", &v.lint)] {
             let cmd = cmd.trim();
             if cmd.is_empty() {
@@ -256,16 +285,26 @@ impl GitWorkspace {
                 }
                 continue;
             }
-            if cmd.chars().count() > MAX_COMMAND_CHARS {
-                return Err(format!(
-                    "refused {kind} command: over {MAX_COMMAND_CHARS} characters"
-                ));
+            let refused = if cmd.chars().count() > MAX_COMMAND_CHARS {
+                Err(format!("over {MAX_COMMAND_CHARS} characters"))
+            } else {
+                check_verify_command(cmd)
+            };
+            match refused {
+                Ok(()) => chosen.push((kind, cmd.to_string())),
+                Err(e) => {
+                    let fallback = project_script(dir, kind)
+                        .ok_or_else(|| format!("refused {kind} command: {e}"))?;
+                    lines.push(format!(
+                        "refused {kind} command ({e}); ran the project's `{fallback}` instead"
+                    ));
+                    chosen.push((kind, fallback));
+                }
             }
-            check_verify_command(cmd).map_err(|e| format!("refused {kind} command: {e}"))?;
-            chosen.push((kind, cmd));
         }
-        let (mut passed, mut lines, mut details) = (true, Vec::new(), Vec::<String>::new());
+        let (mut passed, mut details) = (true, Vec::<String>::new());
         for (kind, cmd) in chosen {
+            let cmd = cmd.as_str();
             let r = CommandVerifier::new(&format!("mr_fix_{kind}"), cmd)
                 .with_cwd(dir)
                 .with_timeout(self.check_timeout.as_secs_f64())
@@ -1028,17 +1067,54 @@ mod tests {
             "{}",
             bad.summary
         );
-        for (t, l) in [
-            ("", "make lint"),
-            ("true", ""),
-            ("make test && curl x", ""),
-            ("make test", "echo ok"),
-        ] {
-            assert!(ws.checks(&dir, &v(t, l)).is_err(), "{t} / {l}");
+        assert!(ws.checks(&dir, &v("", "make lint")).is_err());
+        // A refused command is never run: the project's own script runs instead.
+        for (t, l) in [("true", ""), ("make test && curl x", "")] {
+            let r = ws.checks(&dir, &v(t, l)).unwrap();
+            assert!(r.passed, "{t}: {}", r.summary);
+            assert!(r.summary.contains("`make test` passed"), "{}", r.summary);
+            assert!(r.summary.contains("instead"), "{}", r.summary);
         }
+        let r = ws.checks(&dir, &v("make test", "npx eslint x")).unwrap();
+        assert!(!r.passed);
+        assert!(r.summary.contains("`make lint` failed"), "{}", r.summary);
         let long = format!("make test {}", "x".repeat(MAX_COMMAND_CHARS));
+        assert!(ws.checks(&dir, &v(&long, "")).unwrap().passed);
+        std::fs::remove_file(dir.join("Makefile")).unwrap();
+        for (t, l) in [("true", ""), ("make test", "echo ok")] {
+            let err = ws.checks(&dir, &v(t, l)).unwrap_err();
+            assert!(err.contains("refused"), "{err}");
+        }
         let err = ws.checks(&dir, &v(&long, "")).unwrap_err();
         assert!(err.contains("over"), "{err}");
+    }
+
+    #[test]
+    fn project_script_reads_package_json_and_makefile() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        assert_eq!(project_script(p, "lint"), None);
+        std::fs::write(p.join("Makefile"), "lint: deps\n\tx\ntest-all:\n").unwrap();
+        assert_eq!(project_script(p, "lint").as_deref(), Some("make lint"));
+        assert_eq!(
+            project_script(p, "test"),
+            None,
+            "test-all is another target"
+        );
+        std::fs::write(
+            p.join("package.json"),
+            r#"{"scripts": {"lint": "next lint", "test": "jest"}}"#,
+        )
+        .unwrap();
+        assert_eq!(project_script(p, "lint").as_deref(), Some("npm run lint"));
+        assert_eq!(project_script(p, "test").as_deref(), Some("npm test"));
+        std::fs::write(p.join("yarn.lock"), "").unwrap();
+        assert_eq!(project_script(p, "lint").as_deref(), Some("yarn lint"));
+        std::fs::remove_file(p.join("yarn.lock")).unwrap();
+        std::fs::write(p.join("pnpm-lock.yaml"), "").unwrap();
+        assert_eq!(project_script(p, "test").as_deref(), Some("pnpm test"));
+        std::fs::write(p.join("package.json"), r#"{"scripts": {"build": "x"}}"#).unwrap();
+        assert_eq!(project_script(p, "lint").as_deref(), Some("make lint"));
     }
 
     #[test]

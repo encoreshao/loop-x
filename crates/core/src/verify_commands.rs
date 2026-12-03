@@ -39,6 +39,22 @@ pub const STACK_PREFIXES: &[&str] = &[
     "yarn lint",
     "yarn run test",
     "yarn run lint",
+    // The project's own installed linters and test runners, never a registry fetch.
+    "yarn eslint",
+    "yarn tsc",
+    "yarn jest",
+    "yarn vitest",
+    "yarn prettier",
+    "pnpm eslint",
+    "pnpm tsc",
+    "pnpm jest",
+    "pnpm vitest",
+    "pnpm prettier",
+    "pnpm exec eslint",
+    "pnpm exec tsc",
+    "pnpm exec jest",
+    "pnpm exec vitest",
+    "pnpm exec prettier",
     "pytest",
     "python3 -m pytest",
     "python -m pytest",
@@ -199,6 +215,30 @@ mod tests {
             "npm run lint",
         ] {
             assert_eq!(check_verify_command(c), Ok(()), "{c}");
+        }
+    }
+
+    #[test]
+    fn accepts_project_local_js_tools_through_the_package_manager() {
+        for c in [
+            "yarn eslint src/components/a.tsx src/components/a.test.tsx",
+            "yarn tsc --noEmit",
+            "yarn jest src/components",
+            "yarn prettier --check src",
+            "pnpm eslint .",
+            "pnpm exec vitest run",
+            "NODE_ENV=test yarn jest",
+        ] {
+            assert_eq!(check_verify_command(c), Ok(()), "{c}");
+        }
+        for c in [
+            "yarn exec curl x",
+            "yarn node -e x",
+            "pnpm exec sh -c x",
+            "yarn eslintevil",
+            "npx tsc",
+        ] {
+            assert!(check_verify_command(c).is_err(), "{c}");
         }
     }
 
