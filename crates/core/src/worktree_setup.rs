@@ -10,7 +10,10 @@ const FAILURE_TAIL_CHARS: usize = 2_000;
 
 #[derive(Debug, PartialEq)]
 pub enum SetupOutcome {
-    Ran,
+    /// Ran; `restored` names tracked files it changed, put back as committed.
+    Ran {
+        restored: Vec<String>,
+    },
     AlreadyDone,
     Refused(String),
     Failed(String),
@@ -43,10 +46,12 @@ fn run_setup_with(
     if std::fs::read_to_string(&marker).is_ok_and(|m| m.trim() == digest) {
         return SetupOutcome::AlreadyDone;
     }
+    let dirty_before = changed_tracked(wt);
     let r = crate::loop_verifiers::CommandVerifier::new("worktree_setup", cmd)
         .with_cwd(wt)
         .with_timeout(timeout.as_secs_f64())
         .with_env_removed(&crate::mr_fix::real::SCRUBBED_ENV)
+        .with_process_group()
         .run_once();
     if !r.passed {
         let out = crate::runner_util::tail(r.output.trim(), FAILURE_TAIL_CHARS);
@@ -56,13 +61,56 @@ fn run_setup_with(
             out
         });
     }
+    // An install that rewrites a tracked lockfile would leave a change the
+    // agent did not make (and Fix now refuses to push over).
+    let restored: Vec<String> = changed_tracked(wt)
+        .into_iter()
+        .filter(|p| !dirty_before.contains(p))
+        .collect();
+    if !restored.is_empty() {
+        let mut args = vec!["checkout", "--"];
+        args.extend(restored.iter().map(String::as_str));
+        if !git_ok(wt, &args) {
+            return SetupOutcome::Failed(format!(
+                "it changed tracked files and they could not be put back: {}",
+                restored.join(", ")
+            ));
+        }
+    }
     match std::fs::write(&marker, &digest) {
-        Ok(()) => SetupOutcome::Ran,
+        Ok(()) => SetupOutcome::Ran { restored },
         Err(e) => SetupOutcome::Failed(format!(
             "ran, but cannot record it in {}: {e}",
             marker.display()
         )),
     }
+}
+
+/// Tracked files with uncommitted changes in `wt`.
+fn changed_tracked(wt: &Path) -> std::collections::BTreeSet<String> {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(wt)
+        .args(["diff", "--name-only", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn git_ok(wt: &Path, args: &[&str]) -> bool {
+    std::process::Command::new("git")
+        .arg("-C")
+        .arg(wt)
+        .args(args)
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 /// `<git-dir of the worktree>/loopx-setup`.
@@ -94,7 +142,11 @@ pub fn setup_for_checkout(repo_path: &str, wt: &Path, config_path: &Path) -> Opt
     let cmd = setup_cmd_of(&project)?;
     match run_setup(wt, &cmd, SETUP_TIMEOUT) {
         SetupOutcome::AlreadyDone => None,
-        SetupOutcome::Ran => Some(format!("Setup: ran {cmd}")),
+        SetupOutcome::Ran { restored } if restored.is_empty() => Some(format!("Setup: ran {cmd}")),
+        SetupOutcome::Ran { restored } => Some(format!(
+            "Setup: ran {cmd}; it changed tracked files, put back as committed: {}",
+            restored.join(", ")
+        )),
         SetupOutcome::Refused(why) => Some(format!("Setup: refused {cmd}: {why}")),
         SetupOutcome::Failed(out) => Some(format!("Setup: {cmd} failed:\n{out}")),
     }
@@ -139,7 +191,10 @@ mod tests {
     #[test]
     fn runs_once_then_is_already_done() {
         let (_d, wt) = worktree();
-        assert_eq!(run_setup_with(&wt, "touch ran", T, any), SetupOutcome::Ran);
+        assert_eq!(
+            run_setup_with(&wt, "touch ran", T, any),
+            SetupOutcome::Ran { restored: vec![] }
+        );
         assert!(wt.join("ran").is_file());
         std::fs::remove_file(wt.join("ran")).unwrap();
         assert_eq!(
@@ -152,15 +207,24 @@ mod tests {
     #[test]
     fn reruns_when_the_command_changes() {
         let (_d, wt) = worktree();
-        assert_eq!(run_setup_with(&wt, "touch a", T, any), SetupOutcome::Ran);
-        assert_eq!(run_setup_with(&wt, "touch b", T, any), SetupOutcome::Ran);
+        assert_eq!(
+            run_setup_with(&wt, "touch a", T, any),
+            SetupOutcome::Ran { restored: vec![] }
+        );
+        assert_eq!(
+            run_setup_with(&wt, "touch b", T, any),
+            SetupOutcome::Ran { restored: vec![] }
+        );
         assert!(wt.join("b").is_file());
     }
 
     #[test]
     fn outer_whitespace_does_not_change_the_marker() {
         let (_d, wt) = worktree();
-        assert_eq!(run_setup_with(&wt, "touch a", T, any), SetupOutcome::Ran);
+        assert_eq!(
+            run_setup_with(&wt, "touch a", T, any),
+            SetupOutcome::Ran { restored: vec![] }
+        );
         assert_eq!(
             run_setup_with(&wt, "  touch a ", T, any),
             SetupOutcome::AlreadyDone
@@ -197,6 +261,69 @@ mod tests {
             SetupOutcome::Failed(why) => assert!(why.contains("timed out"), "{why}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn timeout_stops_children_that_hold_the_output() {
+        let (_d, wt) = worktree();
+        let start = std::time::Instant::now();
+        let out = run_setup_with(
+            &wt,
+            "sh -c 'sleep 30 & wait'",
+            Duration::from_millis(300),
+            any,
+        );
+        assert!(matches!(out, SetupOutcome::Failed(_)), "{out:?}");
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            start.elapsed()
+        );
+    }
+
+    #[test]
+    fn tracked_files_the_setup_changed_are_restored() {
+        let (_d, wt) = worktree();
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .arg("-C")
+                .arg(&wt)
+                .args(["-c", "user.email=t@example.invalid", "-c", "user.name=t"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        std::fs::write(wt.join("lock.txt"), "v1\n").unwrap();
+        std::fs::write(wt.join("mine.txt"), "v1\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "files"]);
+        std::fs::write(wt.join("mine.txt"), "work in progress\n").unwrap();
+        let out = run_setup_with(
+            &wt,
+            "sh -c 'echo v2 >> lock.txt; echo more >> mine.txt'",
+            T,
+            any,
+        );
+        assert_eq!(
+            out,
+            SetupOutcome::Ran {
+                restored: vec!["lock.txt".to_string()]
+            }
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join("lock.txt")).unwrap(),
+            "v1\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(wt.join("mine.txt")).unwrap(),
+            "work in progress\nmore\n",
+            "a file already changed before setup is left alone"
+        );
     }
 
     #[test]

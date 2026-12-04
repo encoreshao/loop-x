@@ -486,7 +486,7 @@ impl Workspace for GitWorkspace {
         if let Some(cmd) = &self.setup_cmd {
             use crate::worktree_setup::{run_setup, SetupOutcome};
             return match run_setup(&dir, cmd, self.check_timeout) {
-                SetupOutcome::Ran | SetupOutcome::AlreadyDone => Ok(dir),
+                SetupOutcome::Ran { .. } | SetupOutcome::AlreadyDone => Ok(dir),
                 SetupOutcome::Refused(out) | SetupOutcome::Failed(out) => {
                     Err(format!("`{cmd}` failed in the new worktree\n{out}"))
                 }

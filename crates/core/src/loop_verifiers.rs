@@ -91,6 +91,9 @@ pub struct CommandVerifier {
     pub toolchains: Option<Toolchains>,
     /// Inherited environment variables the command must not see.
     pub env_remove: Vec<String>,
+    /// Run in its own process group, so a timeout also stops the children
+    /// (an install's build steps) that would otherwise keep the output open.
+    pub process_group: bool,
 }
 
 impl CommandVerifier {
@@ -102,7 +105,13 @@ impl CommandVerifier {
             timeout_seconds: None,
             toolchains: None,
             env_remove: Vec::new(),
+            process_group: false,
         }
+    }
+
+    pub fn with_process_group(mut self) -> Self {
+        self.process_group = true;
+        self
     }
 
     pub fn with_toolchains(mut self, toolchains: Toolchains) -> Self {
@@ -179,7 +188,12 @@ impl CommandVerifier {
             cmd.env(k, v);
         }
         let timeout = self.timeout_seconds.map(Duration::from_secs_f64);
-        let out = proc::run(&mut cmd, None, timeout).map_err(|e| Raised {
+        let run = if self.process_group {
+            proc::run_group
+        } else {
+            proc::run
+        };
+        let out = run(&mut cmd, None, timeout).map_err(|e| Raised {
             kind: if e.kind() == std::io::ErrorKind::NotFound {
                 "FileNotFoundError"
             } else {

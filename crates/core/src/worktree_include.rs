@@ -158,6 +158,12 @@ fn include_one(
         return Err("tracked by the branch".into());
     }
     let dst = wt.join(path);
+    if dst
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return Err("is a symlink in the worktree, so nothing is written through it".into());
+    }
     if is_dir && dst.symlink_metadata().is_ok() {
         return Ok(());
     }
@@ -384,6 +390,20 @@ mod tests {
         assert_eq!(paths, ["link", "keys"]);
         assert!(!wt.join("link").exists());
         assert!(!wt.join("keys").exists());
+    }
+
+    #[test]
+    fn never_writes_through_a_symlink_in_the_worktree() {
+        let (d, repo, wt) = repo_and_worktree(".env\n");
+        include(&repo, ".env\n");
+        std::fs::write(repo.join(".env"), "A=1\n").unwrap();
+        let victim = d.path().join("victim");
+        std::fs::write(&victim, "keep me").unwrap();
+        std::os::unix::fs::symlink(&victim, wt.join(".env")).unwrap();
+        let skips = apply_include(&repo, &wt, false);
+        assert_eq!(skips.len(), 1, "{skips:?}");
+        assert!(skips[0].reason.contains("symlink"), "{:?}", skips[0]);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
     }
 
     #[test]

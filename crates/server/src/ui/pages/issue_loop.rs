@@ -1723,7 +1723,7 @@ fn project_settings_form(
     let entry = tracked.unwrap_or(&Value::Null);
     let setup = format!(
         "{}<span class='proj-field-hint'>{}</span>",
-        input_text("setup_cmd", &text(entry, "setup_cmd"), "pnpm install", ""),
+        input_text("setup_cmd", &text(entry, "setup_cmd"), "pnpm install --frozen-lockfile", ""),
         esc_t(ctx, "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.")
     );
     let fields = format!(
