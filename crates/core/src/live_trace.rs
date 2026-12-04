@@ -147,7 +147,9 @@ pub fn describe(ev: &Value) -> Option<TraceLine> {
     let n = |k: &str| data.get(k).and_then(Value::as_i64);
     let iteration = n("iteration").map(|i| format!(" #{i}")).unwrap_or_default();
     let (level, text) = match kind {
-        "policy.allowed" | "loop.result" | "memory.reused" => return None,
+        "policy.allowed" | "loop.result" | "memory.reused" | crate::agent_session::EVENT_TYPE => {
+            return None
+        }
         "run.started" => (Level::Run, format!("run started ({})", d("trigger"))),
         "run.completed" => (
             Level::Ok,
@@ -659,6 +661,7 @@ mod tests {
     #[test]
     fn noise_events_are_dropped_and_unknown_ones_kept() {
         assert!(describe(&ev("policy.allowed", json!({}))).is_none());
+        assert!(describe(&ev(crate::agent_session::EVENT_TYPE, json!({}))).is_none());
         assert_eq!(
             describe(&ev("brand.new", json!({}))).unwrap().text,
             "brand.new"

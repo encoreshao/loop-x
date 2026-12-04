@@ -639,7 +639,10 @@ fn post_continue(ctx: &UiCtx) -> UiResponse {
     let written = session.write_command_file(&ctx.state.home_dir.join("resume"), &format!("{name}.command"));
     let result = written.and_then(|path| {
         if ctx.state.spawn_processes {
-            std::process::Command::new("open").arg(&path).spawn()?;
+            let mut child = std::process::Command::new("open").arg(&path).spawn()?;
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
         }
         Ok(())
     });

@@ -18,6 +18,7 @@ impl AgentSession {
             return None;
         }
         let id_ok = (8..=64).contains(&session_id.len())
+            && session_id.starts_with(|c: char| c.is_ascii_alphanumeric())
             && session_id
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-');
@@ -72,11 +73,10 @@ impl AgentSession {
         } else {
             ("CLAUDE_CONFIG_DIR", "claude --resume")
         };
-        let env = self
-            .config_dir
-            .as_ref()
-            .map(|d| format!("{env_var}='{}' ", d.display()))
-            .unwrap_or_default();
+        let env = match &self.config_dir {
+            Some(d) => format!("{env_var}='{}' ", d.display()),
+            None => format!("env -u {env_var} "),
+        };
         format!(
             "cd '{}' && {env}{invocation} {}",
             self.cwd.display(),
@@ -145,13 +145,24 @@ mod tests {
         assert!(AgentSession::new("claude", ID, ok, Some(Path::new("rel"))).is_none());
         assert!(AgentSession::new("claude", ID, ok, Some(Path::new("/a'b"))).is_none());
         assert!(AgentSession::new("other", ID, ok, None).is_none());
+        assert!(AgentSession::new("claude", "--dangerously-skip-permissions", ok, None).is_none());
+        assert!(AgentSession::new("claude", "-abcdefgh", ok, None).is_none());
+        assert!(AgentSession::new("claude", &"a".repeat(64), ok, None).is_some());
+        assert!(AgentSession::new("claude", &"a".repeat(65), ok, None).is_none());
+        assert!(AgentSession::new("claude", &"a".repeat(7), ok, None).is_none());
+    }
+
+    #[test]
+    fn codex_stderr_cannot_yield_a_flag_like_id() {
+        let err = "session id: --dangerously-bypass-approvals-and-sandbox\n";
+        assert!(AgentSession::from_codex_stderr(err, Path::new("/x"), None).is_none());
     }
 
     #[test]
     fn resume_command_for_the_default_account() {
         assert_eq!(
             claude().resume_command(),
-            format!("cd '/Users/a/loopx' && claude --resume {ID}")
+            format!("cd '/Users/a/loopx' && env -u CLAUDE_CONFIG_DIR claude --resume {ID}")
         );
     }
 
@@ -182,11 +193,20 @@ mod tests {
     }
 
     #[test]
+    fn resume_command_unsets_codex_home_for_the_default_codex_account() {
+        let x = AgentSession::new("codex", ID, Path::new("/x"), None).unwrap();
+        assert_eq!(
+            x.resume_command(),
+            format!("cd '/x' && env -u CODEX_HOME codex resume {ID}")
+        );
+    }
+
+    #[test]
     fn quotes_a_cwd_with_spaces() {
         let s = AgentSession::new("claude", ID, Path::new("/Users/a b/loopx"), None).unwrap();
         assert_eq!(
             s.resume_command(),
-            format!("cd '/Users/a b/loopx' && claude --resume {ID}")
+            format!("cd '/Users/a b/loopx' && env -u CLAUDE_CONFIG_DIR claude --resume {ID}")
         );
     }
 
@@ -216,7 +236,7 @@ mod tests {
         assert_eq!(
             body,
             format!(
-                "#!/bin/sh\ncd '/Users/a/loopx' && claude --resume {ID}\nexec \"${{SHELL:-/bin/zsh}}\" -l\n"
+                "#!/bin/sh\ncd '/Users/a/loopx' && env -u CLAUDE_CONFIG_DIR claude --resume {ID}\nexec \"${{SHELL:-/bin/zsh}}\" -l\n"
             )
         );
         assert_eq!(
