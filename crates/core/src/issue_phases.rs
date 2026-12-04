@@ -2,6 +2,7 @@
 //! planner decides and plans, the coder implements the plan test-first, and
 //! the tester proves each acceptance criterion. The `agent_review` verifier
 //! that runs afterwards is the reviewer.
+#![allow(clippy::result_large_err)]
 
 use crate::issue_runner::{
     AgentError, AgentOutput, InvokeRequest, Invoker, PhaseCall, USAGE_LIMIT_PREFIX,
@@ -46,6 +47,7 @@ impl Spend {
 
     fn output(self) -> AgentOutput {
         AgentOutput {
+            session: None,
             cost_usd: crate::issue_runner::sum_or_none(&self.costs),
             usage: crate::issue_runner::sum_usages(&self.usages),
             text: self.text,
@@ -101,6 +103,7 @@ pub fn run(p: &Phased<'_>, base: &InvokeRequest) -> Result<AgentOutput, AgentErr
             Err(e) => {
                 spend.costs.push(e.cost_usd);
                 Err(AgentError {
+                    session: None,
                     message: e.message,
                     cost_usd: crate::issue_runner::sum_or_none(&spend.costs),
                 })
@@ -461,11 +464,13 @@ mod tests {
             drop(s);
             match act(call.role, n, req) {
                 Ok(text) => Ok(AgentOutput {
+                    session: None,
                     cost_usd: Some(0.1),
                     usage: None,
                     text,
                 }),
                 Err(m) => Err(AgentError {
+                    session: None,
                     message: m,
                     cost_usd: Some(0.1),
                 }),

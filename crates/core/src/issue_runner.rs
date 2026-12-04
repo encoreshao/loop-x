@@ -6,8 +6,10 @@
 //! Three agent-invocation shapes share one subprocess boundary
 //! ([`CliInvoker`]): the dashboard's on-demand single issue, one issue inside the
 //! scheduled batch, and the batch's single end-of-run wrap-up.
+#![allow(clippy::result_large_err)]
 
 use crate::agent_guard;
+use crate::agent_session::AgentSession;
 use crate::agents::{extract_new_cli_reply, new_cli_args, RunOptions};
 use crate::config::{default_config_path, Config};
 use crate::events::EventFields;
@@ -625,12 +627,14 @@ pub struct AgentOutput {
     pub usage: Option<Value>,
     /// The agent's final reply text (the MR-feedback phases read it).
     pub text: String,
+    pub session: Option<AgentSession>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentError {
     pub message: String,
     pub cost_usd: Option<f64>,
+    pub session: Option<AgentSession>,
 }
 
 /// The one agent boundary. Tests substitute their own.
@@ -670,7 +674,35 @@ pub fn cli_invoker(ctx: RunCtx) -> Invoker {
 }
 
 fn invoke_request(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput, AgentError> {
+    let result = invoke_request_inner(ctx, req);
+    record_session(ctx, req, &result);
+    result
+}
+
+fn record_session(ctx: &RunCtx, req: &InvokeRequest, result: &Result<AgentOutput, AgentError>) {
+    let session = match result {
+        Ok(o) => o.session.as_ref(),
+        Err(e) => e.session.as_ref(),
+    };
+    let (Some(session), Ok(iid)) = (session, req.issue_iid.parse::<i64>()) else {
+        return;
+    };
+    let run_id = req.run_id.as_deref();
+    ctx.emit(
+        crate::agent_session::EVENT_TYPE,
+        run_id,
+        EventFields {
+            issue_run_id: run_id.map(|r| format!("{r}_{}_{}", req.alias, req.issue_iid)),
+            project: Some(req.alias.clone()),
+            issue_iid: Some(iid),
+            data: Some(session.to_event_data()),
+        },
+    );
+}
+
+fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput, AgentError> {
     let fail = |m: String| AgentError {
+        session: None,
         message: m,
         cost_usd: None,
     };
@@ -858,6 +890,7 @@ fn invoke_doctor(
         .clone()
         .or_else(|| std::env::var("LOOP_RUN_ID").ok().filter(|v| !v.is_empty()))
         .ok_or_else(|| AgentError {
+            session: None,
             message: "the setup doctor needs a run_id to locate its result file".into(),
             cost_usd: None,
         })?;
@@ -1019,6 +1052,7 @@ fn issue_dirs(config_path: &Path, alias: &str, issue_iid: &str) -> Vec<String> {
 /// config (offline runs may not call `loopx worktree new`).
 fn offline_worktree(alias: &str, issue_iid: &str) -> Result<String, AgentError> {
     let fail = |message: String| AgentError {
+        session: None,
         message,
         cost_usd: None,
     };
@@ -1036,6 +1070,7 @@ fn worktree_root() -> Result<String, AgentError> {
     Config::load(&default_config_path())
         .and_then(|c| c.worktree_root())
         .map_err(|e| AgentError {
+            session: None,
             message: e.to_string(),
             cost_usd: None,
         })
@@ -1263,6 +1298,32 @@ fn run_cli_with_mcp(
         path = format!("{}:{path}", dir.display());
     }
     command.env("PATH", path);
+    let cwd = command
+        .get_current_dir()
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
+    let config_dir_var = if ai_cli == "codex" {
+        "CODEX_HOME"
+    } else {
+        "CLAUDE_CONFIG_DIR"
+    };
+    let config_dir = command
+        .get_envs()
+        .find(|(k, _)| *k == config_dir_var)
+        .and_then(|(_, v)| v)
+        .map(PathBuf::from);
+    let session_of = |envelope: Option<&Value>, stderr: &str| {
+        let cwd = cwd.as_deref()?;
+        match envelope {
+            Some(e) if ai_cli == "claude" => {
+                AgentSession::from_claude_envelope(e, cwd, config_dir.as_deref())
+            }
+            _ if ai_cli == "codex" => {
+                AgentSession::from_codex_stderr(stderr, cwd, config_dir.as_deref())
+            }
+            _ => None,
+        }
+    };
     let timeout = std::time::Duration::from_secs_f64(timeout_seconds.max(0.0));
     let watched = proc::run_watched(&mut command, None, Some(timeout), stall.as_ref());
     if stall.is_some() && issue.is_some() {
@@ -1274,6 +1335,7 @@ fn run_cli_with_mcp(
             let detail = could_not_start(ai_cli, &argv[0], &e);
             report_failure("failed to start", &detail, &detail, None);
             return Err(AgentError {
+                session: None,
                 message: detail,
                 cost_usd: None,
             });
@@ -1318,6 +1380,7 @@ fn run_cli_with_mcp(
         };
         report_failure(&reason, &detail, &said, event_reason);
         return Err(AgentError {
+            session: session_of(envelope.as_ref(), &out.stderr),
             message: if limited && !budget {
                 format!("{USAGE_LIMIT_PREFIX}{}", redact(&said))
             } else {
@@ -1327,8 +1390,10 @@ fn run_cli_with_mcp(
         });
     }
 
+    let mut session = session_of(None, &out.stderr);
     let (result_text, cost_usd, usage) = if ai_cli == "claude" {
         let parsed = parse_envelope(&out.stdout);
+        session = session_of(parsed.as_ref(), &out.stderr);
         if let Some(p) = parsed
             .as_ref()
             .filter(|p| p.get("is_error").is_some_and(crate::loop_serialize::truthy))
@@ -1347,6 +1412,7 @@ fn run_cli_with_mcp(
                 },
             );
             return Err(AgentError {
+                session: session_of(Some(p), &out.stderr),
                 message: if limited {
                     format!("{USAGE_LIMIT_PREFIX}{}", redact(&said))
                 } else {
@@ -1377,6 +1443,7 @@ fn run_cli_with_mcp(
                     limited.then_some("usage_limit"),
                 );
                 return Err(AgentError {
+                    session: None,
                     message: if limited {
                         format!("{USAGE_LIMIT_PREFIX}{}", redact(&message))
                     } else {
@@ -1398,6 +1465,7 @@ fn run_cli_with_mcp(
         ctx.log(&format!("{ai_cli} stderr:\n{}", redact(&out.stderr)));
     }
     Ok(AgentOutput {
+        session,
         cost_usd,
         usage,
         text: result_text,
@@ -6148,6 +6216,7 @@ mod tests {
 
     fn failing() -> Result<AgentOutput, AgentError> {
         Err(AgentError {
+            session: None,
             message: "boom".into(),
             cost_usd: None,
         })
@@ -6524,12 +6593,14 @@ mod tests {
                     }
                     Step::DoctorCrash => {
                         return Err(AgentError {
+                            session: None,
                             message: "timed out after 1500s".into(),
                             cost_usd: Some(1.0),
                         })
                     }
                     Step::Reply(text) => {
                         return Ok(AgentOutput {
+                            session: None,
                             cost_usd: Some(0.25),
                             usage: None,
                             text: text.to_string(),
@@ -8502,6 +8573,7 @@ mod tests {
         let invoker: Invoker = Arc::new(move |req| {
             st.lock().unwrap().push(req.issue_iid.clone());
             Err(AgentError {
+                session: None,
                 message: format!("{USAGE_LIMIT_PREFIX}You've hit your 5-hour limit"),
                 cost_usd: None,
             })
@@ -10406,6 +10478,113 @@ mod mcp_tests {
         let all = serde_json::to_string(&ev).unwrap();
         assert!(!all.contains("s3cret-value"), "{all}");
         assert!(all.contains("mcp.attached"), "{all}");
+    }
+
+    fn envelope_script(dir: &Path, body: &str, code: i32) -> PathBuf {
+        crate::agents::testutil::script(
+            dir,
+            "fake-claude",
+            &format!("cat <<'EOF'\n{body}\nEOF\nexit {code}"),
+        )
+    }
+
+    const SESSION_ID: &str = "5f0c1a2b-3c4d-4e5f-8a9b-0c1d2e3f4a5b";
+
+    fn run_fake_claude(
+        script: &Path,
+        config_dir: &Path,
+        d: &Path,
+    ) -> Result<AgentOutput, AgentError> {
+        let f = Arc::new(Fixture::new());
+        let ctx = mcp_ctx(d, &f);
+        let args = vec![script.display().to_string(), "-p".into(), "P".into()];
+        let env = vec![(
+            "CLAUDE_CONFIG_DIR".to_string(),
+            config_dir.display().to_string(),
+        )];
+        run_cli_with_mcp(
+            &ctx,
+            "claude",
+            &args,
+            30.0,
+            Some(("web", "3")),
+            &env,
+            None,
+            None,
+        )
+    }
+
+    #[test]
+    fn claude_call_records_its_session() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let script = envelope_script(
+            d.path(),
+            &format!(
+                r#"{{"type":"result","is_error":false,"result":"ok","session_id":"{SESSION_ID}"}}"#
+            ),
+            0,
+        );
+        let out = run_fake_claude(&script, &cfg, d.path()).unwrap();
+        let s = out.session.expect("session recorded");
+        assert_eq!(s.cli, "claude");
+        assert_eq!(s.session_id, SESSION_ID);
+        assert_eq!(s.cwd, std::env::current_dir().unwrap());
+        assert_eq!(s.config_dir.as_deref(), Some(cfg.as_path()));
+    }
+
+    #[test]
+    fn failed_claude_call_still_records_its_session() {
+        let d = tempfile::tempdir().unwrap();
+        let cfg = d.path().join("cfg");
+        let body = format!(
+            r#"{{"type":"result","is_error":true,"subtype":"error_during_execution","session_id":"{SESSION_ID}"}}"#
+        );
+        for code in [0, 1] {
+            let script = envelope_script(d.path(), &body, code);
+            let err = run_fake_claude(&script, &cfg, d.path()).unwrap_err();
+            let s = err.session.expect("session recorded");
+            assert_eq!(s.session_id, SESSION_ID);
+        }
+    }
+
+    #[test]
+    fn invoke_request_emits_the_session_event() {
+        let f = Arc::new(Fixture::new());
+        let d = tempfile::tempdir().unwrap();
+        let ctx = mcp_ctx(d.path(), &f);
+        let session = crate::agent_session::AgentSession::new(
+            "claude",
+            SESSION_ID,
+            Path::new("/work/tree"),
+            Some(Path::new("/cfg")),
+        )
+        .unwrap();
+        let req = InvokeRequest {
+            alias: "web".into(),
+            issue_iid: "3".into(),
+            mode: InvokeMode::Single,
+            feedback: None,
+            gate: false,
+            run_id: Some("r1".into()),
+            max_budget_usd: None,
+            timeout_seconds: 1.0,
+            doctor: None,
+            mcp_servers: Vec::new(),
+            phase: None,
+        };
+        let ok: Result<AgentOutput, AgentError> = Ok(AgentOutput {
+            session: Some(session.clone()),
+            ..AgentOutput::default()
+        });
+        record_session(&ctx, &req, &ok);
+        let ev = events(&ctx);
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0]["event_type"], crate::agent_session::EVENT_TYPE);
+        assert_eq!(ev[0]["issue_run_id"], "r1_web_3");
+        assert_eq!(ev[0]["project"], "web");
+        assert_eq!(ev[0]["issue_iid"], 3);
+        assert_eq!(ev[0]["data"], session.to_event_data());
     }
 
     /// Claude-style path globs: `**` crosses `/`, `*` does not.
