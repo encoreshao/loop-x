@@ -6,7 +6,6 @@
 //! Three agent-invocation shapes share one subprocess boundary
 //! ([`CliInvoker`]): the dashboard's on-demand single issue, one issue inside the
 //! scheduled batch, and the batch's single end-of-run wrap-up.
-#![allow(clippy::result_large_err)]
 
 use crate::agent_guard;
 use crate::agent_session::AgentSession;
@@ -634,7 +633,7 @@ pub struct AgentOutput {
 pub struct AgentError {
     pub message: String,
     pub cost_usd: Option<f64>,
-    pub session: Option<AgentSession>,
+    pub session: Option<Box<AgentSession>>,
 }
 
 /// The one agent boundary. Tests substitute their own.
@@ -682,7 +681,7 @@ fn invoke_request(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput, Agen
 fn record_session(ctx: &RunCtx, req: &InvokeRequest, result: &Result<AgentOutput, AgentError>) {
     let session = match result {
         Ok(o) => o.session.as_ref(),
-        Err(e) => e.session.as_ref(),
+        Err(e) => e.session.as_deref(),
     };
     let (Some(session), Ok(iid)) = (session, req.issue_iid.parse::<i64>()) else {
         return;
@@ -1380,7 +1379,7 @@ fn run_cli_with_mcp(
         };
         report_failure(&reason, &detail, &said, event_reason);
         return Err(AgentError {
-            session: session_of(envelope.as_ref(), &out.stderr),
+            session: session_of(envelope.as_ref(), &out.stderr).map(Box::new),
             message: if limited && !budget {
                 format!("{USAGE_LIMIT_PREFIX}{}", redact(&said))
             } else {
@@ -1412,7 +1411,7 @@ fn run_cli_with_mcp(
                 },
             );
             return Err(AgentError {
-                session: session_of(Some(p), &out.stderr),
+                session: session_of(Some(p), &out.stderr).map(Box::new),
                 message: if limited {
                     format!("{USAGE_LIMIT_PREFIX}{}", redact(&said))
                 } else {

@@ -2,7 +2,6 @@
 //! planner decides and plans, the coder implements the plan test-first, and
 //! the tester proves each acceptance criterion. The `agent_review` verifier
 //! that runs afterwards is the reviewer.
-#![allow(clippy::result_large_err)]
 
 use crate::issue_runner::{
     AgentError, AgentOutput, InvokeRequest, Invoker, PhaseCall, USAGE_LIMIT_PREFIX,
