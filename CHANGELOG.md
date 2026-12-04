@@ -14,6 +14,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Added
 
 - All loops › a loop › History: delete a single run report, or clear the loop's whole history, each after a confirmation.
+- Runs › History: Clear history for the Issue Loop and Topic Monitor sections, after a confirmation.
 
 ### Changed
 

@@ -2,7 +2,9 @@ html.escape(_t('Run History'))
 html.escape(_t('Every archived run report, most recent first.'))
 _SECTION_ICON_HISTORY
 html.escape(_t('Issue Loop'))
+gitlab_clear
 gitlab_items
 _SECTION_ICON_TOPIC_MONITOR
 html.escape(_t('Topic Monitor'))
+topic_clear
 topic_items

@@ -786,24 +786,42 @@ fn history_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> Strin
         }
         groups
     };
-    let clear = if runs.is_empty() {
-        String::new()
-    } else {
-        format!(
-            "<form method='post' action='/loops/{}/history/clear' class='history-clear'>{}\
-<button type='submit' class='btn btn-warning history-clear-btn' data-confirm='{}'>\
-<svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg>{}</button></form>",
-            pyfmt::quote(name, "/"),
-            ctx.csrf_input(),
-            h(&ctx.tf("Delete all {count} run reports of this loop? This can't be undone.", &[("count", &runs.len().to_string())])),
-            h(&ctx.t("Clear history"))
-        )
-    };
+    let clear = clear_history_form(ctx, &format!("/loops/{}/history/clear", pyfmt::quote(name, "/")), runs.len());
     format!(
         "{}<section class='card'><div class='section-header'><h2>{}</h2>{clear}</div>{inner}</section>",
         flash_html(flash, ok),
         h(&ctx.t("History"))
     )
+}
+
+/// The "Clear history" button for a section header; empty when there is nothing to clear.
+pub(super) fn clear_history_form(ctx: &UiCtx, action: &str, count: usize) -> String {
+    if count == 0 {
+        return String::new();
+    }
+    format!(
+        "<form method='post' action='{}' class='history-clear'>{}\
+<button type='submit' class='btn btn-warning history-clear-btn' data-confirm='{}'>\
+<svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg>{}</button></form>",
+        h(action),
+        ctx.csrf_input(),
+        h(&ctx.tf("Delete all {count} run reports of this loop? This can't be undone.", &[("count", &count.to_string())])),
+        h(&ctx.t("Clear history"))
+    )
+}
+
+/// Deletes every listed report in `dir`, then redirects to `back` with a summary.
+pub(super) fn clear_reports(ctx: &UiCtx, dir: &Path, files: &[String], back: &str) -> UiResponse {
+    let failed = files.iter().filter(|f| std::fs::remove_file(dir.join(f)).is_err()).count();
+    let deleted = (files.len() - failed).to_string();
+    if failed > 0 {
+        let msg = ctx.tf(
+            "Deleted {count} run reports; {failed} couldn't be deleted",
+            &[("count", &deleted), ("failed", &failed.to_string())],
+        );
+        return UiResponse::flash_redirect(false, &msg, back);
+    }
+    UiResponse::flash_redirect(true, &ctx.tf("Deleted {count} run reports", &[("count", &deleted)]), back)
 }
 
 fn history_back(name: &str) -> String {
@@ -839,17 +857,7 @@ fn clear_history(ctx: &UiCtx) -> UiResponse {
     let Some(dir) = history_dir_of(ctx, name) else {
         return UiResponse::flash_redirect(false, &ctx.tf("Unknown loop {name}", &[("name", name)]), "/loops");
     };
-    let files = history_files(ctx.state, name);
-    let failed = files.iter().filter(|f| std::fs::remove_file(dir.join(f)).is_err()).count();
-    let deleted = (files.len() - failed).to_string();
-    if failed > 0 {
-        let msg = ctx.tf(
-            "Deleted {count} run reports; {failed} couldn't be deleted",
-            &[("count", &deleted), ("failed", &failed.to_string())],
-        );
-        return UiResponse::flash_redirect(false, &msg, &back);
-    }
-    UiResponse::flash_redirect(true, &ctx.tf("Deleted {count} run reports", &[("count", &deleted)]), &back)
+    clear_reports(ctx, &dir, &history_files(ctx.state, name), &back)
 }
 
 // ---- Settings ----------------------------------------------------------------------------------

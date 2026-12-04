@@ -141,7 +141,7 @@
 
 <div class="grid">
 <section class="card">
-<div class="section-header"><svg class='icon' aria-hidden='true'><use href='#i-history'/></svg><h2>Boucle de tickets</h2></div>
+<div class="section-header"><svg class='icon' aria-hidden='true'><use href='#i-history'/></svg><h2>Boucle de tickets</h2><form method='post' action='/history/clear' class='history-clear'><input type='hidden' name='csrf_token' value="golden-csrf-token"><button type='submit' class='btn btn-warning history-clear-btn' data-confirm='Supprimer les 3 rapports d&#x27;exécution de cette boucle ? Cette action est irréversible.'><svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg>Effacer l&#x27;historique</button></form></div>
 
 <div class='history-entry'>
 <div class='history-entry-header'>
@@ -187,7 +187,7 @@
 
 <div class="grid">
 <section class="card">
-<div class="section-header"><svg class='icon' aria-hidden='true'><use href='#i-newspaper'/></svg><h2>Veille de sujets</h2></div>
+<div class="section-header"><svg class='icon' aria-hidden='true'><use href='#i-newspaper'/></svg><h2>Veille de sujets</h2><form method='post' action='/topic-monitor/history/clear' class='history-clear'><input type='hidden' name='csrf_token' value="golden-csrf-token"><button type='submit' class='btn btn-warning history-clear-btn' data-confirm='Supprimer les 3 rapports d&#x27;exécution de cette boucle ? Cette action est irréversible.'><svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg>Effacer l&#x27;historique</button></form></div>
 
 <div class='history-entry'>
 <div class='history-entry-header'>

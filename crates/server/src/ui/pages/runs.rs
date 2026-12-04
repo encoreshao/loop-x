@@ -33,6 +33,8 @@ pub fn register(r: &mut Registry) {
     r.post("/topic-monitor/run-now", run_topic);
     r.post("/inbox/run-now", run_inbox);
     r.post("/loops/:name/run-now", run_loop);
+    r.post("/history/clear", clear_gitlab_history);
+    r.post("/topic-monitor/history/clear", clear_topic_history);
     // Python only checks the token once the path ends in `/delete`; anything
     // else under these prefixes is a plain 404.
     r.post_unchecked("/history/*rest", delete_history);
@@ -337,6 +339,8 @@ fn history_body(ctx: &UiCtx) -> String {
 
     let mut scope = Scope::new(ctx.lang);
     scope
+        .var("gitlab_clear", super::loops::clear_history_form(ctx, "/history/clear", run_history::list_run_history(&hist).len()))
+        .var("topic_clear", super::loops::clear_history_form(ctx, "/topic-monitor/history/clear", run_history::list_topic_history(None, &topic_dir).len()))
         .var("gitlab_items", if gitlab.is_empty() { none_yet.clone() } else { gitlab })
         .var("topic_items", if topic.is_empty() { none_yet } else { topic });
     render("runs_history_body", &scope)
@@ -726,6 +730,16 @@ fn delete_topic_history(ctx: &UiCtx) -> UiResponse {
     delete_in(ctx, "/topic-monitor/history/", topic_history_dir(ctx))
 }
 
+fn clear_gitlab_history(ctx: &UiCtx) -> UiResponse {
+    let dir = history_dir(ctx);
+    super::loops::clear_reports(ctx, &dir, &run_history::list_run_history(&dir), "/runs?view=history")
+}
+
+fn clear_topic_history(ctx: &UiCtx) -> UiResponse {
+    let dir = topic_history_dir(ctx);
+    super::loops::clear_reports(ctx, &dir, &run_history::list_topic_history(None, &dir), "/runs?view=history")
+}
+
 #[cfg(test)]
 mod return_path_tests {
     use super::gitlab_return_path;
@@ -778,5 +792,76 @@ mod trigger_named_tests {
         let state = state_with_plugin(dir.path());
         assert!(trigger_named(&state, "nope-loop").is_none());
         assert!(trigger_named(&state, "../etc").is_none());
+    }
+}
+
+#[cfg(test)]
+mod clear_history_tests {
+    use crate::ui::routes::{UiRequest, UiResponse};
+    use crate::ui::UiState;
+    use axum::http::Method;
+    use std::path::{Path, PathBuf};
+
+    fn fixture() -> (tempfile::TempDir, UiState, PathBuf, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        let gitlab = d.path().join("outputs/history");
+        let topic = d.path().join("outputs/topic-monitor/history");
+        for (dir, files) in [(&gitlab, ["2026-12-01_080000.md", "2026-12-02_080000.md"]), (&topic, ["2026-12-01-ai.md", "2026-12-02-ai.md"])] {
+            std::fs::create_dir_all(dir).unwrap();
+            for f in files {
+                std::fs::write(dir.join(f), "# run\n").unwrap();
+            }
+            std::fs::write(dir.join("keep.json"), "{}").unwrap();
+        }
+        (d, st, gitlab, topic)
+    }
+
+    fn post(st: &UiState, path: &str, body: &str) -> UiResponse {
+        st.registry
+            .dispatch(st, &UiRequest::new(Method::POST, path).with_body(body.to_string()))
+            .unwrap()
+    }
+
+    fn md_count(dir: &Path) -> usize {
+        std::fs::read_dir(dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".md")).count()
+    }
+
+    #[test]
+    fn the_history_view_offers_clear_all_for_each_section_with_runs() {
+        let (_d, st, _g, topic) = fixture();
+        std::fs::remove_dir_all(&topic).unwrap();
+        let html = st.registry.dispatch(&st, &UiRequest::get("/runs?view=history")).unwrap().body_text();
+        assert!(html.contains("action='/history/clear'"), "{html}");
+        assert!(!html.contains("action='/topic-monitor/history/clear'"), "{html}");
+    }
+
+    #[test]
+    fn clearing_the_issue_loop_history_removes_only_its_reports() {
+        let (_d, st, gitlab, topic) = fixture();
+        let r = post(&st, "/history/clear", "csrf_token=tok");
+        let to = r.header("Location").unwrap();
+        assert!(to.starts_with("/runs?view=history&flash=") && to.contains("ok=1"), "{to}");
+        assert_eq!(md_count(&gitlab), 0);
+        assert!(gitlab.join("keep.json").exists());
+        assert_eq!(md_count(&topic), 2);
+    }
+
+    #[test]
+    fn clearing_the_topic_history_removes_only_its_reports() {
+        let (_d, st, gitlab, topic) = fixture();
+        let r = post(&st, "/topic-monitor/history/clear", "csrf_token=tok");
+        assert!(r.header("Location").unwrap().contains("ok=1"));
+        assert_eq!(md_count(&topic), 0);
+        assert!(topic.join("keep.json").exists());
+        assert_eq!(md_count(&gitlab), 2);
+    }
+
+    #[test]
+    fn clearing_without_csrf_is_refused() {
+        let (_d, st, gitlab, topic) = fixture();
+        assert_eq!(post(&st, "/history/clear", "").status, 403);
+        assert_eq!(post(&st, "/topic-monitor/history/clear", "csrf_token=nope").status, 403);
+        assert_eq!((md_count(&gitlab), md_count(&topic)), (2, 2));
     }
 }

@@ -6,14 +6,14 @@
 
 <div class="grid">
 <section class="card">
-<div class="section-header">⟦_SECTION_ICON_HISTORY⟧<h2>⟦html.escape(_t('Issue Loop'))⟧</h2></div>
+<div class="section-header">⟦_SECTION_ICON_HISTORY⟧<h2>⟦html.escape(_t('Issue Loop'))⟧</h2>⟦gitlab_clear⟧</div>
 ⟦gitlab_items⟧
 </section>
 </div>
 
 <div class="grid">
 <section class="card">
-<div class="section-header">⟦_SECTION_ICON_TOPIC_MONITOR⟧<h2>⟦html.escape(_t('Topic Monitor'))⟧</h2></div>
+<div class="section-header">⟦_SECTION_ICON_TOPIC_MONITOR⟧<h2>⟦html.escape(_t('Topic Monitor'))⟧</h2>⟦topic_clear⟧</div>
 ⟦topic_items⟧
 </section>
 </div>

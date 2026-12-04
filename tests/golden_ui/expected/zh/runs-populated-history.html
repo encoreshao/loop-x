@@ -141,7 +141,7 @@
 
 <div class="grid">
 <section class="card">
-<div class="section-header"><svg class='icon' aria-hidden='true'><use href='#i-history'/></svg><h2>议题循环</h2></div>
+<div class="section-header"><svg class='icon' aria-hidden='true'><use href='#i-history'/></svg><h2>议题循环</h2><form method='post' action='/history/clear' class='history-clear'><input type='hidden' name='csrf_token' value="golden-csrf-token"><button type='submit' class='btn btn-warning history-clear-btn' data-confirm='删除此循环的全部 3 份运行报告？此操作无法撤销。'><svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg>清空历史</button></form></div>
 
 <div class='history-entry'>
 <div class='history-entry-header'>
@@ -187,7 +187,7 @@
 
 <div class="grid">
 <section class="card">
-<div class="section-header"><svg class='icon' aria-hidden='true'><use href='#i-newspaper'/></svg><h2>主题监控</h2></div>
+<div class="section-header"><svg class='icon' aria-hidden='true'><use href='#i-newspaper'/></svg><h2>主题监控</h2><form method='post' action='/topic-monitor/history/clear' class='history-clear'><input type='hidden' name='csrf_token' value="golden-csrf-token"><button type='submit' class='btn btn-warning history-clear-btn' data-confirm='删除此循环的全部 3 份运行报告？此操作无法撤销。'><svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg>清空历史</button></form></div>
 
 <div class='history-entry'>
 <div class='history-entry-header'>
