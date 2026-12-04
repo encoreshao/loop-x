@@ -11,6 +11,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- Issue loop › Projects › GitLab: once a GitLab account is added under Connectors, Add project picks that account instead of an instance and access bundle, and the project uses the account's URL and token.
+
 ## [0.21.0] - 2026-12-04
 
 ### Added

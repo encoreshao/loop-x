@@ -1313,6 +1313,7 @@
   "Pull request #{number}": "Pull request #{number}",
   "A project alias may only use letters, digits, '.', '_' and '-'": "Un alias de projet ne peut contenir que des lettres, des chiffres, '.', '_' et '-'",
   "The repository must be owner/name": "Le dépôt doit être au format owner/name",
+  "The repository must be namespace/project": "Le dépôt doit être au format namespace/project",
   "{name} is already a GitLab project": "{name} est déjà un projet GitLab",
   "Repository": "Dépôt",
   "Checkout": "Copie locale",

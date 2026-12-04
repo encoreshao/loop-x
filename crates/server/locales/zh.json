@@ -1313,6 +1313,7 @@
   "Pull request #{number}": "拉取请求 #{number}",
   "A project alias may only use letters, digits, '.', '_' and '-'": "项目别名只能包含字母、数字、'.'、'_' 和 '-'",
   "The repository must be owner/name": "仓库必须是 owner/name 格式",
+  "The repository must be namespace/project": "仓库必须是 namespace/project 格式",
   "{name} is already a GitLab project": "{name} 已经是 GitLab 项目",
   "Repository": "仓库",
   "Checkout": "检出目录",

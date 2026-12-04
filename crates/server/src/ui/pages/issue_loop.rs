@@ -1754,13 +1754,14 @@ fn connected_settings_form(
     ctx: &UiCtx,
     alias: &str,
     project: &Value,
+    provider: Provider,
     accounts: &[(String, String)],
     csrf: &str,
 ) -> String {
     let host = &project["code_host"];
     let fields = format!(
         "{}{}{}{}{}",
-        proj_field(ctx, "Repository", 2, input_text("repo", &text(host, "repo"), "owner/name", "")),
+        proj_field(ctx, "Repository", 2, input_text("repo", &text(host, "repo"), repo_placeholder(provider), "")),
         proj_field(ctx, "Account", 2, super::loops_common::custom_select("account", accounts, Some(&text(host, "account")), None)),
         proj_field(
             ctx,
@@ -1976,6 +1977,25 @@ fn is_issues_only(project: &Value) -> bool {
     text(project, "local_path").trim().is_empty()
 }
 
+/// The GitLab Add project form when no GitLab account was added under Connectors: the
+/// project names an instance (and optional access bundle) from `~/.gitlab/config.json`.
+fn legacy_add_project_form(ctx: &UiCtx, csrf: &str, instance_names: &[String], bundle_names: &[String]) -> String {
+    add_project_panel(
+        ctx,
+        csrf,
+        "/settings/gitlab/projects",
+        format!(
+            "{}{}{}{}{}{}",
+            proj_field(ctx, "Local checkout", 6, checkout_input(ctx, "")),
+            proj_field(ctx, "Alias", 2, input_text("alias", "", &esc_t(ctx, "project alias"), " required")),
+            proj_field(ctx, "Repository", 4, input_text("project_id", "", "namespace/project", " required")),
+            proj_field(ctx, "Instance", 2, custom_select_plain("instance", instance_names, None, None)),
+            proj_field(ctx, "Bundle", 2, custom_select_plain("bundle", bundle_names, None, Some(&ctx.t("(use instance default)")))),
+            proj_field(ctx, "Target branch", 2, input_text("target_branch", "", &esc_t(ctx, "target branch"), "")),
+        ),
+    )
+}
+
 fn settings_fragment_html(ctx: &UiCtx) -> String {
     let gitlab_config = read_json_or_empty(&gitlab_config_path(ctx));
     let slack_config = read_json_or_empty(&slack_config_path(ctx));
@@ -2053,6 +2073,9 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
             &csrf,
         ));
     }
+    let gitlab_accounts: Vec<ConnectedAccount> =
+        connected_accounts(ctx).into_iter().filter(|a| a.provider == Provider::Gitlab).collect();
+    rows.extend(connected_cards(ctx, tracked, &csrf, &gitlab_accounts));
     let mut projects_html = if rows.is_empty() {
         format!("<p>{}</p>", et("(no project aliases configured)"))
     } else {
@@ -2071,20 +2094,12 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
             pyfmt::escape(&ctx.tf("{alias}: no matching GitLab alias", &[("alias", alias)]))
         ));
     }
-    let add_project_form = add_project_panel(
-        ctx,
-        &csrf,
-        "/settings/gitlab/projects",
-        format!(
-            "{}{}{}{}{}{}",
-            proj_field(ctx, "Local checkout", 6, checkout_input(ctx, "")),
-            proj_field(ctx, "Alias", 2, input_text("alias", "", &esc_t(ctx, "project alias"), " required")),
-            proj_field(ctx, "Repository", 4, input_text("project_id", "", "namespace/project", " required")),
-            proj_field(ctx, "Instance", 2, custom_select_plain("instance", &instance_names, None, None)),
-            proj_field(ctx, "Bundle", 2, custom_select_plain("bundle", &bundle_names, None, Some(&t("(use instance default)")))),
-            proj_field(ctx, "Target branch", 2, input_text("target_branch", "", &esc_t(ctx, "target branch"), "")),
-        ),
-    );
+    // A GitLab account added under Connectors brings its own URL and token: no instance to pick.
+    let add_project_form = if !gitlab_accounts.is_empty() {
+        connected_add_form(ctx, &csrf, Provider::Gitlab, &gitlab_accounts)
+    } else {
+        legacy_add_project_form(ctx, &csrf, &instance_names, &bundle_names)
+    };
 
     let field = |label: &str, hint: &str, input: String| {
         format!(
@@ -2968,15 +2983,17 @@ struct ConnectedAccount {
     api_url: String,
 }
 
-/// Every enabled account of a connected provider (GitHub today; any provider
-/// added to `Provider::ALL` with `connected()` shows up here on its own).
+/// Every enabled issue-tracking account a project can be bound to: any account of a
+/// connected provider (GitHub...), and the GitLab accounts added under Connectors. GitLab
+/// instances from `~/.gitlab/config.json` keep their alias form instead.
 fn connected_accounts(ctx: &UiCtx) -> Vec<ConnectedAccount> {
     let paths = super::connectors::paths(ctx.state);
     loopx_core::connectors_config::accounts_with_capability(loopx_core::connectors::ISSUES, &paths)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|a| {
-            let provider = Provider::from_kind(&a.kind).filter(|p| p.connected())?;
+            let provider = Provider::from_kind(&a.kind)
+                .filter(|p| p.connected() || a.managed_by == loopx_core::connectors_config::NATIVE)?;
             let name = if a.label.is_empty() { a.id.clone() } else { format!("{} ({})", a.label, a.id) };
             Some(ConnectedAccount {
                 label: format!("{name} \u{b7} {}", provider.label()),
@@ -3068,14 +3085,16 @@ fn add_connected_project(ctx: &UiCtx, f: &ConnectedProjectForm<'_>) -> (bool, St
         return (false, name_msg(ctx, "Unknown account: {name}", account));
     };
     if !repo_ok(provider, repo) {
-        return (false, ctx.t("The repository must be owner/name"));
+        return match provider {
+            Provider::Github => (false, ctx.t("The repository must be owner/name")),
+            Provider::Gitlab => (false, ctx.t("The repository must be namespace/project")),
+        };
     }
     let path = projects_path(ctx);
     let mut config = read_json_or_empty(&path);
-    if let Some(existing) = config.get("projects").and_then(|p| p.get(alias)) {
-        if !loopx_core::hosted::is_hosted(existing) {
-            return (false, name_msg(ctx, "{name} is already a GitLab project", alias));
-        }
+    let legacy = config.get("projects").and_then(|p| p.get(alias)).is_some_and(|p| !loopx_core::hosted::is_hosted(p));
+    if legacy || has_key(&read_json_or_empty(&gitlab_config_path(ctx)), "projects", alias) {
+        return (false, name_msg(ctx, "{name} is already a GitLab project", alias));
     }
     let (local_path, target_branch) = (f.local_path.trim(), f.target_branch.trim());
     if local_path.is_empty() != target_branch.is_empty() {
@@ -3121,42 +3140,7 @@ fn add_connected_project(ctx: &UiCtx, f: &ConnectedProjectForm<'_>) -> (bool, St
 fn connected_section(ctx: &UiCtx, tracked: &Map<String, Value>, csrf: &str, provider: Provider) -> String {
     let et = |s: &str| esc_t(ctx, s);
     let accounts: Vec<ConnectedAccount> = connected_accounts(ctx).into_iter().filter(|a| a.provider == provider).collect();
-    let options: Vec<(String, String)> = accounts.iter().map(|a| (a.id.clone(), a.label.clone())).collect();
-    let mut rows = Vec::new();
-    for (alias, project) in tracked.iter().filter(|(_, p)| loopx_core::hosted::is_hosted(p)) {
-        let repo = text(&project["code_host"], "repo");
-        let account_id = text(&project["code_host"], "account");
-        let Some(account) = accounts.iter().find(|a| a.id == account_id) else {
-            continue; // another provider's project, or an account that is gone (listed under All)
-        };
-        let account = Some(account);
-        let repo_html = match account.and_then(|a| a.provider.repo_web_url(&a.api_url, &repo)) {
-            Some(url) => format!(
-                "<a href='{}' target='_blank' rel='noopener'>{}</a>",
-                pyfmt::escape(&url),
-                pyfmt::escape(&repo)
-            ),
-            None => pyfmt::escape(&repo),
-        };
-        let tag = account.map_or_else(|| account_id.clone(), |a| format!("{} \u{b7} {}", a.id, a.provider.label()));
-        let subtitle = format!("{repo_html} <span class='pill pill-grey'>{}</span>", pyfmt::escape(&tag));
-        rows.push(project_card(
-            ctx,
-            &ProjectCard {
-                alias,
-                subtitle,
-                tracked: Some(project),
-                settings: connected_settings_form(ctx, alias, project, &options, csrf),
-                delete: delete_form(
-                    ctx,
-                    &format!("/settings/loop-projects/{}/remove", pyfmt::quote(alias, "")),
-                    &ctx.tf("Delete project {alias}?", &[("alias", alias)]),
-                    csrf,
-                ),
-            },
-            csrf,
-        ));
-    }
+    let rows = connected_cards(ctx, tracked, csrf, &accounts);
     let list = if rows.is_empty() {
         format!("<p>{}</p>", et("(no connected projects yet)"))
     } else {
@@ -3173,24 +3157,82 @@ fn connected_section(ctx: &UiCtx, tracked: &Map<String, Value>, csrf: &str, prov
             et("Connectors")
         )
     } else {
-        add_project_panel(
-            ctx,
-            csrf,
-            "/settings/loop-projects/connected",
-            format!(
-                "{}{}{}{}{}{}<input type='hidden' name='use_worktree' value='1'>",
-                proj_field(ctx, "Local checkout", 6, checkout_input(ctx, "")),
-                proj_field(ctx, "Alias", 2, input_text("alias", "", &esc_t(ctx, "project alias"), " required")),
-                proj_field(ctx, "Repository", 4, input_text("repo", "", "owner/name", " required")),
-                proj_field(ctx, "Account", 2, super::loops_common::custom_select("account", &options, None, None)),
-                proj_field(ctx, "Login", 2, input_text("assignee_username", "", &esc_t(ctx, "Login there (optional)"), "")),
-                proj_field(ctx, "Target branch", 2, input_text("target_branch", "", &esc_t(ctx, "target branch"), "")),
-            ),
-        )
+        connected_add_form(ctx, csrf, provider, &accounts)
     };
     format!(
         "<p class='subtitle'>{}{manage}</p>{list}{form}",
         pyfmt::escape_text(&ctx.t("Projects on a connected account, such as GitHub. The loop works the issues assigned to you there and opens pull requests, the same way it works GitLab issues. The login defaults to the account's own; leave the checkout and target branch empty to track issues only."))
+    )
+}
+
+/// The cards of the projects tracked through one of `accounts`.
+fn connected_cards(ctx: &UiCtx, tracked: &Map<String, Value>, csrf: &str, accounts: &[ConnectedAccount]) -> Vec<String> {
+    let options = account_options(accounts);
+    let mut rows = Vec::new();
+    for (alias, project) in tracked.iter().filter(|(_, p)| loopx_core::hosted::is_hosted(p)) {
+        let repo = text(&project["code_host"], "repo");
+        let account_id = text(&project["code_host"], "account");
+        let Some(account) = accounts.iter().find(|a| a.id == account_id) else {
+            continue; // another provider's project, or an account that is gone (listed under All)
+        };
+        let repo_html = match account.provider.repo_web_url(&account.api_url, &repo) {
+            Some(url) => format!(
+                "<a href='{}' target='_blank' rel='noopener'>{}</a>",
+                pyfmt::escape(&url),
+                pyfmt::escape(&repo)
+            ),
+            None => pyfmt::escape(&repo),
+        };
+        let tag = format!("{} \u{b7} {}", account.id, account.provider.label());
+        let subtitle = format!("{repo_html} <span class='pill pill-grey'>{}</span>", pyfmt::escape(&tag));
+        rows.push(project_card(
+            ctx,
+            &ProjectCard {
+                alias,
+                subtitle,
+                tracked: Some(project),
+                settings: connected_settings_form(ctx, alias, project, account.provider, &options, csrf),
+                delete: delete_form(
+                    ctx,
+                    &format!("/settings/loop-projects/{}/remove", pyfmt::quote(alias, "")),
+                    &ctx.tf("Delete project {alias}?", &[("alias", alias)]),
+                    csrf,
+                ),
+            },
+            csrf,
+        ));
+    }
+    rows
+}
+
+fn account_options(accounts: &[ConnectedAccount]) -> Vec<(String, String)> {
+    accounts.iter().map(|a| (a.id.clone(), a.label.clone())).collect()
+}
+
+/// How a repository path looks on `provider`.
+fn repo_placeholder(provider: Provider) -> &'static str {
+    match provider {
+        Provider::Github => "owner/name",
+        Provider::Gitlab => "namespace/project",
+    }
+}
+
+/// The Add project form for a connector account: the account replaces GitLab's instance and
+/// access bundle, since its URL and token come from Connectors.
+fn connected_add_form(ctx: &UiCtx, csrf: &str, provider: Provider, accounts: &[ConnectedAccount]) -> String {
+    add_project_panel(
+        ctx,
+        csrf,
+        "/settings/loop-projects/connected",
+        format!(
+            "{}{}{}{}{}{}<input type='hidden' name='use_worktree' value='1'>",
+            proj_field(ctx, "Local checkout", 6, checkout_input(ctx, "")),
+            proj_field(ctx, "Alias", 2, input_text("alias", "", &esc_t(ctx, "project alias"), " required")),
+            proj_field(ctx, "Repository", 4, input_text("repo", "", repo_placeholder(provider), " required")),
+            proj_field(ctx, "Account", 2, super::loops_common::custom_select("account", &account_options(accounts), None, None)),
+            proj_field(ctx, "Login", 2, input_text("assignee_username", "", &esc_t(ctx, "Login there (optional)"), "")),
+            proj_field(ctx, "Target branch", 2, input_text("target_branch", "", &esc_t(ctx, "target branch"), "")),
+        ),
     )
 }
 
@@ -4057,6 +4099,77 @@ mod tests {
             let r = post(path, "local_path=&target_branch=&project_id=g%2Fweb&instance=g");
             assert!(r.header("Location").unwrap().contains("source=gitlab"), "{path}: {:?}", r.header("Location"));
         }
+    }
+
+    fn gitlab_account(sb: &Sandbox) {
+        std::fs::create_dir_all(&sb.state.home_dir).unwrap();
+        std::fs::write(
+            sb.state.home_dir.join("connectors.json"),
+            r#"[{"id": "gl-work", "type": "gitlab", "label": "Work GitLab", "settings": {"url": "https://gl.example"}}]"#,
+        )
+        .unwrap();
+    }
+
+    /// The Add project form of a rendered panel.
+    fn add_form(panel: &str) -> &str {
+        let marker = panel.find("class='proj-form proj-add'").unwrap_or_else(|| panic!("no Add project form: {panel}"));
+        let rest = &panel[panel[..marker].rfind("<form").unwrap()..];
+        &rest[..rest.find("</form>").unwrap()]
+    }
+
+    #[test]
+    fn a_gitlab_connector_account_adds_projects_without_an_instance() {
+        let sb = Sandbox::new();
+        gitlab_account(&sb);
+        sb.seed_projects(json!({"projects": {}}));
+        let gl = panel(&projects_fragment(&sb, "?source=gitlab"), "gitlab").to_string();
+        let add = add_form(&gl);
+        assert!(add.contains("action='/settings/loop-projects/connected' class='proj-form proj-add'"), "{add}");
+        assert!(add.contains("<option value='gl-work'"), "{add}");
+        assert!(add.contains("namespace/project"), "{add}");
+        assert!(!add.contains("name='instance'") && !add.contains("name='bundle'"), "{add}");
+
+        let (ok, msg) = add_github(&sb, &[("alias", "web"), ("account", "gl-work"), ("repo", "group/sub/web")]);
+        assert!(ok, "{msg}");
+        assert_eq!(sb.saved()["projects"]["web"]["code_host"], json!({"account": "gl-work", "repo": "group/sub/web"}));
+
+        let html = projects_fragment(&sb, "?source=gitlab");
+        assert!(html.contains("aria-selected='true'>GitLab <span class='badge-count'>2</span>"), "{html}");
+        let gl = panel(&html, "gitlab");
+        assert!(gl.contains("<li class='proj-card' data-alias=\"web\">"), "{gl}");
+        assert!(gl.contains("action='/settings/loop-projects/web/remove'"), "{gl}");
+        assert!(!gl.contains("no matching GitLab alias"), "{gl}");
+        let all = panel(&html, "all");
+        assert!(all.contains("<span class='pill pill-grey'>GitLab</span> <span class='result-time'>gl-work</span>"), "{all}");
+    }
+
+    #[test]
+    fn without_a_gitlab_connector_account_projects_still_pick_an_instance() {
+        let sb = Sandbox::new();
+        github_account(&sb);
+        sb.seed_projects(json!({"projects": {}}));
+        let gl = panel(&projects_fragment(&sb, "?source=gitlab"), "gitlab").to_string();
+        let add = add_form(&gl);
+        assert!(add.contains("action='/settings/gitlab/projects'"), "{add}");
+        assert!(add.contains("name='instance'"), "{add}");
+        assert!(!gl.contains("<option value='gh-work'"), "{gl}");
+    }
+
+    #[test]
+    fn a_gitlab_connector_project_returns_to_the_gitlab_tab_and_keeps_aliases_free() {
+        let sb = Sandbox::new();
+        gitlab_account(&sb);
+        std::fs::write(
+            sb.state.user_home.join(".gitlab/config.json"),
+            r#"{"instances": {"g": {"url": "https://g", "token": "t"}}, "projects": {"app": {"project_id": "g/app", "instance": "g"}}}"#,
+        )
+        .unwrap();
+        let (ok, msg) = add_github(&sb, &[("alias", "app"), ("account", "gl-work"), ("repo", "g/app")]);
+        assert!(!ok, "a GitLab alias is taken: {msg}");
+        let req = UiRequest::new(Method::POST, "/settings/loop-projects/connected")
+            .with_body("csrf_token=tok&alias=web&account=gl-work&repo=g%2Fweb");
+        let r = sb.state.registry.dispatch(&sb.state, &req).unwrap();
+        assert!(r.header("Location").unwrap().contains("source=gitlab"), "{:?}", r.header("Location"));
     }
 
     #[test]
