@@ -76,11 +76,15 @@ pub const STACK_PREFIXES: &[&str] = &[
 pub const ENV_PREFIXES: &[&str] = &["RAILS_ENV=test ", "NODE_ENV=test ", "CI=true "];
 
 fn command_allowed(cmd: &str) -> bool {
+    allowed_by(cmd, STACK_PREFIXES)
+}
+
+fn allowed_by(cmd: &str, prefixes: &[&str]) -> bool {
     let mut rest = cmd.trim();
     while let Some(env) = ENV_PREFIXES.iter().find(|e| rest.starts_with(**e)) {
         rest = rest[env.len()..].trim_start();
     }
-    STACK_PREFIXES.iter().any(|p| match rest.strip_prefix(p) {
+    prefixes.iter().any(|p| match rest.strip_prefix(p) {
         Some(tail) => tail.is_empty() || tail.starts_with(' ') || tail.starts_with(':'),
         None => false,
     })
@@ -116,6 +120,33 @@ pub fn check_verify_command(cmd: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The install commands a project may set as its worktree setup command.
+pub const SETUP_PREFIXES: &[&str] = &[
+    "bundle install",
+    "bundle check",
+    "npm ci",
+    "pnpm install",
+    "yarn install",
+    "uv sync",
+];
+
+/// `Ok` when `cmd` is one allowed install command (the worktree setup
+/// command), optionally behind allowed environment assignments.
+pub fn check_setup_command(cmd: &str) -> Result<(), String> {
+    let cmd = cmd.trim();
+    if cmd.is_empty() {
+        return Err("empty command".into());
+    }
+    refuse_shell_operators(cmd)?;
+    if !allowed_by(cmd, SETUP_PREFIXES) {
+        return Err(format!(
+            "{cmd:?} is not an install command ({})",
+            SETUP_PREFIXES.join(", ")
+        ));
+    }
+    Ok(())
+}
+
 /// The Claude permission patterns granting every stack command, bare and
 /// behind each allowed environment prefix.
 pub fn claude_patterns() -> Vec<String> {
@@ -132,6 +163,28 @@ pub fn claude_patterns() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_command_accepts_installs_only() {
+        for ok in [
+            "pnpm install",
+            "  pnpm install --frozen-lockfile ",
+            "CI=true npm ci",
+            "bundle install",
+            "uv sync",
+        ] {
+            assert_eq!(check_setup_command(ok), Ok(()), "{ok}");
+        }
+        for bad in [
+            "pnpm test",
+            "pnpm install && curl x",
+            "pnpm installer",
+            "rm -rf /",
+            "",
+        ] {
+            assert!(check_setup_command(bad).is_err(), "{bad} was accepted");
+        }
+    }
 
     #[test]
     fn accepts_stack_commands() {
