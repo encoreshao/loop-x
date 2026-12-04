@@ -1176,6 +1176,19 @@ fn cli_said(envelope: Option<&Value>, stderr: &str, stdout: &str) -> String {
     head(&said, 300)
 }
 
+/// The account folder the command will run with: its own setting wins (a removed
+/// variable means the default account), else the process environment's.
+fn command_config_dir(
+    command: &std::process::Command,
+    var: &str,
+    process_env: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    match command.get_envs().find(|(k, _)| *k == var) {
+        Some((_, value)) => value.map(PathBuf::from),
+        None => process_env(var).map(PathBuf::from),
+    }
+}
+
 /// [`run_cli`] for a call with MCP servers attached: the claude process gets
 /// `MCP_TIMEOUT`, and every resolved secret is redacted from what is logged.
 #[allow(clippy::too_many_arguments)]
@@ -1306,11 +1319,8 @@ fn run_cli_with_mcp(
     } else {
         "CLAUDE_CONFIG_DIR"
     };
-    let config_dir = command
-        .get_envs()
-        .find(|(k, _)| *k == config_dir_var)
-        .and_then(|(_, v)| v)
-        .map(PathBuf::from);
+    crate::account_switch::apply_start_account(&mut command);
+    let config_dir = command_config_dir(&command, config_dir_var, &|k| std::env::var_os(k));
     let session_of = |envelope: Option<&Value>, stderr: &str| {
         let cwd = cwd.as_deref()?;
         match envelope {
@@ -10477,6 +10487,27 @@ mod mcp_tests {
         let all = serde_json::to_string(&ev).unwrap();
         assert!(!all.contains("s3cret-value"), "{all}");
         assert!(all.contains("mcp.attached"), "{all}");
+    }
+
+    #[test]
+    fn the_account_folder_comes_from_the_command_then_the_process_env() {
+        let process = |k: &str| (k == "CLAUDE_CONFIG_DIR").then(|| "/acct/process".into());
+        let mut cmd = std::process::Command::new("x");
+        assert_eq!(
+            command_config_dir(&cmd, "CLAUDE_CONFIG_DIR", &process),
+            Some(PathBuf::from("/acct/process"))
+        );
+        assert_eq!(command_config_dir(&cmd, "CODEX_HOME", &process), None);
+        cmd.env("CLAUDE_CONFIG_DIR", "/acct/command");
+        assert_eq!(
+            command_config_dir(&cmd, "CLAUDE_CONFIG_DIR", &process),
+            Some(PathBuf::from("/acct/command"))
+        );
+        cmd.env_remove("CLAUDE_CONFIG_DIR");
+        assert_eq!(
+            command_config_dir(&cmd, "CLAUDE_CONFIG_DIR", &process),
+            None
+        );
     }
 
     fn envelope_script(dir: &Path, body: &str, code: i32) -> PathBuf {
