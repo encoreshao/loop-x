@@ -14,6 +14,7 @@ public enum IslandChip: Equatable, Sendable {
     case openDashboard
     case runAgain(loop: String)
     case dismiss
+    case continueInTerminal(id: String)
 }
 
 public struct IslandDetail: Equatable, Sendable {
@@ -25,7 +26,8 @@ public struct IslandDetail: Equatable, Sendable {
     public static let maxRows = 6
     public static let maxSteps = 3
 
-    public static func make(task: NotchTask, events: [RecentEvent], attention: Attention?) -> IslandDetail {
+    public static func make(task: NotchTask, events: [RecentEvent], attention: Attention?,
+                            needsYou: [NeedsYouItem] = []) -> IslandDetail {
         let issue = task.detail.flatMap { $0.components(separatedBy: " · ").first }
         let scoped = events.filter { e in
             guard let issue else { return true }
@@ -47,7 +49,11 @@ public struct IslandDetail: Equatable, Sendable {
                 if let url = a.mrURL.flatMap(URL.init(string:)), ["http", "https"].contains(url.scheme?.lowercased()) {
                     chips.append(.openMergeRequest(url))
                 }
-            case .escalated: result = a.summary ?? "Needs your attention"
+            case .escalated:
+                result = a.summary ?? "Needs your attention"
+                if let id = NeedsYouItem.resumable(in: needsYou, project: a.project, iid: a.issueIid) {
+                    chips.append(.continueInTerminal(id: id))
+                }
             case .failed: result = a.summary ?? "Run failed"
             }
             if a.kind != .mrOpened { steps = Array((a.steps ?? []).suffix(maxSteps)) }

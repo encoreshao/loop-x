@@ -51,6 +51,14 @@ import Testing
         #expect(IslandDetail.make(task: task, events: [], attention: quiet).steps.isEmpty)
     }
 
+    @Test func anEscalatedTaskWithASessionGetsATerminalChip() {
+        let a = Attention(kind: .escalated, at: "2026-10-24T08:00:00Z", project: "web", issueIid: 7, reason: "stuck")
+        let items = [NeedsYouItem(id: "escalated:web#7", kind: "escalated", title: "t", resumeCommand: "claude --resume abcdef-1234")]
+        let d = IslandDetail.make(task: task, events: [], attention: a, needsYou: items)
+        #expect(d.chips.contains(.continueInTerminal(id: "escalated:web#7")))
+        #expect(!IslandDetail.make(task: task, events: [], attention: a).chips.contains(.continueInTerminal(id: "escalated:web#7")))
+    }
+
     @Test func attentionDecodesWithoutTheNewFields() throws {
         let old = try JSONDecoder().decode(Attention.self, from: Data(#"{"kind":"failed","at":"x","reason":"boom"}"#.utf8))
         #expect(old.summary == "boom")

@@ -178,6 +178,20 @@ final class AppModel: ObservableObject {
         case .openMergeRequest(let url): NSWorkspace.shared.open(url)
         case .openDashboard: openDashboard()
         case .dismiss(let key): dismissed.insert(key); recompute()
+        case .continueInTerminal(let id): continueInTerminal(id)
+        }
+    }
+
+    /// The backend writes the session's resume command and opens it in Terminal.
+    func continueInTerminal(_ id: String) {
+        guard let live = LockFile.readLive(at: backendConfig.discovery.lockURL) ?? lock else {
+            actionError = IslandAPIError.unreachable("no backend").message; return
+        }
+        actionError = nil
+        Task {
+            do { try await IslandAPI(lock: live).continueInTerminal(id: id) }
+            catch let e as IslandAPIError { actionError = e.message }
+            catch { actionError = error.localizedDescription }
         }
     }
 

@@ -39,6 +39,30 @@ import Testing
         #expect(n.style.accent == .blue)
     }
 
+    func resumable(_ command: String? = "cd '/w' && claude --resume abcdef-1234") -> NeedsYouBlock {
+        NeedsYouBlock(count: 1, items: [NeedsYouItem(id: "escalated:web#7", kind: "escalated", title: "web #7 was escalated",
+                                                     resumeCommand: command)])
+    }
+
+    @Test func anEscalationWithASessionOffersTerminal() {
+        var s = Snapshot(attention: attention(.escalated))
+        s.needsYou = resumable()
+        let n = NotchState.make(from: s, now: now)
+        #expect(n.actions.contains(.continueInTerminal(id: "escalated:web#7")))
+        let terminal = n.actions.firstIndex(of: .continueInTerminal(id: "escalated:web#7"))!
+        #expect(terminal < n.actions.firstIndex(of: .openDashboard)!)
+    }
+
+    @Test func anEscalationWithoutASessionDoesNot() {
+        var s = Snapshot(attention: attention(.escalated))
+        #expect(!NotchState.make(from: s, now: now).actions.contains { if case .continueInTerminal = $0 { true } else { false } })
+        s.needsYou = resumable(nil)
+        #expect(!NotchState.make(from: s, now: now).actions.contains { if case .continueInTerminal = $0 { true } else { false } })
+        s.needsYou = resumable()
+        s.attention = attention(.failed)
+        #expect(!NotchState.make(from: s, now: now).actions.contains { if case .continueInTerminal = $0 { true } else { false } })
+    }
+
     @Test func escalateShowsReasonAndPopsOpen() {
         let s = Snapshot(attention: attention(.escalated, reason: "tests keep failing"))
         let n = NotchState.make(from: s, now: now)

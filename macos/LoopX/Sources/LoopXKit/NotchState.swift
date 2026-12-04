@@ -30,6 +30,8 @@ public enum NotchAction: Equatable, Sendable {
     case openMergeRequest(URL)
     case openDashboard
     case dismiss(alertKey: String)
+    /// Resumes the escalated issue's agent conversation in Terminal (a Needs you item id).
+    case continueInTerminal(id: String)
 }
 
 public struct NotchState: Equatable, Sendable {
@@ -92,8 +94,10 @@ public struct NotchState: Equatable, Sendable {
             let who = describe(project: a.project, iid: a.issueIid, fallback: nil)
             switch a.kind {
             case .escalated:
+                let resume = NeedsYouItem.resumable(in: s.needsYou.items, project: a.project, iid: a.issueIid)
                 return alert(.escalate, "Needs your attention", a.summary ?? who, .orange,
-                             "exclamationmark.triangle.fill", key: a.key, extra: [.openDashboard])
+                             "exclamationmark.triangle.fill", key: a.key,
+                             extra: (resume.map { [NotchAction.continueInTerminal(id: $0)] } ?? []) + [.openDashboard])
             case .mrOpened:
                 var extra: [NotchAction] = []
                 if let url = a.mrURL.flatMap(URL.init(string:)), ["http", "https"].contains(url.scheme?.lowercased()) {

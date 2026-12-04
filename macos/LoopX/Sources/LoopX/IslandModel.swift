@@ -35,7 +35,8 @@ final class IslandModel: ObservableObject {
 
     func detail(for taskID: String) -> (NotchTask, IslandDetail)? {
         guard let task = app.notch.tasks.first(where: { $0.id == taskID }) else { return nil }
-        return (task, IslandDetail.make(task: task, events: app.snapshot.recentEvents, attention: app.snapshot.attention))
+        return (task, IslandDetail.make(task: task, events: app.snapshot.recentEvents, attention: app.snapshot.attention,
+                                        needsYou: app.snapshot.needsYou.items))
     }
 
     func send() {
@@ -164,6 +165,13 @@ final class IslandModel: ObservableObject {
         case .openDashboard: app.openDashboard()
         case .runAgain(let loop): requestRun(loop)
         case .dismiss: unpin()
+        case .continueInTerminal(let id):
+            guard let api else { status = IslandAPIError.unreachable("no backend").message; return }
+            Task {
+                do { try await api.continueInTerminal(id: id); status = "Opened in Terminal." }
+                catch let e as IslandAPIError { status = e.message }
+                catch { status = error.localizedDescription }
+            }
         }
     }
 }

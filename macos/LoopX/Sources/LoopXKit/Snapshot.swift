@@ -241,8 +241,16 @@ public struct NeedsYouItem: Codable, Equatable, Sendable, Identifiable {
     public var title: String
     public var since: String?
     public var dismissable: Bool
-    public init(id: String, kind: String, title: String, since: String? = nil, dismissable: Bool = false) {
+    /// An escalated issue's command that resumes its agent's conversation, when one was recorded.
+    public var resumeCommand: String?
+    enum CodingKeys: String, CodingKey {
+        case id, kind, title, since, dismissable
+        case resumeCommand = "resume_command"
+    }
+    public init(id: String, kind: String, title: String, since: String? = nil, dismissable: Bool = false,
+                resumeCommand: String? = nil) {
         self.id = id; self.kind = kind; self.title = title; self.since = since; self.dismissable = dismissable
+        self.resumeCommand = resumeCommand
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -251,6 +259,14 @@ public struct NeedsYouItem: Codable, Equatable, Sendable, Identifiable {
         title = (try? c.decode(String.self, forKey: .title)) ?? ""
         since = try? c.decodeIfPresent(String.self, forKey: .since)
         dismissable = (try? c.decode(Bool.self, forKey: .dismissable)) ?? false
+        resumeCommand = (try? c.decodeIfPresent(String.self, forKey: .resumeCommand)).flatMap { $0 }
+    }
+
+    /// The id of the escalated item for `project` #`iid` when it can be continued in Terminal.
+    public static func resumable(in items: [NeedsYouItem], project: String?, iid: Int?) -> String? {
+        guard let project, let iid else { return nil }
+        let id = "escalated:\(project)#\(iid)"
+        return items.first { $0.id == id && !($0.resumeCommand ?? "").isEmpty }?.id
     }
 }
 

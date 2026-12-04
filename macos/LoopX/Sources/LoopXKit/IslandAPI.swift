@@ -63,6 +63,12 @@ public struct IslandAPI: Sendable {
         _ = try await post("/api/loops/\(name)/run", [:])
     }
 
+    /// Asks the backend to resume an escalated issue's agent conversation in Terminal.
+    public func continueInTerminal(id: String) async throws {
+        do { _ = try await post("/api/needs-you/continue", ["id": id]) }
+        catch IslandAPIError.unknownLoop { throw IslandAPIError.expired("That session is no longer available.") }
+    }
+
     /// The recording's transcript; the backend picks local Whisper or OpenAI.
     public func transcribe(audio: Data, contentType: String) async throws -> String {
         var req = URLRequest(url: baseURL.appendingPathComponent("/api/voice/transcribe"))

@@ -44,6 +44,19 @@ import Testing
         }
     }
 
+    @Test func continueInTerminalPostsTheItemId() async throws {
+        let t = FakeTransport { _ in (200, #"{"opened":true}"#) }
+        try await api(t).continueInTerminal(id: "escalated:web#7")
+        let r = try #require(t.requests.first)
+        #expect(r.url?.path == "/api/needs-you/continue"); #expect(r.httpMethod == "POST")
+        #expect(r.value(forHTTPHeaderField: "X-LoopX-Token") == "tok")
+        #expect(try body(r) == ["id": "escalated:web#7"])
+        let gone = FakeTransport { _ in (404, #"{"error":"That session is no longer available."}"#) }
+        await #expect(throws: IslandAPIError.expired("That session is no longer available.")) {
+            try await api(gone).continueInTerminal(id: "escalated:web#7")
+        }
+    }
+
     @Test func blankTextNeverHitsTheNetwork() async {
         let t = FakeTransport { _ in (200, "{}") }
         await #expect(throws: IslandAPIError.blank) { try await api(t).startChat(text: "  ", session: nil) }

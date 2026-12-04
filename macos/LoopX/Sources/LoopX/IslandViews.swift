@@ -167,6 +167,7 @@ struct DetailView: View {
         case .openDashboard: return "Dashboard"
         case .runAgain: return "Run again"
         case .dismiss: return "Dismiss"
+        case .continueInTerminal: return "Terminal"
         }
     }
     static func symbol(_ c: IslandChip) -> String {
@@ -175,6 +176,7 @@ struct DetailView: View {
         case .openDashboard: return "macwindow"
         case .runAgain: return "arrow.clockwise"
         case .dismiss: return "xmark"
+        case .continueInTerminal: return "terminal"
         }
     }
 }

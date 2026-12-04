@@ -194,6 +194,7 @@ struct ExpandedContent: View {
         case .openDashboard: pill("Dashboard", "macwindow") { model.perform(a) }
         case .openMergeRequest: pill("Open MR", "arrow.up.right.square") { model.perform(a) }
         case .dismiss: pill("Dismiss", "xmark") { model.perform(a) }
+        case .continueInTerminal: pill("Terminal", "terminal") { model.perform(a) }
         case .approve, .deny, .requestChanges: EmptyView()
         }
     }

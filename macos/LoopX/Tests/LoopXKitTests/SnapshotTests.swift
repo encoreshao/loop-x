@@ -62,6 +62,9 @@ import Testing
         let s = try Snapshot.decode(Data(doc.utf8))
         #expect(s.needsYou.count == 2)
         #expect(s.needsYou.items.map(\.kind) == ["escalated", "sign_in"])
+        #expect(s.needsYou.items.allSatisfy { $0.resumeCommand == nil })
+        let resumable = try JSONDecoder().decode(NeedsYouItem.self, from: Data(#"{"id":"escalated:web#7","kind":"escalated","title":"t","resume_command":"claude --resume abcdef-1234"}"#.utf8))
+        #expect(resumable.resumeCommand == "claude --resume abcdef-1234")
         #expect(s.needsYou.items[1].title.hasPrefix("Sign-in needs attention"))
         // An older backend without the block still decodes.
         #expect(try Snapshot.decode(Data("{}".utf8)).needsYou.count == 0)
