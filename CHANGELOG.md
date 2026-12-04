@@ -11,6 +11,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-04
+
 ### Added
 
 - Scheduled Codex runs pause near your Codex usage limit, and Settings → AI CLI shows a usage roster for Claude and Codex.
@@ -878,7 +880,8 @@ later releases list only what changed since the previous one.
 - `install.sh`, `uninstall.sh` and `setup.sh` with launchd agents and an
   optional nginx front end.
 
-[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/encoreshao/loop-x/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/encoreshao/loop-x/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/encoreshao/loop-x/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/encoreshao/loop-x/compare/v0.17.0...v0.18.0
