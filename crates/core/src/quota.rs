@@ -85,7 +85,7 @@ pub fn pause_threshold(ai_cli_config: &serde_json::Map<String, Value>) -> Option
 }
 
 /// Epoch seconds or milliseconds, numeric strings, or RFC 3339.
-fn parse_reset(v: &Value) -> Option<DateTime<Utc>> {
+pub(crate) fn parse_reset(v: &Value) -> Option<DateTime<Utc>> {
     let epoch = |n: f64| {
         let ms = if n > 1e10 { n } else { n * 1000.0 };
         DateTime::<Utc>::from_timestamp_millis(ms as i64)
