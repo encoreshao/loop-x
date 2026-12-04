@@ -212,6 +212,11 @@ After posting, the loop records what it posted in a per-MR ledger,
 last reviewed SHA plus every finding's id, location, severity, title and status
 (`open` or `addressed`).
 
+A new head commit is not reviewed while the last review is unanswered: its
+draft notes are still unpublished, or no version was pushed after its newest
+published LoopX note. Review now overrides this. If the notes, drafts or
+versions can't be read, or no LoopX note is found, the MR is reviewed as usual.
+
 On a new head commit, GitLab's merge base tells whether the last reviewed SHA
 is an ancestor (a plain push):
 

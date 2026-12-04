@@ -514,6 +514,56 @@ fn finding_discussions(discussions: &[Value], ids: &[String]) -> Vec<(String, St
     out
 }
 
+/// Has anyone acted on LoopX's last review of this MR? Not while it is still
+/// unpublished drafts; once published, only a push made after it counts. Any
+/// lookup failure, or no LoopX note to go by, counts as answered.
+fn last_review_answered(conn: &dyn Connector, pid: &str, iid: &str) -> bool {
+    let get = |path: String| {
+        conn.api("GET", &path, &ApiOpts::default())
+            .ok()
+            .and_then(|v| v.as_array().cloned())
+    };
+    let base = format!("/projects/{pid}/merge_requests/{iid}");
+    let sig = SIGNATURE.trim();
+    let signed = |v: &Value| v.as_str().is_some_and(|s| s.trim_end().ends_with(sig));
+    let Some(drafts) = get(format!("{base}/draft_notes?per_page=100")) else {
+        return true;
+    };
+    if drafts.iter().any(|d| signed(&d["note"])) {
+        return false;
+    }
+    let time = |v: &Value| {
+        v.as_str()
+            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+    };
+    let mut reviewed_at = None;
+    for page in 1..=5u32 {
+        let Some(notes) = get(format!(
+            "{base}/notes?sort=desc&order_by=created_at&per_page=100&page={page}"
+        )) else {
+            return true;
+        };
+        reviewed_at = notes
+            .iter()
+            .filter(|n| n["system"] != json!(true) && signed(&n["body"]))
+            .filter_map(|n| time(&n["created_at"]))
+            .max();
+        if reviewed_at.is_some() || notes.len() < 100 {
+            break;
+        }
+    }
+    let Some(reviewed_at) = reviewed_at else {
+        return true;
+    };
+    let Some(versions) = get(format!("{base}/versions?per_page=100")) else {
+        return true;
+    };
+    versions
+        .iter()
+        .filter_map(|v| time(&v["created_at"]))
+        .any(|pushed| pushed > reviewed_at)
+}
+
 fn drafts_path(mr: &Value) -> String {
     format!(
         "/projects/{}/merge_requests/{}/draft_notes",
@@ -1651,6 +1701,15 @@ impl MrReview {
         {
             return Ok(None);
         }
+        let head_s = py_str(head);
+        let mr_key = mr_ref(account_id, &pid_s, &iid_s);
+        let ledger = review::ledger::Ledger::load(state_root, &mr_key);
+        if !wanted
+            && ledger.last_sha.as_deref().is_some_and(|l| l != head_s)
+            && !last_review_answered(conn, &pid_s, &iid_s)
+        {
+            return Ok(None);
+        }
         let project_path = detail
             .pointer("/references/full")
             .or_else(|| row.pointer("/references/full"))
@@ -1787,7 +1846,6 @@ impl MrReview {
                 }
             }
         }
-        let head_s = py_str(head);
         let reference = detail
             .pointer("/references/full")
             .or_else(|| row.pointer("/references/full"))
@@ -1815,8 +1873,6 @@ impl MrReview {
                                      "applies_to": ["*"], "text": text}));
             }
         }
-        let mr_key = mr_ref(account_id, &pid_s, &iid_s);
-        let ledger = review::ledger::Ledger::load(state_root, &mr_key);
         let delta = match ledger.last_sha.as_deref() {
             Some(last) if last != head_s => {
                 delta_changes(conn, &pid_s, last, &head_s)?.map(|d| (last.to_string(), d))
@@ -3247,6 +3303,86 @@ mod tests {
         );
     }
 
+    fn answered_conn(drafts: Value, notes: Value, versions: Value) -> Arc<Conn> {
+        Conn::new(move |m, p, _| {
+            if p.contains("/draft_notes") {
+                return Ok(drafts.clone());
+            }
+            if p.contains("/merge_requests/7/notes") {
+                return Ok(notes.clone());
+            }
+            if p.contains("/merge_requests/7/versions") {
+                return Ok(versions.clone());
+            }
+            if p.contains("/repository/merge_base") {
+                return Ok(json!({"id": "old"}));
+            }
+            if p.contains("/repository/compare") {
+                return Ok(
+                    json!({"diffs": [{"new_path": "app/a.rb", "diff": "@@ -3 +3,2 @@\n c\n+d\n"}]}),
+                );
+            }
+            d_handler(m, p, None)
+        })
+    }
+
+    #[test]
+    fn a_new_head_is_not_reviewed_again_until_someone_acts_on_the_last_review() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = ledger_ctx(&d);
+        let signed = |at: &str| {
+            json!({"id": 1, "system": false, "created_at": at,
+                                       "body": format!("summary{SIGNATURE}")})
+        };
+        let human = json!({"id": 2, "system": false, "created_at": "2026-12-04T05:40:00Z",
+                           "body": "pushed a fix"});
+        let pushed = |at: &str| json!([{"id": 5, "created_at": at, "head_commit_sha": "h"}]);
+
+        let pending = answered_conn(
+            json!([{"id": 9, "note": format!("finding{SIGNATURE}")}]),
+            json!([]),
+            pushed("2026-12-04T05:00:00Z"),
+        );
+        assert!(
+            plugin_with(pending).discover(&ctx).unwrap().is_empty(),
+            "its last review is still unpublished drafts"
+        );
+
+        let unanswered = answered_conn(
+            json!([]),
+            json!([signed("2026-12-04T05:54:44Z"), human.clone()]),
+            pushed("2026-12-04T05:34:21Z"),
+        );
+        assert!(
+            plugin_with(unanswered).discover(&ctx).unwrap().is_empty(),
+            "the new commit was pushed before the review was published"
+        );
+
+        let answered = answered_conn(
+            json!([]),
+            json!([signed("2026-12-04T05:54:44Z")]),
+            pushed("2026-12-04T06:10:48Z"),
+        );
+        let items = plugin_with(answered).discover(&ctx).unwrap();
+        assert_eq!(items.len(), 1, "a commit pushed after the review");
+        assert_eq!(items[0].meta["review"]["mode"], "delta");
+
+        MrPrefs::update(d.path(), |p| {
+            p.requested.insert("work:9!7".into());
+        })
+        .unwrap();
+        let pending = answered_conn(
+            json!([{"id": 9, "note": format!("finding{SIGNATURE}")}]),
+            json!([]),
+            json!([]),
+        );
+        assert_eq!(
+            plugin_with(pending).discover(&ctx).unwrap().len(),
+            1,
+            "Review now still reviews it"
+        );
+    }
+
     #[test]
     fn an_incremental_review_drops_findings_on_lines_the_new_commits_did_not_add() {
         let d = tempfile::tempdir().unwrap();
@@ -3854,6 +3990,12 @@ mod tests {
             return Ok(
                 json!({"sha": "h", "diff_refs": mr()["diff_refs"], "description": "d".repeat(9000)}),
             );
+        }
+        if ["/draft_notes", "/notes?", "/versions?"]
+            .iter()
+            .any(|s| path.contains(s))
+        {
+            return Ok(json!([]));
         }
         if path.contains("/diffs") {
             return Ok(if path.contains("page=1") {

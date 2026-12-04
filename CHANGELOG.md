@@ -55,6 +55,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- MR Review no longer reviews a merge request's new commits while its last review is unanswered: while that review is still draft notes, or when nothing was pushed after it was published. A push after the review, or Review now, reviews it again.
 - The issue loop's comment on the issue after it opens a merge request leads with the goal (one line on what is now done, with the MR link), then a few bullets of key points, instead of one paragraph.
 - GitLab issue loop: the pre-MR review now also blocks on a major data finding (data loss or corruption), so the coder fixes it and retries instead of opening the merge request with the finding listed as advisory. The planner spells out lock order and post-lock re-checks for race fixes and plans a real concurrent test for them, and the coder no longer claims concurrency guarantees no test shows.
 - Inbox Triage's Slack brief shows one line per email thread, with the senders and a summary of the whole conversation, instead of a line per email. Mail that needs you (urgent, awaiting a reply, or with a draft) is grouped first under High priority, then FYI, then one Notifications & subscriptions group. Sender names drop mailing-list relays (`'Sam' via Team` shows as Sam).
