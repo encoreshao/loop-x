@@ -2525,5 +2525,11 @@
   "Loading usage": "正在加载用量",
   "How much of each installed AI CLI's subscription is used, tightest first. Codex's numbers are from its last session.": "每个已安装 AI CLI 的订阅用量,最紧张的排在最前。Codex 的数据来自其最近一次会话。",
   "No CLI whose usage LoopX can read is installed.": "未安装 LoopX 能读取用量的 CLI。",
-  "No Codex usage recorded yet": "尚未记录 Codex 用量"
+  "No Codex usage recorded yet": "尚未记录 Codex 用量",
+  "Delete this run": "删除此次运行",
+  "Clear history": "清空历史",
+  "Delete the run report {name}? This can't be undone.": "删除运行报告 {name}？此操作无法撤销。",
+  "Delete all {count} run reports of this loop? This can't be undone.": "删除此循环的全部 {count} 份运行报告？此操作无法撤销。",
+  "Deleted {count} run reports": "已删除 {count} 份运行报告",
+  "Deleted {count} run reports; {failed} couldn't be deleted": "已删除 {count} 份运行报告；{failed} 份无法删除"
 }

@@ -11,9 +11,14 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Added
+
+- All loops › a loop › History: delete a single run report, or clear the loop's whole history, each after a confirmation.
+
 ### Changed
 
 - Issue loop › Projects › GitLab: once a GitLab account is added under Connectors, Add project picks that account instead of an instance and access bundle, and the project uses the account's URL and token.
+- Issue loop: when a GitLab comment asks you to choose between options, it now closes with a polite request for your view instead of an imperative "Reply with …" line.
 
 ## [0.21.0] - 2026-12-04
 

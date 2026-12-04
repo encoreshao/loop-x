@@ -28,6 +28,8 @@ pub fn register(r: &mut Registry) {
     r.get("/loops", catalog_page);
     r.get("/loops/:name", loop_page);
     r.get("/loops/:name/history/:file", history_file);
+    r.post("/loops/:name/history/:file/delete", delete_history_run);
+    r.post("/loops/:name/history/clear", clear_history);
     r.post("/loops/:name/settings", settings);
     r.post("/loops/:name/notify", notify);
     r.post("/loops/:name/pin", pin);
@@ -729,11 +731,20 @@ fn history_run_html(ctx: &UiCtx, name: &str, run: &Run) -> String {
     }
     let body = if items.is_empty() { String::new() } else { format!("<ul class='history-items'>{items}</ul>") };
     let f = h(&run.file);
+    let stem = &f[..f.len() - 3];
+    let delete = format!(
+        "<form method='post' action='/loops/{quoted}/history/{f}/delete' class='history-run-delete'>{}\
+<button type='submit' class='history-run-delete-btn' data-confirm='{}' aria-label='{}' title='{}'>\
+<svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg></button></form>",
+        ctx.csrf_input(),
+        h(&ctx.tf("Delete the run report {name}? This can't be undone.", &[("name", stem)])),
+        h(&ctx.tf("Delete {name}", &[("name", stem)])),
+        h(&ctx.t("Delete this run"))
+    );
     format!(
         "<li class='history-run'><div class='history-run-head'>\
-<a class='history-time' href='/loops/{quoted}/history/{f}'>{}<span class='history-file'> {}</span></a>{pills}</div>{body}</li>",
+<a class='history-time' href='/loops/{quoted}/history/{f}'>{}<span class='history-file'> {stem}</span></a>{pills}{delete}</div>{body}</li>",
         run.ran.format("%H:%M"),
-        &f[..f.len() - 3]
     )
 }
 
@@ -775,11 +786,70 @@ fn history_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> Strin
         }
         groups
     };
+    let clear = if runs.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<form method='post' action='/loops/{}/history/clear' class='history-clear'>{}\
+<button type='submit' class='btn btn-warning history-clear-btn' data-confirm='{}'>\
+<svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg>{}</button></form>",
+            pyfmt::quote(name, "/"),
+            ctx.csrf_input(),
+            h(&ctx.tf("Delete all {count} run reports of this loop? This can't be undone.", &[("count", &runs.len().to_string())])),
+            h(&ctx.t("Clear history"))
+        )
+    };
     format!(
-        "{}<section class='card'><div class='section-header'><h2>{}</h2></div>{inner}</section>",
+        "{}<section class='card'><div class='section-header'><h2>{}</h2>{clear}</div>{inner}</section>",
         flash_html(flash, ok),
         h(&ctx.t("History"))
     )
+}
+
+fn history_back(name: &str) -> String {
+    format!("/loops/{}?view=history", pyfmt::quote(name, "/"))
+}
+
+fn history_dir_of(ctx: &UiCtx, name: &str) -> Option<PathBuf> {
+    if is_builtin(name) || get_loop(ctx.state, name).is_none() {
+        return None;
+    }
+    Some(output_dir(ctx.state, name).join("history"))
+}
+
+fn delete_history_run(ctx: &UiCtx) -> UiResponse {
+    let (name, fname) = (ctx.param("name"), ctx.param("file"));
+    let back = history_back(name);
+    let Some(dir) = history_dir_of(ctx, name) else {
+        return UiResponse::flash_redirect(false, &ctx.tf("Unknown loop {name}", &[("name", name)]), "/loops");
+    };
+    let message = |n: &str| ctx.tf("{name} not found", &[("name", n)]);
+    if !valid_history_name(fname) {
+        return UiResponse::flash_redirect(false, &message(fname), &back);
+    }
+    match std::fs::remove_file(dir.join(fname)) {
+        Ok(()) => UiResponse::flash_redirect(true, &ctx.tf("Deleted {name}", &[("name", fname)]), &back),
+        Err(_) => UiResponse::flash_redirect(false, &message(fname), &back),
+    }
+}
+
+fn clear_history(ctx: &UiCtx) -> UiResponse {
+    let name = ctx.param("name");
+    let back = history_back(name);
+    let Some(dir) = history_dir_of(ctx, name) else {
+        return UiResponse::flash_redirect(false, &ctx.tf("Unknown loop {name}", &[("name", name)]), "/loops");
+    };
+    let files = history_files(ctx.state, name);
+    let failed = files.iter().filter(|f| std::fs::remove_file(dir.join(f)).is_err()).count();
+    let deleted = (files.len() - failed).to_string();
+    if failed > 0 {
+        let msg = ctx.tf(
+            "Deleted {count} run reports; {failed} couldn't be deleted",
+            &[("count", &deleted), ("failed", &failed.to_string())],
+        );
+        return UiResponse::flash_redirect(false, &msg, &back);
+    }
+    UiResponse::flash_redirect(true, &ctx.tf("Deleted {count} run reports", &[("count", &deleted)]), &back)
 }
 
 // ---- Settings ----------------------------------------------------------------------------------
@@ -1630,6 +1700,79 @@ mod history_name_tests {
         let html = history_body(&UiCtx::new(&state, &req), "daily-digest-loop", None, false);
         assert!(!html.contains("No history yet"), "{html}");
         assert!(html.contains("/loops/daily-digest-loop/history/2026-10-24_033051.md"), "{html}");
+    }
+
+    fn delete_fixture() -> (tempfile::TempDir, UiState, PathBuf) {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        std::fs::write(d.path().join("loops.json"), json!([{"name": "rss-watch-loop", "enabled": true}]).to_string()).unwrap();
+        let hist = output_dir(&st, "rss-watch-loop").join("history");
+        std::fs::create_dir_all(&hist).unwrap();
+        for f in ["2026-10-24_033051.md", "2026-10-25_080000.md"] {
+            std::fs::write(hist.join(f), "- [done] ok\n").unwrap();
+        }
+        std::fs::write(hist.join("notes.txt"), "keep").unwrap();
+        (d, st, hist)
+    }
+
+    fn post(st: &UiState, path: &str, body: &str) -> UiResponse {
+        st.registry
+            .dispatch(st, &UiRequest::new(axum::http::Method::POST, path).with_body(body.to_string()))
+            .unwrap()
+    }
+
+    #[test]
+    fn the_history_view_offers_deleting_one_run_and_clearing_all() {
+        let (_d, st, _hist) = delete_fixture();
+        let req = UiRequest::get("/");
+        let html = history_body(&UiCtx::new(&st, &req), "rss-watch-loop", None, false);
+        assert!(html.contains("action='/loops/rss-watch-loop/history/2026-10-24_033051.md/delete'"), "{html}");
+        assert!(html.contains("action='/loops/rss-watch-loop/history/clear'"), "{html}");
+        assert!(html.contains("data-confirm="), "{html}");
+    }
+
+    #[test]
+    fn an_empty_history_has_no_clear_button() {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        let req = UiRequest::get("/");
+        let html = history_body(&UiCtx::new(&st, &req), "rss-watch-loop", None, false);
+        assert!(!html.contains("/history/clear"), "{html}");
+    }
+
+    #[test]
+    fn deleting_one_run_removes_only_that_file() {
+        let (_d, st, hist) = delete_fixture();
+        let r = post(&st, "/loops/rss-watch-loop/history/2026-10-24_033051.md/delete", "csrf_token=tok");
+        assert_eq!(r.status, 303);
+        let to = r.header("Location").unwrap();
+        assert!(to.starts_with("/loops/rss-watch-loop?view=history&flash=") && to.contains("ok=1"), "{to}");
+        assert!(!hist.join("2026-10-24_033051.md").exists());
+        assert!(hist.join("2026-10-25_080000.md").exists());
+    }
+
+    #[test]
+    fn clearing_removes_every_run_report_and_nothing_else() {
+        let (_d, st, hist) = delete_fixture();
+        let r = post(&st, "/loops/rss-watch-loop/history/clear", "csrf_token=tok");
+        assert!(r.header("Location").unwrap().contains("ok=1"));
+        assert!(history_files(&st, "rss-watch-loop").is_empty());
+        assert!(hist.join("notes.txt").exists());
+    }
+
+    #[test]
+    fn deleting_without_csrf_or_with_a_bad_name_changes_nothing() {
+        let (_d, st, hist) = delete_fixture();
+        assert_eq!(post(&st, "/loops/rss-watch-loop/history/clear", "").status, 403);
+        assert_eq!(post(&st, "/loops/rss-watch-loop/history/2026-10-24_033051.md/delete", "").status, 403);
+        let r = post(&st, "/loops/rss-watch-loop/history/notes.txt/delete", "csrf_token=tok");
+        assert!(r.header("Location").unwrap().contains("ok=0"));
+        let r = post(&st, "/loops/rss-watch-loop/history/2026-01-01_000000.md/delete", "csrf_token=tok");
+        assert!(r.header("Location").unwrap().contains("ok=0"));
+        let r = post(&st, "/loops/nope-loop/history/clear", "csrf_token=tok");
+        assert!(r.header("Location").unwrap().contains("ok=0"));
+        assert_eq!(history_files(&st, "rss-watch-loop").len(), 2);
+        assert!(hist.join("notes.txt").exists());
     }
 }
 

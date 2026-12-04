@@ -2525,5 +2525,11 @@
   "Loading usage": "Chargement de l'utilisation",
   "How much of each installed AI CLI's subscription is used, tightest first. Codex's numbers are from its last session.": "L'utilisation de l'abonnement de chaque CLI d'IA installée, la plus serrée en premier. Les chiffres de Codex datent de sa dernière session.",
   "No CLI whose usage LoopX can read is installed.": "Aucune CLI dont LoopX peut lire l'utilisation n'est installée.",
-  "No Codex usage recorded yet": "Aucune utilisation de Codex enregistrée pour l'instant"
+  "No Codex usage recorded yet": "Aucune utilisation de Codex enregistrée pour l'instant",
+  "Delete this run": "Supprimer cette exécution",
+  "Clear history": "Effacer l'historique",
+  "Delete the run report {name}? This can't be undone.": "Supprimer le rapport d'exécution {name} ? Cette action est irréversible.",
+  "Delete all {count} run reports of this loop? This can't be undone.": "Supprimer les {count} rapports d'exécution de cette boucle ? Cette action est irréversible.",
+  "Deleted {count} run reports": "{count} rapports d'exécution supprimés",
+  "Deleted {count} run reports; {failed} couldn't be deleted": "{count} rapports d'exécution supprimés ; {failed} n'ont pas pu être supprimés"
 }

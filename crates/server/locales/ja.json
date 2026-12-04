@@ -2525,5 +2525,11 @@
   "Loading usage": "使用量を読み込み中",
   "How much of each installed AI CLI's subscription is used, tightest first. Codex's numbers are from its last session.": "インストール済みの各AI CLIのサブスクリプション使用量を、余裕の少ない順に表示します。Codexの数値は最後のセッション時点のものです。",
   "No CLI whose usage LoopX can read is installed.": "LoopXが使用量を読み取れるCLIがインストールされていません。",
-  "No Codex usage recorded yet": "Codexの使用量はまだ記録されていません"
+  "No Codex usage recorded yet": "Codexの使用量はまだ記録されていません",
+  "Delete this run": "この実行を削除",
+  "Clear history": "履歴を消去",
+  "Delete the run report {name}? This can't be undone.": "実行レポート {name} を削除しますか？元に戻せません。",
+  "Delete all {count} run reports of this loop? This can't be undone.": "このループの実行レポート {count} 件をすべて削除しますか？元に戻せません。",
+  "Deleted {count} run reports": "実行レポートを {count} 件削除しました",
+  "Deleted {count} run reports; {failed} couldn't be deleted": "実行レポートを {count} 件削除しました。{failed} 件は削除できませんでした"
 }

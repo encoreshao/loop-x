@@ -1990,6 +1990,13 @@ ul.plain li { font-size: 0.9rem; }
 .history-run-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
 .history-time { font-weight: 500; font-variant-numeric: tabular-nums; }
 .history-file { font-weight: 400; font-size: 0.8rem; color: var(--md-on-surface-variant); }
+.history-run-delete { margin: 0 0 0 auto; }
+.history-run-delete-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 999px; background: transparent; color: var(--md-on-surface-variant); cursor: pointer; opacity: 0.55; transition: opacity 200ms ease, background-color 200ms ease, color 200ms ease; }
+.history-run:hover .history-run-delete-btn, .history-run-delete-btn:focus-visible { opacity: 1; }
+.history-run-delete-btn:hover { background: var(--md-error-container, #fdd); color: var(--md-on-error-container, #900); }
+.history-run-delete-btn .icon { font-size: 16px; }
+.history-clear { margin: 0 0 0 auto; }
+.history-clear-btn { height: 30px; display: inline-flex; align-items: center; gap: 0.35rem; }
 .history-done { background: var(--md-primary-container); color: var(--md-on-primary-container); }
 .history-failed { background: var(--md-error-container, #fdd); color: var(--md-on-error-container, #900); }
 .history-skipped { background: var(--md-surface-container-high); color: var(--md-on-surface-variant); }
