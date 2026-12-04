@@ -50,9 +50,9 @@ fn installed(ctx: &UiCtx, cli: &str) -> bool {
     super::general::cli_found(&flags, cli) == Some(true)
 }
 
-fn live_claude() -> Result<Vec<Window>, String> {
-    let config = loopx_core::ai_cli_config::load_config(&loopx_core::ai_cli_config::default_config_path());
-    loopx_core::account_switch::live_usage(&loopx_core::account_switch::primary(&config))
+fn live_claude(ctx: &UiCtx) -> Result<Vec<Window>, String> {
+    let config = loopx_core::ai_cli_config::load_config(&ctx.state.ai_cli_config_path());
+    super::claude_account::shared_usage(&loopx_core::account_switch::primary(&config))
 }
 
 fn row_html(ctx: &UiCtx, row: &Row) -> String {
@@ -83,9 +83,12 @@ fn row_html(ctx: &UiCtx, row: &Row) -> String {
 }
 
 pub(crate) fn fragment_html(ctx: &UiCtx) -> String {
-    let claude = installed(ctx, "claude").then(|| match &ctx.state.claude_snapshot {
+    // Reading Claude's usage takes its Keychain token: only while Claude is the CLI in use.
+    let claude_selected =
+        loopx_core::ai_cli_config::get_selected_cli(&ctx.state.ai_cli_config_path()) == "claude";
+    let claude = (claude_selected && installed(ctx, "claude")).then(|| match &ctx.state.claude_snapshot {
         Some(snap) => snap.usage.clone(),
-        None => live_claude(),
+        None => live_claude(ctx),
     });
     let codex = installed(ctx, "codex").then(|| match &ctx.state.codex_usage {
         Some(r) => r.clone(),
@@ -244,6 +247,18 @@ mod tests {
         assert!(html.contains("as of"), "{html}");
         assert!(html.find("Codex").unwrap() < html.find("Claude").unwrap(), "{html}");
         assert!(html.contains("is-high"), "92% is over the warning line: {html}");
+    }
+
+    #[test]
+    fn the_claude_row_shows_only_while_claude_is_selected() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path(), &["claude", "codex"]);
+        std::fs::write(st.ai_cli_config_path(), r#"{"cli": "codex"}"#).unwrap();
+        let html = render(&st);
+        assert!(html.contains("Codex"), "{html}");
+        assert!(!html.contains("Claude"), "{html}");
+        std::fs::write(st.ai_cli_config_path(), r#"{"cli": "claude"}"#).unwrap();
+        assert!(render(&st).contains("Claude"));
     }
 
     #[test]

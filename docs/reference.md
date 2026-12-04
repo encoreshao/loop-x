@@ -89,9 +89,9 @@ Bundles live in `~/.gitlab/config.json`'s `bundles` key and, if a webhook overri
 **Settings → AI CLI → Subscription usage** (`pause_above_percent` in `~/.loopx/ai_cli.json`: 80, 90 or 95) pauses scheduled runs while the selected CLI's subscription is above that share of a usage window, until the window resets. "Run now" always runs, and a failed usage read never blocks a run.
 
 - **Claude Code:** the 5-hour and weekly windows, read the way Claude Code's `/usage` reads them, for the account runs start on.
-- **Codex:** read from Codex's own session files, `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` (default `~/.codex`), with no network call. LoopX takes the newest `token_count` record across the 20 newest files. Its windows (5-hour, daily, weekly, monthly or rolling) are as of Codex's last session. A window whose reset time has passed is dropped.
+- **Codex:** read from Codex's own session files, `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` (default `~/.codex`), with no network call. LoopX takes the newest `token_count` record across the 20 most recently written files, so a long session that started days ago still counts. The home is the `CODEX_HOME` LoopX itself runs with: one set only in your shell profile is not seen. Its windows (5-hour, daily, weekly, monthly or rolling) are as of Codex's last session. A window whose reset time has passed is dropped.
 
-The **Usage by CLI** card on the same tab shows the windows of every installed CLI it can read, tightest first, with Codex's "as of" time. It is red at 80% or more.
+The **Usage by CLI** card on the same tab shows the windows of every installed CLI it can read, tightest first, with Codex's "as of" time; a window at 80% or more takes the warning colour. Claude's row appears only while Claude is the selected CLI, since reading it takes Claude Code's Keychain token.
 
 ## Running it
 

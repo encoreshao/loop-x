@@ -225,14 +225,49 @@ pub fn fragment_html(ctx: &UiCtx, snap: &Snapshot) -> String {
     format!("{account}{usage}")
 }
 
+pub(crate) const USAGE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The last usage read per account for a moment, so the account card and the usage
+/// roster, which load together, read the Keychain and call the endpoint once.
+type UsageRead = (std::time::Instant, Option<std::path::PathBuf>, Result<Vec<Window>, String>);
+
+pub(crate) struct UsageCache(std::sync::Mutex<Option<UsageRead>>);
+
+impl UsageCache {
+    pub(crate) const fn new() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    pub(crate) fn get(
+        &self,
+        account: Option<&std::path::Path>,
+        now: std::time::Instant,
+        fetch: &dyn Fn() -> Result<Vec<Window>, String>,
+    ) -> Result<Vec<Window>, String> {
+        let mut last = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, key, usage)) = &*last {
+            if key.as_deref() == account && now.saturating_duration_since(*at) < USAGE_CACHE_TTL {
+                return usage.clone();
+            }
+        }
+        let usage = fetch();
+        *last = Some((now, account.map(std::path::Path::to_path_buf), usage.clone()));
+        usage
+    }
+}
+
+static USAGE: UsageCache = UsageCache::new();
+
+pub(crate) fn shared_usage(account: &account_switch::Account) -> Result<Vec<Window>, String> {
+    USAGE.get(account.config_dir.as_deref(), std::time::Instant::now(), &|| account_switch::live_usage(account))
+}
+
 fn live(account: &account_switch::Account) -> Snapshot {
     let path = loopx_core::ai_cli_health::login_shell_path(
         "zsh",
         &std::env::var("PATH").unwrap_or_default(),
     );
-    claude_status::snapshot_in(&path, account.config_dir.as_deref(), &|| {
-        account_switch::live_usage(account)
-    })
+    claude_status::snapshot_in(&path, account.config_dir.as_deref(), &|| shared_usage(account))
 }
 
 /// The registered account named by `?account=`; the default one when absent or unknown.
@@ -250,6 +285,25 @@ fn fragment(ctx: &UiCtx) -> UiResponse {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn usage_reads_close_together_share_one_fetch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let cache = UsageCache::new();
+        let fetch = || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Ok(vec![])
+        };
+        let t0 = std::time::Instant::now();
+        let _ = cache.get(None, t0, &fetch);
+        let _ = cache.get(None, t0 + std::time::Duration::from_secs(5), &fetch);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "the card and the roster load together");
+        let _ = cache.get(Some(std::path::Path::new("/w")), t0, &fetch);
+        assert_eq!(calls.load(Ordering::SeqCst), 2, "another account reads its own");
+        let _ = cache.get(None, t0 + USAGE_CACHE_TTL + std::time::Duration::from_secs(1), &fetch);
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "Refresh after a moment reads again");
+    }
+
     use super::*;
     use crate::ui::{UiRequest, UiState};
     use chrono::{TimeZone, Utc};

@@ -18,7 +18,8 @@ pub type CodexUsageProbe = fn(&Path) -> Result<Vec<Window>, String>;
 pub fn read_codex_usage(codex_home: &Path, now: DateTime<Utc>) -> Result<CodexReading, String> {
     rollout_files(&codex_home.join("sessions"))
         .iter()
-        .find_map(|f| newest_reading(f))
+        .filter_map(|f| newest_reading(f))
+        .max_by_key(|r| r.observed_at)
         .map(|mut r| {
             r.windows.retain(|w| w.resets_at.is_some_and(|at| at > now));
             r
@@ -52,36 +53,30 @@ fn window_label(minutes: i64) -> &'static str {
 const MAX_FILES: usize = 20;
 const TAIL_BYTES: u64 = 256 * 1024;
 
-/// The newest `rollout-*.jsonl` files under `sessions/YYYY/MM/DD/`, newest first.
+/// The most recently written `rollout-*.jsonl` files under `sessions/YYYY/MM/DD/`:
+/// a session stays in the folder of the day it started, however long it runs.
 fn rollout_files(sessions: &Path) -> Vec<PathBuf> {
-    fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+    fn entries(dir: &Path) -> impl Iterator<Item = PathBuf> {
+        std::fs::read_dir(dir)
             .into_iter()
             .flatten()
             .flatten()
             .map(|e| e.path())
-            .collect();
-        v.sort_unstable_by(|a, b| b.cmp(a));
-        v
     }
-    let mut out = Vec::new();
-    for year in sorted_dirs(sessions).iter().filter(|p| p.is_dir()) {
-        for month in sorted_dirs(year).iter().filter(|p| p.is_dir()) {
-            for day in sorted_dirs(month).iter().filter(|p| p.is_dir()) {
-                out.extend(sorted_dirs(day).into_iter().filter(|p| {
-                    p.is_file()
-                        && p.file_name()
-                            .and_then(|n| n.to_str())
-                            .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
-                }));
-                if out.len() >= MAX_FILES {
-                    out.truncate(MAX_FILES);
-                    return out;
-                }
-            }
-        }
-    }
-    out
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries(sessions)
+        .filter(|p| p.is_dir())
+        .flat_map(|y| entries(&y).filter(|p| p.is_dir()).collect::<Vec<_>>())
+        .flat_map(|m| entries(&m).filter(|p| p.is_dir()).collect::<Vec<_>>())
+        .flat_map(|d| entries(&d).collect::<Vec<_>>())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("rollout-") && n.ends_with(".jsonl"))
+        })
+        .filter_map(|p| Some((p.metadata().ok()?.modified().ok()?, p)))
+        .collect();
+    files.sort_unstable_by(|a, b| b.cmp(a));
+    files.into_iter().take(MAX_FILES).map(|(_, p)| p).collect()
 }
 
 fn newest_reading(file: &Path) -> Option<CodexReading> {
@@ -265,6 +260,35 @@ mod tests {
             read_codex_usage(d.path(), now()).unwrap().windows[0].used_percent,
             20.0
         );
+    }
+
+    #[test]
+    fn a_long_session_in_an_older_folder_wins_when_its_record_is_newer() {
+        let d = tempfile::tempdir().unwrap();
+        let reset = now() + Duration::days(3);
+        write_rollout(
+            d.path(),
+            "2026/12/01",
+            "rollout-2026-12-01T09-00-00-long.jsonl",
+            &[record(
+                "2026-12-03T11:00:00Z",
+                window(95.0, 10080, reset),
+                json!(null),
+            )],
+        );
+        write_rollout(
+            d.path(),
+            "2026/12/03",
+            "rollout-2026-12-03T08-00-00-loop.jsonl",
+            &[record(
+                "2026-12-03T08:05:00Z",
+                window(60.0, 10080, reset),
+                json!(null),
+            )],
+        );
+        let r = read_codex_usage(d.path(), now()).unwrap();
+        assert_eq!(r.windows[0].used_percent, 95.0);
+        assert_eq!(r.observed_at, Some("2026-12-03T11:00:00Z".parse().unwrap()));
     }
 
     #[test]
