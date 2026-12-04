@@ -177,6 +177,7 @@ pub mod verify_commands;
 pub mod voice;
 pub mod window_capture;
 pub mod worktree;
+pub mod worktree_include;
 
 /// The version of the `loopx` binary, taken from the workspace package version.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
