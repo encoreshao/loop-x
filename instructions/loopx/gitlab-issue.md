@@ -102,7 +102,8 @@ Slack messages in this file use Slack's own `mrkdwn` syntax — bold is `*text*`
 
 - Open with one short line stating the decision or update itself (e.g. "Two decisions are needed before I can continue.").
 - Then split the rest into short sections under bold labels (`**What's done**`, `**Needs your decision**`, `**Blocked on**`, `**Next step**`, …), one fact or question per bullet. Choose labels to match the outcome: a fix that didn't land is reported as **Problem** / **Blocked on**, never as "remains". Omit a section that doesn't apply rather than padding it.
-- When asking for a decision, number the questions, give each one a bold short title, and list the concrete options as sub-bullets so the reader can answer with "1: A, 2: B".
+- When asking for a decision, number the questions, give each one a bold short title, and list the concrete options as sub-bullets so the reader can answer briefly by number and letter.
+- Ask for the decision as a request, never an order: close with one courteous line that invites their view and says what you will do once you have it (e.g. "Could you let me know which option you'd prefer? A short reply like '1: A' is plenty, and I'll plan the change and open an MR from there."). Never close with a bare imperative such as "Reply with …", and never dictate the format of their answer.
 - Keep each bullet to one sentence, use `code` for identifiers, and link issues/MRs as `#123` / `!456`. Don't restate context the reader already has.
 - A genuine one-line answer to a one-line question may stay a single line — don't inflate a yes/no into headers.
 
@@ -123,6 +124,8 @@ Two decisions are needed before I can write code for the remaining items.
 
 **Manual step (unchanged)**
 - The one-off prod re-run of `PortfolioNormalizer` stays manual.
+
+Could you share which direction you'd prefer on these two? Once I have your view, I'll plan the change and open an MR.
 ```
 
 Pass the body to `post-issue-comment` as a single-quoted shell argument with real line breaks inside it (write any literal `'` as `'\''`). Single quotes stop the shell from expanding the backticks and `$` that markdown uses; a double-quoted body would run every `` `code` `` span as a command.
