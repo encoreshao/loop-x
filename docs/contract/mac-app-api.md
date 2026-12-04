@@ -91,6 +91,10 @@ ends, and treat "no message for 45 s" as dead.
   of their kind (`project`, `issue_iid`, `reason`, `label`, `message`, `loop`, ...). Escalations
   and failed loops can be dismissed on the dashboard's `/needs-you` page until they happen again.
   The menu bar's number is `count`.
+  An `escalated` item whose agent session was recorded also carries `session` (`{"cli": "claude"
+  | "codex", "session_id", "cwd", "config_dir": string | null}`) and `resume_command` (the shell
+  line that resumes it); both are absent otherwise. The app offers Continue in Terminal only when
+  `resume_command` is present.
 - `attention` is the newest outcome from the last 15 minutes worth showing, or `null`:
   `kind` is `mr_opened`, `escalated` (see `reason`) or `failed`.
 - `recent_events` holds up to 15 events, oldest first, of these types only: `run.started`,
@@ -148,6 +152,20 @@ server's own origin, is also accepted; a missing or wrong token is `403`).
 
 `loopx approvals list|show|approve|deny|request-changes <id> --notes TEXT` does the same from a
 shell.
+
+## `POST /api/needs-you/continue`
+
+Resumes an escalated issue's agent conversation in Terminal, as the dashboard's Needs you does.
+Sends the `X-LoopX-Token` header from `loopx.lock`; body `{"id": "escalated:<project>#<iid>"}` (a
+`needs_you` item id). The server looks the id up in its own Needs-you list, writes the session's
+resume command to `<LOOP_ENGINEERING_HOME>/resume/<project>-<iid>.command` (characters outside
+`[A-Za-z0-9_-]` become `_`) and opens it with `open`. The caller never sends a command or a path.
+
+- `200 {"opened": true}`
+- `404 {"error": "That session is no longer available."}`: unknown id, or no valid session;
+  nothing is written.
+- `403`: wrong or missing token, or a foreign `Host`.
+- `500 {"error": "..."}`: the file could not be written or opened.
 
 ## Everything else
 

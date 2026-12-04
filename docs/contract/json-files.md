@@ -108,6 +108,7 @@ Project object:
 | `install_cmd` | string | optional | A **hint** only: the agent chooses its own commands (step 7 of `instructions/loopx/gitlab-issue.md`) and starts from this. Not written by the dashboard; kept when it saves. |
 | `lint_cmd` | string | optional | Hint, as above. In gate mode it is also the verifier's fallback when the agent logged no lint command. See `CLAUDE.md` on pass-an-explicit-path (`rubocop .`) and `--cache false`. |
 | `test_cmd` | string | optional | Hint, as above; the verifier's fallback when the agent logged no test command. |
+| `setup_cmd` | string | optional | Worktree setup command (Project settings): run once in each new loop worktree, again only when it changes (marker `<git-dir>/loopx-setup` holds its sha256). Must be one allowed install command (`verify_commands::check_setup_command`); tracked files it changes are put back as committed. Removed from the entry when cleared. Next to it, an optional `.worktreeinclude` in the checkout lists gitignored files to copy into new worktrees (`docs/reference.md` → Worktree setup). |
 | `instance` | string | optional | Per-project GitLab instance override. **Omitted entirely** (never `""`) when unset. |
 | `code_host` | object | optional | `{"account": "<connector account id>", "repo": "<group/project or owner/name>"}`. The connector account's kind (`gitlab`, `github`) picks the provider. When absent, the project is read as a GitLab code host from `instance` (or the top-level `gitlab_instance`) and `project_id`; when both shapes are present, `code_host` wins. Read by `loopx_core::providers::binding::binding_of`; nothing is rewritten on read. A project with `code_host` is a *hosted* project (`loopx_core::hosted`): the issue loop lists, comments on and opens pull requests for it through the connector account, `loopx config project` reports `instance` = the account and `project_id` = the repo (the cache and memory keys), and `loopx gitlab <command> <alias>` / `loopx issues list` answer for it in GitLab's JSON shape. Its `instance` is `<provider>/<account>` (e.g. `github/gh-work`), and `gitlab_cache` keeps everything under that key in `<LOOP_ENGINEERING_HOME>/data/<provider>/<account>/` (same layout as `~/.gitlab/cache/<instance>/`), so one folder holds all of an account's local data. |
 | `tracker` | object | optional | `{"account": "...", "project": "..."}`: where the project's issues come from. Each missing field defaults to the `code_host` one. Only `gitlab` and `github` accounts can be trackers today. |
@@ -239,19 +240,19 @@ Top level: JSON **array** (a non-array raises `ValueError`
 
 ### Schema
 
-Top level object; the only key consumed is:
+Top level object; the keys this document covers (others, such as the Claude accounts, are kept on rewrite):
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `cli` | string, one of `"claude"`, `"codex"`, `"gemini"`, `"kimi"`, `"cursor"` | optional on read | Anything else, missing key, missing file, invalid JSON or a non-object file all resolve to `"claude"` (fail-safe: claude's guardrails are harness-enforced). |
+| `cli` | string, one of `"claude"`, `"codex"`, `"gemini"`, `"kimi"`, `"cursor"`, `"grok"` | optional on read | Anything else, missing key, missing file, invalid JSON or a non-object file all resolve to `"claude"` (fail-safe: claude's guardrails are harness-enforced). |
+| `pause_above_percent` | number, one of `80`, `90`, `95` | optional | Settings → AI CLI → Subscription usage. Scheduled runs pause while the selected CLI's usage (Claude: the usage endpoint; Codex: its session files, `codex_usage.rs`) is above it, until the window resets. Absent means off. |
 
 ### Semantics and quirks
 
 - `load_config` returns `{}` for missing file, `JSONDecodeError`, or a
   non-dict document: it never raises.
-- `set_selected_cli` **overwrites the whole file** with `{"cli": "<value>"}`
-  (any other keys are discarded); an invalid value returns
-  `(False, "Unknown AI CLI: <v>")` without writing.
+- `set_selected_cli` rewrites only the `cli` key and keeps every other key;
+  an invalid value returns `Err("Unknown AI CLI: <v>")` without writing.
 - Output of `get` is the bare word plus newline on stdout.
 
 ### Example
