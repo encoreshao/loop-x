@@ -173,10 +173,13 @@ fn escalations(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Valu
     let cutoff = now - Duration::days(ESCALATION_DAYS);
     // The newest event per issue that says where it stands.
     let mut latest: BTreeMap<(String, String), Value> = BTreeMap::new();
+    let mut sessions: BTreeMap<(String, String), Value> = BTreeMap::new();
     for e in crate::events::iter_events(Some(src.events_dir), Some(&since), None) {
-        if !e["event_type"]
-            .as_str()
-            .is_some_and(|t| MOVED_ON.contains(&t))
+        let is_session = e["event_type"] == crate::agent_session::EVENT_TYPE;
+        if !is_session
+            && !e["event_type"]
+                .as_str()
+                .is_some_and(|t| MOVED_ON.contains(&t))
         {
             continue;
         }
@@ -184,11 +187,16 @@ fn escalations(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Valu
             continue;
         };
         let key = (project.to_string(), crate::pydumps::py_str(&e["issue_iid"]));
-        let newer = latest.get(&key).is_none_or(|old| {
+        let map = if is_session {
+            &mut sessions
+        } else {
+            &mut latest
+        };
+        let newer = map.get(&key).is_none_or(|old| {
             e["timestamp"].as_str().and_then(parse) >= old["timestamp"].as_str().and_then(parse)
         });
         if newer {
-            latest.insert(key, e);
+            map.insert(key, e);
         }
     }
     latest
@@ -207,12 +215,20 @@ fn escalations(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Valu
                 return None;
             }
             let reason = e["data"]["reason"].as_str().unwrap_or("");
+            let mut fields = json!({"project": project, "issue_iid": iid, "reason": reason});
+            let session = sessions
+                .get(&(project.clone(), iid.clone()))
+                .and_then(|s| crate::agent_session::AgentSession::from_event_data(&s["data"]));
+            if let Some(session) = session {
+                fields["session"] = session.to_event_data();
+                fields["resume_command"] = json!(session.resume_command());
+            }
             Some(item(
                 id,
                 "escalated",
                 format!("{project} #{iid} was escalated to you ({reason})"),
                 at,
-                json!({"project": project, "issue_iid": iid, "reason": reason}),
+                fields,
             ))
         })
         .collect()
@@ -909,6 +925,77 @@ mod tests {
             "daily_cap",
         );
         assert!(f.collect().is_empty(), "older than 7 days");
+    }
+
+    fn session_data(id: &str) -> Value {
+        json!({"cli": "claude", "session_id": id, "cwd": "/tmp/work", "config_dir": null})
+    }
+
+    fn escalated_item(f: &Fx) -> Value {
+        f.collect()
+            .into_iter()
+            .find(|i| i["id"] == "escalated:web#7")
+            .unwrap()
+    }
+
+    #[test]
+    fn escalation_carries_the_newest_session() {
+        let f = Fx::new();
+        let kind = crate::agent_session::EVENT_TYPE;
+        f.event(
+            kind,
+            "2026-10-30T08:00:00+00:00",
+            7,
+            session_data("abcdef-1234"),
+        );
+        f.event("issue.escalated", "2026-10-30T09:00:00+00:00", 7, json!({}));
+        let item = escalated_item(&f);
+        let command = item["resume_command"].as_str().unwrap();
+        assert!(command.contains("abcdef-1234"), "{command}");
+        assert_eq!(item["session"]["session_id"], "abcdef-1234");
+    }
+
+    #[test]
+    fn newest_session_wins() {
+        let f = Fx::new();
+        let kind = crate::agent_session::EVENT_TYPE;
+        f.event(
+            kind,
+            "2026-10-30T08:00:00+00:00",
+            7,
+            session_data("old-session-1"),
+        );
+        f.event("issue.escalated", "2026-10-30T09:00:00+00:00", 7, json!({}));
+        f.event(
+            kind,
+            "2026-10-30T10:00:00+00:00",
+            7,
+            session_data("new-session-3"),
+        );
+        let item = escalated_item(&f);
+        assert_eq!(item["session"]["session_id"], "new-session-3");
+    }
+
+    #[test]
+    fn escalation_without_a_session_has_no_resume() {
+        let f = Fx::new();
+        f.event("issue.escalated", "2026-10-30T09:00:00+00:00", 7, json!({}));
+        let item = escalated_item(&f);
+        assert!(item.get("session").is_none());
+        assert!(item.get("resume_command").is_none());
+    }
+
+    #[test]
+    fn a_session_event_does_not_move_the_issue_on() {
+        let f = Fx::new();
+        f.event("issue.escalated", "2026-10-30T09:00:00+00:00", 7, json!({}));
+        f.event(
+            crate::agent_session::EVENT_TYPE,
+            "2026-10-30T10:00:00+00:00",
+            7,
+            session_data("abcdef-1234"),
+        );
+        assert_eq!(f.ids(), ["escalated:web#7"]);
     }
 
     #[test]
