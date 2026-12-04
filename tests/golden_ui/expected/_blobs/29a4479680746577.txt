@@ -1889,6 +1889,12 @@ ul.plain li { font-size: 0.9rem; }
 .usage-meter-fill { height: 100%; border-radius: 999px; background: var(--md-primary); }
 .usage-meter.is-high .usage-meter-fill { background: var(--md-warning); }
 .usage-meter-reset { margin: 0; font-size: 0.8rem; color: var(--md-on-surface-variant); }
+.usage-roster { list-style: none; margin: 0; padding: 0; display: grid; }
+.usage-roster-row { display: grid; gap: 0.75rem; padding: 1rem 0; }
+.usage-roster-row + .usage-roster-row { border-top: 1px solid var(--md-outline-variant); }
+.usage-roster-row:first-child { padding-top: 0; }
+.usage-roster-head { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.usage-roster-asof, .usage-roster-reason { margin: 0; font-size: 0.85rem; color: var(--md-on-surface-variant); }
 /* Settings -> AI CLI -> Claude account & usage: the account switcher and the refresh row. */
 .claude-switcher { margin: 0.25rem 0 1.25rem; }
 .claude-actions { margin-top: 1.25rem; }

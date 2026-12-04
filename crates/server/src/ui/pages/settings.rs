@@ -13,6 +13,8 @@ pub(crate) mod general;
 mod posts;
 #[path = "settings/skills.rs"]
 mod skills;
+#[path = "settings/usage_roster.rs"]
+mod usage_roster;
 #[path = "settings/voice.rs"]
 pub(crate) mod voice;
 
@@ -23,6 +25,7 @@ use crate::ui::routes::{Registry, UiCtx, UiResponse};
 pub fn register(r: &mut Registry) {
     r.get("/settings", page);
     claude_account::register(r);
+    usage_roster::register(r);
     posts::register(r);
     voice::register(r);
 }

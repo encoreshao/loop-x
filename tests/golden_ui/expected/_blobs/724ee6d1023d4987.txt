@@ -1,0 +1,28 @@
+
+(function() {
+  var card = document.querySelector('[data-usage-roster]');
+  if (!card) return;
+  var body = card.querySelector('[data-usage-body]');
+  var button = card.querySelector('[data-usage-refresh]');
+  var spinner = body.innerHTML;
+  var busy = false;
+  function load() {
+    if (busy) return;
+    busy = true;
+    button.disabled = true;
+    body.innerHTML = spinner;
+    fetch(body.getAttribute('data-lazy-src'))
+      .then(function(r) { return r.text(); })
+      .then(function(html) { body.innerHTML = html; })
+      .catch(function() { body.innerHTML = "\u003cp class='inline-error'>Couldn&#x27;t load this section.\u003c/p>"; })
+      .then(function() { busy = false; button.disabled = false; });
+  }
+  button.addEventListener('click', load);
+  var panel = card.closest('[data-tab-panel]');
+  if (!panel || !panel.hidden) { load(); return; }
+  document.addEventListener('click', function opened(ev) {
+    if (!ev.target.closest('[data-tab-target="ai-cli"]')) return;
+    document.removeEventListener('click', opened);
+    load();
+  });
+})();

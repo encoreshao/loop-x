@@ -2515,5 +2515,14 @@
   "Continue in Terminal": "在终端中继续",
   "Resumes the agent's conversation in your own interactive session, with your own permissions.": "在你自己的交互式会话中，以你自己的权限恢复智能体的对话。",
   "Opened in Terminal.": "已在终端中打开。",
-  "That session is no longer available.": "该会话已不可用。"
+  "That session is no longer available.": "该会话已不可用。",
+  "Current day": "今天",
+  "Current month": "本月",
+  "Rolling window": "滚动窗口",
+  "as of {when}": "截至 {when}",
+  "Usage by CLI": "各 CLI 用量",
+  "Loading usage": "正在加载用量",
+  "How much of each installed AI CLI's subscription is used, tightest first. Codex's numbers are from its last session.": "每个已安装 AI CLI 的订阅用量,最紧张的排在最前。Codex 的数据来自其最近一次会话。",
+  "No CLI whose usage LoopX can read is installed.": "未安装 LoopX 能读取用量的 CLI。",
+  "No Codex usage recorded yet": "尚未记录 Codex 用量"
 }

@@ -21,7 +21,7 @@ use loopx_core::quota::Window;
 pub const FRAGMENT_URL: &str = "/ai-cli/claude-status";
 
 /// A window this full or fuller gets the warning colour.
-const HIGH_PERCENT: f64 = 80.0;
+pub(crate) const HIGH_PERCENT: f64 = 80.0;
 
 pub fn register(r: &mut Registry) {
     r.get(FRAGMENT_URL, fragment);
@@ -156,7 +156,7 @@ fn account_html(ctx: &UiCtx, a: &Account) -> String {
 }
 
 /// "9:39pm" when `at` is today, else "Nov 9 at 1:59pm", in local time.
-fn reset_text(now: DateTime<Utc>, at: DateTime<Utc>) -> String {
+pub(crate) fn reset_text(now: DateTime<Utc>, at: DateTime<Utc>) -> String {
     let (now, at) = (now.with_timezone(&Local), at.with_timezone(&Local));
     if now.date_naive() == at.date_naive() {
         at.format("%-I:%M%P").to_string()
@@ -165,10 +165,13 @@ fn reset_text(now: DateTime<Utc>, at: DateTime<Utc>) -> String {
     }
 }
 
-fn meter_html(ctx: &UiCtx, w: &Window) -> String {
+pub(crate) fn meter_html(ctx: &UiCtx, w: &Window) -> String {
     let name = match w.label {
         "5-hour" => ctx.t("Current session"),
         "weekly" => ctx.t("Current week"),
+        "daily" => ctx.t("Current day"),
+        "monthly" => ctx.t("Current month"),
+        "rolling" => ctx.t("Rolling window"),
         other => other.to_string(),
     };
     let pct = w.used_percent.round() as i64;

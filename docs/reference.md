@@ -84,6 +84,15 @@ Bundles live in `~/.gitlab/config.json`'s `bundles` key and, if a webhook overri
 - **`.worktreeinclude`** at the root of the project's checkout (the same format Orca reads): one literal path per line, relative to the repository root; blank lines and lines starting with `#` are ignored. A leading `./` and trailing `/` are dropped. Absolute paths, `..`, `.git`, glob characters (`*`, `?`, `[`) and `!` lines are skipped. Only entries that exist in the checkout and that the worktree's `.gitignore` ignores are copied. A file is copied again when it changes; a directory only when the worktree has none yet. Symlinks pointing outside the checkout are skipped. At most 200 entries, a 64 KiB file, and 200 MiB / 10,000 files copied per worktree. Every skip is a `worktree include: skipped …` line, and the worktree is created anyway.
 - **`setup_cmd`** (Project settings › Worktree setup command): one install command, `bundle install`, `bundle check`, `npm ci`, `pnpm install`, `yarn install` or `uv sync` with optional arguments and `RAILS_ENV=test `/`NODE_ENV=test `/`CI=true ` in front, no shell operators. It runs once in each new issue worktree (again only when the command changes), with a 15-minute limit. A failure is reported to the agent, which can still install on its own. In Fix now it replaces the lockfile install, and a failure stops the job.
 
+### Subscription usage
+
+**Settings → AI CLI → Subscription usage** (`pause_above_percent` in `~/.loopx/ai_cli.json`: 80, 90 or 95) pauses scheduled runs while the selected CLI's subscription is above that share of a usage window, until the window resets. "Run now" always runs, and a failed usage read never blocks a run.
+
+- **Claude Code:** the 5-hour and weekly windows, read the way Claude Code's `/usage` reads them, for the account runs start on.
+- **Codex:** read from Codex's own session files, `$CODEX_HOME/sessions/YYYY/MM/DD/rollout-*.jsonl` (default `~/.codex`), with no network call. LoopX takes the newest `token_count` record across the 20 newest files. Its windows (5-hour, daily, weekly, monthly or rolling) are as of Codex's last session. A window whose reset time has passed is dropped.
+
+The **Usage by CLI** card on the same tab shows the windows of every installed CLI it can read, tightest first, with Codex's "as of" time. It is red at 80% or more.
+
 ## Running it
 
 **Manually**, once, to see it work before trusting it with a schedule:

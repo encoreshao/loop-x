@@ -117,6 +117,9 @@ pub struct UiState {
     /// shows instead of running `claude auth status` and reading the Keychain token
     /// (`None` is the live probe; tests and the golden harness pin one).
     pub claude_snapshot: Option<loopx_core::claude_status::Snapshot>,
+    /// Settings → AI CLI: `Some(reading)` is the Codex usage the roster shows instead
+    /// of reading Codex's session files (`None` is the live read).
+    pub codex_usage: Option<Result<loopx_core::codex_usage::CodexReading, String>>,
     /// Connectors: the secret store for connector secrets (`None` = the Keychain, sandbox
     /// suffixed under `LOOP_ENGINEERING_HOME`) and the HTTP client for connector tests
     /// (`None` = the real one). Tests and the golden harness inject fakes.
@@ -212,6 +215,7 @@ impl UiState {
             ),
             cli_pinned: None,
             claude_snapshot: None,
+            codex_usage: None,
             connector_store: None,
             connector_http: None,
             mcp_store: None,
@@ -254,6 +258,7 @@ impl UiState {
                 account: Err("not checked".to_string()),
                 usage: Err("not checked".to_string()),
             }),
+            codex_usage: Some(Err("not checked".to_string())),
             connector_store: None,
             connector_http: None,
             voice_store: Some(Arc::new(loopx_core::keychain::MemoryStore::new(

@@ -2515,5 +2515,14 @@
   "Continue in Terminal": "ターミナルで続ける",
   "Resumes the agent's conversation in your own interactive session, with your own permissions.": "エージェントの会話を、あなた自身の対話セッションであなたの権限で再開します。",
   "Opened in Terminal.": "ターミナルで開きました。",
-  "That session is no longer available.": "そのセッションはもう利用できません。"
+  "That session is no longer available.": "そのセッションはもう利用できません。",
+  "Current day": "今日",
+  "Current month": "今月",
+  "Rolling window": "ローリング期間",
+  "as of {when}": "{when} 時点",
+  "Usage by CLI": "CLI別の使用量",
+  "Loading usage": "使用量を読み込み中",
+  "How much of each installed AI CLI's subscription is used, tightest first. Codex's numbers are from its last session.": "インストール済みの各AI CLIのサブスクリプション使用量を、余裕の少ない順に表示します。Codexの数値は最後のセッション時点のものです。",
+  "No CLI whose usage LoopX can read is installed.": "LoopXが使用量を読み取れるCLIがインストールされていません。",
+  "No Codex usage recorded yet": "Codexの使用量はまだ記録されていません"
 }

@@ -260,7 +260,7 @@ fn outbox_html(ctx: &UiCtx, csrf: &str) -> String {
 }
 
 /// Whether `cli` is installed under any of its binary names; `None` until probed.
-fn cli_found(flags: &HashMap<String, Option<bool>>, cli: &str) -> Option<bool> {
+pub(crate) fn cli_found(flags: &HashMap<String, Option<bool>>, cli: &str) -> Option<bool> {
     let seen: Vec<Option<bool>> = ai_cli_config::binary_candidates(cli)
         .iter()
         .map(|b| flags.get(*b).copied().flatten())
@@ -347,14 +347,15 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
         );
     scope.set("html.escape(cli_labels[current_cli])", pyfmt::escape(&current_label));
     let panel = render("settings_ai_cli_panel", &scope);
+    let roster = super::usage_roster::card(ctx);
     if current == "claude" {
         format!(
-            "<div class='grid'>{panel}{}{}</div>",
+            "<div class='grid'>{panel}{}{roster}{}</div>",
             super::claude_account::card(ctx),
             claude_accounts_card(ctx, csrf)
         )
     } else {
-        panel
+        format!("<div class='grid'>{panel}{roster}</div>")
     }
 }
 
@@ -808,6 +809,15 @@ mod tests {
         for cli in ["codex", "gemini", "kimi", "cursor", "grok"] {
             let html = ai_panel_for(cli, &["claude"]);
             assert!(!html.contains("data-claude-account"), "{cli}: {html}");
+        }
+    }
+
+    #[test]
+    fn the_usage_roster_shows_whichever_cli_is_selected() {
+        for cli in ["claude", "codex", "gemini"] {
+            let html = ai_panel_for(cli, &["claude"]);
+            assert!(html.contains("data-usage-roster"), "{cli}: {html}");
+            assert!(html.starts_with("<div class='grid'>"), "{cli}: {html}");
         }
     }
 

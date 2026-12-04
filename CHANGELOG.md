@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Scheduled Codex runs pause near your Codex usage limit, and Settings → AI CLI shows a usage roster for Claude and Codex.
 - Needs you can continue an escalated issue's agent conversation in Terminal (Claude Code and Codex).
 - Loop worktrees copy the gitignored files listed in a project's `.worktreeinclude` (such as `.env`), and a project can set a worktree setup command (`pnpm install`, `bundle install`, ...) under Project settings that runs once in each new worktree.
 - MR Review › Merge requests › Created by you: each of your own open merge requests has a Review now button for a self-review before a colleague looks. The draft notes land on the merge request as usual, and the row shows Queued, Reviewed or Failed. Your own merge requests are still never reviewed automatically.
