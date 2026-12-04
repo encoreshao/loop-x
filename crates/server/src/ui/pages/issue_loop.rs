@@ -54,7 +54,7 @@ pub fn register(r: &mut Registry) {
         flash_post(c, |c, _| delete_instance(c, c.param("alias")))
     });
     r.post("/settings/gitlab/projects", |c| {
-        flash_post(c, |c, f| save_project_settings(c, f.first("alias").unwrap_or(""), f))
+        flash_post(c, |c, f| save_project(c, f.first("alias").unwrap_or(""), f, None))
     });
     r.post("/settings/gitlab/projects/:alias/delete", |c| {
         flash_post(c, |c, _| delete_project(c, c.param("alias")))
@@ -1721,8 +1721,13 @@ fn project_settings_form(
 ) -> String {
     let none = ctx.t("(use instance default)");
     let entry = tracked.unwrap_or(&Value::Null);
+    let setup = format!(
+        "{}<span class='proj-field-hint'>{}</span>",
+        input_text("setup_cmd", &text(entry, "setup_cmd"), "pnpm install", ""),
+        esc_t(ctx, "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.")
+    );
     let fields = format!(
-        "{}{}{}{}{}",
+        "{}{}{}{}{}{}",
         proj_field(ctx, "Repository", 3, input_text("project_id", &text(project, "project_id"), "namespace/project", "")),
         proj_field(ctx, "Local checkout", 3, checkout_input(ctx, &text(entry, "local_path"))),
         proj_field(ctx, "Instance", 2, custom_select_plain("instance", instances, Some(&text(project, "instance")), None)),
@@ -1733,6 +1738,7 @@ fn project_settings_form(
             2,
             input_text("target_branch", &text(entry, "target_branch"), &esc_t(ctx, "target branch"), "")
         ),
+        proj_field(ctx, "Worktree setup command", 6, setup),
     );
     format!(
         "<form method='post' action='/settings/loop-projects/{}/settings' class='proj-form' data-ajax-card>{csrf}<div class='proj-fields'>{fields}</div><div class='proj-form-foot'><button type='submit' class='btn btn-neutral'>{}</button></div></form>",
@@ -1782,17 +1788,56 @@ fn connected_settings_form(
 /// Save a GitLab project's settings form: the alias (repository, instance, bundle) and its
 /// checkout and target branch (both empty means issues only for a tracked project). An
 /// untracked project stays untracked unless a checkout is given, which starts tracking it.
+/// The per-project settings form, which always carries the setup command (a
+/// blank one is left out of the body, so a missing value clears it).
 fn save_project_settings(ctx: &UiCtx, alias: &str, f: &Form) -> (bool, String) {
+    save_project(ctx, alias, f, Some(f.first("setup_cmd").unwrap_or("").trim()))
+}
+
+/// Saves the alias and its checkout; `setup` is `None` for a form without the
+/// setup command field.
+fn save_project(ctx: &UiCtx, alias: &str, f: &Form, setup: Option<&str>) -> (bool, String) {
     let first = |k: &str| f.first(k).unwrap_or("");
+    if let Some(Err(why)) = setup.filter(|c| !c.is_empty()).map(loopx_core::verify_commands::check_setup_command) {
+        return (false, ctx.tf("Setup command not saved: {reason}", &[("reason", &why)]));
+    }
     let (ok, message) = upsert_project(ctx, alias, first("project_id"), first("instance"), first("bundle"));
     if !ok {
         return (ok, message);
     }
+    let (ok, message) = track_from_settings(ctx, alias, f, message);
+    if let (true, Some(setup)) = (ok, setup) {
+        if let Err(e) = save_setup_cmd(ctx, alias, setup) {
+            return (false, e);
+        }
+    }
+    (ok, message)
+}
+
+/// Stores (or, when empty, removes) a tracked project's `setup_cmd`.
+fn save_setup_cmd(ctx: &UiCtx, alias: &str, setup: &str) -> Result<(), String> {
+    let path = projects_path(ctx);
+    let mut config = read_json_or_empty(&path);
+    let Some(entry) = config.get_mut("projects").and_then(|p| p.get_mut(alias)).and_then(Value::as_object_mut) else {
+        return Ok(());
+    };
+    if setup.is_empty() {
+        entry.remove("setup_cmd");
+    } else {
+        entry.insert("setup_cmd".into(), json!(setup));
+    }
+    write_json_atomic(&config, &path)
+}
+
+/// Starts or updates tracking from the settings form; `saved` is the message
+/// for an alias saved without a checkout.
+fn track_from_settings(ctx: &UiCtx, alias: &str, f: &Form, saved: String) -> (bool, String) {
+    let first = |k: &str| f.first(k).unwrap_or("");
     let config = read_json_or_empty(&projects_path(ctx));
     let (local_path, branch) = (first("local_path").trim(), first("target_branch").trim());
     if !has_key(&config, "projects", alias) {
         if local_path.is_empty() && branch.is_empty() {
-            return (ok, message);
+            return (true, saved);
         }
         return track_project(ctx, alias, local_path, branch, true);
     }
@@ -3349,6 +3394,48 @@ mod tests {
         let app = &sb.saved()["projects"]["app"];
         assert_eq!(app["target_branch"], "main");
         assert_eq!(app["use_worktree"], false);
+    }
+
+    #[test]
+    fn saving_a_setup_command_stores_it() {
+        let sb = Sandbox::new();
+        let repo = sb.repo("repo", true);
+        let form = |setup: &str| {
+            Form::parse(&format!(
+                "project_id=g%2Fapp&instance=g&bundle=&local_path={}&target_branch=main&setup_cmd={}",
+                pyfmt::quote(&repo, ""),
+                pyfmt::quote(setup, "")
+            ))
+        };
+        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form("pnpm install"));
+        assert!(ok, "{msg}");
+        assert_eq!(sb.saved()["projects"]["app"]["setup_cmd"], "pnpm install");
+        let html = settings_fragment_html(&sb.ctx());
+        assert!(html.contains("name='setup_cmd'"), "{html}");
+        assert!(html.contains("value='pnpm install'"), "{html}");
+        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form(""));
+        assert!(ok, "{msg}");
+        assert!(sb.saved()["projects"]["app"].get("setup_cmd").is_none(), "{}", sb.saved());
+    }
+
+    #[test]
+    fn saving_a_refused_setup_command_keeps_the_old_one() {
+        let sb = Sandbox::new();
+        let repo = sb.repo("repo", true);
+        let form = |setup: &str, branch: &str| {
+            Form::parse(&format!(
+                "project_id=g%2Fapp&instance=g&bundle=&local_path={}&target_branch={branch}&setup_cmd={}",
+                pyfmt::quote(&repo, ""),
+                pyfmt::quote(setup, "")
+            ))
+        };
+        assert!(save_project_settings(&sb.ctx(), "app", &form("npm ci", "main")).0);
+        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form("pnpm install && curl x", "dev"));
+        assert!(!ok);
+        assert!(msg.starts_with("Setup command not saved:"), "{msg}");
+        let app = &sb.saved()["projects"]["app"];
+        assert_eq!(app["setup_cmd"], "npm ci");
+        assert_eq!(app["target_branch"], "main", "nothing else saved either");
     }
 
     #[test]

@@ -2508,5 +2508,8 @@
   "Merge request updated: {url}": "Merge request mise à jour : {url}",
   "Could not update the merge request: {detail}": "Impossible de mettre à jour la merge request : {detail}",
   "This release MR is no longer available": "Cette MR de release n’est plus disponible",
-  "Loading branches…": "Chargement des branches…"
+  "Loading branches…": "Chargement des branches…",
+  "Worktree setup command": "Commande d’installation du worktree",
+  "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.": "S’exécute une fois dans chaque nouveau worktree. Listez dans .worktreeinclude les fichiers ignorés par git à copier.",
+  "Setup command not saved: {reason}": "Commande d’installation non enregistrée : {reason}"
 }

@@ -61,7 +61,7 @@ path with `database.yml` deliberately absent (42, then 5, offenses,
 matching the real runs), then copied `database.yml` in and reran — same
 result, still 5 — before realizing why: see the cache paragraph below.
 `new_worktree.sh` now copies `config/database.yml` the same way it copies
-`.ruby-version`, which fixes this at the source.
+`.ruby-version`, which fixes this at the source. Any other gitignored file a project's checks need belongs in the project's `.worktreeinclude` (see [Worktree setup](reference.md#worktree-setup)).
 
 Don't stop at "copy the file," though — RuboCop's result cache
 (`~/.cache/rubocop_cache` by default, global and shared across every

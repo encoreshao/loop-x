@@ -2508,5 +2508,8 @@
   "Merge request updated: {url}": "合并请求已更新：{url}",
   "Could not update the merge request: {detail}": "无法更新合并请求：{detail}",
   "This release MR is no longer available": "此发布 MR 已不可用",
-  "Loading branches…": "正在加载分支…"
+  "Loading branches…": "正在加载分支…",
+  "Worktree setup command": "工作树初始化命令",
+  "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.": "在每个新的工作树中运行一次。要复制的被 gitignore 的文件请列在 .worktreeinclude 中。",
+  "Setup command not saved: {reason}": "未保存初始化命令：{reason}"
 }

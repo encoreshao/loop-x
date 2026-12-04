@@ -2508,5 +2508,8 @@
   "Merge request updated: {url}": "マージリクエストを更新しました: {url}",
   "Could not update the merge request: {detail}": "マージリクエストを更新できませんでした: {detail}",
   "This release MR is no longer available": "このリリース MR はもう利用できません",
-  "Loading branches…": "ブランチを読み込んでいます…"
+  "Loading branches…": "ブランチを読み込んでいます…",
+  "Worktree setup command": "ワークツリーのセットアップコマンド",
+  "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.": "新しいワークツリーごとに一度だけ実行します。コピーする gitignore 対象のファイルは .worktreeinclude に記載します。",
+  "Setup command not saved: {reason}": "セットアップコマンドを保存できませんでした: {reason}"
 }

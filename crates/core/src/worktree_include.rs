@@ -2,7 +2,7 @@
 //! every loop worktree, one literal path per line at the root of its checkout
 //! (the same format Orca reads).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const INCLUDE_FILE: &str = ".worktreeinclude";
 pub const MAX_INCLUDE_FILE_BYTES: u64 = 64 * 1024;
@@ -262,6 +262,7 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
