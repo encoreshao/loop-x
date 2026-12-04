@@ -31,6 +31,7 @@ pub fn register(r: &mut Registry) {
     r.get("/needs-you/count", count);
     r.post("/needs-you/approval", post_approval);
     r.post("/needs-you/dismiss", post_dismiss);
+    r.post("/needs-you/continue", post_continue);
     r.post("/needs-you/mr-thread", post_mr_thread);
     r.post("/needs-you/spec", post_spec);
 }
@@ -269,7 +270,25 @@ fn actions(ctx: &UiCtx, item: &Value, stale: bool) -> String {
     } else {
         String::new()
     };
-    format!("{}{dismiss}", link(ctx, item))
+    format!("{}{}{dismiss}", link(ctx, item), continue_in_terminal(ctx, item))
+}
+
+fn continue_in_terminal(ctx: &UiCtx, item: &Value) -> String {
+    let Some(command) = item["resume_command"].as_str() else {
+        return String::new();
+    };
+    format!(
+        "<form method='post' action='/needs-you/continue'>{}<input type='hidden' name='id' value='{}'>\
+<button type='submit' class='btn btn-neutral'>{}</button></form>\
+<code class='needs-you-cmd' title='{}'>{}</code>",
+        ctx.csrf_input(),
+        pyfmt::escape(&text(item, "id")),
+        pyfmt::escape(&ctx.t("Continue in Terminal")),
+        pyfmt::escape(&ctx.t(
+            "Resumes the agent's conversation in your own interactive session, with your own permissions."
+        )),
+        pyfmt::escape(command),
+    )
 }
 
 /// What the user needs to decide a review thread: links, the reviewer's
@@ -602,6 +621,30 @@ fn post_approval(ctx: &UiCtx) -> UiResponse {
     let root = memory_root(ctx.state);
     match loopx_core::proposals::decide(id, decision, notes, "dashboard", Some(&root), &dir, Utc::now()) {
         Ok(_) => UiResponse::flash_redirect(true, &done, PATH),
+        Err(e) => UiResponse::flash_redirect(false, &e.to_string(), PATH),
+    }
+}
+
+fn post_continue(ctx: &UiCtx) -> UiResponse {
+    let id = ctx.form().first("id").unwrap_or("").to_string();
+    let item = items(ctx.state).into_iter().find(|i| i["id"] == id.as_str());
+    let Some(session) = item.as_ref().and_then(|i| loopx_core::agent_session::AgentSession::from_event_data(&i["session"])) else {
+        return UiResponse::flash_redirect(false, &ctx.t("That session is no longer available."), PATH);
+    };
+    let item = item.unwrap_or_default();
+    let name: String = format!("{}-{}", text(&item, "project"), text(&item, "issue_iid"))
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    let written = session.write_command_file(&ctx.state.home_dir.join("resume"), &format!("{name}.command"));
+    let result = written.and_then(|path| {
+        if ctx.state.spawn_processes {
+            std::process::Command::new("open").arg(&path).spawn()?;
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Opened in Terminal."), PATH),
         Err(e) => UiResponse::flash_redirect(false, &e.to_string(), PATH),
     }
 }
@@ -1373,6 +1416,93 @@ mod tests {
         assert!(r.header("location").unwrap_or_default().contains("ok=0"));
         let r = post(&st, "/needs-you/mr-thread", "csrf_token=tok&id=escalated%3Aweb%237&decision=dismiss");
         assert!(r.header("location").unwrap_or_default().contains("ok=0"));
+    }
+
+    fn escalated_with_session(dir: &std::path::Path) {
+        let events = dir.join("outputs/events");
+        std::fs::create_dir_all(&events).unwrap();
+        let now = chrono::Utc::now();
+        let mut text = String::new();
+        for (kind, data) in [
+            (
+                loopx_core::agent_session::EVENT_TYPE,
+                serde_json::json!({"cli": "claude", "session_id": "abcdef-1234", "cwd": "/tmp/work", "config_dir": null}),
+            ),
+            ("issue.escalated", serde_json::json!({"reason": "stuck"})),
+        ] {
+            let line = serde_json::json!({"event_id": format!("e-{kind}"), "timestamp": loopx_core::events::fmt_timestamp(now),
+                "event_type": kind, "project": "web/app", "issue_iid": 7, "data": data});
+            text.push_str(&format!("{line}\n"));
+        }
+        loopx_core::events::append_line(&events.join(format!("{}.jsonl", now.format("%Y-%m-%d"))), &text).unwrap();
+    }
+
+    const ESCALATED_ID: &str = "escalated%3Aweb%2Fapp%237";
+
+    #[test]
+    fn escalated_item_shows_continue_and_the_command() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        escalated_with_session(d.path());
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("action='/needs-you/continue'"), "{html}");
+        assert!(html.contains("name='id' value='escalated:web/app#7'"), "{html}");
+        assert!(html.contains("class='needs-you-cmd'"), "{html}");
+        assert!(html.contains("claude --resume abcdef-1234"), "{html}");
+    }
+
+    #[test]
+    fn an_escalation_without_a_session_has_no_continue() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        escalated_with_session(d.path());
+        let events = d.path().join("outputs/events");
+        for f in std::fs::read_dir(&events).unwrap() {
+            let f = f.unwrap().path();
+            let kept: String = std::fs::read_to_string(&f)
+                .unwrap()
+                .lines()
+                .filter(|l| !l.contains("agent_session"))
+                .map(|l| format!("{l}\n"))
+                .collect();
+            std::fs::write(f, kept).unwrap();
+        }
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("was escalated to you"), "{html}");
+        assert!(!html.contains("/needs-you/continue"), "{html}");
+    }
+
+    #[test]
+    fn continue_writes_the_command_file() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        escalated_with_session(d.path());
+        let r = post(&st, "/needs-you/continue", &format!("csrf_token=tok&id={ESCALATED_ID}"));
+        assert_eq!(r.status, 303);
+        assert!(r.header("location").unwrap_or_default().contains("ok=1"));
+        let file = d.path().join("resume/web_app-7.command");
+        let body = std::fs::read_to_string(file).unwrap();
+        assert!(body.contains("claude --resume abcdef-1234"), "{body}");
+    }
+
+    #[test]
+    fn continue_requires_csrf() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        escalated_with_session(d.path());
+        let r = post(&st, "/needs-you/continue", &format!("id={ESCALATED_ID}"));
+        assert_ne!(r.status, 303);
+        assert!(!d.path().join("resume").exists());
+    }
+
+    #[test]
+    fn continue_for_an_unknown_item_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        escalated_with_session(d.path());
+        let r = post(&st, "/needs-you/continue", "csrf_token=tok&id=escalated%3Aother%231");
+        assert!(r.header("location").unwrap_or_default().contains("ok=0"));
+        assert!(!d.path().join("resume").exists());
     }
 
     fn autofix_event(dir: &std::path::Path, sha: &str, url: &str, reason: &str) {

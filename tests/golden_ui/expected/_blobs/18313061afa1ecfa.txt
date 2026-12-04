@@ -3299,6 +3299,7 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .needs-you-thread-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }
 .needs-you-thread-form textarea { flex: 0 0 auto; min-width: 0; resize: vertical; }
 .needs-you-thread-form p { margin: 0; font-size: 0.8rem; }
+.needs-you-cmd { display: block; flex: 1 1 100%; box-sizing: border-box; height: 2.1rem; line-height: 2.1rem; padding: 0 0.75rem; border-radius: 12px; background: var(--md-surface-container); color: var(--md-on-surface); font: 0.78rem/2.1rem ui-monospace, SFMono-Regular, Menlo, monospace; white-space: nowrap; overflow-x: auto; user-select: all; }
 .needs-you-buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 /* A posted spec: its opening text, then Approve or Request changes with notes
    at full width. */

@@ -2511,5 +2511,9 @@
   "Loading branches…": "Chargement des branches…",
   "Worktree setup command": "Commande d’installation du worktree",
   "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.": "S’exécute une fois dans chaque nouveau worktree. Listez dans .worktreeinclude les fichiers ignorés par git à copier.",
-  "Setup command not saved: {reason}": "Commande d’installation non enregistrée : {reason}"
+  "Setup command not saved: {reason}": "Commande d’installation non enregistrée : {reason}",
+  "Continue in Terminal": "Continuer dans le Terminal",
+  "Resumes the agent's conversation in your own interactive session, with your own permissions.": "Reprend la conversation de l'agent dans votre propre session interactive, avec vos propres autorisations.",
+  "Opened in Terminal.": "Ouvert dans le Terminal.",
+  "That session is no longer available.": "Cette session n'est plus disponible."
 }

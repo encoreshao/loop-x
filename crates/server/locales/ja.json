@@ -2511,5 +2511,9 @@
   "Loading branches…": "ブランチを読み込んでいます…",
   "Worktree setup command": "ワークツリーのセットアップコマンド",
   "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.": "新しいワークツリーごとに一度だけ実行します。コピーする gitignore 対象のファイルは .worktreeinclude に記載します。",
-  "Setup command not saved: {reason}": "セットアップコマンドを保存できませんでした: {reason}"
+  "Setup command not saved: {reason}": "セットアップコマンドを保存できませんでした: {reason}",
+  "Continue in Terminal": "ターミナルで続ける",
+  "Resumes the agent's conversation in your own interactive session, with your own permissions.": "エージェントの会話を、あなた自身の対話セッションであなたの権限で再開します。",
+  "Opened in Terminal.": "ターミナルで開きました。",
+  "That session is no longer available.": "そのセッションはもう利用できません。"
 }

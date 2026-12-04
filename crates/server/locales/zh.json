@@ -2511,5 +2511,9 @@
   "Loading branches…": "正在加载分支…",
   "Worktree setup command": "工作树初始化命令",
   "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.": "在每个新的工作树中运行一次。要复制的被 gitignore 的文件请列在 .worktreeinclude 中。",
-  "Setup command not saved: {reason}": "未保存初始化命令：{reason}"
+  "Setup command not saved: {reason}": "未保存初始化命令：{reason}",
+  "Continue in Terminal": "在终端中继续",
+  "Resumes the agent's conversation in your own interactive session, with your own permissions.": "在你自己的交互式会话中，以你自己的权限恢复智能体的对话。",
+  "Opened in Terminal.": "已在终端中打开。",
+  "That session is no longer available.": "该会话已不可用。"
 }
