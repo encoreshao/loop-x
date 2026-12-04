@@ -49,6 +49,8 @@ pub struct RunLoopOpts {
     /// Reads one account's usage when a run that hit its limit looks for
     /// another account to continue on.
     pub account_usage: Option<AccountUsageProbe>,
+    /// Reads Codex's usage windows from a `CODEX_HOME` before a scheduled run.
+    pub codex_usage: Option<crate::codex_usage::CodexUsageProbe>,
 }
 
 /// A seam: tests pass canned usage per account.
@@ -67,6 +69,7 @@ impl RunLoopOpts {
             caffeinate: Some(PathBuf::from("/usr/bin/caffeinate")).filter(|p| p.exists()),
             usage_probe: Some(quota::live_claude_usage),
             account_usage: Some(account_switch::live_usage),
+            codex_usage: Some(crate::codex_usage::live_codex_usage),
         }
     }
 }
@@ -576,15 +579,18 @@ fn quota_pause(opts: &RunLoopOpts) -> Option<String> {
     if let Some(p) = quota::active_pause(&path, &cli, now) {
         return Some(format!("{}, until {}", p.reason, local_hm(p.until)));
     }
-    if cli != "claude" {
-        return None;
-    }
     let config = ai_cli_config::load_config(&ai_cli_config::default_config_path());
     let threshold = quota::pause_threshold(&config)?;
-    let start = account_switch::primary(&config);
-    let usage = match start.config_dir {
-        None => (opts.usage_probe?)(),
-        Some(_) => (opts.account_usage?)(&start),
+    let usage = match cli.as_str() {
+        "claude" => {
+            let start = account_switch::primary(&config);
+            match start.config_dir {
+                None => (opts.usage_probe?)(),
+                Some(_) => (opts.account_usage?)(&start),
+            }
+        }
+        "codex" => (opts.codex_usage?)(&crate::codex_usage::default_codex_home()),
+        _ => return None,
     };
     let windows = match usage {
         Ok(w) => w,
@@ -911,6 +917,7 @@ mod tests {
             caffeinate: None,
             usage_probe: None,
             account_usage: None,
+            codex_usage: None,
         }
     }
 
@@ -1721,5 +1728,96 @@ mod tests {
             run_loop_now(&opts(d.path(), exe), "issue-loop", &[])
         });
         assert!(!d.path().join("events").exists());
+    }
+
+    static CODEX_HOME_SEEN: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+    fn codex_92(home: &Path) -> Result<Vec<crate::quota::Window>, String> {
+        *CODEX_HOME_SEEN.lock().unwrap() = Some(home.to_path_buf());
+        Ok(vec![crate::quota::Window {
+            label: "weekly",
+            used_percent: 92.0,
+            resets_at: Some("2099-01-01T00:00:00Z".parse().unwrap()),
+        }])
+    }
+
+    fn codex_50(_: &Path) -> Result<Vec<crate::quota::Window>, String> {
+        Ok(vec![crate::quota::Window {
+            label: "weekly",
+            used_percent: 50.0,
+            resets_at: Some("2099-01-01T00:00:00Z".parse().unwrap()),
+        }])
+    }
+
+    fn codex_unreadable(_: &Path) -> Result<Vec<crate::quota::Window>, String> {
+        Err(crate::codex_usage::NO_USAGE.into())
+    }
+
+    fn codex_opts(dir: &Path, probe: crate::codex_usage::CodexUsageProbe) -> RunLoopOpts {
+        std::fs::write(
+            dir.join("ai_cli.json"),
+            r#"{"cli": "codex", "pause_above_percent": 90}"#,
+        )
+        .unwrap();
+        let mut o = opts(dir, "unused".into());
+        o.codex_usage = Some(probe);
+        o
+    }
+
+    #[test]
+    fn codex_run_pauses_above_the_threshold() {
+        let d = tempfile::tempdir().unwrap();
+        let o = codex_opts(d.path(), codex_92);
+        let why = with_env(d.path(), || quota_pause(&o));
+        assert!(why.is_some_and(|w| w.contains("weekly usage at 92%")));
+        let pause = pause_file(d.path());
+        assert_eq!(pause["cli"], "codex");
+        assert_eq!(
+            pause["until"]
+                .as_str()
+                .unwrap()
+                .parse::<chrono::DateTime<Utc>>()
+                .unwrap(),
+            "2099-01-01T00:00:00Z"
+                .parse::<chrono::DateTime<Utc>>()
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn codex_run_below_the_threshold_runs() {
+        let d = tempfile::tempdir().unwrap();
+        let o = codex_opts(d.path(), codex_50);
+        assert_eq!(with_env(d.path(), || quota_pause(&o)), None);
+        assert!(!d.path().join("quota_pause.json").exists());
+    }
+
+    #[test]
+    fn codex_probe_error_never_blocks() {
+        let d = tempfile::tempdir().unwrap();
+        let o = codex_opts(d.path(), codex_unreadable);
+        assert_eq!(with_env(d.path(), || quota_pause(&o)), None);
+    }
+
+    #[test]
+    fn codex_reads_the_codex_home_in_use() {
+        let d = tempfile::tempdir().unwrap();
+        let o = codex_opts(d.path(), codex_92);
+        let seen = with_env(d.path(), || {
+            let before = std::env::var_os("CODEX_HOME");
+            std::env::set_var("CODEX_HOME", "/srv/codex-work");
+            quota_pause(&o);
+            let with_var = CODEX_HOME_SEEN.lock().unwrap().take();
+            std::fs::remove_file(d.path().join("quota_pause.json")).unwrap();
+            std::env::remove_var("CODEX_HOME");
+            quota_pause(&o);
+            let without = CODEX_HOME_SEEN.lock().unwrap().take();
+            if let Some(v) = before {
+                std::env::set_var("CODEX_HOME", v);
+            }
+            (with_var, without)
+        });
+        assert_eq!(seen.0, Some(PathBuf::from("/srv/codex-work")));
+        assert_eq!(seen.1, Some(d.path().join(".codex")));
     }
 }

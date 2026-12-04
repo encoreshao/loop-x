@@ -2,9 +2,10 @@
 //! user pays for, so an unattended loop must not use up the quota they need for
 //! their own work. Two signals pause scheduled runs until the limit resets:
 //!
-//! - Opt-in, Claude only: before a scheduled run, read the subscription's 5-hour
-//!   and weekly usage (the endpoint Claude Code's own `/usage` reads, with the
-//!   CLI's OAuth token) and pause when either is above the user's threshold.
+//! - Opt-in, Claude and Codex: before a scheduled run, read the subscription's
+//!   usage windows (for Claude the endpoint Claude Code's own `/usage` reads, with
+//!   the CLI's OAuth token; for Codex its session files, see `codex_usage`) and
+//!   pause when any is above the user's threshold.
 //! - Always: a run whose output says the CLI hit its usage limit.
 //!
 //! A pause is one file, `quota_pause.json` in the loopx home. The scheduler queues

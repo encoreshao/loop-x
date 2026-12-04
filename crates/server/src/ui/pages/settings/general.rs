@@ -476,7 +476,7 @@ fn usage_pause_form(ctx: &UiCtx, csrf: &str, current: &str) -> String {
 <form method='post' action='/ai-cli/usage-pause' class='daemon-action-form single-field'>{csrf}{select}\
 <button type='submit' class='btn btn-neutral'>{}</button></form>",
         pyfmt::escape(&ctx.t("Subscription usage")),
-        pyfmt::escape(&ctx.t("Pause scheduled runs while your Claude subscription's 5-hour or weekly usage is above this, and resume after it resets, so loops never use up the quota you need. A usage-limit error from any CLI also pauses them for an hour. Run now always runs.")),
+        pyfmt::escape(&ctx.t("Pause scheduled runs while your Claude or Codex subscription's usage is above this, and resume after it resets, so loops never use up the quota you need. A usage-limit error from any CLI also pauses them for an hour. Run now always runs.")),
         pyfmt::escape(&ctx.t("Save")),
     )
 }
