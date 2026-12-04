@@ -367,6 +367,11 @@ fn prepare_worktree_with(repo_path: &str, wt: &str, skip_tracked: bool) -> Resul
         std::fs::copy(&src, &dst)
             .map_err(|e| Failure::new(format!("cannot copy {rel} into {wt}: {e}")))?;
     }
+    for s in
+        crate::worktree_include::apply_include(Path::new(repo_path), Path::new(wt), skip_tracked)
+    {
+        eprintln!("worktree include: skipped {}: {}", s.path, s.reason);
+    }
 
     // Submodule checkouts are per-worktree; init them on every run.
     ensure_submodules(wt)
@@ -1523,6 +1528,27 @@ mod tests {
         );
         assert_eq!(read("config/credentials/test.key"), None);
         assert_eq!(read("config/credentials/production.key"), None);
+        assert_eq!(sh(Path::new(&wt), &["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn worktreeinclude_entries_are_copied_into_new_worktrees() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let local = Path::new(&repo);
+        sh(local, &["checkout", "-q", "main"]);
+        std::fs::write(local.join(".gitignore"), "/.env\n/.worktreeinclude\n").unwrap();
+        sh(local, &["add", ".gitignore"]);
+        sh(local, &["commit", "-qm", "ignore env"]);
+        sh(local, &["push", "-q", "origin", "main"]);
+        std::fs::write(local.join(".worktreeinclude"), ".env\n").unwrap();
+        std::fs::write(local.join(".env"), "TOKEN=x\n").unwrap();
+        let root = d.path().join("wt").display().to_string();
+        let wt = new_worktree(&repo, "main", "8", &root, None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(Path::new(&wt).join(".env")).unwrap(),
+            "TOKEN=x\n"
+        );
         assert_eq!(sh(Path::new(&wt), &["status", "--porcelain"]), "");
     }
 
