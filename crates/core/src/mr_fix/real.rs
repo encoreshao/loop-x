@@ -148,6 +148,8 @@ pub struct GitWorkspace {
     pub check_timeout: Duration,
     /// For git itself (the push may talk to the network).
     pub git_timeout: Duration,
+    /// The project's `setup_cmd`; when set it replaces the lockfile install.
+    pub setup_cmd: Option<String>,
 }
 
 impl GitWorkspace {
@@ -158,6 +160,7 @@ impl GitWorkspace {
             mr_iid: mr_iid.to_string(),
             check_timeout: Duration::from_secs(30 * 60),
             git_timeout: Duration::from_secs(5 * 60),
+            setup_cmd: None,
         }
     }
 
@@ -480,6 +483,15 @@ impl Workspace for GitWorkspace {
         .map(PathBuf::from)
         .map_err(|f| f.message)?;
         self.shelve_unpushed(&dir, source_branch)?;
+        if let Some(cmd) = &self.setup_cmd {
+            use crate::worktree_setup::{run_setup, SetupOutcome};
+            return match run_setup(&dir, cmd, self.check_timeout) {
+                SetupOutcome::Ran | SetupOutcome::AlreadyDone => Ok(dir),
+                SetupOutcome::Refused(out) | SetupOutcome::Failed(out) => {
+                    Err(format!("`{cmd}` failed in the new worktree\n{out}"))
+                }
+            };
+        }
         if let Some(cmd) = install_command(&dir) {
             let r = CommandVerifier::new("mr_fix_install", cmd)
                 .with_cwd(&dir)
@@ -682,6 +694,36 @@ mod tests {
         );
         let dir = ws.prepare("feat/x").unwrap();
         (ws, dir, origin)
+    }
+
+    #[test]
+    fn a_failed_setup_command_stops_the_fix() {
+        let d = tempfile::tempdir().unwrap();
+        let d = d.path();
+        let origin = d.join("origin.git");
+        std::fs::create_dir(&origin).unwrap();
+        sh(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        sh(d, &["clone", "-q", &origin.display().to_string(), "local"]);
+        let local = d.join("local");
+        sh(&local, &["checkout", "-q", "-b", "main"]);
+        std::fs::write(local.join("a.txt"), "1").unwrap();
+        sh(&local, &["add", "."]);
+        sh(&local, &["commit", "-qm", "init"]);
+        sh(&local, &["push", "-q", "origin", "main"]);
+        sh(&local, &["checkout", "-q", "-b", "feat/x"]);
+        sh(&local, &["push", "-q", "origin", "feat/x"]);
+        sh(&local, &["checkout", "-q", "main"]);
+        let mut ws = GitWorkspace::new(
+            &local.display().to_string(),
+            &d.join("wt").display().to_string(),
+            "7",
+        );
+        ws.setup_cmd = Some("bundle check".into());
+        let err = ws.prepare("feat/x").unwrap_err();
+        assert!(
+            err.contains("`bundle check` failed in the new worktree"),
+            "{err}"
+        );
     }
 
     fn commit(dir: &Path, file: &str) {

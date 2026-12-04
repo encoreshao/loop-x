@@ -307,7 +307,12 @@ fn fix(
     ));
     let cli = loopx_core::ai_cli_config::selected_cli();
     let user_home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let ws = GitWorkspace::new(&target.local_path, &target.worktree_root, iid);
+    let mut ws = GitWorkspace::new(&target.local_path, &target.worktree_root, iid);
+    ws.setup_cmd = loopx_core::worktree::project_for_checkout(
+        &target.local_path,
+        &loopx_core::config::default_config_path(),
+    )
+    .and_then(|(_, project)| loopx_core::worktree_setup::setup_cmd_of(&project));
     let record = job.cloned().unwrap_or_else(|| FixJob {
         id: String::new(),
         mr_ref: mr_ref.to_string(),

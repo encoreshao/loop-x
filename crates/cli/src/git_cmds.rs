@@ -18,7 +18,8 @@ pub fn worktree_new(args: &[String]) -> ExitCode {
         Ok(None) => branch_seed(repo_path, issue_iid, &config),
         _ => None,
     };
-    let prepared = if worktree::uses_worktree_for(repo_path, &config) {
+    let in_worktree = worktree::uses_worktree_for(repo_path, &config);
+    let prepared = if in_worktree {
         worktree::new_worktree(
             repo_path,
             default_branch,
@@ -34,6 +35,14 @@ pub fn worktree_new(args: &[String]) -> ExitCode {
             // stdout stays the path alone; the branch goes to stderr for the agent.
             if let Ok(Some(branch)) = worktree::find_issue_branch(repo_path, issue_iid) {
                 eprintln!("Branch: {branch}");
+            }
+            if in_worktree {
+                let wt = std::path::Path::new(&path);
+                if let Some(line) =
+                    loopx_core::worktree_setup::setup_for_checkout(repo_path, wt, &config)
+                {
+                    eprintln!("{line}");
+                }
             }
             println!("{path}");
             ExitCode::SUCCESS

@@ -78,6 +78,28 @@ fn marker_path(wt: &Path) -> Option<std::path::PathBuf> {
     Some(Path::new(&dir).join("loopx-setup"))
 }
 
+/// The project's `setup_cmd`, trimmed, when it has a non-empty one.
+pub fn setup_cmd_of(project: &serde_json::Value) -> Option<String> {
+    project["setup_cmd"]
+        .as_str()
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .map(str::to_string)
+}
+
+/// Runs the setup command of the `projects.json` project checked out at
+/// `repo_path` in its new worktree `wt`; the line to show the agent, if any.
+pub fn setup_for_checkout(repo_path: &str, wt: &Path, config_path: &Path) -> Option<String> {
+    let (_, project) = crate::worktree::project_for_checkout(repo_path, config_path)?;
+    let cmd = setup_cmd_of(&project)?;
+    match run_setup(wt, &cmd, SETUP_TIMEOUT) {
+        SetupOutcome::AlreadyDone => None,
+        SetupOutcome::Ran => Some(format!("Setup: ran {cmd}")),
+        SetupOutcome::Refused(why) => Some(format!("Setup: refused {cmd}: {why}")),
+        SetupOutcome::Failed(out) => Some(format!("Setup: {cmd} failed:\n{out}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,5 +197,39 @@ mod tests {
             SetupOutcome::Failed(why) => assert!(why.contains("timed out"), "{why}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn setup_cmd_of_reads_the_project_entry() {
+        use serde_json::json;
+        assert_eq!(
+            setup_cmd_of(&json!({"setup_cmd": " pnpm install "})).as_deref(),
+            Some("pnpm install")
+        );
+        assert_eq!(setup_cmd_of(&json!({})), None);
+        assert_eq!(setup_cmd_of(&json!({"setup_cmd": "  "})), None);
+    }
+
+    #[test]
+    fn setup_for_checkout_runs_the_projects_command() {
+        let (d, wt) = worktree();
+        let repo = d.path().join("repo").display().to_string();
+        let config = d.path().join("projects.json");
+        let write = |cmd: &str| {
+            let v = serde_json::json!({"projects": {"a": {"local_path": repo, "setup_cmd": cmd}}});
+            std::fs::write(&config, v.to_string()).unwrap();
+        };
+        write("bundle check");
+        let line = setup_for_checkout(&repo, &wt, &config).unwrap();
+        assert!(line.starts_with("Setup: bundle check failed"), "{line}");
+        write("pnpm install && curl x");
+        let line = setup_for_checkout(&repo, &wt, &config).unwrap();
+        assert!(
+            line.starts_with("Setup: refused pnpm install && curl x"),
+            "{line}"
+        );
+        write("");
+        assert_eq!(setup_for_checkout(&repo, &wt, &config), None);
+        assert_eq!(setup_for_checkout("/elsewhere", &wt, &config), None);
     }
 }
