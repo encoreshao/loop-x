@@ -17,6 +17,7 @@ pub fn routes() -> Router<Shared> {
         .route("/api/chat/approve", post(chat_decide_approve))
         .route("/api/chat/reject", post(chat_decide_reject))
         .route("/api/loops/:name/run", post(run_loop))
+        .route("/api/needs-you/continue", post(continue_in_terminal))
 }
 
 /// `Some(error response)` unless the request is from loopback with the token (or same origin).
@@ -137,6 +138,37 @@ async fn run_loop(
     }
 }
 
+/// Resumes an escalated issue's agent session in Terminal, as the dashboard's Needs you does.
+async fn continue_in_terminal(
+    State(s): State<Shared>,
+    headers: HeaderMap,
+    body: Option<Json<Value>>,
+) -> Response {
+    use crate::ui::pages::needs_you::ContinueError;
+    if let Some(denied) = guard(&headers, &s) {
+        return denied;
+    }
+    let id = body
+        .as_ref()
+        .and_then(|b| str_field(&b.0, "id"))
+        .unwrap_or("")
+        .to_string();
+    let ui = s.ui.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        crate::ui::pages::needs_you::resume_in_terminal(&ui, &id)
+    })
+    .await;
+    match outcome {
+        Ok(Ok(_)) => Json(json!({"opened": true})).into_response(),
+        Ok(Err(ContinueError::Unavailable)) => json_error(
+            StatusCode::NOT_FOUND,
+            "That session is no longer available.",
+        ),
+        Ok(Err(ContinueError::Io(e))) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &e),
+        Err(e) => json_error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +200,84 @@ mod tests {
     }
 
     const TOKEN: [(&str, &str); 1] = [("x-loopx-token", "secret-token")];
+
+    /// An escalated issue with a recorded agent session, on a UI state that never
+    /// starts processes (so no test opens Terminal).
+    fn escalated_with_session(dir: &std::path::Path) -> Shared {
+        let events = dir.join("outputs/events");
+        std::fs::create_dir_all(&events).unwrap();
+        let now = chrono::Utc::now();
+        let mut text = String::new();
+        for (kind, data) in [
+            (
+                loopx_core::agent_session::EVENT_TYPE,
+                json!({"cli": "claude", "session_id": "abcdef-1234", "cwd": "/tmp/work", "config_dir": null}),
+            ),
+            ("issue.escalated", json!({"reason": "stuck"})),
+        ] {
+            let line = json!({"event_id": format!("e-{kind}"), "timestamp": loopx_core::events::fmt_timestamp(now),
+                "event_type": kind, "project": "web/app", "issue_iid": 7, "data": data});
+            text.push_str(&format!("{line}\n"));
+        }
+        loopx_core::events::append_line(
+            &events.join(format!("{}.jsonl", now.format("%Y-%m-%d"))),
+            &text,
+        )
+        .unwrap();
+        let mut st = std::sync::Arc::try_unwrap(state(dir)).ok().unwrap();
+        st.ui = std::sync::Arc::new(crate::ui::UiState::explicit(
+            dir, dir, dir, dir, "tok", None,
+        ));
+        std::sync::Arc::new(st)
+    }
+
+    #[tokio::test]
+    async fn continue_opens_the_escalated_session() {
+        let d = tempfile::tempdir().unwrap();
+        let s = escalated_with_session(d.path());
+        let (code, v) = post(
+            s,
+            "/api/needs-you/continue",
+            json!({"id": "escalated:web/app#7"}),
+            &TOKEN,
+        )
+        .await;
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["opened"], true);
+        let body = std::fs::read_to_string(d.path().join("resume/web_app-7.command")).unwrap();
+        assert!(body.contains("claude --resume abcdef-1234"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn continue_for_an_unknown_id_is_404_and_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let s = escalated_with_session(d.path());
+        let (code, v) = post(
+            s,
+            "/api/needs-you/continue",
+            json!({"id": "escalated:web/app#8"}),
+            &TOKEN,
+        )
+        .await;
+        assert_eq!(code, 404, "{v}");
+        assert!(v["error"].as_str().is_some());
+        assert!(!d.path().join("resume").exists());
+    }
+
+    #[tokio::test]
+    async fn continue_needs_the_token() {
+        let d = tempfile::tempdir().unwrap();
+        let s = escalated_with_session(d.path());
+        let (code, _) = post(
+            s,
+            "/api/needs-you/continue",
+            json!({"id": "escalated:web/app#7"}),
+            &[],
+        )
+        .await;
+        assert_eq!(code, 403);
+        assert!(!d.path().join("resume").exists());
+    }
 
     #[tokio::test]
     async fn chat_needs_the_token() {

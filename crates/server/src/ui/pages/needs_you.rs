@@ -625,30 +625,40 @@ fn post_approval(ctx: &UiCtx) -> UiResponse {
     }
 }
 
-fn post_continue(ctx: &UiCtx) -> UiResponse {
-    let id = ctx.form().first("id").unwrap_or("").to_string();
-    let item = items(ctx.state).into_iter().find(|i| i["id"] == id.as_str());
-    let Some(session) = item.as_ref().and_then(|i| loopx_core::agent_session::AgentSession::from_event_data(&i["session"])) else {
-        return UiResponse::flash_redirect(false, &ctx.t("That session is no longer available."), PATH);
-    };
-    let item = item.unwrap_or_default();
+pub(crate) enum ContinueError {
+    Unavailable,
+    Io(String),
+}
+
+/// Writes the escalated item `id`'s resume command to `<home>/resume/<project>-<iid>.command`
+/// and opens it in Terminal (when this server starts processes).
+pub(crate) fn resume_in_terminal(state: &UiState, id: &str) -> Result<std::path::PathBuf, ContinueError> {
+    let item = items(state).into_iter().find(|i| i["id"] == id).ok_or(ContinueError::Unavailable)?;
+    let session = loopx_core::agent_session::AgentSession::from_event_data(&item["session"])
+        .ok_or(ContinueError::Unavailable)?;
     let name: String = format!("{}-{}", text(&item, "project"), text(&item, "issue_iid"))
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    let written = session.write_command_file(&ctx.state.home_dir.join("resume"), &format!("{name}.command"));
-    let result = written.and_then(|path| {
-        if ctx.state.spawn_processes {
-            let mut child = std::process::Command::new("open").arg(&path).spawn()?;
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
+    let io = |e: std::io::Error| ContinueError::Io(e.to_string());
+    let path = session.write_command_file(&state.home_dir.join("resume"), &format!("{name}.command")).map_err(io)?;
+    if state.spawn_processes {
+        let mut child = std::process::Command::new("open").arg(&path).spawn().map_err(io)?;
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    Ok(path)
+}
+
+fn post_continue(ctx: &UiCtx) -> UiResponse {
+    let id = ctx.form().first("id").unwrap_or("").to_string();
+    match resume_in_terminal(ctx.state, &id) {
+        Ok(_) => UiResponse::flash_redirect(true, &ctx.t("Opened in Terminal."), PATH),
+        Err(ContinueError::Unavailable) => {
+            UiResponse::flash_redirect(false, &ctx.t("That session is no longer available."), PATH)
         }
-        Ok(())
-    });
-    match result {
-        Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Opened in Terminal."), PATH),
-        Err(e) => UiResponse::flash_redirect(false, &e.to_string(), PATH),
+        Err(ContinueError::Io(e)) => UiResponse::flash_redirect(false, &e, PATH),
     }
 }
 
