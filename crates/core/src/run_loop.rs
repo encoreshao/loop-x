@@ -97,16 +97,6 @@ fn expand_home(dir: &str) -> PathBuf {
     }
 }
 
-/// The variable that points `cli` at another account's config folder.
-fn account_var(cli: &str) -> Option<&'static str> {
-    match cli {
-        "claude" => Some("CLAUDE_CONFIG_DIR"),
-        "codex" => Some("CODEX_HOME"),
-        "grok" => Some("GROK_HOME"),
-        _ => None,
-    }
-}
-
 fn resolve_entry(loop_name: &str) -> Result<Entry, String> {
     let entry = loops_config::get_loop(loop_name, &loops_config::default_config_path(), None)
         .map_err(|e| e.to_string())?;
@@ -407,7 +397,10 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
         .map(|d| format!("CLAUDE_CONFIG_DIR={}", d.display()))
         .chain([fixed.clone()])
         .collect();
-    let account = match (&entry.ai_config_dir, account_var(&cli)) {
+    let account = match (
+        &entry.ai_config_dir,
+        crate::agents::capabilities(&cli).config_dir_env,
+    ) {
         (Some(dir), Some(var)) => vec![format!("{var}={}", dir.display()), fixed.clone()],
         (Some(_), None) => {
             append_unified_log(
@@ -1218,14 +1211,6 @@ mod tests {
         let note = seen.trim().strip_prefix("default|").unwrap();
         let note = std::fs::read_to_string(note).unwrap();
         assert!(note.contains("work") && note.contains("Default"), "{note}");
-    }
-
-    #[test]
-    fn each_cli_with_an_account_folder_gets_its_own_variable() {
-        assert_eq!(account_var("claude"), Some("CLAUDE_CONFIG_DIR"));
-        assert_eq!(account_var("codex"), Some("CODEX_HOME"));
-        assert_eq!(account_var("grok"), Some("GROK_HOME"));
-        assert_eq!(account_var("gemini"), None);
     }
 
     #[test]

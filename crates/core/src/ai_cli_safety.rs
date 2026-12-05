@@ -22,7 +22,7 @@ pub enum Restriction {
 }
 
 pub fn restriction(cli: &str, _site: CallSite) -> Restriction {
-    if cli == "claude" {
+    if crate::agents::capabilities(cli).tool_allowlist {
         Restriction::Restricted
     } else {
         Restriction::Unrestricted
@@ -59,7 +59,7 @@ pub fn warning(cli: &str, site: CallSite) -> Option<&'static str> {
 
 /// Newer integrations that have had less real-world use.
 pub fn experimental(cli: &str) -> bool {
-    crate::agents::is_new_cli(cli)
+    crate::agents::capabilities(cli).experimental
 }
 
 #[cfg(test)]

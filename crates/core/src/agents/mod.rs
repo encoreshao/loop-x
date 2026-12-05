@@ -6,6 +6,7 @@
 //! `timeout` / `failed`. (Python lets a missing binary raise; reporting it as a
 //! failed result is the only difference.)
 
+pub mod capabilities;
 pub mod claude;
 pub mod codex;
 pub mod cursor;
@@ -16,6 +17,7 @@ pub mod sealed;
 
 use crate::ai_cli_config;
 use crate::proc::ProcOutput;
+pub use capabilities::{capabilities, Capabilities};
 use std::path::{Path, PathBuf};
 
 pub const VALID_PROVIDERS: [&str; 6] = ai_cli_config::VALID_CLIS;

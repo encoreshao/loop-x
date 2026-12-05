@@ -14,9 +14,7 @@ pub struct AgentSession {
 
 impl AgentSession {
     pub fn new(cli: &str, session_id: &str, cwd: &Path, config_dir: Option<&Path>) -> Option<Self> {
-        if cli != "claude" && cli != "codex" {
-            return None;
-        }
+        crate::agents::capabilities(cli).resume?;
         let id_ok = (8..=64).contains(&session_id.len())
             && session_id.starts_with(|c: char| c.is_ascii_alphanumeric())
             && session_id
@@ -68,10 +66,9 @@ impl AgentSession {
     }
 
     pub fn resume_command(&self) -> String {
-        let (env_var, invocation) = if self.cli == "codex" {
-            ("CODEX_HOME", "codex resume")
-        } else {
-            ("CLAUDE_CONFIG_DIR", "claude --resume")
+        let caps = crate::agents::capabilities(&self.cli);
+        let (Some(env_var), Some(invocation)) = (caps.config_dir_env, caps.resume) else {
+            unreachable!("AgentSession::new admits only resumable CLIs with a config dir")
         };
         let env = match &self.config_dir {
             Some(d) => format!("{env_var}='{}' ", d.display()),
