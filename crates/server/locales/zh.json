@@ -2542,5 +2542,17 @@
   "Taken": "创建于",
   "Files": "文件",
   "Lines": "行",
-  "Showing the first {n} lines.": "仅显示前 {n} 行。"
+  "Showing the first {n} lines.": "仅显示前 {n} 行。",
+  "For an hour": "1 小时",
+  "Until tomorrow morning": "直到明天早上",
+  "Until Monday morning": "直到周一早上",
+  "Snooze until": "稍后提醒时间",
+  "Snooze": "稍后提醒",
+  "Snoozed until {time}": "已推迟到 {time}",
+  "Show again": "重新显示",
+  "Snoozed and dismissed ({n})": "已推迟和已忽略 ({n})",
+  "Pick how long to snooze it.": "请选择推迟多久。",
+  "Snoozed. It comes back by itself.": "已推迟，到时间会自动回来。",
+  "It is back in the list.": "已回到列表中。",
+  "Dismissed": "已忽略"
 }

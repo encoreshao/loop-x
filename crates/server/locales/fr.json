@@ -2542,5 +2542,17 @@
   "Taken": "Pris",
   "Files": "Fichiers",
   "Lines": "Lignes",
-  "Showing the first {n} lines.": "Affichage des {n} premières lignes."
+  "Showing the first {n} lines.": "Affichage des {n} premières lignes.",
+  "For an hour": "Pendant une heure",
+  "Until tomorrow morning": "Jusqu’à demain matin",
+  "Until Monday morning": "Jusqu’à lundi matin",
+  "Snooze until": "Reporter jusqu’à",
+  "Snooze": "Reporter",
+  "Snoozed until {time}": "Reporté jusqu’au {time}",
+  "Show again": "Afficher à nouveau",
+  "Snoozed and dismissed ({n})": "Reportés et ignorés ({n})",
+  "Pick how long to snooze it.": "Choisissez pour combien de temps le reporter.",
+  "Snoozed. It comes back by itself.": "Reporté. Il reviendra tout seul.",
+  "It is back in the list.": "Il est de retour dans la liste.",
+  "Dismissed": "Ignoré"
 }

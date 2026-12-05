@@ -74,6 +74,23 @@ impl Paths {
 
 /// Everything waiting on a person (see `loopx_core::needs_you`).
 pub fn needs_you(paths: &Paths, loops: &Map<String, Value>, now: DateTime<Utc>) -> Vec<Value> {
+    with_needs_you_sources(paths, loops, |src| loopx_core::needs_you::collect(src, now))
+}
+
+/// The Needs you items snoozed or dismissed right now.
+pub fn needs_you_hidden(
+    paths: &Paths,
+    loops: &Map<String, Value>,
+    now: DateTime<Utc>,
+) -> Vec<Value> {
+    with_needs_you_sources(paths, loops, |src| loopx_core::needs_you::hidden(src, now))
+}
+
+fn with_needs_you_sources<R>(
+    paths: &Paths,
+    loops: &Map<String, Value>,
+    f: impl FnOnce(&loopx_core::needs_you::Sources) -> R,
+) -> R {
     use loopx_core::slack_agent::{install, listener};
     // The Slack listener's state, only while its agent is installed: the same
     // LaunchAgents folder and state dir the Connectors page uses.
@@ -84,18 +101,15 @@ pub fn needs_you(paths: &Paths, loops: &Map<String, Value>, now: DateTime<Utc>) 
         .parent()
         .filter(|_| installed)
         .map(|root| listener::status_path(&listener::default_state_dir(root)));
-    loopx_core::needs_you::collect(
-        &loopx_core::needs_you::Sources {
-            approvals_dir: &paths.approvals_dir,
-            events_dir: &paths.events_dir,
-            auth_state: &paths.auth_state,
-            loops,
-            dismissed: &paths.dismissed,
-            memory_root: &paths.memory_root,
-            slack_status: slack_status.as_deref(),
-        },
-        now,
-    )
+    f(&loopx_core::needs_you::Sources {
+        approvals_dir: &paths.approvals_dir,
+        events_dir: &paths.events_dir,
+        auth_state: &paths.auth_state,
+        loops,
+        dismissed: &paths.dismissed,
+        memory_root: &paths.memory_root,
+        slack_status: slack_status.as_deref(),
+    })
 }
 
 #[cfg(unix)]

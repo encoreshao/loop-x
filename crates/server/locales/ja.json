@@ -2542,5 +2542,17 @@
   "Taken": "作成",
   "Files": "ファイル",
   "Lines": "行",
-  "Showing the first {n} lines.": "最初の {n} 行を表示しています。"
+  "Showing the first {n} lines.": "最初の {n} 行を表示しています。",
+  "For an hour": "1 時間",
+  "Until tomorrow morning": "明日の朝まで",
+  "Until Monday morning": "月曜日の朝まで",
+  "Snooze until": "スヌーズの期間",
+  "Snooze": "スヌーズ",
+  "Snoozed until {time}": "{time} までスヌーズ中",
+  "Show again": "再表示",
+  "Snoozed and dismissed ({n})": "スヌーズ中・非表示 ({n})",
+  "Pick how long to snooze it.": "スヌーズする期間を選んでください。",
+  "Snoozed. It comes back by itself.": "スヌーズしました。時間になると自動で戻ります。",
+  "It is back in the list.": "一覧に戻しました。",
+  "Dismissed": "非表示"
 }

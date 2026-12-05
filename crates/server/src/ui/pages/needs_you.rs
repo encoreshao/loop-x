@@ -31,6 +31,8 @@ pub fn register(r: &mut Registry) {
     r.get("/needs-you/count", count);
     r.post("/needs-you/approval", post_approval);
     r.post("/needs-you/dismiss", post_dismiss);
+    r.post("/needs-you/snooze", post_snooze);
+    r.post("/needs-you/restore", post_restore);
     r.post("/needs-you/continue", post_continue);
     r.post("/needs-you/mr-thread", post_mr_thread);
     r.post("/needs-you/spec", post_spec);
@@ -62,6 +64,12 @@ pub(crate) fn items(state: &UiState) -> Vec<Value> {
     let p = paths(state);
     let loops = snapshot::loop_statuses(&p.outputs);
     snapshot::needs_you(&p, &loops, Utc::now())
+}
+
+fn hidden_items(state: &UiState) -> Vec<Value> {
+    let p = paths(state);
+    let loops = snapshot::loop_statuses(&p.outputs);
+    snapshot::needs_you_hidden(&p, &loops, Utc::now())
 }
 
 fn text(item: &Value, key: &str) -> String {
@@ -531,12 +539,70 @@ fn row(ctx: &UiCtx, item: &Value, prefixes: &crate::ui::markdown::GitlabPrefixes
     } else {
         (String::new(), actions(ctx, item, false))
     };
+    let actions = format!("{actions}{}", snooze_form(ctx, item));
     format!(
         "<li id='{anchor}' class='needs-you-item needs-you-{kind}'>{}<div class='needs-you-text'>{}{when}{details}</div><div class='needs-you-actions'>{actions}</div></li>",
         icons::icon(icon_for(item["kind"].as_str().unwrap_or(""))),
         pyfmt::escape(&headline(ctx, item)),
         anchor = anchor_id(&text(item, "id")),
         kind = pyfmt::escape(&text(item, "kind")),
+    )
+}
+
+fn snooze_form(ctx: &UiCtx, item: &Value) -> String {
+    let options: String = [
+        ("hour", "For an hour"),
+        ("tomorrow", "Until tomorrow morning"),
+        ("monday", "Until Monday morning"),
+    ]
+    .iter()
+    .map(|(value, label)| format!("<option value='{value}'>{}</option>", pyfmt::escape(&ctx.t(label))))
+    .collect();
+    format!(
+        "<form method='post' action='/needs-you/snooze' class='needs-you-snooze'>{}\
+<input type='hidden' name='id' value='{}'>\
+<select name='until' aria-label='{}'>{options}</select>\
+<button type='submit' class='btn btn-neutral'>{}</button></form>",
+        ctx.csrf_input(),
+        pyfmt::escape(&text(item, "id")),
+        pyfmt::escape(&ctx.t("Snooze until")),
+        pyfmt::escape(&ctx.t("Snooze")),
+    )
+}
+
+/// The snoozed and dismissed items, each with a way back.
+fn hidden_html(ctx: &UiCtx) -> String {
+    let hidden = hidden_items(ctx.state);
+    if hidden.is_empty() {
+        return String::new();
+    }
+    let rows: String = hidden
+        .iter()
+        .map(|item| {
+            let state = if item["hidden"] == "snoozed" {
+                let until = loopx_core::needs_you::parse_time(&text(item, "until"))
+                    .map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string())
+                    .unwrap_or_default();
+                ctx.tf("Snoozed until {time}", &[("time", &until)])
+            } else {
+                ctx.t("Dismissed")
+            };
+            format!(
+                "<li class='needs-you-item needs-you-hidden-item'>{}<div class='needs-you-text'>{} <span class='muted'>· {}</span></div>\
+<div class='needs-you-actions'><form method='post' action='/needs-you/restore' class='needs-you-snooze'>{}\
+<input type='hidden' name='id' value='{}'><button type='submit' class='btn btn-neutral'>{}</button></form></div></li>",
+                icons::icon(icon_for(item["kind"].as_str().unwrap_or(""))),
+                pyfmt::escape(&headline(ctx, item)),
+                pyfmt::escape(&state),
+                ctx.csrf_input(),
+                pyfmt::escape(&text(item, "id")),
+                pyfmt::escape(&ctx.t("Show again")),
+            )
+        })
+        .collect();
+    format!(
+        "<details class='card needs-you-hidden'><summary>{}</summary><ul class='needs-you-list'>{rows}</ul></details>",
+        pyfmt::escape(&ctx.tf("Snoozed and dismissed ({n})", &[("n", &hidden.len().to_string())])),
     )
 }
 
@@ -559,8 +625,9 @@ fn body_html(ctx: &UiCtx) -> String {
         format!("<div class='card'><ul class='needs-you-list'>{rows}</ul></div>")
     };
     let sheet = loop_log_sheet(ctx, &items);
+    let hidden = hidden_html(ctx);
     format!(
-        "<h1>{}</h1><p>{}</p>{}{list}{sheet}",
+        "<h1>{}</h1><p>{}</p>{}{list}{hidden}{sheet}",
         pyfmt::escape(&ctx.t("Needs you")),
         pyfmt::escape(&ctx.t(
             "What is waiting on you: approvals, escalated issues, review threads on the loop's merge requests, broken sign-ins and failed loops. Each one alerted you once; it stays here until it is dealt with."
@@ -667,6 +734,28 @@ fn post_dismiss(ctx: &UiCtx) -> UiResponse {
     let path = paths(ctx.state).dismissed;
     match loopx_core::needs_you::dismiss(&path, &id, Utc::now()) {
         Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Dismissed until it happens again."), PATH),
+        Err(e) => UiResponse::flash_redirect(false, &e, PATH),
+    }
+}
+
+fn post_snooze(ctx: &UiCtx) -> UiResponse {
+    let form = ctx.form();
+    let id = form.first("id").unwrap_or("");
+    let now = chrono::Local::now();
+    let Some(until) = loopx_core::needs_you::snooze_until(form.first("until").unwrap_or(""), now) else {
+        return UiResponse::flash_redirect(false, &ctx.t("Pick how long to snooze it."), PATH);
+    };
+    let path = loopx_core::needs_you::snoozed_path(&paths(ctx.state).dismissed);
+    match loopx_core::needs_you::snooze(&path, id, until, now.with_timezone(&Utc)) {
+        Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Snoozed. It comes back by itself."), PATH),
+        Err(e) => UiResponse::flash_redirect(false, &e, PATH),
+    }
+}
+
+fn post_restore(ctx: &UiCtx) -> UiResponse {
+    let id = ctx.form().first("id").unwrap_or("").to_string();
+    match loopx_core::needs_you::restore(&paths(ctx.state).dismissed, &id) {
+        Ok(()) => UiResponse::flash_redirect(true, &ctx.t("It is back in the list."), PATH),
         Err(e) => UiResponse::flash_redirect(false, &e, PATH),
     }
 }
@@ -1119,7 +1208,10 @@ mod tests {
         assert!(html.contains("value='profile_sync:web'"), "dismiss form");
         let r = post(&st, "/needs-you/dismiss", "csrf_token=tok&id=profile_sync:web");
         assert!(r.header("location").unwrap_or_default().contains("ok=1"));
-        assert!(!get(&st, "/needs-you").contains("failed for web"));
+        let html = get(&st, "/needs-you");
+        let (active, hidden) = html.split_once("class='card needs-you-hidden'").expect(&html);
+        assert!(!active.contains("failed for web"), "{active}");
+        assert!(hidden.contains("Profile sync failed for web: checkout not found <span class='muted'>· Dismissed</span>"), "{hidden}");
     }
 
     #[test]
@@ -1794,6 +1886,50 @@ mod tests {
         assert_eq!(post(&st, "/needs-you/dismiss", "id=loop_failed%3Arss-loop").status, 403);
         assert_eq!(post(&st, "/needs-you/dismiss", "csrf_token=tok&id=loop_failed%3Arss-loop").status, 303);
         assert!(get(&st, "/needs-you").contains("Nothing needs you right now."));
+    }
+
+    fn with_failed_loop(dir: &std::path::Path) -> UiState {
+        loopx_core::status::write_status(
+            &dir.join("outputs/status/rss-loop.json"),
+            "failed",
+            &[("last_exit_code", serde_json::json!(1))],
+        )
+        .unwrap();
+        state(dir)
+    }
+
+    #[test]
+    fn a_snoozed_item_leaves_the_list_and_count_and_can_be_shown_again() {
+        let d = tempfile::tempdir().unwrap();
+        let st = with_failed_loop(d.path());
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("action='/needs-you/snooze'") && html.contains("value='tomorrow'"), "{html}");
+        assert!(!html.contains("class='card needs-you-hidden'"), "{html}");
+        let body = "id=loop_failed%3Arss-loop&until=tomorrow";
+        assert_eq!(post(&st, "/needs-you/snooze", body).status, 403);
+        let r = post(&st, "/needs-you/snooze", &format!("csrf_token=tok&{body}"));
+        assert!(r.header("location").unwrap_or_default().contains("ok=1"));
+        assert_eq!(get(&st, "/needs-you/count"), r#"{"count": 0}"#);
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("Nothing needs you right now."), "{html}");
+        assert!(html.contains("Snoozed and dismissed (1)") && html.contains("Snoozed until 20"), "{html}");
+        assert!(html.contains("action='/needs-you/restore'"), "{html}");
+
+        assert_eq!(post(&st, "/needs-you/restore", "id=loop_failed%3Arss-loop").status, 403);
+        post(&st, "/needs-you/restore", "csrf_token=tok&id=loop_failed%3Arss-loop");
+        assert_eq!(get(&st, "/needs-you/count"), r#"{"count": 1}"#);
+        assert!(!get(&st, "/needs-you").contains("Snoozed and dismissed"));
+    }
+
+    #[test]
+    fn a_dismissed_item_is_listed_as_dismissed_and_an_unknown_snooze_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let st = with_failed_loop(d.path());
+        post(&st, "/needs-you/dismiss", "csrf_token=tok&id=loop_failed%3Arss-loop");
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("rss-loop failed its last run <span class='muted'>· Dismissed</span>"), "{html}");
+        let r = post(&st, "/needs-you/snooze", "csrf_token=tok&id=loop_failed%3Arss-loop&until=forever");
+        assert!(r.header("location").unwrap_or_default().contains("ok=0"));
     }
 
     fn post_spec(dir: &std::path::Path, spec: &str) -> UiState {

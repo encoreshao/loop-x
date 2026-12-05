@@ -3298,6 +3298,12 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .needs-you-text { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
 .needs-you-actions, .needs-you-approval, .needs-you-dismiss { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 .needs-you-approval input[type='text'] { min-width: 17rem; }
+.needs-you-snooze { display: flex; gap: 0.5rem; align-items: center; }
+.needs-you-snooze select { height: 32px; padding: 0 0.6rem; border-radius: 10px; border: 1px solid var(--md-outline-variant); background: var(--md-surface-container); color: var(--md-on-surface); font: inherit; font-size: 0.8rem; }
+.needs-you-snooze .btn { height: 32px; }
+.needs-you-hidden { padding: 0.25rem 1.25rem; }
+.needs-you-hidden > summary { cursor: pointer; padding: 0.75rem 0; font-weight: 500; color: var(--md-on-surface-variant); }
+.needs-you-hidden-item .needs-you-actions { margin-left: auto; }
 /* A review thread: what the reviewer wrote, the plan, and the decision form
    below it at full width. */
 .needs-you-mr_thread { align-items: flex-start; }

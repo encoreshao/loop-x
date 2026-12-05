@@ -496,24 +496,127 @@ fn slack_listener(src: &Sources, dismissed: &Value) -> Vec<Value> {
     )]
 }
 
-/// Everything waiting on a person, oldest first.
+/// Everything waiting on a person, oldest first, without the snoozed ones.
 pub fn collect(src: &Sources, now: DateTime<Utc>) -> Vec<Value> {
-    let dismissed = read_json(src.dismissed);
+    let snoozed = active_snoozes(&snoozed_path(src.dismissed), now);
+    let mut items = gather(src, &read_json(src.dismissed), now);
+    items.retain(|i| !snoozed.contains_key(i["id"].as_str().unwrap_or_default()));
+    items
+}
+
+/// What [`collect`] leaves out because it was snoozed or dismissed, each with
+/// `hidden` (`snoozed` / `dismissed`) and, for a snooze, `until`.
+pub fn hidden(src: &Sources, now: DateTime<Utc>) -> Vec<Value> {
+    let snoozed = active_snoozes(&snoozed_path(src.dismissed), now);
+    let shown: std::collections::HashSet<String> = gather(src, &read_json(src.dismissed), now)
+        .iter()
+        .filter_map(|i| i["id"].as_str().map(String::from))
+        .collect();
+    gather(src, &Value::Null, now)
+        .into_iter()
+        .filter_map(|mut i| {
+            let id = i["id"].as_str()?.to_string();
+            let state = match snoozed.get(&id) {
+                Some(until) => {
+                    i["until"] = until.clone();
+                    "snoozed"
+                }
+                None if !shown.contains(&id) => "dismissed",
+                None => return None,
+            };
+            i["hidden"] = json!(state);
+            Some(i)
+        })
+        .collect()
+}
+
+fn gather(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Value> {
     let mut items = approvals(src, now);
-    items.extend(escalations(src, &dismissed, now));
-    items.extend(autofix_escalations(src, &dismissed, now));
-    items.extend(sign_ins(src, &dismissed));
-    items.extend(failed_loops(src, &dismissed));
-    items.extend(mr_threads(src, &dismissed));
+    items.extend(escalations(src, dismissed, now));
+    items.extend(autofix_escalations(src, dismissed, now));
+    items.extend(sign_ins(src, dismissed));
+    items.extend(failed_loops(src, dismissed));
+    items.extend(mr_threads(src, dismissed));
     items.extend(specs(src));
-    items.extend(profile_sync_failures(src, &dismissed));
-    items.extend(slack_listener(src, &dismissed));
+    items.extend(profile_sync_failures(src, dismissed));
+    items.extend(slack_listener(src, dismissed));
     // Oldest first; an item with no time goes last.
     items.sort_by_key(|i| {
         let since = i["since"].as_str().and_then(parse);
         (since.is_none(), since)
     });
     items
+}
+
+/// The snooze file beside the dismissed file: `{id: until}`.
+pub fn snoozed_path(dismissed: &Path) -> PathBuf {
+    dismissed.with_file_name("needs_you_snoozed.json")
+}
+
+fn active_snoozes(path: &Path, now: DateTime<Utc>) -> Map<String, Value> {
+    let Value::Object(map) = read_json(path) else {
+        return Map::new();
+    };
+    map.into_iter()
+        .filter(|(_, until)| until.as_str().and_then(parse).is_some_and(|u| u > now))
+        .collect()
+}
+
+fn write_map(path: &Path, map: Map<String, Value>) -> Result<(), String> {
+    crate::settings_store::atomic_write(path, Value::Object(map).to_string().as_bytes(), None)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+/// Hide item `id` from the list and every count until `until`.
+pub fn snooze(
+    path: &Path,
+    id: &str,
+    until: DateTime<Utc>,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    if id.is_empty() || id.len() > 300 {
+        return Err("not a Needs you item".into());
+    }
+    if until <= now {
+        return Err("a snooze has to end in the future".into());
+    }
+    let mut map = active_snoozes(path, now);
+    map.insert(id.to_string(), json!(until.to_rfc3339()));
+    write_map(path, map)
+}
+
+/// End a snooze or a dismissal of `id` (given the dismissed file), so it shows again.
+pub fn restore(dismissed: &Path, id: &str) -> Result<(), String> {
+    for path in [snoozed_path(dismissed), dismissed.to_path_buf()] {
+        if let Value::Object(mut map) = read_json(&path) {
+            if map.remove(id).is_some() {
+                write_map(&path, map)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// When a snooze preset ends: `hour` (an hour from now), `tomorrow` (9:00 the
+/// next day) or `monday` (9:00 next Monday), in local time.
+pub fn snooze_until<Tz: chrono::TimeZone>(
+    preset: &str,
+    now: DateTime<Tz>,
+) -> Option<DateTime<Utc>> {
+    use chrono::Datelike;
+    let morning = |days: i64| {
+        let date = now.date_naive() + chrono::Duration::days(days);
+        date.and_hms_opt(9, 0, 0)?
+            .and_local_timezone(now.timezone())
+            .earliest()
+            .map(|t| t.with_timezone(&Utc))
+    };
+    match preset {
+        "hour" => Some((now.clone() + chrono::Duration::hours(1)).with_timezone(&Utc)),
+        "tomorrow" => morning(1),
+        "monday" => morning(7 - i64::from(now.weekday().num_days_from_monday())),
+        _ => None,
+    }
 }
 
 /// Hide a dismissable item until it happens again.
@@ -1058,6 +1161,150 @@ mod tests {
         assert!(f.collect().is_empty());
         f.loops["rss-loop"]["updated_at"] = json!("2026-10-31T13:00:00+00:00");
         assert_eq!(f.ids(), ["loop_failed:rss-loop"]);
+    }
+
+    fn failed_loop(f: &mut Fx) {
+        f.loops.insert(
+            "rss-loop".into(),
+            json!({"state": "failed", "updated_at": "2026-10-31T10:00:00+00:00"}),
+        );
+    }
+
+    fn hidden_of(f: &Fx) -> Vec<(String, String)> {
+        let (approvals, events, auth, dismissed, memory) = (
+            f.p("approvals"),
+            f.p("events"),
+            f.p("auth_health.json"),
+            f.p("dismissed.json"),
+            f.p("memory"),
+        );
+        let src = Sources {
+            approvals_dir: &approvals,
+            events_dir: &events,
+            auth_state: &auth,
+            loops: &f.loops,
+            dismissed: &dismissed,
+            memory_root: &memory,
+            slack_status: f.slack_status.as_deref(),
+        };
+        hidden(&src, now())
+            .iter()
+            .map(|i| {
+                (
+                    i["id"].as_str().unwrap().into(),
+                    i["hidden"].as_str().unwrap().into(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_snoozed_item_is_hidden_until_its_time_then_comes_back() {
+        let mut f = Fx::new();
+        failed_loop(&mut f);
+        let snoozed = snoozed_path(&f.p("dismissed.json"));
+        let until = now() + chrono::Duration::hours(1);
+        snooze(&snoozed, "loop_failed:rss-loop", until, now()).unwrap();
+        assert!(f.collect().is_empty());
+        assert_eq!(
+            hidden_of(&f),
+            [("loop_failed:rss-loop".into(), "snoozed".into())]
+        );
+        let later = collect_at(&f, until + chrono::Duration::seconds(1));
+        assert_eq!(later.len(), 1);
+    }
+
+    fn collect_at(f: &Fx, at: DateTime<Utc>) -> Vec<Value> {
+        let (approvals, events, auth, dismissed, memory) = (
+            f.p("approvals"),
+            f.p("events"),
+            f.p("auth_health.json"),
+            f.p("dismissed.json"),
+            f.p("memory"),
+        );
+        collect(
+            &Sources {
+                approvals_dir: &approvals,
+                events_dir: &events,
+                auth_state: &auth,
+                loops: &f.loops,
+                dismissed: &dismissed,
+                memory_root: &memory,
+                slack_status: None,
+            },
+            at,
+        )
+    }
+
+    #[test]
+    fn restore_brings_back_a_snoozed_or_dismissed_item() {
+        let mut f = Fx::new();
+        failed_loop(&mut f);
+        let dismissed = f.p("dismissed.json");
+        dismiss(&dismissed, "loop_failed:rss-loop", now()).unwrap();
+        assert_eq!(
+            hidden_of(&f),
+            [("loop_failed:rss-loop".into(), "dismissed".into())]
+        );
+        restore(&dismissed, "loop_failed:rss-loop").unwrap();
+        assert_eq!(f.ids(), ["loop_failed:rss-loop"]);
+        assert!(hidden_of(&f).is_empty());
+
+        let until = now() + chrono::Duration::days(1);
+        snooze(
+            &snoozed_path(&dismissed),
+            "loop_failed:rss-loop",
+            until,
+            now(),
+        )
+        .unwrap();
+        restore(&dismissed, "loop_failed:rss-loop").unwrap();
+        assert_eq!(f.ids(), ["loop_failed:rss-loop"]);
+    }
+
+    #[test]
+    fn snoozing_refuses_a_time_in_the_past_and_drops_expired_entries() {
+        let f = Fx::new();
+        let path = snoozed_path(&f.p("dismissed.json"));
+        assert!(snooze(&path, "x:1", now() - chrono::Duration::minutes(1), now()).is_err());
+        assert!(snooze(&path, "", now() + chrono::Duration::hours(1), now()).is_err());
+        snooze(&path, "x:1", now() + chrono::Duration::minutes(5), now()).unwrap();
+        let later = now() + chrono::Duration::hours(1);
+        snooze(&path, "x:2", later + chrono::Duration::hours(1), later).unwrap();
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(
+            saved.get("x:1").is_none() && saved.get("x:2").is_some(),
+            "{saved}"
+        );
+    }
+
+    #[test]
+    fn snooze_presets_land_on_the_next_hour_morning_or_monday() {
+        use chrono::{Datelike, Local, Timelike, Weekday};
+        // A Wednesday afternoon, local time.
+        let wed = Local.with_ymd_and_hms(2026, 12, 2, 15, 30, 0).unwrap();
+        let hour = snooze_until("hour", wed).unwrap();
+        assert_eq!(hour, (wed + chrono::Duration::hours(1)).with_timezone(&Utc));
+        let tomorrow = snooze_until("tomorrow", wed).unwrap().with_timezone(&Local);
+        assert_eq!(
+            (tomorrow.day(), tomorrow.hour(), tomorrow.minute()),
+            (3, 9, 0)
+        );
+        let monday = snooze_until("monday", wed).unwrap().with_timezone(&Local);
+        assert_eq!(
+            (monday.weekday(), monday.day(), monday.hour()),
+            (Weekday::Mon, 7, 9)
+        );
+        let on_monday = Local.with_ymd_and_hms(2026, 12, 7, 8, 0, 0).unwrap();
+        let next = snooze_until("monday", on_monday)
+            .unwrap()
+            .with_timezone(&Local);
+        assert_eq!(
+            next.day(),
+            14,
+            "a Monday snooze always skips to the next week"
+        );
+        assert_eq!(snooze_until("never", wed), None);
     }
 
     #[test]
