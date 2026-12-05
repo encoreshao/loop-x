@@ -2572,5 +2572,10 @@
   "Run started on the fallback CLI {cli}": "在备用 CLI {cli} 上开始运行",
   "{from} hit its usage limit; continued on {to}": "{from} 达到使用上限，已在 {to} 上继续",
   "Fallback CLI": "备用 CLI",
-  "When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.": "当所选 CLI 因用量暂停时，计划运行改用这个 CLI。运行途中所选 CLI 达到上限时，会附上停在哪里的说明，在它上面重新运行一次，工作树保持不变。“立即运行”不受影响。"
+  "When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.": "当所选 CLI 因用量暂停时，计划运行改用这个 CLI。运行途中所选 CLI 达到上限时，会附上停在哪里的说明，在它上面重新运行一次，工作树保持不变。“立即运行”不受影响。",
+  "An ACP agent decides for itself which tool calls it asks about, so it cannot be limited to a fixed set of tools here. LoopX refuses the file changes it is asked about outside the run's folders. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys. Chat, Inbox Triage and plugins stay on Claude Code.": "ACP 代理会自行决定哪些工具调用需要请求许可，因此这里无法将其限制为固定的一组工具。对于请求许可的文件更改，LoopX 会拒绝运行文件夹之外的那些。在循环中，LoopX 在 macOS 沙盒中运行它：它只能写入其工作文件夹，且无法读取 SSH 密钥等凭据文件。聊天、Inbox Triage 和插件仍使用 Claude Code。",
+  "ACP agent": "ACP 代理",
+  "The command that starts an agent speaking the Agent Client Protocol. Loop runs start it in the run's folder and send it one prompt. Chat, Inbox Triage and plugins stay on Claude Code. Leave it empty to remove it.": "启动一个使用 Agent Client Protocol 的代理的命令。循环运行时会在运行的文件夹中启动它，并向它发送一个提示。聊天、Inbox Triage 和插件仍使用 Claude Code。留空即可删除。",
+  "ACP agent command": "ACP 代理命令",
+  "not set up": "未设置"
 }

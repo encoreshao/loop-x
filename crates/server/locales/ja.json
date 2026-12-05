@@ -2572,5 +2572,10 @@
   "Run started on the fallback CLI {cli}": "フォールバック CLI {cli} で実行を開始",
   "{from} hit its usage limit; continued on {to}": "{from} が使用上限に達したため、{to} で続行",
   "Fallback CLI": "フォールバック CLI",
-  "When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.": "選択中の CLI が使用量のために一時停止しているあいだ、スケジュール実行はこちらを使います。実行の途中で選択中の CLI が上限に達した場合は、どこで止まったかのメモを付けてこちらで一度だけやり直します。ワークツリーはそのまま残ります。「今すぐ実行」は変わりません。"
+  "When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.": "選択中の CLI が使用量のために一時停止しているあいだ、スケジュール実行はこちらを使います。実行の途中で選択中の CLI が上限に達した場合は、どこで止まったかのメモを付けてこちらで一度だけやり直します。ワークツリーはそのまま残ります。「今すぐ実行」は変わりません。",
+  "An ACP agent decides for itself which tool calls it asks about, so it cannot be limited to a fixed set of tools here. LoopX refuses the file changes it is asked about outside the run's folders. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys. Chat, Inbox Triage and plugins stay on Claude Code.": "ACP エージェントは、どのツール呼び出しについて許可を求めるかを自分で決めるため、ここでは決まったツールだけに制限できません。LoopX は、許可を求められたファイル変更のうち実行用フォルダーの外にあるものを拒否します。ループでは LoopX が macOS サンドボックス内で実行するため、書き込めるのは作業フォルダーだけで、SSH 鍵などの認証情報ファイルは読めません。チャット、Inbox Triage、プラグインは Claude Code のままです。",
+  "ACP agent": "ACP エージェント",
+  "The command that starts an agent speaking the Agent Client Protocol. Loop runs start it in the run's folder and send it one prompt. Chat, Inbox Triage and plugins stay on Claude Code. Leave it empty to remove it.": "Agent Client Protocol を話すエージェントを起動するコマンドです。ループの実行時に実行用フォルダーで起動し、プロンプトを 1 つ送ります。チャット、Inbox Triage、プラグインは Claude Code のままです。空にすると削除されます。",
+  "ACP agent command": "ACP エージェントのコマンド",
+  "not set up": "未設定"
 }

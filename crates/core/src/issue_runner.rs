@@ -1461,6 +1461,9 @@ fn run_cli_with_mcp(
         (text, cost_usd, usage)
     } else if let Some(reply) = extract_new_cli_reply(ai_cli, &out.stdout) {
         match reply {
+            Ok(text) if ai_cli == "acp" => {
+                (text, crate::agents::acp::acp_cost_usd(&out.stdout), None)
+            }
             Ok(text) => (text, None, None),
             Err(message) => {
                 let limited = quota::limit_hit(&message);

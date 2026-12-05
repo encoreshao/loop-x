@@ -6,6 +6,7 @@
 //! `timeout` / `failed`. (Python lets a missing binary raise; reporting it as a
 //! failed result is the only difference.)
 
+pub mod acp;
 pub mod capabilities;
 pub mod claude;
 pub mod codex;
@@ -20,7 +21,7 @@ use crate::proc::ProcOutput;
 pub use capabilities::{capabilities, Capabilities};
 use std::path::{Path, PathBuf};
 
-pub const VALID_PROVIDERS: [&str; 6] = ai_cli_config::VALID_CLIS;
+pub const VALID_PROVIDERS: [&str; 7] = ai_cli_config::VALID_CLIS;
 
 /// `"success"`, `"failed"` or `"timeout"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,10 +221,10 @@ pub(crate) fn error_message(error: &serde_json::Value) -> String {
 /// tool allowlist, one headless call, the reply parsed from stdout. Claude and
 /// Codex have their own hardened command lines.
 pub fn is_new_cli(cli: &str) -> bool {
-    matches!(cli, "gemini" | "kimi" | "cursor" | "grok")
+    matches!(cli, "gemini" | "kimi" | "cursor" | "grok" | "acp")
 }
 
-/// What a gemini / kimi / cursor / grok run printed, as the reply or the
+/// What a gemini / kimi / cursor / grok / acp run printed, as the reply or the
 /// failure message; `None` for `claude` and `codex`, whose output the runners
 /// already handle.
 pub fn extract_new_cli_reply(cli: &str, stdout: &str) -> Option<Result<String, String>> {
@@ -232,6 +233,7 @@ pub fn extract_new_cli_reply(cli: &str, stdout: &str) -> Option<Result<String, S
         "grok" => Some(grok::grok_reply(stdout)),
         "kimi" => Some(kimi::kimi_reply(stdout)),
         "cursor" => Some(cursor::cursor_reply(stdout)),
+        "acp" => Some(acp::acp_reply(stdout)),
         _ => None,
     }
 }
@@ -244,6 +246,7 @@ pub fn new_cli_args(cli: &str, prompt: &str, opts: &RunOptions) -> Option<Vec<St
         "grok" => Some(grok::grok_args(prompt, opts)),
         "kimi" => Some(kimi::kimi_args(prompt, opts)),
         "cursor" => Some(cursor::cursor_args(prompt, opts)),
+        "acp" => Some(acp::acp_args(prompt, opts)),
         _ => None,
     }
 }
@@ -274,6 +277,7 @@ pub fn get_agent(
         "grok" => Ok(Box::new(grok::GrokAgent::default())),
         "kimi" => Ok(Box::new(kimi::KimiAgent::default())),
         "cursor" => Ok(Box::new(cursor::CursorAgent::default())),
+        "acp" => Ok(Box::new(acp::AcpAgent)),
         other => Err(format!(
             "Unknown agent provider: {}",
             crate::loops_config::py_repr_str(other)

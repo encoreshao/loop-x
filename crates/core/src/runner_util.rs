@@ -56,6 +56,12 @@ pub fn could_not_start(cli: &str, program: &str, err: &dyn std::fmt::Display) ->
 /// The binary to spawn for `cli`: whichever candidate is on `PATH`, else the
 /// first candidate, else the CLI id.
 pub fn resolved_program(cli: &str) -> String {
+    if cli == "acp" {
+        // The `acp` CLI is this binary's own bridge (`loopx _acp`).
+        if let Ok(exe) = std::env::current_exe() {
+            return exe.display().to_string();
+        }
+    }
     let path = std::env::var("PATH").unwrap_or_default();
     crate::ai_cli_config::resolve_binary(cli, &|n| crate::doctor::find_on_path(n, &path).is_some())
         .or_else(|| {

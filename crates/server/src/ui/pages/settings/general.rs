@@ -308,18 +308,69 @@ fn ai_cli_warning(ctx: &UiCtx, cli: &str, visible: bool) -> Option<String> {
     ))
 }
 
+/// A program name the login-shell probe may look up: it goes into the probe's
+/// script unquoted.
+fn probe_safe(name: &str) -> bool {
+    !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+        && !name.starts_with('-')
+}
+
+/// Whether the `acp` agent's program is installed; `None` while unknown. A path
+/// is checked directly, a plain name through the recorded PATH probe.
+fn acp_found(command: &[String], flags: &HashMap<String, Option<bool>>) -> Option<bool> {
+    let program = command.first()?;
+    if program.contains('/') {
+        Some(std::path::Path::new(program).is_file())
+    } else if probe_safe(program) {
+        flags.get(program.as_str()).copied().flatten()
+    } else {
+        None
+    }
+}
+
+/// "ACP agent": the command the `acp` CLI starts.
+fn acp_agent_form(ctx: &UiCtx, csrf: &str, command: &[String]) -> String {
+    format!(
+        "<h3>{}</h3><p class='section-subtitle'>{}</p>\
+<form method='post' action='/ai-cli/acp-agent' class='daemon-action-form single-field'>{csrf}\
+<input type='text' name='command' value='{}' placeholder='npx @agentclientprotocol/claude-agent-acp' aria-label='{}' spellcheck='false' autocomplete='off'>\
+<button type='submit' class='btn btn-neutral'>{}</button></form>",
+        pyfmt::escape(&ctx.t("ACP agent")),
+        pyfmt::escape(&ctx.t("The command that starts an agent speaking the Agent Client Protocol. Loop runs start it in the run's folder and send it one prompt. Chat, Inbox Triage and plugins stay on Claude Code. Leave it empty to remove it.")),
+        pyfmt::escape(&command.join(" ")),
+        pyfmt::escape(&ctx.t("ACP agent command")),
+        pyfmt::escape(&ctx.t("Save")),
+    )
+}
+
 fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
-    let binaries: Vec<&str> = ai_cli_config::VALID_CLIS
+    let acp_command = ai_cli_config::acp_agent_command(&ctx.state.ai_cli_config_path());
+    let mut binaries: Vec<&str> = ai_cli_config::VALID_CLIS
         .iter()
         .flat_map(|cli| ai_cli_config::binary_candidates(cli).iter().copied())
         .collect();
+    if let Some(program) = acp_command.first().filter(|p| probe_safe(p)) {
+        binaries.push(program);
+    }
     let flags = cli_available(ctx, &binaries);
+    let found = |cli: &str| {
+        if cli == "acp" {
+            acp_found(&acp_command, &flags)
+        } else {
+            cli_found(&flags, cli)
+        }
+    };
     let label = |cli: &str| {
         let mut text = ai_cli::display_name(cli);
         if ai_cli_safety::experimental(cli) {
             text.push_str(&format!(" ({})", ctx.t("experimental")));
         }
-        match cli_found(&flags, cli) {
+        if cli == "acp" && acp_command.is_empty() {
+            text.push_str(&format!(" ({})", ctx.t("not set up")));
+            return text;
+        }
+        match found(cli) {
             Some(true) => text.push_str(&format!(" ({})", ctx.t("installed"))),
             Some(false) => text.push_str(&format!(" ({})", ctx.t("not found on PATH"))),
             None => {}
@@ -346,12 +397,20 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
             format!(
                 "{}{}{}",
                 usage_pause_form(ctx, csrf, current),
-                fallback_form(ctx, csrf, current, &labels, &flags),
+                fallback_form(ctx, csrf, current, &labels, &found),
                 concurrency_form(ctx, csrf)
             ),
         );
     scope.set("html.escape(cli_labels[current_cli])", pyfmt::escape(&current_label));
-    let panel = render("settings_ai_cli_panel", &scope);
+    let mut panel = render("settings_ai_cli_panel", &scope);
+    let stored_fallback = ai_cli_config::fallback_cli(&ctx.state.ai_cli_config_path());
+    if current == "acp" || stored_fallback.as_deref() == Some("acp") || !acp_command.is_empty() {
+        let form = acp_agent_form(ctx, csrf, &acp_command);
+        match panel.rfind("</section>") {
+            Some(end) => panel.insert_str(end, &form),
+            None => panel.push_str(&form),
+        }
+    }
     let roster = super::usage_roster::card(ctx);
     if current == "claude" {
         format!(
@@ -495,13 +554,13 @@ fn fallback_form(
     csrf: &str,
     current: &str,
     labels: &[(String, String)],
-    flags: &HashMap<String, Option<bool>>,
+    found: &dyn Fn(&str) -> Option<bool>,
 ) -> String {
     let stored = ai_cli_config::fallback_cli(&ctx.state.ai_cli_config_path());
     let options: Vec<(String, String)> = labels
         .iter()
         .filter(|(cli, _)| {
-            cli != current && (cli_found(flags, cli) == Some(true) || stored.as_deref() == Some(cli))
+            cli != current && (found(cli) == Some(true) || stored.as_deref() == Some(cli))
         })
         .cloned()
         .collect();
@@ -789,7 +848,8 @@ mod tests {
     fn the_picker_lists_every_cli_and_tags_the_newer_ones_experimental() {
         let html = ai_panel_for("claude", &["claude", "codex", "gemini", "kimi", "agent", "grok"]);
         let picker = &html[..html.find("/ai-cli/usage-pause").unwrap()];
-        assert_eq!(picker.matches("<option value=").count(), 6, "{html}");
+        assert_eq!(picker.matches("<option value=").count(), 7, "{html}");
+        assert_eq!(option_label(&html, "acp"), "ACP agent (experimental) (not set up)");
         for (cli, name, experimental) in [
             ("claude", "Claude Code", false),
             ("codex", "Codex CLI", false),
@@ -803,6 +863,39 @@ mod tests {
             assert_eq!(label.contains("experimental"), experimental, "{label}");
             assert!(label.contains("installed"), "{label}");
         }
+    }
+
+    #[test]
+    fn the_acp_agent_form_shows_once_acp_is_chosen_and_its_program_is_probed() {
+        assert!(!ai_panel_for("claude", &["claude"]).contains("/ai-cli/acp-agent"));
+        let html = ai_panel_for("acp", &["claude"]);
+        let form = &html[html.find("action='/ai-cli/acp-agent'").unwrap()..];
+        assert!(form.contains("name='command' value=''"), "{form}");
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("ai_cli.json"),
+            r#"{"cli": "claude", "acp_agent_command": ["my-agent", "--acp"]}"#,
+        )
+        .unwrap();
+        let mut state = crate::ui::UiState::explicit(dir.path(), dir.path(), dir.path(), dir.path(), "tok", None);
+        state.cli_pinned = Some(vec!["claude".into(), "my-agent".into()]);
+        let req = crate::ui::UiRequest::get("/settings?tab=ai-cli");
+        let html = ai_cli_panel(&UiCtx::new(&state, &req), "", "claude");
+        assert_eq!(option_label(&html, "acp"), "ACP agent (experimental) (installed)");
+        assert!(html.contains("name='command' value='my-agent --acp'"), "{html}");
+    }
+
+    #[test]
+    fn only_plain_program_names_reach_the_shell_probe() {
+        assert!(probe_safe("claude-agent-acp"));
+        assert!(probe_safe("npx"));
+        for bad in ["", "a;rm", "$(x)", "a b", "-x", "a|b", "`x`"] {
+            assert!(!probe_safe(bad), "{bad}");
+        }
+        let flags = HashMap::new();
+        assert_eq!(acp_found(&["a;b".to_string()], &flags), None);
+        assert_eq!(acp_found(&["/nonexistent/agent".to_string()], &flags), Some(false));
     }
 
     #[test]

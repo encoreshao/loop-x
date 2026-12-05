@@ -186,7 +186,7 @@ pub fn inner(argv: &[String]) -> &[String] {
 
 /// The sandbox matches resolved paths (`/tmp` is `/private/tmp`); a path that
 /// does not exist yet keeps its resolved parent.
-fn real(p: &Path) -> PathBuf {
+pub(crate) fn real(p: &Path) -> PathBuf {
     if let Ok(r) = std::fs::canonicalize(p) {
         return r;
     }

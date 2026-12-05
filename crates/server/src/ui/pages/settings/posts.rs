@@ -40,6 +40,7 @@ pub fn register(r: &mut Registry) {
     r.post("/ai-cli", ai_cli);
     r.post("/ai-cli/usage-pause", ai_cli_usage_pause);
     r.post("/ai-cli/fallback", ai_cli_fallback);
+    r.post("/ai-cli/acp-agent", ai_cli_acp_agent);
     r.post("/ai-cli/concurrency", ai_cli_concurrency);
     r.post("/ai-cli/auto-switch", ai_cli_auto_switch);
     r.post("/ai-cli/accounts/add", ai_cli_account_add);
@@ -485,6 +486,16 @@ fn ai_cli_fallback(ctx: &UiCtx) -> UiResponse {
     )
 }
 
+fn ai_cli_acp_agent(ctx: &UiCtx) -> UiResponse {
+    result(
+        ai_cli_config::set_acp_agent_command(
+            ctx.form().first("command").unwrap_or(""),
+            &ctx.state.ai_cli_config_path(),
+        ),
+        "/settings?tab=ai-cli",
+    )
+}
+
 fn ai_cli_auto_switch(ctx: &UiCtx) -> UiResponse {
     // A checkbox is only sent when it is ticked.
     let on = ctx.form().first("enabled").is_some();
@@ -702,6 +713,25 @@ mod tests {
         assert!(r.header("location").unwrap_or_default().contains("ok=0"), "{:?}", r.header("location"));
         assert_eq!(post(&st, url, "csrf_token=tok&fallback_cli=").status, 303);
         assert_eq!(cfg(d.path()), json!({"cli": "claude"}));
+    }
+
+    #[test]
+    fn the_ai_cli_tab_stores_the_acp_agent_command() {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        std::fs::write(d.path().join("ai_cli.json"), r#"{"cli": "acp"}"#).unwrap();
+        let url = "/ai-cli/acp-agent";
+        assert_eq!(post(&st, url, "command=x").status, 403);
+        let body = "csrf_token=tok&command=npx++some-agent+--acp+";
+        assert_eq!(post(&st, url, body).status, 303);
+        let cfg = || -> Value {
+            serde_json::from_str(&std::fs::read_to_string(d.path().join("ai_cli.json")).unwrap()).unwrap()
+        };
+        assert_eq!(cfg()["acp_agent_command"], json!(["npx", "some-agent", "--acp"]));
+        let page = st.registry.dispatch(&st, &UiRequest::get("/settings?tab=ai-cli")).unwrap().body_text();
+        assert!(page.contains("value='npx some-agent --acp'"), "{page}");
+        assert_eq!(post(&st, url, "csrf_token=tok&command=").status, 303);
+        assert_eq!(cfg(), json!({"cli": "acp"}));
     }
 
     #[test]

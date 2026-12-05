@@ -58,16 +58,18 @@ pub fn chat_cli_name(cli: &str) -> &'static str {
         "kimi" => "Kimi CLI",
         "cursor" => "Cursor CLI",
         "grok" => "Grok CLI",
+        "acp" => "ACP agent",
         _ => "Claude Code",
     }
 }
 
 /// `cli` when it is one of `ai_cli_config::VALID_CLIS`, else `"claude"` (what
-/// [`ChatCommand::build_command`] runs for an unknown name).
+/// [`ChatCommand::build_command`] runs for an unknown name). The `acp` agent
+/// runs loops only; chat stays on Claude Code.
 pub fn chat_cli(cli: &str) -> &'static str {
     crate::ai_cli_config::VALID_CLIS
         .iter()
-        .find(|c| **c == cli)
+        .find(|c| **c == cli && **c != "acp")
         .copied()
         .unwrap_or("claude")
 }
@@ -2629,6 +2631,7 @@ echo '{"role":"assistant","content":"All green."}'"#,
     fn an_unknown_cli_is_a_claude_chat_in_record_and_command() {
         assert_eq!(chat_cli("gpt5"), "claude");
         assert_eq!(chat_cli("kimi"), "kimi");
+        assert_eq!(chat_cli("acp"), "claude");
         let d = tempfile::tempdir().unwrap();
         let bin = fake_claude(
             d.path(),

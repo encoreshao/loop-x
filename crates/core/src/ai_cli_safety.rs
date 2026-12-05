@@ -21,8 +21,20 @@ pub enum Restriction {
     Unrestricted,
 }
 
-pub fn restriction(cli: &str, _site: CallSite) -> Restriction {
-    if crate::agents::capabilities(cli).tool_allowlist {
+/// The CLI a call site really runs: chat and the sealed calls (inbox triage,
+/// plugins) keep Claude Code when the selected CLI cannot take part in them.
+fn runs_on(cli: &str, site: CallSite) -> &str {
+    match site {
+        CallSite::Chat => crate::chat::chat_cli(cli),
+        CallSite::InboxTriage | CallSite::CalendarPrep | CallSite::Plugin => {
+            crate::agents::sealed::sealed_cli(cli)
+        }
+        CallSite::GitlabLoop | CallSite::TopicMonitor => cli,
+    }
+}
+
+pub fn restriction(cli: &str, site: CallSite) -> Restriction {
+    if crate::agents::capabilities(runs_on(cli, site)).tool_allowlist {
         Restriction::Restricted
     } else {
         Restriction::Unrestricted
@@ -34,7 +46,7 @@ pub fn warning(cli: &str, site: CallSite) -> Option<&'static str> {
     if restriction(cli, site) == Restriction::Restricted {
         return None;
     }
-    Some(match cli {
+    Some(match runs_on(cli, site) {
         "codex" if site == CallSite::Chat => {
             "Codex gives the model a shell and records prompts, including email text, under ~/.codex/sessions. In chat, its sandbox also blocks actions that change loopx settings directly (enabling or disabling loops, saving projects): use the Settings pages or switch CLI for those."
         }
@@ -52,6 +64,9 @@ pub fn warning(cli: &str, site: CallSite) -> Option<&'static str> {
         }
         "grok" => {
             "Grok CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
+        }
+        "acp" => {
+            "An ACP agent decides for itself which tool calls it asks about, so it cannot be limited to a fixed set of tools here. LoopX refuses the file changes it is asked about outside the run's folders. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys. Chat, Inbox Triage and plugins stay on Claude Code."
         }
         _ => "This AI CLI cannot be limited to a fixed set of tools here.",
     })
@@ -98,6 +113,23 @@ mod tests {
     }
 
     #[test]
+    fn acp_warns_only_where_it_runs() {
+        for site in [CallSite::GitlabLoop, CallSite::TopicMonitor] {
+            assert_eq!(restriction("acp", site), Restriction::Unrestricted);
+            assert!(warning("acp", site).unwrap().starts_with("An ACP agent"));
+        }
+        for site in [
+            CallSite::Chat,
+            CallSite::InboxTriage,
+            CallSite::CalendarPrep,
+            CallSite::Plugin,
+        ] {
+            assert_eq!(restriction("acp", site), Restriction::Restricted);
+            assert_eq!(warning("acp", site), None);
+        }
+    }
+
+    #[test]
     fn codex_warning_names_where_prompts_are_recorded() {
         assert!(warning("codex", CallSite::InboxTriage)
             .unwrap()
@@ -129,6 +161,7 @@ mod tests {
             ("kimi", true),
             ("cursor", true),
             ("grok", true),
+            ("acp", true),
         ] {
             assert_eq!(experimental(cli), want, "{cli}");
         }

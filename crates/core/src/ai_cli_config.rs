@@ -7,7 +7,7 @@ use crate::pyjson;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-pub const VALID_CLIS: [&str; 6] = ["claude", "codex", "gemini", "kimi", "cursor", "grok"];
+pub const VALID_CLIS: [&str; 7] = ["claude", "codex", "gemini", "kimi", "cursor", "grok", "acp"];
 
 /// Executable names a CLI may be installed under, in lookup order. Cursor's
 /// agent ships as `cursor-agent` and, on newer installs, also as `agent`; the
@@ -107,6 +107,32 @@ pub fn set_fallback_cli(cli: Option<&str>, path: &Path) -> Result<String, String
             Ok("Scheduled runs no longer move to another CLI".into())
         }
     }
+}
+
+/// The command that starts the agent the `acp` CLI talks to, one argument per
+/// element; empty when none is set.
+pub fn acp_agent_command(path: &Path) -> Vec<String> {
+    load_config(path)
+        .get("acp_agent_command")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Stores the `acp` agent command, split on whitespace; blank removes it.
+pub fn set_acp_agent_command(command: &str, path: &Path) -> Result<String, String> {
+    let argv: Vec<&str> = command.split_whitespace().collect();
+    if argv.is_empty() {
+        update_config(path, "acp_agent_command", None)?;
+        return Ok("Removed the ACP agent command".into());
+    }
+    update_config(path, "acp_agent_command", Some(json!(argv)))?;
+    Ok(format!("ACP agent command set to {}", argv.join(" ")))
 }
 
 /// Rewrites one key of the file, keeping the others.
@@ -287,6 +313,21 @@ mod tests {
         assert_eq!(selected_cli_with(None, &p), "claude");
         assert_eq!(selected_cli_with(Some("codex"), &p), "codex");
         assert_eq!(selected_cli_with(Some("nonsense"), &p), "claude");
+    }
+
+    #[test]
+    fn the_acp_agent_command_is_stored_split_and_removed_when_blank() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("ai_cli.json");
+        assert!(acp_agent_command(&p).is_empty());
+        set_acp_agent_command("  npx  some-agent --acp ", &p).unwrap();
+        assert_eq!(acp_agent_command(&p), ["npx", "some-agent", "--acp"]);
+        set_acp_agent_command(" ", &p).unwrap();
+        assert!(acp_agent_command(&p).is_empty());
+        assert!(!std::fs::read_to_string(&p)
+            .unwrap()
+            .contains("acp_agent_command"));
+        assert_eq!(set_selected_cli("acp", &p), Ok("Switched to acp".into()));
     }
 
     #[test]

@@ -44,7 +44,7 @@ pub fn capabilities(cli: &str) -> Capabilities {
             experimental: true,
             ..NONE
         },
-        "gemini" | "kimi" | "cursor" => Capabilities {
+        "gemini" | "kimi" | "cursor" | "acp" => Capabilities {
             experimental: true,
             ..NONE
         },

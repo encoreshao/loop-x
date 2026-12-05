@@ -79,6 +79,10 @@ fn signed_in(out: &proc::ProcOutput) -> bool {
 
 /// Probe `cli` on the colon-separated `path`.
 pub fn check(cli: &str, path: &str) -> ProbeResult {
+    if cli == "acp" {
+        let config = crate::ai_cli_config::default_config_path();
+        return check_acp(&crate::ai_cli_config::acp_agent_command(&config), path);
+    }
     let program = crate::ai_cli_config::binary_candidates(cli)
         .iter()
         .find_map(|name| find_on_path(name, path))
@@ -122,6 +126,28 @@ pub fn check(cli: &str, path: &str) -> ProbeResult {
         }
     }
     Ok((true, version))
+}
+
+/// The `acp` agent command is set and its program is installed. Nothing is
+/// run: starting the agent could download it, launch its MCP servers or ask
+/// for a sign-in.
+fn check_acp(command: &[String], path: &str) -> ProbeResult {
+    let Some(program) = command.first() else {
+        return Err(ProbeFailure::hard(
+            "No ACP agent command is set. Add one in Settings -> AI CLI, or switch CLI.",
+        ));
+    };
+    let found = if program.contains('/') {
+        Path::new(program).is_file()
+    } else {
+        find_on_path(program, path).is_some()
+    };
+    if !found {
+        return Err(ProbeFailure::hard(format!(
+            "{program} (the ACP agent command) is not installed or not on your login shell's PATH."
+        )));
+    }
+    Ok((true, format!("ACP agent: {}", command.join(" "))))
 }
 
 /// The login shell's `PATH` from `zsh -i -l -c` output, `None` if it has no marker.
@@ -180,6 +206,27 @@ mod tests {
 
     const FULL_HELP: &str =
         "--add-dir --allowedTools --disallowedTools --max-budget-usd --settings";
+
+    #[test]
+    fn the_acp_check_needs_a_command_on_path_and_never_runs_it() {
+        let d = tempfile::tempdir().unwrap();
+        let ran = d.path().join("ran");
+        script(d.path(), "my-agent", &format!("touch {}", ran.display()));
+        let path = d.path().display().to_string();
+        let cmd = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(
+            check_acp(&cmd("my-agent --acp"), &path),
+            Ok((true, "ACP agent: my-agent --acp".to_string()))
+        );
+        assert!(!ran.exists());
+        assert!(
+            matches!(check_acp(&[], &path), Err(ProbeFailure::Hard(m)) if m.contains("Settings"))
+        );
+        assert!(matches!(
+            check_acp(&cmd("missing-agent"), &path),
+            Err(ProbeFailure::Hard(m)) if m.contains("missing-agent")
+        ));
+    }
 
     #[test]
     fn a_signed_in_current_claude_is_healthy() {

@@ -265,6 +265,12 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// The `acp` AI CLI: drives an Agent Client Protocol agent for one prompt and prints one JSON result
+    #[command(name = "_acp", hide = true)]
+    Acp {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// What the agent's `node`/`npm`/... shims run: `<shim-dir> <tool> [args]`
     #[command(name = "_node-shim", hide = true)]
     NodeShim {
@@ -421,6 +427,9 @@ fn main() -> ExitCode {
             loopx_core::agent_activity::hook_main(&args, std::io::stdin());
             ExitCode::SUCCESS
         }
+        Command::Acp { args } => ExitCode::from(
+            loopx_core::agents::acp::bridge_main(&args, &mut std::io::stdout()).clamp(0, 255) as u8,
+        ),
         Command::NodeShim { args } => {
             ExitCode::from(loopx_core::node_env::shim_main(&args).clamp(0, 255) as u8)
         }

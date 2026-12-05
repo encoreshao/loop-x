@@ -79,6 +79,16 @@ pub fn prompt_in_argv(cli: &str) -> bool {
     matches!(cli, "cursor" | "grok")
 }
 
+/// The CLI a sealed call runs on: the `acp` agent's tools cannot be switched
+/// off from outside, so its sealed calls go to Claude Code.
+pub fn sealed_cli(cli: &str) -> &str {
+    if cli == "acp" {
+        "claude"
+    } else {
+        cli
+    }
+}
+
 /// The sealed command (program first) for `cli`. The Claude arm is the original
 /// hardened command. The others use read-only / ask / default-approval modes with
 /// no session persistence where the CLI has such an option, and read the prompt
@@ -271,6 +281,7 @@ pub fn sealed_call(
         Some(f) => f(),
         None => ai_cli_config::selected_cli(),
     };
+    let cli = sealed_cli(&cli).to_string();
     let mut argv = match hooks.command_fn {
         Some(f) => f(max_budget_usd),
         None => sealed_command_for(&cli, max_budget_usd),
@@ -453,6 +464,18 @@ mod tests {
         let r = call(
             &json!({"result": "ok", "total_cost_usd": 0.02}).to_string(),
             "claude",
+            &mut logs,
+        )
+        .unwrap();
+        assert_eq!((r.text.as_str(), r.cost_usd), ("ok", Some(0.02)));
+    }
+
+    #[test]
+    fn a_sealed_call_with_the_acp_cli_selected_runs_claude() {
+        let mut logs = vec![];
+        let r = call(
+            &json!({"result": "ok", "total_cost_usd": 0.02}).to_string(),
+            "acp",
             &mut logs,
         )
         .unwrap();

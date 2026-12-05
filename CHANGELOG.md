@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Settings → AI CLI → ACP agent (experimental): loops can run any agent that speaks the Agent Client Protocol, started from a command you set. LoopX answers the permission requests it receives (edits only inside the run's folders) and records the cost the agent reports; chat, Inbox Triage and plugins stay on Claude Code.
 - Settings → AI CLI → Fallback CLI: scheduled runs held back by a usage pause run on another installed CLI instead, and a run that reaches its CLI's usage limit part way through is run again once on the fallback with a note on where it stopped; the activity feed names the CLI a run moved to.
 - The issue loop watches the merge requests it opened: a merge conflict is rebased onto the target branch once per target head and pushed only when the project's checks pass, otherwise it goes to Needs you; a merged or closed merge request stops its review rounds, and a watch that hits its review-round or failed-read limit (`stop_conditions.mr_review_wakes`, `mr_read_failures`) waits in Needs you with Watch again.
 - All loops › a loop › History: delete a single run report, or clear the loop's whole history, each after a confirmation.
