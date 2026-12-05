@@ -84,7 +84,8 @@ pub fn router(state: Shared) -> Router {
         .route("/static/loopx-notify.js", get(notify_script))
         .route("/api/approvals", get(list_approvals))
         .route("/api/approvals/:id", post(decide))
-        .route(loopx_core::gitlab_webhook::PATH, post(gitlab_webhook));
+        .route(loopx_core::gitlab_webhook::PATH, post(gitlab_webhook))
+        .route("/api/hooks/:name", post(signed_webhook));
     app = app.merge(crate::api_island::routes());
     app = app.merge(crate::api_voice::routes());
     match loopx_core::oauth::OauthContext::from_env() {
@@ -262,6 +263,49 @@ async fn gitlab_webhook(
         Outcome::Unauthorized => json_error(StatusCode::UNAUTHORIZED, "missing or wrong token"),
         Outcome::Duplicate => Json(json!({"ok": true, "duplicate": true})).into_response(),
         Outcome::Accepted(queued) => Json(json!({"ok": true, "queued": queued})).into_response(),
+    }
+}
+
+/// A signed delivery from any service; the signature is the authentication, so
+/// like the GitLab hook this route answers requests from outside (a tunnel).
+async fn signed_webhook(
+    State(s): State<Shared>,
+    UrlPath(name): UrlPath<String>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    use loopx_core::webhooks::{self as hooks, Outcome};
+    let events_dir = s.paths.events_dir.clone();
+    let outcome = tokio::task::spawn_blocking(move || {
+        let Ok(secrets) = loopx_core::keychain::open_store(hooks::SECRET_SERVICE) else {
+            return Outcome::BadSignature;
+        };
+        let header = |k: &str| {
+            headers
+                .get(k)
+                .and_then(|v| v.to_str().ok())
+                .map(String::from)
+        };
+        let now = chrono::Utc::now().to_rfc3339();
+        let home = loopx_core::config::home_dir();
+        hooks::handle(
+            &home,
+            secrets.as_ref(),
+            Some(&events_dir),
+            &name,
+            &header,
+            &body,
+            &now,
+        )
+    })
+    .await
+    .unwrap_or(Outcome::BadSignature);
+    match outcome {
+        Outcome::UnknownHook => json_error(StatusCode::NOT_FOUND, "no such hook"),
+        Outcome::TooLarge => json_error(StatusCode::PAYLOAD_TOO_LARGE, "body too large"),
+        Outcome::BadSignature => json_error(StatusCode::UNAUTHORIZED, "missing or wrong signature"),
+        Outcome::Duplicate => Json(json!({"ok": true, "duplicate": true})).into_response(),
+        Outcome::Accepted => Json(json!({"ok": true})).into_response(),
     }
 }
 

@@ -17,6 +17,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - Runs › History: Clear history for the Issue Loop and Topic Monitor sections, after a confirmation.
 - Issues › Worktrees › Changes: a snapshot of each issue worktree after every agent iteration, with what that iteration changed. Snapshots are deleted with the branch.
 - Needs you: snooze any item for an hour, until tomorrow morning or until Monday morning; it leaves every count until then. Snoozed and dismissed items are listed at the bottom with Show again.
+- `loopx webhook add <name>`: signed webhooks from any service at `/api/hooks/<name>`. Each verified delivery becomes a `webhook.received` event an event-triggered loop can subscribe to; `loopx webhook deliveries <name>` lists recent outcomes.
 
 ### Changed
 

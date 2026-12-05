@@ -178,6 +178,7 @@ pub mod update_check;
 pub mod user_memory;
 pub mod verify_commands;
 pub mod voice;
+pub mod webhooks;
 pub mod window_capture;
 pub mod worktree;
 pub mod worktree_include;
