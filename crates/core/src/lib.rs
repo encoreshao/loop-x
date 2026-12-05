@@ -159,6 +159,7 @@ pub mod settings_store;
 pub mod setup_doctor;
 pub mod sha256;
 pub mod sidebar_pins;
+pub mod skill_catalog;
 pub mod slack;
 pub mod slack_agent;
 pub mod slack_report;

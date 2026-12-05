@@ -46,7 +46,7 @@ pub fn data_dir(user_home: &Path) -> PathBuf {
 }
 
 /// The Claude Code profiles to look in, the job's own first.
-fn config_dirs(user_home: &Path) -> Vec<PathBuf> {
+pub(crate) fn config_dirs(user_home: &Path) -> Vec<PathBuf> {
     config_dirs_from(user_home, std::env::var_os("CLAUDE_CONFIG_DIR").as_deref())
 }
 

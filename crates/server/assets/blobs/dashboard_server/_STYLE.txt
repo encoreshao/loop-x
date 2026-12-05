@@ -2190,6 +2190,24 @@ table.skills tr.skill-detail-row p { margin: 0 0 0.2rem; }
 table.skills tr.skill-detail-row p:not(:first-child) { margin-top: 0.6rem; }
 .skill-expand-icon { font-size: 16px; vertical-align: middle; color: var(--md-outline); transition: transform 150ms ease; }
 table.skills tr.skill-row.is-expanded .skill-expand-icon { transform: rotate(180deg); }
+table.plugins td.plugin-action-cell { width: 1%; white-space: nowrap; }
+table.plugins td:first-child { min-width: 13rem; }
+table.plugins td:first-child strong { white-space: nowrap; }
+.plugin-source { color: var(--md-on-surface-variant); font-size: 0.78rem; margin-top: 0.15rem; }
+.plugin-action { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
+.plugin-action-form { margin: 0; display: inline-flex; }
+.plugin-action-btn { height: 30px; min-width: 96px; }
+.plugin-action-btn:disabled { opacity: 0.5; cursor: default; }
+.plugin-search { display: flex; gap: 0.5rem; align-items: center; margin: 0 0 0.75rem; }
+.plugin-search input[type='search'] {
+  flex: 1 1 auto; min-width: 0; height: 36px; padding: 0 0.85rem;
+  border-radius: 10px; border: 0.5px solid color-mix(in srgb, var(--md-outline) 50%, transparent);
+  background: var(--md-surface); color: var(--md-on-surface);
+  font: inherit; font-size: 0.87rem;
+  transition: border-color 200ms ease, box-shadow 200ms ease;
+}
+.plugin-search input[type='search']:focus { outline: none; border-color: var(--md-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 18%, transparent); }
+.plugin-search-btn { height: 36px; min-width: 96px; flex: 0 0 auto; }
 
 .pill {
   display: inline-flex;

@@ -6,6 +6,7 @@ use crate::ui::pyfmt;
 use crate::ui::routes::UiCtx;
 use crate::ui::template::{Scope, Template};
 use loopx_core::settings_store as store;
+use loopx_core::skill_catalog::Plugin;
 
 /// (name, description, installed-marker path relative to the user's home, code-path users).
 /// An empty users list marks a skill the Creator page and chat use (see `creator_skill_detail`):
@@ -83,10 +84,202 @@ pub fn install_status_path(ctx: &UiCtx) -> std::path::PathBuf {
     ctx.state.repo_root.join("outputs").join("skills_install_status.json")
 }
 
+pub fn plugin_status_path(ctx: &UiCtx) -> std::path::PathBuf {
+    ctx.state.repo_root.join("outputs").join("plugin_install_status.json")
+}
+
+pub fn plugin_log_path(ctx: &UiCtx) -> std::path::PathBuf {
+    ctx.state.repo_root.join("outputs").join("plugin_install.log")
+}
+
+/// The most search results shown at once.
+const SEARCH_LIMIT: usize = 50;
+
+/// The plugin a running job is working on.
+pub fn plugin_busy(ctx: &UiCtx) -> Option<String> {
+    let status = loopx_core::status::read_status(&plugin_status_path(ctx));
+    (status.get("state").and_then(|s| s.as_str()) == Some("installing"))
+        .then(|| status.get("plugin").and_then(|p| p.as_str()).unwrap_or("").to_string())
+}
+
+fn pill(class: &str, icon: &str, text: &str) -> String {
+    format!("<span class='pill {class}'>{icon}{}</span>", pyfmt::escape(text))
+}
+
+/// The status and Install / Uninstall button of one plugin.
+fn plugin_action(ctx: &UiCtx, p: &Plugin, busy: Option<&str>, csrf: &str) -> String {
+    let id = p.id();
+    if busy == Some(id.as_str()) {
+        return pill("pill-blue", consts::ds("_SPINNER_ICON"), &ctx.t("working…"));
+    }
+    let disabled = if busy.is_some() { " disabled" } else { "" };
+    let (status, action, label, class, confirm) = if p.installed {
+        (
+            pill("pill-green", consts::ds("_CHECK_ICON"), &ctx.t("installed")),
+            "uninstall",
+            ctx.t("Uninstall"),
+            "btn-neutral",
+            ctx.tf("Uninstall {plugin} from Claude Code?", &[("plugin", &id)]),
+        )
+    } else {
+        let source = p.repo.clone().unwrap_or_else(|| p.marketplace.clone());
+        (
+            pill("pill-grey", "", &ctx.t("not installed")),
+            "install",
+            ctx.t("Install"),
+            "btn-primary",
+            ctx.tf(
+                "Install {plugin} from {source}? A plugin runs its own code on this machine with your access.",
+                &[("plugin", &p.name), ("source", &source)],
+            ),
+        )
+    };
+    format!(
+        "<div class='plugin-action'>{status}<form method='post' action='/skills/plugins/{action}' class='plugin-action-form'>{csrf}\
+<input type='hidden' name='plugin' value='{}'>\
+<button type='submit' class='btn {class} plugin-action-btn' data-confirm=\"{}\"{disabled}>{}</button></form></div>",
+        pyfmt::escape(&id),
+        pyfmt::escape(&confirm),
+        pyfmt::escape(&label),
+    )
+}
+
+fn plugin_rows(ctx: &UiCtx, plugins: &[&Plugin], busy: Option<&str>, csrf: &str) -> String {
+    plugins
+        .iter()
+        .map(|p| {
+            format!(
+                "<tr><td><strong>{}</strong><div class='plugin-source'>{}</div></td><td>{}</td><td class='plugin-action-cell'>{}</td></tr>",
+                pyfmt::escape(&p.name),
+                pyfmt::escape(&p.marketplace),
+                pyfmt::escape(&p.description),
+                plugin_action(ctx, p, busy, csrf),
+            )
+        })
+        .collect()
+}
+
+fn plugin_table(ctx: &UiCtx, rows: &str) -> String {
+    format!(
+        "<div class='table-wrap'><table class='daemons plugins'>\
+<thead><tr><th>{}</th><th>{}</th><th>{}</th></tr></thead><tbody>{rows}</tbody></table></div>",
+        pyfmt::escape(&ctx.t("Plugin")),
+        pyfmt::escape(&ctx.t("What it does")),
+        pyfmt::escape(&ctx.t("Status")),
+    )
+}
+
+/// encore-skills: installed by its own setup script, not as a plugin.
+fn encore_skills_row(ctx: &UiCtx, csrf: &str, installing: bool) -> String {
+    let installed = ctx.state.user_home.join(".encore-skills").is_dir();
+    let action = if installed {
+        pill("pill-green", consts::ds("_CHECK_ICON"), &ctx.t("installed"))
+    } else if installing {
+        pill("pill-blue", consts::ds("_SPINNER_ICON"), &ctx.t("setup in progress…"))
+    } else {
+        let confirm = ctx.tf(
+            "Set up {name}? This installs it in the background and restarts the dashboard when done - the page may briefly go offline.",
+            &[("name", "encore-skills")],
+        );
+        format!(
+            "<div class='plugin-action'>{}<form method='post' action='/skills/install' class='plugin-action-form'>{csrf}\
+<button type='submit' class='btn btn-primary plugin-action-btn' data-confirm=\"{}\">{}</button></form></div>",
+            pill("pill-grey", "", &ctx.t("not installed")),
+            pyfmt::escape(&confirm),
+            pyfmt::escape(&ctx.t("Set up & restart dashboard")),
+        )
+    };
+    format!(
+        "<tr><td><strong>encore-skills</strong><div class='plugin-source'>encoreshao/encore-skills</div></td><td>{}</td><td class='plugin-action-cell'>{action}</td></tr>",
+        pyfmt::escape(&ctx.t("GitLab issue workflow skills: write, triage, analyze and fix issues, review code and open merge requests. The issue loop's GitLab access (gitlab-config) comes from here.")),
+    )
+}
+
+/// The outcome of the last plugin job, while it is recent.
+fn last_job_note(ctx: &UiCtx) -> String {
+    let status = loopx_core::status::read_status(&plugin_status_path(ctx));
+    let text = |k: &str| status.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let plugin = text("plugin");
+    let message = match (text("state").as_str(), text("action").as_str()) {
+        ("done", "install") => ctx.tf("Installed {plugin}. Start a new Claude Code session to use it.", &[("plugin", &plugin)]),
+        ("done", "uninstall") => ctx.tf("Uninstalled {plugin}.", &[("plugin", &plugin)]),
+        ("failed", _) => ctx.tf(
+            "Could not change {plugin}. Details are in {log}.",
+            &[("plugin", &plugin), ("log", &plugin_log_path(ctx).display().to_string())],
+        ),
+        _ => return String::new(),
+    };
+    let class = if text("state") == "failed" { "flash-error" } else { "flash-success" };
+    format!("<div class='flash {class}'><p>{}</p></div>", pyfmt::escape(&message))
+}
+
+/// "Recommended" and "Find plugins": Claude Code plugins the user can install.
+fn plugins_html(ctx: &UiCtx, installing_setup: bool) -> (String, String) {
+    use loopx_core::skill_catalog;
+    let config = skill_catalog::config_dir(&ctx.state.user_home);
+    let catalog = skill_catalog::catalog(&config);
+    let busy = plugin_busy(ctx);
+    let csrf = ctx.csrf_input();
+    let cli = loopx_core::ai_cli_config::get_selected_cli(&ctx.state.ai_cli_config_path());
+    let mut notes = last_job_note(ctx);
+    if cli != "claude" {
+        notes.push_str(&format!(
+            "<div class='flash flash-warning'><p>{}</p></div>",
+            pyfmt::escape(&ctx.tf(
+                "Plugins and skills apply to Claude Code only; the selected AI CLI is {cli}.",
+                &[("cli", &crate::ui::ai_cli::display_name(&cli))],
+            ))
+        ));
+    }
+    let recommended = skill_catalog::recommended(&catalog);
+    let rows = format!(
+        "{}{}",
+        encore_skills_row(ctx, &csrf, installing_setup),
+        plugin_rows(ctx, &recommended, busy.as_deref(), &csrf)
+    );
+    if busy.is_some() {
+        notes.push_str("<script>setTimeout(function () { location.reload(); }, 3000);</script>");
+    }
+    let recommended_html = format!("{notes}{}", plugin_table(ctx, &rows));
+
+    let query = ctx.query().first("q").unwrap_or("").trim().to_string();
+    let marketplaces: std::collections::BTreeSet<&str> =
+        catalog.iter().map(|p| p.marketplace.as_str()).collect();
+    let form = format!(
+        "<form method='get' action='/settings' class='plugin-search' role='search'>\
+<input type='hidden' name='view' value='skills'>\
+<input type='search' name='q' value='{}' placeholder='{}' aria-label='{}' autocomplete='off'>\
+<button type='submit' class='btn btn-neutral plugin-search-btn'>{}</button></form>",
+        pyfmt::escape(&query),
+        pyfmt::escape(&ctx.t("Search by name, purpose or category")),
+        pyfmt::escape(&ctx.t("Search plugins")),
+        pyfmt::escape(&ctx.t("Search")),
+    );
+    let results = if query.is_empty() {
+        format!(
+            "<p class='section-subtitle'>{}</p>",
+            pyfmt::escape(&ctx.tf(
+                "{count} plugins in {marketplaces} marketplaces. Add more marketplaces in Claude Code with /plugin marketplace add.",
+                &[
+                    ("count", &catalog.len().to_string()),
+                    ("marketplaces", &marketplaces.len().to_string()),
+                ],
+            ))
+        )
+    } else {
+        let hits = skill_catalog::search(&catalog, &query, SEARCH_LIMIT);
+        if hits.is_empty() {
+            format!("<p class='section-subtitle'>{}</p>", pyfmt::escape(&ctx.t("No plugins match.")))
+        } else {
+            plugin_table(ctx, &plugin_rows(ctx, &hits, busy.as_deref(), &csrf))
+        }
+    };
+    (recommended_html, format!("{form}{results}"))
+}
+
 pub fn skills_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     let status = loopx_core::status::read_status(&install_status_path(ctx));
     let installing = status.get("state").and_then(|s| s.as_str()) == Some("installing");
-    let csrf = ctx.csrf_input();
     let mut rows = String::new();
     for (name, description, check, used_by) in SKILLS {
         let creator = used_by.is_empty();
@@ -108,16 +301,10 @@ pub fn skills_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
                 pyfmt::escape(&ctx.t("setup in progress…"))
             )
         } else {
-            let confirm = pyfmt::escape(&ctx.tf(
-                "Set up {name}? This installs it in the background and restarts the dashboard when done - the page may briefly go offline.",
-                &[("name", name)],
-            ));
             format!(
-                "<span class='pill pill-grey'>{}</span>\
-<form method='post' action='/skills/install' class='daemon-action-form'>{csrf}\
-<button type='submit' class='btn btn-primary' data-confirm=\"{confirm}\">{}</button></form>",
+                "<span class='pill pill-grey'>{}</span> <span class='plugin-source'>{}</span>",
                 pyfmt::escape(&ctx.t("not installed")),
-                pyfmt::escape(&ctx.t("Set up & restart dashboard"))
+                pyfmt::escape(&ctx.t("Set up encore-skills under Recommended."))
             )
         };
         let mut used: String = used_by
@@ -169,9 +356,12 @@ onkeydown=\"if (event.key === 'Enter' || event.key === ' ') {{ event.preventDefa
             pyfmt::escape(&ctx.t("What it does"))
         )
     };
+    let (recommended_html, search_html) = plugins_html(ctx, installing);
     let mut scope = Scope::new(ctx.lang);
     scope
         .var("flash_html", flash_html(flash, flash_ok))
+        .var("recommended_html", recommended_html)
+        .var("search_html", search_html)
         .var("skills_html", skills_html);
     Template::named("settings_skills_body")
         .render(&scope)
@@ -292,6 +482,102 @@ mod tests {
         assert!(!both.contains("/plugin install"), "{both}");
         // gitlab-config keeps its restart-the-dashboard setup button.
         assert!(both.contains("Set up &amp; restart dashboard"), "{both}");
+    }
+
+    /// A Claude profile in `user` with one added marketplace and `installed`.
+    fn marketplace(user: &std::path::Path, installed: &[&str]) {
+        let plugins = user.join(".claude/plugins");
+        let mk = plugins.join("marketplaces/demo/.claude-plugin");
+        std::fs::create_dir_all(&mk).unwrap();
+        std::fs::write(
+            mk.join("marketplace.json"),
+            serde_json::json!({"plugins": [
+                {"name": "lint-helper", "description": "Runs <b>linters</b>"},
+                {"name": "deploy", "description": "Ships it"}
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(plugins.join("known_marketplaces.json"), r#"{"demo": {}}"#).unwrap();
+        let record: serde_json::Map<String, serde_json::Value> =
+            installed.iter().map(|id| (id.to_string(), serde_json::json!([{}]))).collect();
+        std::fs::write(
+            plugins.join("installed_plugins.json"),
+            serde_json::json!({"plugins": record}).to_string(),
+        )
+        .unwrap();
+    }
+
+    fn page_at(user: &std::path::Path, url: &str, cli: &str) -> String {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("ai_cli.json"), format!(r#"{{"cli": "{cli}"}}"#)).unwrap();
+        let st = UiState::explicit(d.path(), d.path(), user, &d.path().join("update"), "tok", None);
+        st.registry.dispatch(&st, &UiRequest::get(url)).unwrap().body_text()
+    }
+
+    #[test]
+    fn recommended_plugins_are_offered_and_never_installed_by_the_page() {
+        let user = tempfile::tempdir().unwrap();
+        let html = page_at(user.path(), "/settings?view=skills", "claude");
+        let rec = &html[html.find("<h2>Recommended").unwrap()..html.find("<h2>Required skills").unwrap()];
+        assert!(rec.contains("encore-skills") && rec.contains("action='/skills/install'"), "{rec}");
+        for id in ["superpowers@superpowers-marketplace", "code-review@claude-plugins-official"] {
+            assert!(rec.contains(&format!("name='plugin' value='{id}'")), "{id}: {rec}");
+        }
+        assert!(rec.contains("from obra/superpowers-marketplace?"), "{rec}");
+        assert!(!rec.contains("value='uninstall'") && !rec.contains("/skills/plugins/uninstall"), "{rec}");
+        assert!(!html.contains("Claude Code only"), "{html}");
+        assert!(page_at(user.path(), "/settings?view=skills", "codex").contains("Claude Code only"));
+    }
+
+    #[test]
+    fn a_running_job_shows_progress_and_holds_the_other_buttons() {
+        let user = tempfile::tempdir().unwrap();
+        let d = tempfile::tempdir().unwrap();
+        loopx_core::status::write_status(
+            &d.path().join("outputs/plugin_install_status.json"),
+            "installing",
+            &[("plugin", serde_json::json!("superpowers@superpowers-marketplace"))],
+        )
+        .unwrap();
+        let st = UiState::explicit(d.path(), d.path(), user.path(), &d.path().join("update"), "tok", None);
+        let html = st.registry.dispatch(&st, &UiRequest::get("/settings?view=skills")).unwrap().body_text();
+        assert!(html.contains("working…"), "{html}");
+        assert!(!html.contains("value='superpowers@superpowers-marketplace'"), "{html}");
+        assert!(html.contains("value='code-review@claude-plugins-official'"), "{html}");
+        let rec = |h: &str| h[h.find("<h2>Recommended").unwrap()..h.find("<h2>Required skills").unwrap()].to_string();
+        assert!(rec(&html).contains(" disabled>"), "{html}");
+        assert!(html.contains("location.reload"), "{html}");
+
+        loopx_core::status::write_status(
+            &d.path().join("outputs/plugin_install_status.json"),
+            "failed",
+            &[("action", serde_json::json!("install")), ("plugin", serde_json::json!("superpowers@superpowers-marketplace"))],
+        )
+        .unwrap();
+        let html = st.registry.dispatch(&st, &UiRequest::get("/settings?view=skills")).unwrap().body_text();
+        assert!(html.contains("Could not change superpowers@superpowers-marketplace"), "{html}");
+        assert!(!rec(&html).contains(" disabled>"), "{html}");
+    }
+
+    #[test]
+    fn search_lists_matching_plugins_escaped_with_their_state() {
+        let user = tempfile::tempdir().unwrap();
+        marketplace(user.path(), &["deploy@demo"]);
+        let html = page_at(user.path(), "/settings?view=skills", "claude");
+        assert!(html.contains("plugins in 3 marketplaces"), "{html}");
+        let html = page_at(user.path(), "/settings?view=skills&q=lint", "claude");
+        let found = &html[html.find("<h2>Find plugins").unwrap()..html.find("<h2>Recommended").unwrap()];
+        assert!(found.contains("value='lint'"), "{found}");
+        assert!(found.contains("Runs &lt;b&gt;linters&lt;/b&gt;"), "{found}");
+        assert!(found.contains("action='/skills/plugins/install'"), "{found}");
+        assert!(!found.contains("deploy"), "{found}");
+        let html = page_at(user.path(), "/settings?view=skills&q=deploy", "claude");
+        let found = &html[html.find("<h2>Find plugins").unwrap()..html.find("<h2>Recommended").unwrap()];
+        assert!(found.contains("action='/skills/plugins/uninstall'"), "{found}");
+        let html = page_at(user.path(), "/settings?view=skills&q=zzz", "claude");
+        assert!(html.contains("No plugins match."), "{html}");
+        assert!(!html.contains("location.reload"), "{html}");
     }
 
     #[test]

@@ -6,7 +6,7 @@
 
 use super::super::connectors as conn;
 use super::daemons::{launchctl, RETURN_TO_ALLOWED, RETURN_TO_DEFAULT};
-use super::skills::{chat_tools_path, install_status_path};
+use super::skills::{chat_tools_path, install_status_path, plugin_busy, plugin_log_path, plugin_status_path};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::pyfmt::Form;
 use loopx_core::msg::Msg;
@@ -21,6 +21,8 @@ const TOPIC_LOOP: &str = "/loops/topic-loop?view=topics";
 
 pub fn register(r: &mut Registry) {
     r.post("/skills/install", skills_install);
+    r.post("/skills/plugins/install", plugin_install);
+    r.post("/skills/plugins/uninstall", plugin_uninstall);
     r.post("/daemons/loops/:name/enable", loop_enable);
     r.post("/daemons/loops/:name/disable", loop_disable);
     r.post("/daemons/loops/:name/schedule", loop_schedule);
@@ -155,6 +157,51 @@ fn skills_install(ctx: &UiCtx) -> UiResponse {
         let _ = cmd.spawn();
     }
     plain(true, ctx.t("Setup started in the background - the dashboard will restart automatically when it's done"), loc)
+}
+
+fn plugin_install(ctx: &UiCtx) -> UiResponse {
+    plugin_job(ctx, loopx_core::skill_catalog::Action::Install)
+}
+
+fn plugin_uninstall(ctx: &UiCtx) -> UiResponse {
+    plugin_job(ctx, loopx_core::skill_catalog::Action::Uninstall)
+}
+
+/// Installs or uninstalls one catalog plugin with `claude plugin`, in the
+/// background; the Skills page shows its progress and outcome.
+fn plugin_job(ctx: &UiCtx, action: loopx_core::skill_catalog::Action) -> UiResponse {
+    use loopx_core::skill_catalog;
+    let loc = "/settings?view=skills";
+    if plugin_busy(ctx).is_some() {
+        return plain(false, ctx.t("Another plugin is still being changed"), loc);
+    }
+    let id = ctx.form().first("plugin").unwrap_or("").trim().to_string();
+    let config = skill_catalog::config_dir(&ctx.state.user_home);
+    let args = match skill_catalog::job_args(action, &id, &config) {
+        Ok(a) => a,
+        Err(e) => return plain(false, e, loc),
+    };
+    let (status_path, log_path) = (plugin_status_path(ctx), plugin_log_path(ctx));
+    if ctx.state.spawn_processes {
+        let _ = status::write_status(
+            &status_path,
+            "installing",
+            &[("action", json!(action.as_str())), ("plugin", json!(id))],
+        );
+        let id = id.clone();
+        std::thread::spawn(move || {
+            let path = loopx_core::runner_util::cli_launch_path();
+            let program = loopx_core::doctor::find_on_path("claude", &path)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "claude".into());
+            skill_catalog::run_job(&program, &args, &path, action, &id, &status_path, &log_path);
+        });
+    }
+    let message = match action {
+        skill_catalog::Action::Install => ctx.tf("Installing {plugin}…", &[("plugin", &id)]),
+        skill_catalog::Action::Uninstall => ctx.tf("Uninstalling {plugin}…", &[("plugin", &id)]),
+    };
+    plain(true, message, loc)
 }
 
 // ---- loops registry ---------------------------------------------------------------------
@@ -713,6 +760,27 @@ mod tests {
         assert!(r.header("location").unwrap_or_default().contains("ok=0"), "{:?}", r.header("location"));
         assert_eq!(post(&st, url, "csrf_token=tok&fallback_cli=").status, 303);
         assert_eq!(cfg(d.path()), json!({"cli": "claude"}));
+    }
+
+    #[test]
+    fn plugin_jobs_take_only_catalog_plugins_and_one_at_a_time() {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        let url = "/skills/plugins/install";
+        let ok = |r: &crate::ui::routes::UiResponse| r.header("location").unwrap_or_default().contains("ok=1");
+        assert_eq!(post(&st, url, "plugin=superpowers%40superpowers-marketplace").status, 403);
+        let r = post(&st, url, "csrf_token=tok&plugin=superpowers%40superpowers-marketplace");
+        assert!(ok(&r), "{:?}", r.header("location"));
+        assert!(!ok(&post(&st, url, "csrf_token=tok&plugin=evil%40nowhere")));
+        assert!(!ok(&post(&st, "/skills/plugins/uninstall", "csrf_token=tok&plugin=superpowers%40superpowers-marketplace")));
+        loopx_core::status::write_status(
+            &d.path().join("outputs/plugin_install_status.json"),
+            "installing",
+            &[("plugin", json!("code-review@claude-plugins-official"))],
+        )
+        .unwrap();
+        let r = post(&st, url, "csrf_token=tok&plugin=superpowers%40superpowers-marketplace");
+        assert!(!ok(&r), "a second job waits: {:?}", r.header("location"));
     }
 
     #[test]
