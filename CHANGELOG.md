@@ -11,6 +11,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-06
+
 ### Added
 
 - Issue loop: an opt-in performance check. Projects with `"verifiers": ["perf"]` and a `perf` command in `projects.json` have that command run on the fix's branch and on the target branch. A number that grows past `max_increase_pct` (default 10%) would block. The check is advisory for now, and the result appears in the merge request's Pre-review section.
@@ -925,7 +927,8 @@ later releases list only what changed since the previous one.
 - `install.sh`, `uninstall.sh` and `setup.sh` with launchd agents and an
   optional nginx front end.
 
-[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.23.0...HEAD
+[0.23.0]: https://github.com/encoreshao/loop-x/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/encoreshao/loop-x/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/encoreshao/loop-x/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/encoreshao/loop-x/compare/v0.19.0...v0.20.0
