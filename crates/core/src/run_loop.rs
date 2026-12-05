@@ -51,6 +51,8 @@ pub struct RunLoopOpts {
     pub account_usage: Option<AccountUsageProbe>,
     /// Reads Codex's usage windows from a `CODEX_HOME` before a scheduled run.
     pub codex_usage: Option<crate::codex_usage::CodexUsageProbe>,
+    /// Whether a CLI is installed, before a run moves to it; `None` assumes so.
+    pub cli_installed: Option<fn(&str) -> bool>,
 }
 
 /// A seam: tests pass canned usage per account.
@@ -70,8 +72,26 @@ impl RunLoopOpts {
             usage_probe: Some(quota::live_claude_usage),
             account_usage: Some(account_switch::live_usage),
             codex_usage: Some(crate::codex_usage::live_codex_usage),
+            cli_installed: Some(installed_on_path),
         }
     }
+}
+
+fn installed_on_path(cli: &str) -> bool {
+    let path = std::env::var("PATH").unwrap_or_default();
+    ai_cli_config::resolve_binary(cli, &|name| {
+        crate::doctor::find_on_path(name, &path).is_some()
+    })
+    .is_some()
+}
+
+/// The CLI a run of `cli` may move to when `cli` is out of quota: the
+/// configured fallback, when it is installed and not paused itself.
+fn usable_fallback(opts: &RunLoopOpts, cli: &str) -> Option<String> {
+    let fallback = ai_cli_config::fallback_cli(&ai_cli_config::default_config_path())?;
+    let installed = opts.cli_installed.is_none_or(|f| f(&fallback));
+    let paused = quota::active_pause(&quota::pause_path(), &fallback, Utc::now()).is_some();
+    (fallback != cli && installed && !paused).then_some(fallback)
 }
 
 fn stamp() -> String {
@@ -198,17 +218,38 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     // A loop on its own account has its own limits: the shared pause and usage
     // check are about the account runs start on.
     let own_account = entry.ai_config_dir.is_some();
+    let selected = ai_cli_config::selected_cli();
+    let mut fallback: Option<String> = None;
     if scheduled && !own_account {
         if let Some(why) = quota_pause(opts) {
-            append_unified_log(
-                &format!("[{}] ---- {loop_name} ---- paused: {why} ----", stamp()),
-                &unified,
-            );
-            // Due again once the pause lifts, instead of losing today's slot.
-            loop_scheduler::forget_attempt(loop_name, &loop_scheduler::default_state_path());
-            return QUOTA_PAUSED_EXIT;
+            match usable_fallback(opts, &selected) {
+                Some(cli) => {
+                    append_unified_log(
+                        &format!(
+                            "[{}] ---- {loop_name} ---- {selected} paused: {why}; running on the fallback CLI {cli} ----",
+                            stamp()
+                        ),
+                        &unified,
+                    );
+                    fallback = Some(cli);
+                }
+                None => {
+                    append_unified_log(
+                        &format!("[{}] ---- {loop_name} ---- paused: {why} ----", stamp()),
+                        &unified,
+                    );
+                    // Due again once the pause lifts, instead of losing today's slot.
+                    loop_scheduler::forget_attempt(
+                        loop_name,
+                        &loop_scheduler::default_state_path(),
+                    );
+                    return QUOTA_PAUSED_EXIT;
+                }
+            }
         }
     }
+    // The CLI the run is on now; it changes once when the run moves to the fallback.
+    let ran_on = std::cell::RefCell::new(fallback.clone().unwrap_or_else(|| selected.clone()));
     if let Some(command) = entry.precheck.as_deref().filter(|_| scheduled) {
         if let Some(why) = failed_precheck(opts, command) {
             append_unified_log(
@@ -243,10 +284,7 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
 
     // Gemini, Kimi, Cursor and Codex run without a tool allowlist: say so once,
     // in the log and on the run-start event.
-    let warning = ai_cli_safety::warning(
-        &ai_cli_config::selected_cli(),
-        call_site(&entry.entry_point),
-    );
+    let warning = ai_cli_safety::warning(&ran_on.borrow(), call_site(&entry.entry_point));
     if let Some(w) = warning {
         append_unified_log(&format!("[{}] WARNING: {w}", stamp()), &unified);
     }
@@ -259,7 +297,10 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     let fail = |exit: i32| {
         let failures = repeated_failures(&previous, exit) + 1;
         let output = run_output(&log_path, log_start.get());
-        if let Some(until) = (!own_account).then(|| limit_pause(&output)).flatten() {
+        if let Some(until) = (!own_account)
+            .then(|| limit_pause(&output, &ran_on.borrow()))
+            .flatten()
+        {
             append_unified_log(
                 &format!(
                     "[{}] ---- {loop_name} ---- run ended (exit {exit}): hit the AI CLI usage limit; scheduled runs paused until {until} ----",
@@ -288,7 +329,7 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
             );
         } else {
             let (why, headline, detail) = if quota::sign_in_lapsed(&output) {
-                let cli = ai_cli_config::selected_cli();
+                let cli = ran_on.borrow().clone();
                 (
                     ": the AI CLI is not signed in",
                     "Sign-in needed".to_string(),
@@ -344,14 +385,18 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
         } else {
             "scheduled"
         };
+        let mut data = json!({"trigger": trigger, "ai_cli": *ran_on.borrow()});
+        if let Some(w) = warning {
+            data["warning"] = json!(w);
+        }
+        if fallback.is_some() {
+            data["fallback"] = json!(true);
+        }
         emit_best_effort(
             "run.started",
             Some(&run_id),
             EventFields {
-                data: Some(match warning {
-                    Some(w) => json!({"trigger": trigger, "warning": w}),
-                    None => json!({"trigger": trigger}),
-                }),
+                data: Some(data),
                 ..Default::default()
             },
             events_dir,
@@ -385,7 +430,7 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     args.extend(extra_args.iter().cloned());
     // Set after the login shell's rc files, so a profile can't point the CLI
     // back at the default account.
-    let cli = ai_cli_config::selected_cli();
+    let cli = selected.clone();
     // Claude Code spawned anywhere below this run uses the account chosen here.
     let start = account_switch::primary(&ai_cli_config::load_config(
         &ai_cli_config::default_config_path(),
@@ -397,7 +442,7 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
         .map(|d| format!("CLAUDE_CONFIG_DIR={}", d.display()))
         .chain([fixed.clone()])
         .collect();
-    let account = match (
+    let mut account = match (
         &entry.ai_config_dir,
         crate::agents::capabilities(&cli).config_dir_env,
     ) {
@@ -411,8 +456,13 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
         }
         _ => start_env,
     };
+    let on_cli = |cli: &str| format!("{}={cli}", ai_cli_config::CLI_OVERRIDE_ENV);
+    if let Some(cli) = &fallback {
+        account.push(on_cli(cli));
+    }
     // A run that hits its usage limit continues on another signed-in account,
-    // at most once per account, with a handoff note instead of its old session.
+    // at most once per account, with a handoff note instead of its old session;
+    // then, once, on the fallback CLI.
     let mut switched: Vec<String> = Vec::new();
     let mut tried = vec![start];
     let exit = loop {
@@ -448,12 +498,80 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
                 1
             }
         };
-        if exit == 0 || own_account || cli != "claude" {
+        if exit == 0 || own_account {
             break exit;
         }
         let output = run_output(&log_path, log_start.get());
-        let Some(next) = switch_target(opts, &output, &tried) else {
-            break exit;
+        let next = (cli == "claude" && fallback.is_none())
+            .then(|| switch_target(opts, &output, &tried))
+            .flatten();
+        let Some(next) = next else {
+            let to = match (&fallback, quota::limit_hit(&output)) {
+                (None, true) => usable_fallback(opts, &ran_on.borrow()),
+                _ => None,
+            };
+            let Some(to) = to else {
+                break exit;
+            };
+            let from = ran_on.borrow().clone();
+            let handoffs_dir = opts.root.join("outputs").join("handoffs").join(&run_id);
+            let note_path = handoffs_dir.join(crate::cli_fallback::NOTE_FILE);
+            let projects = crate::config::Config::load(&crate::config::default_config_path()).ok();
+            let checkout = |alias: &str| {
+                let project = projects.as_ref()?.project(alias).ok()?;
+                project
+                    .get("local_path")
+                    .and_then(Value::as_str)
+                    .filter(|p| !p.is_empty())
+                    .map(PathBuf::from)
+            };
+            let note = crate::cli_fallback::handoff_note(&crate::cli_fallback::Handoff {
+                loop_name,
+                run_id: &run_id,
+                from_cli: &from,
+                to_cli: &to,
+                log_tail: &output,
+                log_path: &log_path,
+                handoffs_dir: &handoffs_dir,
+                checkout: &checkout,
+            });
+            let written = std::fs::create_dir_all(&handoffs_dir)
+                .and_then(|_| std::fs::write(&note_path, note));
+            if let Err(e) = written {
+                eprintln!("loopx: could not write the fallback handoff note: {e}");
+                break exit;
+            }
+            limit_pause(&output, &from);
+            append_unified_log(
+                &format!(
+                    "[{}] ---- {loop_name} ---- {from} hit its usage limit; continuing on the fallback CLI {to} ----",
+                    stamp()
+                ),
+                &unified,
+            );
+            if entry.emit_run_events {
+                emit_best_effort(
+                    "run.cli_switched",
+                    Some(&run_id),
+                    EventFields {
+                        data: Some(json!({"from": from, "to": to, "reason": "usage_limit"})),
+                        ..Default::default()
+                    },
+                    events_dir,
+                );
+            }
+            log_start.set(std::fs::metadata(&log_path).map_or(0, |m| m.len()));
+            switched = if switched.is_empty() {
+                account.clone()
+            } else {
+                switched.clone()
+            };
+            switched.retain(|a| !a.starts_with("LOOPX_HANDOFF_NOTE="));
+            switched.push(on_cli(&to));
+            switched.push(format!("LOOPX_HANDOFF_NOTE={}", note_path.display()));
+            *ran_on.borrow_mut() = to.clone();
+            fallback = Some(to);
+            continue;
         };
         let note_path = opts
             .root
@@ -635,12 +753,12 @@ fn run_output(log_path: &Path, start: u64) -> String {
 
 /// When this run's output says the AI CLI hit its usage limit: pause scheduled
 /// runs for [`quota::DEFAULT_PAUSE_MINUTES`] and return when they resume.
-fn limit_pause(output: &str) -> Option<String> {
+fn limit_pause(output: &str, cli: &str) -> Option<String> {
     if !quota::limit_hit(output) {
         return None;
     }
     let pause = quota::Pause {
-        cli: ai_cli_config::selected_cli(),
+        cli: cli.to_string(),
         until: Utc::now() + chrono::Duration::minutes(quota::DEFAULT_PAUSE_MINUTES),
         reason: "the AI CLI reported its usage limit".into(),
     };
@@ -911,6 +1029,7 @@ mod tests {
             usage_probe: None,
             account_usage: None,
             codex_usage: None,
+            cli_installed: None,
         }
     }
 
@@ -1644,6 +1763,110 @@ mod tests {
         let unified = std::fs::read_to_string(d.path().join("logs/loop-engineering.log")).unwrap();
         assert!(!unified.contains("full tool access"), "{unified}");
         assert!(!read_events(d.path()).contains("\"warning\""));
+    }
+
+    fn not_installed(_: &str) -> bool {
+        false
+    }
+
+    #[test]
+    fn a_paused_scheduled_run_goes_to_the_fallback_cli() {
+        let d = tempfile::tempdir().unwrap();
+        setup(d.path(), true, 30);
+        std::fs::write(
+            d.path().join("ai_cli.json"),
+            r#"{"cli": "claude", "pause_above_percent": 90, "fallback_cli": "codex"}"#,
+        )
+        .unwrap();
+        let seen = d.path().join("seen");
+        let mut o = opts(
+            d.path(),
+            fake_exe(
+                d.path(),
+                &format!("echo \"$LOOPX_AI_CLI\" > {}", seen.display()),
+            ),
+        );
+        o.usage_probe = Some(usage_93);
+        let code = with_env(d.path(), || {
+            with_reason("scheduled", || run_loop_now(&o, "issue-loop", &[]))
+        });
+        assert_eq!(code, 0);
+        assert_eq!(std::fs::read_to_string(&seen).unwrap().trim(), "codex");
+        assert_eq!(
+            pause_file(d.path())["cli"],
+            "claude",
+            "the pause still holds claude"
+        );
+        let events = read_events(d.path());
+        assert!(events.contains(r#""ai_cli": "codex""#), "{events}");
+        assert!(events.contains(r#""fallback": true"#), "{events}");
+        let unified = std::fs::read_to_string(d.path().join("logs/loop-engineering.log")).unwrap();
+        assert!(
+            unified.contains("running on the fallback CLI codex"),
+            "{unified}"
+        );
+
+        // A fallback that is not installed leaves the run paused.
+        o.cli_installed = Some(not_installed);
+        let code = with_env(d.path(), || {
+            with_reason("scheduled", || run_loop_now(&o, "issue-loop", &[]))
+        });
+        assert_eq!(code, QUOTA_PAUSED_EXIT);
+    }
+
+    #[test]
+    fn a_run_that_hits_the_limit_continues_once_on_the_fallback_cli_with_a_handoff_note() {
+        let d = tempfile::tempdir().unwrap();
+        setup(d.path(), true, 30);
+        std::fs::write(
+            d.path().join("ai_cli.json"),
+            r#"{"cli": "claude", "fallback_cli": "codex"}"#,
+        )
+        .unwrap();
+        let seen = d.path().join("seen");
+        let o = opts(
+            d.path(),
+            fake_exe(
+                d.path(),
+                &format!(
+                    "if [ -z \"$LOOPX_AI_CLI\" ]; then echo 'Claude AI usage limit reached'; exit 1; fi\n\
+                     echo \"$LOOPX_AI_CLI|$LOOPX_HANDOFF_NOTE\" > {}",
+                    seen.display()
+                ),
+            ),
+        );
+        let code = with_env(d.path(), || {
+            std::env::remove_var("LOOPX_AI_CLI");
+            with_reason("manual", || run_loop_now(&o, "issue-loop", &[]))
+        });
+        assert_eq!(code, 0);
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        let (cli, note) = seen.trim().split_once('|').unwrap();
+        assert_eq!(cli, "codex");
+        let note = std::fs::read_to_string(note).unwrap();
+        assert!(note.contains("AI CLI fallback handoff"), "{note}");
+        assert!(note.contains("usage limit reached"), "{note}");
+        assert_eq!(pause_file(d.path())["cli"], "claude");
+        let events = read_events(d.path());
+        assert!(events.contains("run.cli_switched"), "{events}");
+
+        // The fallback hitting its limit too ends the run: one switch only.
+        let calls = d.path().join("calls");
+        let o = opts(
+            d.path(),
+            fake_exe(
+                d.path(),
+                &format!(
+                    "echo x >> {}; echo 'usage limit reached'; exit 1",
+                    calls.display()
+                ),
+            ),
+        );
+        let code = with_env(d.path(), || {
+            with_reason("manual", || run_loop_now(&o, "issue-loop", &[]))
+        });
+        assert_eq!(code, 1);
+        assert_eq!(std::fs::read_to_string(&calls).unwrap().lines().count(), 2);
     }
 
     fn read_events(dir: &Path) -> String {

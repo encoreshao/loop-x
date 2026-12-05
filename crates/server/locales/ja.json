@@ -2568,5 +2568,9 @@
   "the merge request needs you": "マージリクエストに対応が必要です",
   "Watch again": "再び見守る",
   "That item is no longer there.": "その項目はもうありません。",
-  "The loop watches the merge request again from its next run.": "次回の実行から、ループがマージリクエストを再び見守ります。"
+  "The loop watches the merge request again from its next run.": "次回の実行から、ループがマージリクエストを再び見守ります。",
+  "Run started on the fallback CLI {cli}": "フォールバック CLI {cli} で実行を開始",
+  "{from} hit its usage limit; continued on {to}": "{from} が使用上限に達したため、{to} で続行",
+  "Fallback CLI": "フォールバック CLI",
+  "When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.": "選択中の CLI が使用量のために一時停止しているあいだ、スケジュール実行はこちらを使います。実行の途中で選択中の CLI が上限に達した場合は、どこで止まったかのメモを付けてこちらで一度だけやり直します。ワークツリーはそのまま残ります。「今すぐ実行」は変わりません。"
 }

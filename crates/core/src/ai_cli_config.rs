@@ -57,9 +57,56 @@ pub fn get_selected_cli(path: &Path) -> String {
     }
 }
 
-/// [`get_selected_cli`] against [`default_config_path`] (resolved now).
+/// Set by the run launcher when a run goes to the fallback CLI: everything
+/// below that run uses it instead of the stored choice.
+pub const CLI_OVERRIDE_ENV: &str = "LOOPX_AI_CLI";
+
+/// [`get_selected_cli`] against [`default_config_path`] (resolved now), unless
+/// this process runs on the fallback ([`CLI_OVERRIDE_ENV`]).
 pub fn selected_cli() -> String {
-    get_selected_cli(&default_config_path())
+    selected_cli_with(
+        std::env::var(CLI_OVERRIDE_ENV).ok().as_deref(),
+        &default_config_path(),
+    )
+}
+
+/// A recognised `override_cli`, else the stored choice.
+pub fn selected_cli_with(override_cli: Option<&str>, path: &Path) -> String {
+    match override_cli {
+        Some(cli) if VALID_CLIS.contains(&cli) => cli.to_string(),
+        _ => get_selected_cli(path),
+    }
+}
+
+/// The CLI scheduled runs move to when the selected one is out of quota: the
+/// stored `fallback_cli` when it is recognised and not the selected CLI.
+pub fn fallback_cli(path: &Path) -> Option<String> {
+    let selected = get_selected_cli(path);
+    load_config(path)
+        .get("fallback_cli")
+        .and_then(Value::as_str)
+        .filter(|cli| VALID_CLIS.contains(cli) && *cli != selected)
+        .map(str::to_owned)
+}
+
+/// Stores the fallback CLI (`None` turns it off).
+pub fn set_fallback_cli(cli: Option<&str>, path: &Path) -> Result<String, String> {
+    match cli {
+        Some(cli) if !VALID_CLIS.contains(&cli) => Err(format!("Unknown AI CLI: {cli}")),
+        Some(cli) if cli == get_selected_cli(path) => {
+            Err(format!("{cli} is already the selected AI CLI"))
+        }
+        Some(cli) => {
+            update_config(path, "fallback_cli", Some(json!(cli)))?;
+            Ok(format!(
+                "Scheduled runs move to {cli} when the selected CLI is out of quota"
+            ))
+        }
+        None => {
+            update_config(path, "fallback_cli", None)?;
+            Ok("Scheduled runs no longer move to another CLI".into())
+        }
+    }
 }
 
 /// Rewrites one key of the file, keeping the others.
@@ -231,6 +278,33 @@ mod tests {
         let p = dir.join("ai_cli.json");
         std::fs::write(&p, text).unwrap();
         p
+    }
+
+    #[test]
+    fn a_run_on_the_fallback_overrides_the_stored_choice() {
+        let d = tempfile::tempdir().unwrap();
+        let p = write(d.path(), r#"{"cli": "claude"}"#);
+        assert_eq!(selected_cli_with(None, &p), "claude");
+        assert_eq!(selected_cli_with(Some("codex"), &p), "codex");
+        assert_eq!(selected_cli_with(Some("nonsense"), &p), "claude");
+    }
+
+    #[test]
+    fn the_fallback_is_off_by_default_and_never_the_selected_cli() {
+        let d = tempfile::tempdir().unwrap();
+        let p = write(d.path(), r#"{"cli": "claude"}"#);
+        assert_eq!(fallback_cli(&p), None);
+        assert!(set_fallback_cli(Some("claude"), &p).is_err());
+        assert!(set_fallback_cli(Some("nonsense"), &p).is_err());
+        set_fallback_cli(Some("codex"), &p).unwrap();
+        assert_eq!(fallback_cli(&p).as_deref(), Some("codex"));
+        // Selecting the fallback itself leaves no fallback in force.
+        set_selected_cli("codex", &p).unwrap();
+        assert_eq!(fallback_cli(&p), None);
+        set_selected_cli("claude", &p).unwrap();
+        set_fallback_cli(None, &p).unwrap();
+        assert_eq!(fallback_cli(&p), None);
+        assert!(!load_config(&p).contains_key("fallback_cli"));
     }
 
     #[test]

@@ -343,7 +343,12 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
         .var("warnings_html", warnings)
         .var(
             "usage_pause_html",
-            format!("{}{}", usage_pause_form(ctx, csrf, current), concurrency_form(ctx, csrf)),
+            format!(
+                "{}{}{}",
+                usage_pause_form(ctx, csrf, current),
+                fallback_form(ctx, csrf, current, &labels, &flags),
+                concurrency_form(ctx, csrf)
+            ),
         );
     scope.set("html.escape(cli_labels[current_cli])", pyfmt::escape(&current_label));
     let panel = render("settings_ai_cli_panel", &scope);
@@ -478,6 +483,35 @@ fn usage_pause_form(ctx: &UiCtx, csrf: &str, current: &str) -> String {
 <button type='submit' class='btn btn-neutral'>{}</button></form>",
         pyfmt::escape(&ctx.t("Subscription usage")),
         pyfmt::escape(&ctx.t("Pause scheduled runs while your Claude or Codex subscription's usage is above this, and resume after it resets, so loops never use up the quota you need. A usage-limit error from any CLI also pauses them for an hour. Run now always runs.")),
+        pyfmt::escape(&ctx.t("Save")),
+    )
+}
+
+/// "Fallback CLI": where scheduled runs go while the selected CLI is out of
+/// quota. Only installed CLIs are offered, plus the stored one so it can be
+/// seen and turned off.
+fn fallback_form(
+    ctx: &UiCtx,
+    csrf: &str,
+    current: &str,
+    labels: &[(String, String)],
+    flags: &HashMap<String, Option<bool>>,
+) -> String {
+    let stored = ai_cli_config::fallback_cli(&ctx.state.ai_cli_config_path());
+    let options: Vec<(String, String)> = labels
+        .iter()
+        .filter(|(cli, _)| {
+            cli != current && (cli_found(flags, cli) == Some(true) || stored.as_deref() == Some(cli))
+        })
+        .cloned()
+        .collect();
+    let select = custom_select("fallback_cli", &options, stored.as_deref(), Some(&ctx.t("Off")));
+    format!(
+        "<h3>{}</h3><p class='section-subtitle'>{}</p>\
+<form method='post' action='/ai-cli/fallback' class='daemon-action-form single-field'>{csrf}{select}\
+<button type='submit' class='btn btn-neutral'>{}</button></form>",
+        pyfmt::escape(&ctx.t("Fallback CLI")),
+        pyfmt::escape(&ctx.t("When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.")),
         pyfmt::escape(&ctx.t("Save")),
     )
 }

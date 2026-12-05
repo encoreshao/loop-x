@@ -236,7 +236,16 @@ fn event_label(ctx: &UiCtx, ev: &Value) -> Option<String> {
     let data = ev.get("data").cloned().unwrap_or(Value::Null);
     let field = |k: &str| data.get(k).and_then(text);
     Some(match ev.get("event_type").and_then(Value::as_str)? {
-        "run.started" => ctx.t("Run started"),
+        "run.started" => match (data.get("fallback"), field("ai_cli")) {
+            (Some(Value::Bool(true)), Some(cli)) => {
+                ctx.tf("Run started on the fallback CLI {cli}", &[("cli", &cli)])
+            }
+            _ => ctx.t("Run started"),
+        },
+        "run.cli_switched" => ctx.tf(
+            "{from} hit its usage limit; continued on {to}",
+            &[("from", &field("from").unwrap_or_default()), ("to", &field("to").unwrap_or_default())],
+        ),
         "run.completed" => ctx.t("Run finished"),
         "issue.queued" => ctx.t("Queued"),
         "issue.started" => ctx.t("Started work"),
@@ -552,6 +561,23 @@ mod tests {
         assert!(now.contains("href='https://gitlab.example.com/a/b/-/merge_requests/9'"), "{now}");
         assert!(!now.contains("/stop"), "{now}");
         assert!(!now.contains("line two"), "no log tail when idle: {now}");
+    }
+
+    #[test]
+    fn the_feed_names_the_fallback_cli_a_run_moved_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = state(dir.path());
+        write(state.status_path(), r#"{"state": "idle", "updated_at": "2026-10-28T12:00:00+00:00"}"#);
+        let lines = [
+            event("2026-10-28T11:00:00.000Z", "run.started", r#"{"trigger": "scheduled", "ai_cli": "codex", "fallback": true}"#),
+            event("2026-10-28T11:30:00.000Z", "run.started", r#"{"trigger": "scheduled", "ai_cli": "claude"}"#),
+            event("2026-10-28T12:00:00.000Z", "run.cli_switched", r#"{"from": "claude", "to": "codex", "reason": "usage_limit"}"#),
+        ];
+        write(state.events_dir.join("2026-10-28.jsonl"), &lines.join("\n"));
+        let (now, _) = render(&state);
+        assert!(now.contains("Run started on the fallback CLI codex"), "{now}");
+        assert!(now.contains("claude hit its usage limit; continued on codex"), "{now}");
+        assert_eq!(now.matches("Run started").count(), 2, "{now}");
     }
 
     #[test]

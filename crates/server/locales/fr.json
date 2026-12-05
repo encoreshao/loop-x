@@ -2568,5 +2568,9 @@
   "the merge request needs you": "la merge request a besoin de vous",
   "Watch again": "Suivre à nouveau",
   "That item is no longer there.": "Cet élément n’existe plus.",
-  "The loop watches the merge request again from its next run.": "La boucle suit à nouveau la merge request dès sa prochaine exécution."
+  "The loop watches the merge request again from its next run.": "La boucle suit à nouveau la merge request dès sa prochaine exécution.",
+  "Run started on the fallback CLI {cli}": "Exécution démarrée sur la CLI de secours {cli}",
+  "{from} hit its usage limit; continued on {to}": "{from} a atteint sa limite d’utilisation ; suite sur {to}",
+  "Fallback CLI": "CLI de secours",
+  "When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.": "Quand la CLI choisie est en pause à cause de son utilisation, les exécutions planifiées utilisent celle-ci. Une exécution qui atteint la limite de la CLI choisie en cours de route est relancée une fois dessus, avec une note sur l’endroit où elle s’est arrêtée ; ses worktrees sont conservés. « Exécuter maintenant » ne change pas."
 }

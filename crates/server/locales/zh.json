@@ -2568,5 +2568,9 @@
   "the merge request needs you": "合并请求需要你处理",
   "Watch again": "重新关注",
   "That item is no longer there.": "该项目已不存在。",
-  "The loop watches the merge request again from its next run.": "从下一次运行起，循环会重新关注该合并请求。"
+  "The loop watches the merge request again from its next run.": "从下一次运行起，循环会重新关注该合并请求。",
+  "Run started on the fallback CLI {cli}": "在备用 CLI {cli} 上开始运行",
+  "{from} hit its usage limit; continued on {to}": "{from} 达到使用上限，已在 {to} 上继续",
+  "Fallback CLI": "备用 CLI",
+  "When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.": "当所选 CLI 因用量暂停时，计划运行改用这个 CLI。运行途中所选 CLI 达到上限时，会附上停在哪里的说明，在它上面重新运行一次，工作树保持不变。“立即运行”不受影响。"
 }

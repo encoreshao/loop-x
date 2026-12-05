@@ -39,6 +39,7 @@ pub fn register(r: &mut Registry) {
     r.post("/notifications/block-templates/:name/test", block_template_test);
     r.post("/ai-cli", ai_cli);
     r.post("/ai-cli/usage-pause", ai_cli_usage_pause);
+    r.post("/ai-cli/fallback", ai_cli_fallback);
     r.post("/ai-cli/concurrency", ai_cli_concurrency);
     r.post("/ai-cli/auto-switch", ai_cli_auto_switch);
     r.post("/ai-cli/accounts/add", ai_cli_account_add);
@@ -475,6 +476,15 @@ fn ai_cli_usage_pause(ctx: &UiCtx) -> UiResponse {
     )
 }
 
+fn ai_cli_fallback(ctx: &UiCtx) -> UiResponse {
+    let raw = ctx.form().first("fallback_cli").unwrap_or("").trim().to_string();
+    let cli = (!raw.is_empty()).then_some(raw.as_str());
+    result(
+        ai_cli_config::set_fallback_cli(cli, &ctx.state.ai_cli_config_path()),
+        "/settings?tab=ai-cli",
+    )
+}
+
 fn ai_cli_auto_switch(ctx: &UiCtx) -> UiResponse {
     // A checkbox is only sent when it is ticked.
     let on = ctx.form().first("enabled").is_some();
@@ -666,6 +676,32 @@ mod tests {
         let body = "csrf_token=tok&time=08%3A00&frequency=Daily&max_late=&precheck=+";
         assert_eq!(post(&st, url, body).status, 303);
         assert_eq!(schedule(d.path()), json!({"frequency": "daily", "hour": 8, "minute": 0}));
+    }
+
+    #[test]
+    fn the_ai_cli_tab_offers_installed_clis_as_the_fallback() {
+        let d = tempfile::tempdir().unwrap();
+        let mut st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        st.cli_pinned = Some(vec!["claude".into(), "codex".into()]);
+        std::fs::write(d.path().join("ai_cli.json"), r#"{"cli": "claude"}"#).unwrap();
+        let page = st.registry.dispatch(&st, &UiRequest::get("/settings?tab=ai-cli")).unwrap().body_text();
+        let form = &page[page.find("action='/ai-cli/fallback'").unwrap()..];
+        let form = &form[..form.find("</form>").unwrap()];
+        assert!(form.contains("value='codex'"), "{form}");
+        assert!(!form.contains("value='claude'"), "the selected CLI is no fallback: {form}");
+        assert!(!form.contains("value='gemini'"), "not installed: {form}");
+
+        let url = "/ai-cli/fallback";
+        assert_eq!(post(&st, url, "fallback_cli=codex").status, 403);
+        assert_eq!(post(&st, url, "csrf_token=tok&fallback_cli=codex").status, 303);
+        let cfg = |d: &std::path::Path| -> Value {
+            serde_json::from_str(&std::fs::read_to_string(d.join("ai_cli.json")).unwrap()).unwrap()
+        };
+        assert_eq!(cfg(d.path()), json!({"cli": "claude", "fallback_cli": "codex"}));
+        let r = post(&st, url, "csrf_token=tok&fallback_cli=claude");
+        assert!(r.header("location").unwrap_or_default().contains("ok=0"), "{:?}", r.header("location"));
+        assert_eq!(post(&st, url, "csrf_token=tok&fallback_cli=").status, 303);
+        assert_eq!(cfg(d.path()), json!({"cli": "claude"}));
     }
 
     #[test]

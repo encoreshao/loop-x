@@ -52,27 +52,52 @@ pub fn pause_path() -> PathBuf {
 /// The pause for `cli` that is still in force at `now`.
 pub fn active_pause(path: &Path, cli: &str, now: DateTime<Utc>) -> Option<Pause> {
     let v: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
-    let pause = Pause {
-        cli: v.get("cli")?.as_str()?.to_string(),
-        until: v.get("until")?.as_str()?.parse::<DateTime<Utc>>().ok()?,
-        reason: v
-            .get("reason")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+    let read = |cli: &str, r: &Value| -> Option<Pause> {
+        Some(Pause {
+            cli: cli.to_string(),
+            until: r.get("until")?.as_str()?.parse::<DateTime<Utc>>().ok()?,
+            reason: r
+                .get("reason")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        })
     };
-    (pause.cli == cli && now < pause.until).then_some(pause)
+    let pause = if v.get("cli").and_then(Value::as_str) == Some(cli) {
+        read(cli, &v)?
+    } else {
+        read(cli, v.get("others")?.get(cli)?)?
+    };
+    (now < pause.until).then_some(pause)
 }
 
+/// Records `pause` as the newest one, keeping other CLIs' pauses that are
+/// still in force (a run on the fallback CLI can hit its limit too).
 pub fn write_pause(path: &Path, pause: &Pause) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let doc = json!({
+    let now = Utc::now();
+    let mut others = serde_json::Map::new();
+    for cli in crate::ai_cli_config::VALID_CLIS {
+        if cli == pause.cli {
+            continue;
+        }
+        if let Some(p) = active_pause(path, cli, now) {
+            others.insert(
+                cli.to_string(),
+                json!({"until": p.until.to_rfc3339(), "reason": p.reason}),
+            );
+        }
+    }
+    let mut doc = json!({
         "cli": pause.cli,
         "until": pause.until.to_rfc3339(),
         "reason": pause.reason,
     });
+    if !others.is_empty() {
+        doc["others"] = Value::Object(others);
+    }
     std::fs::write(path, crate::pyjson::to_string_pretty(&doc))
 }
 
@@ -346,6 +371,45 @@ mod tests {
         assert!(active_pause(&path, "claude", t(14, 0)).is_none());
         std::fs::write(&path, "{broken").unwrap();
         assert!(active_pause(&path, "claude", t(12, 0)).is_none());
+    }
+
+    #[test]
+    fn a_second_cli_pause_keeps_the_first_while_it_lasts() {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("quota_pause.json");
+        let later = Utc::now() + Duration::hours(2);
+        let claude = Pause {
+            cli: "claude".into(),
+            until: later,
+            reason: "weekly usage at 96%".into(),
+        };
+        write_pause(&path, &claude).unwrap();
+        let codex = Pause {
+            cli: "codex".into(),
+            until: later,
+            reason: "the AI CLI reported its usage limit".into(),
+        };
+        write_pause(&path, &codex).unwrap();
+        let now = Utc::now();
+        assert_eq!(
+            active_pause(&path, "claude", now).map(|p| p.reason),
+            Some(claude.reason.clone())
+        );
+        assert_eq!(
+            active_pause(&path, "codex", now).map(|p| p.reason),
+            Some(codex.reason)
+        );
+        // An expired pause is not carried over.
+        let gone = Pause {
+            cli: "gemini".into(),
+            until: now - Duration::minutes(1),
+            reason: "old".into(),
+        };
+        write_pause(&path, &gone).unwrap();
+        write_pause(&path, &claude).unwrap();
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(doc["others"].get("gemini").is_none(), "{doc}");
+        assert!(doc["others"].get("codex").is_some(), "{doc}");
     }
 
     #[test]
