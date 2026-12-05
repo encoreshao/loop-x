@@ -492,10 +492,22 @@ pub struct RunFakes {
     pub review: Option<crate::pre_review::ReviewInvoker>,
     /// Stands in for reading an issue's labels (`alias`, `iid`); `None` reads none.
     pub issue_labels: Option<IssueLabelsFn>,
+    /// Stands in for reading an issue's state and title (`alias`, `iid`); `None` reads nothing.
+    pub issue_head: Option<IssueHeadFn>,
 }
 
 /// An issue's labels, or `None` when they could not be read.
 pub type IssueLabelsFn = Box<dyn Fn(&str, &str) -> Option<spec_gate::IssueLabels> + Send + Sync>;
+
+/// An issue's state and title, or `None` when they could not be read.
+pub type IssueHeadFn = Box<dyn Fn(&str, &str) -> Option<IssueHead> + Send + Sync>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct IssueHead {
+    pub open: bool,
+    pub title: String,
+    pub web_url: String,
+}
 
 impl std::fmt::Debug for RunFakes {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -5164,21 +5176,95 @@ pub(crate) fn quiet_mr(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<i64
     }
 }
 
+/// The issue's state, title and link from its tracker, or `None` when they
+/// could not be read.
+fn issue_head(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<IssueHead> {
+    if let Some(fakes) = &ctx.fakes {
+        return fakes.issue_head.as_ref().and_then(|f| f(alias, issue_iid));
+    }
+    if cfg!(test) {
+        return None;
+    }
+    let n: u64 = issue_iid.parse().ok()?;
+    let config = Config::load(&project_config_path(ctx)).ok()?;
+    let project = config.project(alias).ok()?;
+    if crate::hosted::is_hosted(&project) {
+        let issue = crate::hosted::resolve_project(
+            &crate::connectors_config::ConfigConnectors::real(),
+            &project,
+        )
+        .ok()?
+        .tracker
+        .issue(n)
+        .ok()?;
+        return Some(IssueHead {
+            open: issue.state != crate::providers::IssueState::Closed,
+            title: issue.title,
+            web_url: issue.web_url,
+        });
+    }
+    let project_id = project.get("project_id").and_then(Value::as_str)?;
+    let instance = project.get("instance").and_then(Value::as_str);
+    let issue = Client::from_config(gitlab::load_config().as_ref(), instance, None)
+        .ok()?
+        .get_json(&format!("projects/{}/issues/{n}", quote(project_id)))
+        .ok()?;
+    Some(IssueHead {
+        open: issue["state"].as_str() != Some("closed"),
+        title: value_text_or_empty(&issue["title"]),
+        web_url: value_text_or_empty(&issue["web_url"]),
+    })
+}
+
+/// Cancels every waiting timer that would run this issue again.
+fn cancel_issue_timers(ctx: &RunCtx, alias: &str, issue_iid: &str) -> usize {
+    let dir = timer_dir(ctx);
+    let args = [alias.to_string(), issue_iid.to_string()];
+    crate::timers::list(&dir)
+        .into_iter()
+        .filter(|t| {
+            matches!(&t.action, crate::timers::Action::Run { loop_name, args: a }
+                if loop_name == ISSUE_LOOP && a.as_slice() == args)
+        })
+        .filter(|t| crate::timers::cancel(&dir, &t.id))
+        .count()
+}
+
+/// One issue's run, or `None` when the issue is closed: nothing runs and no
+/// report is sent, and the timers that would wake it again are cancelled.
 pub fn run_single_issue(
     ctx: &RunCtx,
     run_id: &str,
     alias: &str,
     issue_iid: &str,
     invoker: Invoker,
-) -> Result<IssueRun, String> {
+) -> Result<Option<IssueRun>, String> {
     let definition =
         LoopDefinition::from_yaml(&ctx.definition_path()).map_err(|e| e.to_string())?;
+    let head = issue_head(ctx, alias, issue_iid);
+    if head.as_ref().is_some_and(|h| !h.open) {
+        let cancelled = cancel_issue_timers(ctx, alias, issue_iid);
+        crate::timers::clear_notes(
+            &timer_dir(ctx),
+            ISSUE_LOOP,
+            &[alias.to_string(), issue_iid.to_string()],
+        );
+        ctx.log(&format!(
+            "{alias} #{issue_iid} is closed: not run, no report sent{}",
+            if cancelled > 0 {
+                format!(", {cancelled} waiting timer(s) for it cancelled")
+            } else {
+                String::new()
+            }
+        ));
+        return Ok(None);
+    }
     if let Some(mr) = quiet_mr(ctx, alias, issue_iid) {
         let mode = InvokeMode::Single;
         if let Some(run) =
             quiet_feedback_run_real(ctx, run_id, alias, issue_iid, &definition, &mode)
         {
-            return Ok(run);
+            return Ok(Some(run));
         }
         let msg = format!(
             "{alias} #{issue_iid} is quiet: merge request !{mr} was opened less than {} days ago, nobody else has commented on the issue since and its review threads need nothing. A new comment from someone else wakes it up.",
@@ -5196,6 +5282,18 @@ pub fn run_single_issue(
             "{alias} #{issue_iid} is already being worked on by another run"
         ));
     };
+    if let Some(h) = &head {
+        ctx.emit(
+            "issue.queued",
+            Some(run_id),
+            EventFields {
+                issue_run_id: Some(format!("{run_id}_{alias}_{issue_iid}")),
+                project: Some(alias.to_string()),
+                issue_iid: issue_iid.parse().ok(),
+                data: Some(json!({"title": h.title, "web_url": h.web_url})),
+            },
+        );
+    }
     // The dashboard's on-demand path keeps the 2-arg prompt with its own full
     // "End of run".
     run_one_issue(
@@ -5207,6 +5305,7 @@ pub fn run_single_issue(
         invoker,
         InvokeMode::Single,
     )
+    .map(Some)
 }
 
 /// Total real dollars across `runs`, or `None` when not a single run
@@ -5266,6 +5365,9 @@ pub fn main(ctx: &RunCtx, argv: &[String], invoker: Invoker) -> i32 {
     let started = std::time::Instant::now();
     let runs = if argv.len() == 3 {
         run_single_issue(ctx, run_id, &argv[1], &argv[2], invoker).map(|r| {
+            let Some(r) = r else {
+                return Vec::new();
+            };
             let runs = vec![r];
             let title = format!("GitLab issue run: {} #{}", argv[1], argv[2]);
             send_run_report(
@@ -6230,6 +6332,7 @@ mod tests {
                     gitlab_config_path: d.path().join("gitlab.json"),
                     review: None,
                     issue_labels: None,
+                    issue_head: None,
                 })),
                 memory_root: Some(d.path().join("memory")),
                 activity_file: d.path().join("agent-activity.json"),
@@ -6383,6 +6486,95 @@ mod tests {
         assert!(
             log.contains("web #2 skipped: another run is already working on it"),
             "{log}"
+        );
+    }
+
+    fn with_issue_head(t: &mut InPlace, head: Option<IssueHead>) {
+        let (notes, slack) = (t.notes.clone(), t.slack.clone());
+        t.ctx.fakes = Some(Arc::new(RunFakes {
+            gitlab: Box::new(RecordingGitlab(notes)),
+            notifier: Box::new(move |m: &str| slack.lock().unwrap().push(m.to_string())),
+            gitlab_config_path: t.d.path().join("gitlab.json"),
+            review: None,
+            issue_labels: None,
+            issue_head: Some(Box::new(move |alias: &str, iid: &str| {
+                assert_eq!((alias, iid), ("web", "7"));
+                head.clone()
+            })),
+        }));
+        std::fs::create_dir_all(t.ctx.definition_path().parent().unwrap()).unwrap();
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../loops/gitlab-issue/loop.yaml"),
+            t.ctx.definition_path(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_single_issue_run_skips_a_closed_issue_and_drops_its_timers() {
+        let mut t = InPlace::new();
+        with_issue_head(
+            &mut t,
+            Some(IssueHead {
+                open: false,
+                title: "Fix login".into(),
+                web_url: "https://g/web/-/issues/7".into(),
+            }),
+        );
+        let now = Utc::now();
+        let run = |args: &[&str]| crate::timers::Action::Run {
+            loop_name: ISSUE_LOOP.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+        };
+        let dir = timer_dir(&t.ctx);
+        let due = now + chrono::Duration::hours(1);
+        crate::timers::add(&dir, due, "chase", run(&["web", "7"]), "loop", now).unwrap();
+        let other =
+            crate::timers::add(&dir, due, "other", run(&["web", "8"]), "loop", now).unwrap();
+        let called = Arc::new(Mutex::new(false));
+        let c = called.clone();
+        let got = run_single_issue(
+            &t.ctx,
+            "r1",
+            "web",
+            "7",
+            Arc::new(move |_| {
+                *c.lock().unwrap() = true;
+                failing()
+            }),
+        )
+        .unwrap();
+        assert!(got.is_none());
+        assert!(!*called.lock().unwrap());
+        let left: Vec<String> = crate::timers::list(&dir)
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        assert_eq!(left, [other.id]);
+        let log = std::fs::read_to_string(&t.ctx.unified_log).unwrap();
+        assert!(log.contains("web #7 is closed"), "{log}");
+        assert!(t.slack.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_single_issue_run_records_the_issue_title_for_its_report() {
+        let mut t = InPlace::new();
+        with_issue_head(
+            &mut t,
+            Some(IssueHead {
+                open: true,
+                title: "Fix login".into(),
+                web_url: "https://g/web/-/issues/7".into(),
+            }),
+        );
+        let _ = run_single_issue(&t.ctx, "r1", "web", "7", Arc::new(|_| failing()));
+        let all = events::iter_events(t.ctx.events_dir.as_deref(), None, None);
+        let lines = crate::issue_report::issue_lines("r1", &all, &[]);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].title, "Fix login");
+        assert_eq!(
+            lines[0].web_url.as_deref(),
+            Some("https://g/web/-/issues/7")
         );
     }
 
@@ -6702,6 +6894,7 @@ mod tests {
                 gitlab_config_path: self.t.d.path().join("gitlab.json"),
                 review: Some(review),
                 issue_labels: None,
+                issue_head: None,
             }));
         }
 
@@ -6757,6 +6950,7 @@ mod tests {
                         asks_for_plan_first,
                     })
                 })),
+                issue_head: None,
             }));
             reads
         }
@@ -7146,6 +7340,7 @@ mod tests {
             gitlab_config_path: d.path().join("gitlab.json"),
             review: None,
             issue_labels: None,
+            issue_head: None,
         }));
         let emit = |kind: &str, data: Value| {
             ctx.emit(
@@ -7214,6 +7409,7 @@ mod tests {
                 gitlab_config_path: d.path().join("gitlab.json"),
                 review: None,
                 issue_labels: None,
+                issue_head: None,
             }));
             let emit = |kind: &str, data: Value| {
                 ctx.emit(
@@ -8133,6 +8329,7 @@ mod tests {
             gitlab_config_path: d.path().join("gitlab.json"),
             review: None,
             issue_labels: None,
+            issue_head: None,
         }));
         assert!(!mr_round_applies(&ctx, &InvokeMode::Batch));
     }
@@ -9082,6 +9279,7 @@ mod tests {
             gitlab_config_path: gitlab,
             review: None,
             issue_labels: None,
+            issue_head: None,
         }));
         for (kind, data) in [
             ("issue.started", json!({})),
@@ -9129,6 +9327,7 @@ mod tests {
             gitlab_config_path: d.path().join("gitlab.json"),
             review: None,
             issue_labels: None,
+            issue_head: None,
         }));
         let count = || sent.lock().unwrap().len();
         send_run_report(&ctx, "R1", "Daily Issue Loop", &[], 1.0, None);
@@ -9167,6 +9366,7 @@ mod tests {
             gitlab_config_path: gitlab,
             review: None,
             issue_labels: None,
+            issue_head: None,
         }));
         let emit = |kind: &str, alias: &str, data: Value| {
             ctx.emit(
