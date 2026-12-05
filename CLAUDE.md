@@ -101,8 +101,21 @@ To cut a release, only when asked:
 3. Commit, then `git tag -a vX.Y.Z -m "vX.Y.Z"` on that commit and push the
    branch and the tag.
 
-Minor bump for new features, patch for fixes only; while on `0.x` a breaking
-change is a minor bump and must be called out under `Changed`/`Removed`.
+Bump MAJOR for breaking changes or overhauls (reset MINOR and PATCH), MINOR
+for backward-compatible features (reset PATCH), PATCH for fixes, security
+patches and small performance work. While on `0.x` a breaking change is a
+minor bump and must be called out under `Changed`/`Removed`.
+
+The app's version keys come from `build_loopx_app.sh`; never hand-edit them:
+
+- `CFBundleShortVersionString` = `X.Y.Z` (the Cargo version; a pre-release
+  `-rcN` suffix is dropped, since the key allows only 1-3 integers).
+- `CFBundleVersion` = `X.Y.Z.N`, where N is `LOOPX_BUILD_NUMBER` (CI's run
+  number). It must rise with every distributed build, because Sparkle compares
+  it: never reuse a published version or build number, and never re-tag a
+  released version; ship a new PATCH instead.
+- Embedded pieces (`Contents/Helpers/loopx`, the LaunchAgent) ship inside the
+  one bundle and carry the same `X.Y.Z` (`LoopXBundledVersion`).
 
 ## Git hygiene for this repo
 

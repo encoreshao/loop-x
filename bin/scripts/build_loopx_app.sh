@@ -60,10 +60,16 @@ esac
 
 # `loopx --version` prints "loopx X.Y.Z"; the app compares this with the running backend's version.
 VERSION="$("$LOOPX_BIN" --version | awk '{print $NF}')"
-case "$VERSION" in
-  [0-9]*.[0-9]*.[0-9]*) ;;
-  *) echo "error: could not read a version from '$LOOPX_BIN --version' (got '$VERSION')" >&2; exit 1 ;;
-esac
+if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+  echo "error: could not read a version from '$LOOPX_BIN --version' (got '$VERSION')" >&2; exit 1
+fi
+# CFBundleShortVersionString allows only MAJOR.MINOR.PATCH, so a pre-release drops its suffix.
+# CFBundleVersion appends a build number (LOOPX_BUILD_NUMBER; CI passes its run number) so every
+# distributed build sorts strictly higher than the last one, which Sparkle relies on.
+SHORT_VERSION="${VERSION%%-*}"
+BUILD_NUMBER="${LOOPX_BUILD_NUMBER:-$(git -C "$LOOP_DIR" rev-list --count HEAD 2>/dev/null || echo 0)}"
+case "$BUILD_NUMBER" in ''|*[!0-9]*) echo "error: LOOPX_BUILD_NUMBER must be a non-negative integer (got '$BUILD_NUMBER')" >&2; exit 2 ;; esac
+BUNDLE_VERSION="$SHORT_VERSION.$BUILD_NUMBER"
 
 echo "==> building LoopX (release, $ARCH)"
 swift build -c release --package-path "$PKG" "${ARCH_FLAGS[@]}" --product LoopX
@@ -132,8 +138,8 @@ cat > "$OUT/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>LoopX</string>
 $ICON_KEY
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>CFBundleVersion</key><string>$VERSION</string>
+  <key>CFBundleShortVersionString</key><string>$SHORT_VERSION</string>
+  <key>CFBundleVersion</key><string>$BUNDLE_VERSION</string>
   <key>LoopXBundledVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>CFBundleURLTypes</key>
@@ -201,7 +207,7 @@ fi
 # Keep build output out of git without touching the repo's own .gitignore.
 case "$OUT" in "$LOOP_DIR/dist/"*) printf '*\n' > "$LOOP_DIR/dist/.gitignore" ;; esac
 
-echo "==> done: $OUT (loopx $VERSION)"
+echo "==> done: $OUT (loopx $VERSION, build $BUNDLE_VERSION)"
 echo "    app:   $(lipo -archs "$OUT/Contents/MacOS/LoopX")"
 echo "    loopx: $(lipo -archs "$OUT/Contents/Helpers/loopx")"
 if [ "$ARCH" = universal ] && [ "$(lipo -archs "$OUT/Contents/Helpers/loopx" | wc -w | tr -d ' ')" -lt 2 ]; then

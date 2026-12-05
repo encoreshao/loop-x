@@ -17,6 +17,18 @@ artifacts.
 | `appcast.xml` | Sparkle (`SUFeedURL` = `https://github.com/encoreshao/loop-x/releases/latest/download/appcast.xml`) |
 | `SHA256SUMS` | `install-loopx.sh` verifies every download against it before installing |
 
+## Version numbers
+
+| Key | Value | Rule |
+| --- | --- | --- |
+| `CFBundleShortVersionString` | `X.Y.Z` from `Cargo.toml` (`0.5.0-rc1` becomes `0.5.0`) | Semantic Versioning; what Finder, the About window and Settings show |
+| `CFBundleVersion` | `X.Y.Z.N`, N = `LOOPX_BUILD_NUMBER` (CI: `github.run_number`; local builds: the commit count) | Strictly higher on every distributed build; Sparkle's `sparkle:version` is read from it |
+| `LoopXBundledVersion` | the full `loopx --version` | The app compares it with the running backend |
+
+`build_loopx_app.sh` writes all three; never edit them by hand. Never reuse a published version or
+build number: to fix a bad release, ship the next PATCH instead of moving its tag. Rebuilding a tag
+with "Run workflow" is fine, because the new run gets a higher N.
+
 ## One-time setup (maintainer)
 
 1. **Developer ID Application certificate.** Apple Developer account, Certificates,

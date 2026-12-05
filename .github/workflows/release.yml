@@ -203,6 +203,7 @@ jobs:
         if: steps.has_app.outputs.build == 'true'
         env:
           CODESIGN_IDENTITY: ${{ steps.creds.outputs.sign == 'true' && secrets.APPLE_SIGNING_IDENTITY || '' }}
+          LOOPX_BUILD_NUMBER: ${{ github.run_number }}
         run: |
           mkdir -p dist/app loopx-bin
           tar -xzf dist/loopx-darwin-universal.tar.gz -C loopx-bin

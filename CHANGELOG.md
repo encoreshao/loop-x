@@ -19,6 +19,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The Mac app's build number (`CFBundleVersion`) is now `X.Y.Z.N` with a build number that rises on every release build, so Sparkle always sees a rebuilt release as newer. A pre-release (`-rcN`) no longer puts its suffix in the user-facing version.
 - Issue loop: the secret scan now blocks the merge request instead of only advising. A hit sends the fix back once with instructions to move the value into configuration, and a second hit escalates.
 - Issue loop: retry feedback names each failed check (project checks, pre-MR review, security scan, and so on) instead of always saying the project's checks failed.
 
