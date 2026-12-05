@@ -130,6 +130,11 @@ stop_conditions:
   # between-iterations check on $0.
   max_cost_usd: 4
   no_progress_iterations: 2
+  # The MR watch (crates/core/src/mr_watch.rs) stops after this many review
+  # rounds that did work on one merge request, or this many failed reads of
+  # it in a row, with a Needs you item that can start it again.
+  mr_review_wakes: 10
+  mr_read_failures: 8
 
 human_gates:
   - merge

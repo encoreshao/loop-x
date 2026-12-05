@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- The issue loop watches the merge requests it opened: a merge conflict is rebased onto the target branch once per target head and pushed only when the project's checks pass, otherwise it goes to Needs you; a merged or closed merge request stops its review rounds, and a watch that hits its review-round or failed-read limit (`stop_conditions.mr_review_wakes`, `mr_read_failures`) waits in Needs you with Watch again.
 - All loops › a loop › History: delete a single run report, or clear the loop's whole history, each after a confirmation.
 - Runs › History: Clear history for the Issue Loop and Topic Monitor sections, after a confirmation.
 - Issues › Worktrees › Changes: a snapshot of each issue worktree after every agent iteration, with what that iteration changed. Snapshots are deleted with the branch.

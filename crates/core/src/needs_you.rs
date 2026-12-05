@@ -9,6 +9,9 @@
 //! here too, with the plan, the reviewer's comment and why it stopped; the
 //! user decides it (`mr_feedback::decide_thread`).
 //!
+//! A merge request whose watch raised something (`mr_watch`: a conflict it
+//! could not rebase, or a watch that stopped) waits here too.
+//!
 //! A spec the issue loop posted for approval (`spec_gate`) waits here too,
 //! until it is approved or changes are requested.
 //!
@@ -108,6 +111,7 @@ fn item(id: String, kind: &str, title: String, since: Option<&str>, fields: Valu
                 | "profile_sync_failed"
                 | "slack_listener"
                 | "mr_autofix"
+                | "mr_watch"
         ),
     });
     if let (Some(v), Value::Object(f)) = (v.as_object_mut(), fields) {
@@ -385,28 +389,7 @@ fn profile_sync_failures(src: &Sources, dismissed: &Value) -> Vec<Value> {
 fn mr_threads(src: &Sources, dismissed: &Value) -> Vec<Value> {
     use crate::mr_threads::{IssueThreads, ThreadStatus};
     let mut out = Vec::new();
-    let Ok(projects) = std::fs::read_dir(src.memory_root) else {
-        return out;
-    };
-    let mut files: Vec<(String, i64)> = projects
-        .flatten()
-        .filter_map(|p| {
-            let alias = p.file_name().to_str()?.to_string();
-            let dir = std::fs::read_dir(p.path().join("mr-threads")).ok()?;
-            Some(
-                dir.flatten()
-                    .filter_map(|f| {
-                        let name = f.file_name();
-                        let iid = name.to_str()?.strip_suffix(".json")?.parse().ok()?;
-                        Some((alias.clone(), iid))
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .flatten()
-        .collect();
-    files.sort();
-    for (alias, iid) in files {
+    for (alias, iid) in issue_files(src.memory_root, "mr-threads") {
         let state = IssueThreads::load(&alias, iid, Some(src.memory_root));
         for (discussion, t) in &state.threads {
             if t.status != ThreadStatus::NeedsYou {
@@ -445,6 +428,68 @@ fn mr_threads(src: &Sources, dismissed: &Value) -> Vec<Value> {
         }
     }
     out
+}
+
+/// Merge requests whose watch raised something: a conflict it could not
+/// rebase, or a watch that stopped (`<memory root>/<alias>/mr-watch/<iid>.json`).
+fn mr_watches(src: &Sources, dismissed: &Value) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (alias, iid) in issue_files(src.memory_root, "mr-watch") {
+        let w = crate::mr_watch::Watch::load(&alias, iid, Some(src.memory_root));
+        let Some(open) = w.needs_you else { continue };
+        let key = open["key"].as_str().unwrap_or_default();
+        let id = format!("{}:{alias}#{iid}:{key}", crate::mr_watch::KIND);
+        let at = open["at"].as_str();
+        if dismissed_since(dismissed, &id, at) {
+            continue;
+        }
+        let reason = open["reason"].as_str().unwrap_or_default();
+        out.push(item(
+            id,
+            crate::mr_watch::KIND,
+            format!("{alias} #{iid}: the merge request needs you ({reason})"),
+            at,
+            json!({
+                "project": alias,
+                "issue_iid": iid,
+                "mr_iid": w.mr_iid,
+                "mr_web_url": w.mr_web_url,
+                "reason": reason,
+                "detail": open["detail"],
+                "files": open["files"],
+                "target_branch": open["target_branch"],
+                "stopped": w.stopped.is_some(),
+            }),
+        ));
+    }
+    out
+}
+
+/// `(alias, iid)` for every `<root>/<alias>/<dir>/<iid>.json`, sorted.
+fn issue_files(root: &Path, dir: &str) -> Vec<(String, i64)> {
+    let Ok(projects) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut files: Vec<(String, i64)> = projects
+        .flatten()
+        .filter_map(|p| {
+            let alias = p.file_name().to_str()?.to_string();
+            let entries = std::fs::read_dir(p.path().join(dir)).ok()?;
+            Some(
+                entries
+                    .flatten()
+                    .filter_map(|f| {
+                        let name = f.file_name();
+                        let iid = name.to_str()?.strip_suffix(".json")?.parse().ok()?;
+                        Some((alias.clone(), iid))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .flatten()
+        .collect();
+    files.sort();
+    files
 }
 
 /// Specs the issue loop posted that wait on an approval
@@ -537,6 +582,7 @@ fn gather(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Value> {
     items.extend(sign_ins(src, dismissed));
     items.extend(failed_loops(src, dismissed));
     items.extend(mr_threads(src, dismissed));
+    items.extend(mr_watches(src, dismissed));
     items.extend(specs(src));
     items.extend(profile_sync_failures(src, dismissed));
     items.extend(slack_listener(src, dismissed));
@@ -629,6 +675,7 @@ pub fn dismiss(path: &Path, id: &str, now: DateTime<Utc>) -> Result<(), String> 
         "profile_sync:",
         "slack_listener",
         "mr_autofix:",
+        "mr_watch:",
     ]
     .iter()
     .any(|p| id.starts_with(p))
@@ -745,6 +792,49 @@ mod tests {
             t.threads.insert((*id).into(), s);
         }
         t.save("web", 7, Some(&f.p("memory"))).unwrap();
+    }
+
+    #[test]
+    fn a_merge_request_watch_with_an_open_item_is_listed_until_settled() {
+        let f = Fx::new();
+        let memory = f.p("memory");
+        let mut w = crate::mr_watch::Watch {
+            mr_iid: Some(31),
+            mr_web_url: "https://gitlab.example/g/p/-/merge_requests/31".into(),
+            ..Default::default()
+        };
+        w.save("web", 7, Some(&memory)).unwrap();
+        assert!(f.ids().is_empty(), "a quiet watch is not an item");
+
+        w.needs_you = Some(json!({"reason": "conflicted", "key": "conflicted:abc",
+            "detail": "b.txt", "files": ["b.txt"], "target_branch": "main",
+            "at": "2026-05-01T10:00:00Z"}));
+        w.save("web", 7, Some(&memory)).unwrap();
+        let items = f.collect();
+        assert_eq!(items.len(), 1);
+        let i = &items[0];
+        assert_eq!(i["id"], "mr_watch:web#7:conflicted:abc");
+        assert_eq!(i["kind"], "mr_watch");
+        assert_eq!(i["reason"], "conflicted");
+        assert_eq!(i["files"], json!(["b.txt"]));
+        assert_eq!(
+            i["mr_web_url"],
+            "https://gitlab.example/g/p/-/merge_requests/31"
+        );
+        assert_eq!(i["stopped"], false);
+        assert_eq!(i["dismissable"], true);
+
+        dismiss(
+            &f.p("dismissed.json"),
+            "mr_watch:web#7:conflicted:abc",
+            now(),
+        )
+        .unwrap();
+        assert!(f.ids().is_empty());
+
+        w.needs_you = None;
+        w.save("web", 7, Some(&memory)).unwrap();
+        assert!(f.ids().is_empty());
     }
 
     #[test]

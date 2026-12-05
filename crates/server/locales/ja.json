@@ -2554,5 +2554,19 @@
   "Pick how long to snooze it.": "スヌーズする期間を選んでください。",
   "Snoozed. It comes back by itself.": "スヌーズしました。時間になると自動で戻ります。",
   "It is back in the list.": "一覧に戻しました。",
-  "Dismissed": "非表示"
+  "Dismissed": "非表示",
+  "{project} #{iid}: {reason}": "{project} #{iid}: {reason}",
+  "the merge request has a conflict that does not rebase cleanly": "マージリクエストにコンフリクトがあり、きれいにリベースできません",
+  "the merge request was rebased, but the checks failed, so nothing was pushed": "マージリクエストをリベースしましたが、チェックが失敗したためプッシュしていません",
+  "the merge request has a conflict, and there is no test or lint command to check a rebase": "マージリクエストにコンフリクトがありますが、リベースを確認するテストや lint のコマンドがありません",
+  "the merge request has a conflict, but its branch has changes LoopX did not push": "マージリクエストにコンフリクトがありますが、ブランチに LoopX がプッシュしていない変更があります",
+  "the merge request has a conflict, but its worktree has uncommitted changes": "マージリクエストにコンフリクトがありますが、ワークツリーに未コミットの変更があります",
+  "the merge request has a conflict, but its worktree could not be prepared": "マージリクエストにコンフリクトがありますが、ワークツリーを用意できませんでした",
+  "the merge request was rebased and checked, but the push failed": "マージリクエストをリベースして確認しましたが、プッシュに失敗しました",
+  "the merge request reached its limit of review rounds, so LoopX stopped answering them": "マージリクエストがレビュー対応の上限に達したため、LoopX は対応を止めました",
+  "LoopX could not read the merge request from GitLab, so it stopped watching it": "LoopX が GitLab からマージリクエストを読み取れなかったため、見守りを止めました",
+  "the merge request needs you": "マージリクエストに対応が必要です",
+  "Watch again": "再び見守る",
+  "That item is no longer there.": "その項目はもうありません。",
+  "The loop watches the merge request again from its next run.": "次回の実行から、ループがマージリクエストを再び見守ります。"
 }

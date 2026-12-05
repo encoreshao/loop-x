@@ -47,12 +47,14 @@ pub fn office_state(enabled: bool, run_state: &str, pending_approvals: usize) ->
 }
 
 /// Which loop a Needs you item waits on: the issue loop's approvals,
-/// escalations, review threads and specs, a failed loop itself, Pipeline
+/// escalations, review threads, merge request watches and specs, a failed loop itself, Pipeline
 /// Auto-fix's escalations; anything else (a sign-in, the Slack listener) is nobody's.
 pub fn owner_of(item: &Value) -> Option<String> {
     match item.get("kind").and_then(Value::as_str)? {
         "approval" if item.get("approval_kind").is_some() => None,
-        "approval" | "escalated" | "mr_thread" | "spec" => Some("issue-loop".to_string()),
+        "approval" | "escalated" | "mr_thread" | "spec" | "mr_watch" => {
+            Some("issue-loop".to_string())
+        }
         "loop_failed" => item.get("loop").and_then(Value::as_str).map(str::to_string),
         "mr_autofix" => Some(loopx_core::mr_autofix::LOOP_NAME.to_string()),
         _ => None,

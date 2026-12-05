@@ -3973,11 +3973,19 @@ fn run_mr_feedback_round(
     use crate::mr_feedback::{run_round, RoundDeps, RoundOutcome};
     let label = format!("mr feedback {alias} #{issue_iid}");
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        RoundDeps::real(ctx, alias, issue_iid, definition).map(|deps| {
+        if watch_holds_round(ctx, run_id, alias, issue_iid, definition) {
+            return Ok(RoundOutcome::Skipped);
+        }
+        let outcome = RoundDeps::real(ctx, alias, issue_iid, definition).map(|deps| {
             deps.map_or(RoundOutcome::Skipped, |deps| {
                 run_round(ctx, run_id, alias, issue_iid, definition, &deps)
             })
-        })
+        });
+        if let (Ok(RoundOutcome::Processed { .. }), Ok(iid)) = (&outcome, issue_iid.parse()) {
+            let limits = crate::mr_watch::Limits::of(definition);
+            crate::mr_watch::after_round(ctx, run_id, alias, iid, limits);
+        }
+        outcome
     }));
     match ran {
         Ok(Ok(outcome)) => report_round(ctx, run_id, alias, issue_iid, &outcome),
@@ -3990,6 +3998,31 @@ fn run_mr_feedback_round(
                 "{label}: stopped unexpectedly; the issue run goes on"
             ));
             None
+        }
+    }
+}
+
+/// [`crate::mr_watch::check`] with the real dependencies: whether the merge
+/// request is merged, closed or its watch stopped, so the round must not run.
+fn watch_holds_round(
+    ctx: &RunCtx,
+    run_id: &str,
+    alias: &str,
+    issue_iid: &str,
+    definition: &LoopDefinition,
+) -> bool {
+    use crate::mr_watch::{check, Gate, Limits, WatchDeps};
+    let Ok(iid) = issue_iid.parse() else {
+        return false;
+    };
+    match WatchDeps::real(ctx, alias, issue_iid, definition) {
+        Ok(Some(deps)) => {
+            check(ctx, run_id, alias, iid, &deps, Limits::of(definition)) == Gate::Hold
+        }
+        Ok(None) => false,
+        Err(e) => {
+            ctx.log(&format!("mr watch {alias} #{issue_iid}: not run: {e}"));
+            false
         }
     }
 }

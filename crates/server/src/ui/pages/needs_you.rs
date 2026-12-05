@@ -36,6 +36,7 @@ pub fn register(r: &mut Registry) {
     r.post("/needs-you/continue", post_continue);
     r.post("/needs-you/mr-thread", post_mr_thread);
     r.post("/needs-you/spec", post_spec);
+    r.post("/needs-you/mr-watch", post_mr_watch);
 }
 
 fn memory_root(state: &UiState) -> PathBuf {
@@ -139,8 +140,40 @@ pub(crate) fn headline(ctx: &UiCtx, item: &Value) -> String {
             "Automatic fix stopped on {mr}: {reason}",
             &[("mr", &f("mr_ref")), ("reason", &autofix_reason(ctx, &f("reason")))],
         ),
+        Some("mr_watch") => ctx.tf(
+            "{project} #{iid}: {reason}",
+            &[("project", &f("project")), ("iid", &f("issue_iid")), ("reason", &watch_reason(ctx, &f("reason")))],
+        ),
         _ => f("title"),
     }
+}
+
+fn watch_reason(ctx: &UiCtx, reason: &str) -> String {
+    match reason {
+        "conflicted" => ctx.t("the merge request has a conflict that does not rebase cleanly"),
+        "checks_failed" => ctx.t("the merge request was rebased, but the checks failed, so nothing was pushed"),
+        "no_checks" => ctx.t("the merge request has a conflict, and there is no test or lint command to check a rebase"),
+        "not_in_sync" => ctx.t("the merge request has a conflict, but its branch has changes LoopX did not push"),
+        "worktree_dirty" => ctx.t("the merge request has a conflict, but its worktree has uncommitted changes"),
+        "no_worktree" => ctx.t("the merge request has a conflict, but its worktree could not be prepared"),
+        "push_failed" => ctx.t("the merge request was rebased and checked, but the push failed"),
+        "review_limit" => ctx.t("the merge request reached its limit of review rounds, so LoopX stopped answering them"),
+        "unreadable" => ctx.t("LoopX could not read the merge request from GitLab, so it stopped watching it"),
+        _ => ctx.t("the merge request needs you"),
+    }
+}
+
+/// The conflicting files, else what the rebase, the checks or GitLab said.
+fn watch_details(item: &Value) -> String {
+    let files: Vec<&str> = item["files"]
+        .as_array()
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let detail = if files.is_empty() { text(item, "detail") } else { files.join(", ") };
+    if detail.trim().is_empty() {
+        return String::new();
+    }
+    format!("<p class='muted needs-you-note'>{}</p>", pyfmt::escape(detail.trim()))
 }
 
 fn autofix_reason(ctx: &UiCtx, reason: &str) -> String {
@@ -166,7 +199,7 @@ fn icon_for(kind: &str) -> &'static str {
         "sign_in" => "login",
         "mr_thread" | "slack_listener" => "forum",
         "spec" => "fact_check",
-        "mr_autofix" => "git_pull_request",
+        "mr_autofix" | "mr_watch" => "git_pull_request",
         _ => "error",
     }
 }
@@ -189,7 +222,7 @@ fn link(ctx: &UiCtx, item: &Value) -> String {
             crate::ui::pages::memory::project_url(&text(item, "project"), None),
             ctx.t("Open the project's memory"),
         ),
-        Some("mr_autofix") => {
+        Some("mr_autofix" | "mr_watch") => {
             let url = text(item, "mr_web_url");
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 return String::new();
@@ -278,7 +311,20 @@ fn actions(ctx: &UiCtx, item: &Value, stale: bool) -> String {
     } else {
         String::new()
     };
-    format!("{}{}{dismiss}", link(ctx, item), continue_in_terminal(ctx, item))
+    format!("{}{}{}{dismiss}", link(ctx, item), watch_again(ctx, item), continue_in_terminal(ctx, item))
+}
+
+fn watch_again(ctx: &UiCtx, item: &Value) -> String {
+    if item["kind"] != "mr_watch" || item["stopped"] != true {
+        return String::new();
+    }
+    format!(
+        "<form method='post' action='/needs-you/mr-watch'>{}<input type='hidden' name='id' value='{}'>\
+<button type='submit' class='btn btn-primary'>{}</button></form>",
+        ctx.csrf_input(),
+        pyfmt::escape(&text(item, "id")),
+        pyfmt::escape(&ctx.t("Watch again")),
+    )
 }
 
 fn continue_in_terminal(ctx: &UiCtx, item: &Value) -> String {
@@ -534,6 +580,8 @@ fn row(ctx: &UiCtx, item: &Value, prefixes: &crate::ui::markdown::GitlabPrefixes
         (mr_thread_details(ctx, item, prefixes), mr_thread_actions(ctx, item))
     } else if item["kind"] == "spec" {
         (spec_details(ctx, item, prefixes), spec_actions(ctx, item))
+    } else if item["kind"] == "mr_watch" {
+        (watch_details(item), actions(ctx, item, false))
     } else if stale {
         (stale_note(ctx), actions(ctx, item, true))
     } else {
@@ -758,6 +806,31 @@ fn post_restore(ctx: &UiCtx) -> UiResponse {
         Ok(()) => UiResponse::flash_redirect(true, &ctx.t("It is back in the list."), PATH),
         Err(e) => UiResponse::flash_redirect(false, &e, PATH),
     }
+}
+
+/// Starts a stopped merge request watch again (`mr_watch:<alias>#<iid>:<key>`).
+fn post_mr_watch(ctx: &UiCtx) -> UiResponse {
+    let id = ctx.form().first("id").unwrap_or("").to_string();
+    let Some((alias, iid)) = parse_watch_id(&id) else {
+        return UiResponse::flash_redirect(false, &ctx.t("That item is no longer there."), PATH);
+    };
+    let memory = memory_root(ctx.state);
+    match loopx_core::mr_watch::resume(&alias, iid, Some(&memory), Some(&ctx.state.events_dir)) {
+        Ok(()) => UiResponse::flash_redirect(
+            true,
+            &ctx.t("The loop watches the merge request again from its next run."),
+            PATH,
+        ),
+        Err(e) => UiResponse::flash_redirect(false, &e, PATH),
+    }
+}
+
+fn parse_watch_id(id: &str) -> Option<(String, i64)> {
+    let rest = id.strip_prefix("mr_watch:")?;
+    let (alias, rest) = rest.rsplit_once('#')?;
+    let iid = rest.split(':').next()?.parse().ok()?;
+    let alias_ok = !alias.is_empty() && alias != "." && alias != ".." && !alias.contains(['/', '\\']);
+    alias_ok.then(|| (alias.to_string(), iid))
 }
 
 /// `mr_thread:<alias>:<iid>:<discussion id>`.
@@ -1608,6 +1681,61 @@ mod tests {
         let r = post(&st, "/needs-you/continue", "csrf_token=tok&id=escalated%3Aother%231");
         assert!(r.header("location").unwrap_or_default().contains("ok=0"));
         assert!(!d.path().join("resume").exists());
+    }
+
+    fn save_watch(st: &UiState, needs_you: serde_json::Value, stopped: Option<&str>) {
+        let w = loopx_core::mr_watch::Watch {
+            mr_iid: Some(31),
+            mr_web_url: "https://gl.example/g/p/-/merge_requests/31".into(),
+            review_wakes: 10,
+            stopped: stopped.map(str::to_owned),
+            needs_you: Some(needs_you),
+            ..Default::default()
+        };
+        w.save("web", 7, Some(&super::memory_root(st))).unwrap();
+    }
+
+    #[test]
+    fn a_conflict_the_watch_could_not_rebase_names_its_files() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        save_watch(
+            &st,
+            serde_json::json!({"reason": "conflicted", "key": "conflicted:abc", "files": ["src/a.rs", "b.txt"],
+                   "at": loopx_core::events::fmt_timestamp(chrono::Utc::now())}),
+            None,
+        );
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("web #7: the merge request has a conflict that does not rebase cleanly"), "{html}");
+        assert!(html.contains("src/a.rs, b.txt"), "{html}");
+        assert!(html.contains("href='https://gl.example/g/p/-/merge_requests/31'"), "{html}");
+        assert!(!html.contains("action='/needs-you/mr-watch'"), "{html}");
+        assert_eq!(get(&st, "/needs-you/count"), r#"{"count": 1}"#);
+    }
+
+    #[test]
+    fn a_stopped_watch_can_be_started_again() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        save_watch(
+            &st,
+            serde_json::json!({"reason": "review_limit", "key": "review_limit", "detail": "10 review rounds",
+                   "at": loopx_core::events::fmt_timestamp(chrono::Utc::now())}),
+            Some("review_limit"),
+        );
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("reached its limit of review rounds"), "{html}");
+        assert!(html.contains("action='/needs-you/mr-watch'"), "{html}");
+        let body = "id=mr_watch%3Aweb%237%3Areview_limit";
+        assert_eq!(post(&st, "/needs-you/mr-watch", body).status, 403);
+        let r = post(&st, "/needs-you/mr-watch", &format!("csrf_token=tok&{body}"));
+        assert!(r.header("location").unwrap_or_default().contains("ok=1"), "{:?}", r.header("location"));
+        let w = loopx_core::mr_watch::Watch::load("web", 7, Some(&super::memory_root(&st)));
+        assert_eq!((w.stopped, w.review_wakes, w.needs_you), (None, 0, None));
+        assert_eq!(get(&st, "/needs-you/count"), r#"{"count": 0}"#);
+
+        let r = post(&st, "/needs-you/mr-watch", "csrf_token=tok&id=mr_watch%3A..%237%3Ax");
+        assert!(r.header("location").unwrap_or_default().contains("ok=0"));
     }
 
     fn autofix_event(dir: &std::path::Path, sha: &str, url: &str, reason: &str) {

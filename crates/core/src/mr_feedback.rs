@@ -1964,6 +1964,16 @@ impl RealMrGitlab {
         crate::gitlab::Client::from_config(config.as_ref(), self.instance.as_deref(), None)
             .map_err(|e| e.to_string())
     }
+
+    /// The merge request's JSON from GitLab.
+    pub fn merge_request(&self, mr_iid: i64) -> Result<Value, String> {
+        self.client()?
+            .get_json(&format!(
+                "projects/{}/merge_requests/{mr_iid}",
+                crate::gitlab::quote(&self.project_id)
+            ))
+            .map_err(|e| e.to_string())
+    }
 }
 
 impl MrGitlab for RealMrGitlab {
@@ -1999,14 +2009,7 @@ impl MrGitlab for RealMrGitlab {
     }
 
     fn mr_title(&self, mr_iid: i64) -> Option<String> {
-        let mr = self
-            .client()
-            .ok()?
-            .get_json(&format!(
-                "projects/{}/merge_requests/{mr_iid}",
-                crate::gitlab::quote(&self.project_id)
-            ))
-            .ok()?;
+        let mr = self.merge_request(mr_iid).ok()?;
         mr.get("title").and_then(Value::as_str).map(str::to_string)
     }
 

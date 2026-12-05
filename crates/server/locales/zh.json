@@ -2554,5 +2554,19 @@
   "Pick how long to snooze it.": "请选择推迟多久。",
   "Snoozed. It comes back by itself.": "已推迟，到时间会自动回来。",
   "It is back in the list.": "已回到列表中。",
-  "Dismissed": "已忽略"
+  "Dismissed": "已忽略",
+  "{project} #{iid}: {reason}": "{project} #{iid}：{reason}",
+  "the merge request has a conflict that does not rebase cleanly": "合并请求有冲突，无法干净地变基",
+  "the merge request was rebased, but the checks failed, so nothing was pushed": "合并请求已变基，但检查失败，因此没有推送",
+  "the merge request has a conflict, and there is no test or lint command to check a rebase": "合并请求有冲突，且没有可用于检查变基的测试或 lint 命令",
+  "the merge request has a conflict, but its branch has changes LoopX did not push": "合并请求有冲突，但其分支有 LoopX 未推送的更改",
+  "the merge request has a conflict, but its worktree has uncommitted changes": "合并请求有冲突，但其工作树有未提交的更改",
+  "the merge request has a conflict, but its worktree could not be prepared": "合并请求有冲突，但无法准备其工作树",
+  "the merge request was rebased and checked, but the push failed": "合并请求已变基并通过检查，但推送失败",
+  "the merge request reached its limit of review rounds, so LoopX stopped answering them": "合并请求已达到评审轮次上限，LoopX 已停止回应",
+  "LoopX could not read the merge request from GitLab, so it stopped watching it": "LoopX 无法从 GitLab 读取该合并请求，已停止关注",
+  "the merge request needs you": "合并请求需要你处理",
+  "Watch again": "重新关注",
+  "That item is no longer there.": "该项目已不存在。",
+  "The loop watches the merge request again from its next run.": "从下一次运行起，循环会重新关注该合并请求。"
 }

@@ -16,6 +16,8 @@ pub const DEFAULT_MAX_ITERATIONS: i64 = 3;
 pub const DEFAULT_MAX_RUNTIME_MINUTES: f64 = 30.0;
 pub const DEFAULT_MAX_COST_USD: f64 = 5.0;
 pub const DEFAULT_NO_PROGRESS_ITERATIONS: i64 = 2;
+pub const DEFAULT_MR_REVIEW_WAKES: i64 = 10;
+pub const DEFAULT_MR_READ_FAILURES: i64 = 8;
 pub const VERIFICATION_MODES: [&str; 2] = ["observe", "gate"];
 
 #[derive(Debug, thiserror::Error)]
@@ -189,6 +191,10 @@ pub struct StopConditions {
     pub max_runtime_minutes: f64,
     pub max_cost_usd: f64,
     pub no_progress_iterations: i64,
+    /// Review rounds on one merge request before its watch stops.
+    pub mr_review_wakes: i64,
+    /// Failed reads of one merge request in a row before its watch stops.
+    pub mr_read_failures: i64,
 }
 
 impl Default for StopConditions {
@@ -198,6 +204,8 @@ impl Default for StopConditions {
             max_runtime_minutes: DEFAULT_MAX_RUNTIME_MINUTES,
             max_cost_usd: DEFAULT_MAX_COST_USD,
             no_progress_iterations: DEFAULT_NO_PROGRESS_ITERATIONS,
+            mr_review_wakes: DEFAULT_MR_REVIEW_WAKES,
+            mr_read_failures: DEFAULT_MR_READ_FAILURES,
         }
     }
 }
@@ -519,6 +527,18 @@ impl LoopDefinition {
                     "stop_conditions.no_progress_iterations",
                     stop_defaults.no_progress_iterations,
                 )?,
+                mr_review_wakes: int_or(
+                    stop,
+                    "mr_review_wakes",
+                    "stop_conditions.mr_review_wakes",
+                    stop_defaults.mr_review_wakes,
+                )?,
+                mr_read_failures: int_or(
+                    stop,
+                    "mr_read_failures",
+                    "stop_conditions.mr_read_failures",
+                    stop_defaults.mr_read_failures,
+                )?,
             },
             human_gates: string_list(Some(data), "human_gates", "human_gates")?,
             retry: RetryConfig {
@@ -803,9 +823,22 @@ mod tests {
         assert_eq!(d.stop_conditions.max_runtime_minutes, 30.0);
         assert_eq!(d.stop_conditions.max_cost_usd, 5.0);
         assert_eq!(d.stop_conditions.no_progress_iterations, 2);
+        assert_eq!(d.stop_conditions.mr_review_wakes, 10);
+        assert_eq!(d.stop_conditions.mr_read_failures, 8);
         assert_eq!(d.human_gates, ["merge", "production_deploy"]);
         assert!(d.retry.enabled);
         assert_eq!(d.retry.max_attempts, 2);
+    }
+
+    #[test]
+    fn merge_request_watch_limits_are_read_from_stop_conditions() {
+        let d = LoopDefinition::from_value(&json!({
+            "name": "t", "version": 1, "trigger": {"type": "manual"}, "goal": {"type": "g"},
+            "stop_conditions": {"mr_review_wakes": 4, "mr_read_failures": 3},
+        }))
+        .unwrap();
+        assert_eq!(d.stop_conditions.mr_review_wakes, 4);
+        assert_eq!(d.stop_conditions.mr_read_failures, 3);
     }
 
     #[test]

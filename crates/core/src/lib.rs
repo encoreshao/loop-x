@@ -111,6 +111,7 @@ pub mod mr_precheck;
 pub mod mr_quiet;
 pub mod mr_screenshots;
 pub mod mr_threads;
+pub mod mr_watch;
 pub mod msg;
 pub mod needs_you;
 pub mod node_env;

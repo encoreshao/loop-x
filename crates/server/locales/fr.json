@@ -2554,5 +2554,19 @@
   "Pick how long to snooze it.": "Choisissez pour combien de temps le reporter.",
   "Snoozed. It comes back by itself.": "Reporté. Il reviendra tout seul.",
   "It is back in the list.": "Il est de retour dans la liste.",
-  "Dismissed": "Ignoré"
+  "Dismissed": "Ignoré",
+  "{project} #{iid}: {reason}": "{project} #{iid} : {reason}",
+  "the merge request has a conflict that does not rebase cleanly": "la merge request a un conflit qui ne se rebase pas proprement",
+  "the merge request was rebased, but the checks failed, so nothing was pushed": "la merge request a été rebasée, mais les vérifications ont échoué, donc rien n’a été poussé",
+  "the merge request has a conflict, and there is no test or lint command to check a rebase": "la merge request a un conflit, et aucune commande de test ou de lint ne permet de vérifier un rebase",
+  "the merge request has a conflict, but its branch has changes LoopX did not push": "la merge request a un conflit, mais sa branche contient des changements que LoopX n’a pas poussés",
+  "the merge request has a conflict, but its worktree has uncommitted changes": "la merge request a un conflit, mais son worktree contient des changements non commités",
+  "the merge request has a conflict, but its worktree could not be prepared": "la merge request a un conflit, mais son worktree n’a pas pu être préparé",
+  "the merge request was rebased and checked, but the push failed": "la merge request a été rebasée et vérifiée, mais le push a échoué",
+  "the merge request reached its limit of review rounds, so LoopX stopped answering them": "la merge request a atteint sa limite de tours de revue, LoopX a donc cessé d’y répondre",
+  "LoopX could not read the merge request from GitLab, so it stopped watching it": "LoopX n’a pas pu lire la merge request depuis GitLab et a cessé de la suivre",
+  "the merge request needs you": "la merge request a besoin de vous",
+  "Watch again": "Suivre à nouveau",
+  "That item is no longer there.": "Cet élément n’existe plus.",
+  "The loop watches the merge request again from its next run.": "La boucle suit à nouveau la merge request dès sa prochaine exécution."
 }
