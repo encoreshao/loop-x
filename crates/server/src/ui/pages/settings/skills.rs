@@ -670,7 +670,7 @@ mod tests {
         let user = tempfile::tempdir().unwrap();
         marketplace(user.path(), &["deploy@demo"]);
         let html = page_at(user.path(), "/settings?view=skills", "claude");
-        assert!(html.contains("plugins in 3 marketplaces"), "{html}");
+        assert!(html.contains("plugins in 4 marketplaces"), "{html}");
         let html = page_at(user.path(), "/settings?view=skills&q=lint", "claude");
         let found = &html[html.find("<h2>Find plugins").unwrap()..html.find("<h2>Recommended").unwrap()];
         assert!(found.contains("value='lint'"), "{found}");

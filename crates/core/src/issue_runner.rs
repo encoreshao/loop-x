@@ -241,10 +241,12 @@ pub fn cli_command(
         extra_dirs,
         model,
         None,
+        &[],
     )
 }
 
-/// [`cli_command`] with MCP servers attached; only a claude argv uses them.
+/// [`cli_command`] with MCP servers attached and `skill_rules` (the installed code
+/// skills' `Skill(...)` rules) allowed; only a claude argv uses either.
 #[allow(clippy::too_many_arguments)]
 pub fn cli_command_with_mcp(
     ai_cli: &str,
@@ -258,6 +260,7 @@ pub fn cli_command_with_mcp(
     extra_dirs: &[String],
     model: Option<&str>,
     mcp: Option<&McpAttach>,
+    skill_rules: &[String],
 ) -> Vec<String> {
     let s = |v: &str| v.to_string();
     let mut roots = vec![s(repo_root), s(worktree_root)];
@@ -291,10 +294,15 @@ pub fn cli_command_with_mcp(
             s(prompt),
         ];
     }
+    let mut allowed = allowed_tools(repo_root, exe, gate, offline);
+    for rule in skill_rules {
+        allowed.push(' ');
+        allowed.push_str(rule);
+    }
     claude_command(
         prompt,
         &roots,
-        allowed_tools(repo_root, exe, gate, offline),
+        allowed,
         disallowed_tools(exe, gate, offline),
         max_budget_usd,
         model,
@@ -806,6 +814,14 @@ fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput
     }
     let model = phase.and_then(|c| c.model.clone());
     let ai_cli = ai_cli_config::selected_cli();
+    let writes_code = phase.is_none_or(|c| c.role == IssueRole::Coder);
+    let skills = if ai_cli == "claude" && writes_code {
+        crate::code_skills::installed(Path::new(&std::env::var_os("HOME").unwrap_or_default()))
+    } else {
+        Vec::new()
+    };
+    let text = crate::code_skills::with_code_skills(text, &skills);
+    let skill_rules = crate::code_skills::allowed(&skills);
     with_mcp(
         ctx,
         &req.mode,
@@ -829,6 +845,7 @@ fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput
                 offline,
                 model.as_deref(),
                 mcp,
+                &skill_rules,
             )
         },
     )
@@ -1031,6 +1048,7 @@ pub fn invoke_batch_end_of_run(
         false,
         None,
         None,
+        &[],
     )
 }
 
@@ -1134,6 +1152,7 @@ fn invoke_cli_with_prompt(
     offline: bool,
     model: Option<&str>,
     mcp: Option<&McpAttach>,
+    skill_rules: &[String],
 ) -> Result<AgentOutput, AgentError> {
     let worktree_root = worktree_root()?;
     let ai_cli = ai_cli_config::selected_cli();
@@ -1158,6 +1177,7 @@ fn invoke_cli_with_prompt(
         &extra_dirs,
         model,
         mcp,
+        skill_rules,
     );
     run_cli_with_mcp(
         ctx,
@@ -10652,7 +10672,36 @@ mod mcp_tests {
             &[],
             None,
             mcp,
+            &[],
         )
+    }
+
+    #[test]
+    fn installed_code_skills_are_allowed_only_on_a_claude_run() {
+        let rules = vec!["Skill(ponytail:ponytail)".to_string()];
+        let run = |ai_cli: &str| {
+            cli_command_with_mcp(
+                ai_cli,
+                "P",
+                "/r",
+                "/wt",
+                "/bin/loopx",
+                true,
+                None,
+                false,
+                &[],
+                None,
+                None,
+                &rules,
+            )
+        };
+        let claude = run("claude");
+        assert!(
+            flag(&claude, "--allowedTools").ends_with(" Skill(ponytail:ponytail)"),
+            "{claude:?}"
+        );
+        assert!(!run("codex").join(" ").contains("Skill("));
+        assert!(!flag(&argv("claude", true, false, None), "--allowedTools").contains("Skill("));
     }
 
     #[test]

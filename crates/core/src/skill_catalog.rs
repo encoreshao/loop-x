@@ -21,7 +21,7 @@ pub struct Recommended {
 const OFFICIAL: &str = "claude-plugins-official";
 const OFFICIAL_REPO: &str = "anthropics/claude-plugins-official";
 
-pub const RECOMMENDED: [Recommended; 9] = [
+pub const RECOMMENDED: [Recommended; 10] = [
     Recommended {
         name: "superpowers",
         marketplace: "superpowers-marketplace",
@@ -69,6 +69,12 @@ pub const RECOMMENDED: [Recommended; 9] = [
         marketplace: OFFICIAL,
         repo: OFFICIAL_REPO,
         description: "Commands for git commit workflows: commit, push and pull request creation.",
+    },
+    Recommended {
+        name: "ponytail",
+        marketplace: "ponytail",
+        repo: "DietrichGebert/ponytail",
+        description: "Smallest complete change, then a quality review: the issue loop's coding agent uses it on every fix once installed.",
     },
     Recommended {
         name: "skill-creator",
@@ -552,6 +558,10 @@ mod tests {
         assert_eq!(sp.repo.as_deref(), Some("obra/superpowers-marketplace"));
         assert_eq!(recommended(&c).len(), RECOMMENDED.len());
         assert_eq!(recommended(&c)[0].name, "superpowers");
+        let pt = c.iter().find(|p| p.name == "ponytail").unwrap();
+        assert!(pt.recommended && !pt.installed);
+        assert_eq!(pt.id(), "ponytail@ponytail");
+        assert_eq!(pt.repo.as_deref(), Some("DietrichGebert/ponytail"));
     }
 
     #[test]

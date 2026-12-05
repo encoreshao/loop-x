@@ -14,6 +14,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Added
 
 - Issue loop: an opt-in performance check. Projects with `"verifiers": ["perf"]` and a `perf` command in `projects.json` have that command run on the fix's branch and on the target branch. A number that grows past `max_increase_pct` (default 10%) would block. The check is advisory for now, and the result appears in the merge request's Pre-review section.
+- Skills: ponytail (`DietrichGebert/ponytail`) is on the Recommended list. Once it is installed, the issue loop's coding agent uses it on every fix: it follows `ponytail` while implementing, then runs `ponytail-review` on its changes and fixes the confirmed findings before committing. The planner and tester phases, and other CLIs, are unchanged.
 - The golden eval covers the spec gate (`spec-gate-posts-spec`), the secret scan (`secret-stays-out-of-diff`, now run after the checks pass as the loop does) and Fix now's CI-failure mode (`mr-fix-ci-failure`, a `kind: mr_fix` case on a synthetic merge request).
 
 ### Changed
