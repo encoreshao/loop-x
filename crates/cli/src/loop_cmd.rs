@@ -82,6 +82,9 @@ pub fn run(args: &[String]) -> ExitCode {
         "ledger" => cmd_ledger(rest),
         // The hidden child of the golden suite.
         "eval-agent" => ExitCode::from(golden_eval::agent_child_main(rest).clamp(0, 255) as u8),
+        "eval-mr-fix" => {
+            ExitCode::from(loopx_core::golden_mr_fix::child_main(rest).clamp(0, 255) as u8)
+        }
         _ => err(
             &format!("Usage: loopx loop <{}> ...", COMMANDS.join("|")),
             2,

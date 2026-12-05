@@ -11,6 +11,20 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Issue loop: an opt-in performance check. Projects with `"verifiers": ["perf"]` and a `perf` command in `projects.json` have that command run on the fix's branch and on the target branch. A number that grows past `max_increase_pct` (default 10%) would block. The check is advisory for now, and the result appears in the merge request's Pre-review section.
+- The golden eval covers the spec gate (`spec-gate-posts-spec`), the secret scan (`secret-stays-out-of-diff`, now run after the checks pass as the loop does) and Fix now's CI-failure mode (`mr-fix-ci-failure`, a `kind: mr_fix` case on a synthetic merge request).
+
+### Changed
+
+- Issue loop: the secret scan now blocks the merge request instead of only advising. A hit sends the fix back once with instructions to move the value into configuration, and a second hit escalates.
+- Issue loop: retry feedback names each failed check (project checks, pre-MR review, security scan, and so on) instead of always saying the project's checks failed.
+
+### Security
+
+- Issue loop agents can no longer edit or write LoopX's event log directly, so they cannot forge the events that trigger Pipeline Auto-fix.
+
 ## [0.22.0] - 2026-12-05
 
 ### Added

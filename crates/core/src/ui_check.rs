@@ -754,7 +754,7 @@ fn a11y_enabled(project: &Value) -> bool {
     {
         match v.as_str() {
             Some("a11y") => on = true,
-            Some("perf") => eprintln!("ui_check: verifiers \"perf\" is reserved and not built yet"),
+            Some("perf") => {}
             other => eprintln!("ui_check: unknown verifiers entry {other:?} ignored"),
         }
     }

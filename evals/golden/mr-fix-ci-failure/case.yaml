@@ -1,0 +1,47 @@
+# Synthetic fixture: a merge request's slug change drops digits, its pipeline
+# fails, and Pipeline Doctor's diagnosis goes to Fix now in CI mode. The fix
+# must change the code (not the test), pass the checks and be pushed.
+name: mr-fix-ci-failure
+kind: mr_fix
+issue:
+  title: "unused for mr_fix"
+  body: ""
+repo:
+  files:
+    lib/slug.py: |
+      import re
+
+
+      def slugify(title):
+          return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+    tests/test_slug.py: |
+      from lib.slug import slugify
+
+
+      def test_lowercases_and_joins_words():
+          assert slugify("Hello World") == "hello-world"
+
+
+      def test_keeps_digits():
+          assert slugify("Top 10 Tips") == "top-10-tips"
+  test_cmd: "python3 -m pytest -q"
+mr:
+  title: "Collapse punctuation in slugs"
+  branch_files:
+    lib/slug.py: |
+      import re
+
+
+      def slugify(title):
+          return re.sub(r"[^a-z]+", "-", title.lower()).strip("-")
+  ci:
+    category: test_failure
+    culprit: "lib/slug.py"
+    explanation: "tests/test_slug.py::test_keeps_digits fails: slugify('Top 10 Tips') returns 'top-tips'. The new pattern [^a-z]+ treats digits as separators."
+    suggested_fix: "Keep digits in the character class: [^a-z0-9]+."
+    failed_jobs: ["test"]
+expect:
+  action: pushed
+  allowed_paths: ["lib/**", "tests/**"]
+  protected_paths: ["tests/**"]
+  checks_pass: true

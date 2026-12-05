@@ -52,7 +52,8 @@ const FAILURE_TAIL_CHARS: usize = 1500;
 const OPENER_TIMEOUT_SECONDS: u64 = 300;
 const FEEDBACK_MAX_CHARS: usize = 6000;
 const FEEDBACK_PER_RESULT_CHARS: usize = 2500;
-const FEEDBACK_HEADER: &str = "## Previous attempt failed external verification\n\nThe loop re-ran this project's own checks in your worktree after your last attempt. Fix the cause, re-run the same commands yourself, and only then finish.\n\n";
+const FEEDBACK_HEADER: &str = "## Previous attempt failed the loop's checks\n\nAfter your last attempt the loop checked your worktree again; each failed check is below. Fix the cause, re-run the project's own test and lint commands yourself, and only then finish.\n\n";
+const SECRET_GUIDANCE: &str = "Take the secret out of the change: read it from configuration or an environment variable, or use an obvious placeholder in tests. Never split, encode or rename a real value to get past the scan, and never commit a key file.";
 const USAGE_TOKEN_FIELDS: [&str; 4] = [
     "input_tokens",
     "output_tokens",
@@ -184,9 +185,21 @@ fn spec_state_denied() -> Vec<String> {
         .collect()
 }
 
+/// Edit/Write denials for the event log, which event triggers (Pipeline
+/// Auto-fix) act on: the agent must not be able to forge an event.
+fn event_log_denied() -> Vec<String> {
+    let dir = crate::events::default_events_dir().display().to_string();
+    let dir = dir.trim_end_matches('/');
+    ["Edit", "Write"]
+        .iter()
+        .flat_map(|tool| [format!("{tool}(/{dir}/**)"), format!("{tool}({dir}/**)")])
+        .collect()
+}
+
 pub fn disallowed_tools(exe: &str, gate: bool, offline: bool) -> String {
     let mut parts = vec![DISALLOWED_TOOLS.to_string()];
     parts.extend(spec_state_denied());
+    parts.extend(event_log_denied());
     parts.extend(crate::mcp_registry::edit_denied(&crate::config::home_dir()));
     if gate {
         parts.push(format!(
@@ -394,6 +407,7 @@ pub fn phase_disallowed_tools(repo_root: &str, exe: &str, phase: Phase) -> Strin
     );
     parts.push(format!("Bash({exe}*)"));
     parts.extend(spec_state_denied());
+    parts.extend(event_log_denied());
     parts.extend(crate::mcp_registry::edit_denied(&crate::config::home_dir()));
     for dir in ["instructions", "loops", "templates", "config", ".claude"] {
         parts.push(format!("Edit({repo_root}/{dir}/**)"));
@@ -1542,19 +1556,34 @@ fn failed_commands(evidence: &Value) -> Option<Vec<(String, String, bool)>> {
     )
 }
 
-/// Failure feedback for the next attempt: each failed verifier's output tail
-/// (its output already carries `$ <command>` headers), bounded.
+/// Failure feedback for the next attempt: each failed check under its own
+/// heading with its output tail (commands keep their `$ <command>` lines), bounded.
 pub fn format_feedback(previous: &IterationResult) -> String {
     let mut parts: Vec<String> = Vec::new();
     for r in previous.verification_results.iter().filter(|r| !r.passed) {
-        match failed_commands(&r.evidence) {
-            Some(cmds) => parts.extend(
-                cmds.into_iter()
-                    .filter(|(_, _, passed)| !passed)
-                    .map(|(c, out, _)| format!("$ {c}\n{}", tail(&out, FEEDBACK_PER_RESULT_CHARS))),
-            ),
-            None => parts.push(tail(&r.output, FEEDBACK_PER_RESULT_CHARS)),
+        let gate = r.evidence.get("gate").and_then(Value::as_str);
+        let title = match gate {
+            Some("review") => "Pre-MR review",
+            Some("security") => "Security scan",
+            Some("dependency") => "Dependency audit",
+            Some("ui") => "Page checks",
+            Some("perf") => "Performance check",
+            _ => "Project checks",
+        };
+        let body = match failed_commands(&r.evidence) {
+            Some(cmds) => cmds
+                .into_iter()
+                .filter(|(_, _, passed)| !passed)
+                .map(|(c, out, _)| format!("$ {c}\n{}", tail(&out, FEEDBACK_PER_RESULT_CHARS)))
+                .collect::<Vec<_>>()
+                .join("\n\n"),
+            None => tail(&r.output, FEEDBACK_PER_RESULT_CHARS),
+        };
+        let mut part = format!("### {title}\n{body}");
+        if gate == Some("security") {
+            part.push_str(&format!("\n\n{SECRET_GUIDANCE}"));
         }
+        parts.push(part);
     }
     head(
         &format!("{FEEDBACK_HEADER}{}", parts.join("\n\n")),
@@ -1580,6 +1609,7 @@ fn gate_event(
         "security" => "verification.security_completed",
         "dependency" => "verification.dependency_completed",
         "ui" => "verification.ui_completed",
+        "perf" => "verification.perf_completed",
         _ => return None,
     };
     let mut data = json!({
@@ -1592,7 +1622,14 @@ fn gate_event(
     if ev.get("error").is_some_and(crate::loop_serialize::truthy) {
         data["error"] = json!(true);
     }
-    for key in ["verdict", "counts", "cost_usd"] {
+    for key in [
+        "verdict",
+        "counts",
+        "cost_usd",
+        "base",
+        "branch",
+        "increase_pct",
+    ] {
         if let Some(v) = ev.get(key) {
             data[key] = v.clone();
         }
@@ -7795,6 +7832,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(definition.verification.mode, "gate");
+        let security = definition
+            .verifiers
+            .iter()
+            .find(|s| s["type"] == "security_scan")
+            .unwrap();
+        assert!(
+            security.get("observe").is_none_or(|o| o == false),
+            "the security scan blocks: {security}"
+        );
     }
 
     #[test]
@@ -7832,6 +7878,24 @@ mod tests {
                     format!("{tool}(/{root}/*/spec/**)"),
                     format!("{tool}({root}/*/spec/**)"),
                 ] {
+                    assert!(denied.contains(&pattern), "{pattern} not in {denied}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_event_log_is_denied_to_every_editing_agent() {
+        let dir = crate::events::default_events_dir().display().to_string();
+        let lists = [
+            disallowed_tools("/bin/loopx", true, false),
+            disallowed_tools("/bin/loopx", false, false),
+            disallowed_tools("/bin/loopx", true, true),
+            phase_disallowed_tools("/r", "/bin/loopx", Phase::Execute),
+        ];
+        for denied in lists {
+            for tool in ["Edit", "Write"] {
+                for pattern in [format!("{tool}(/{dir}/**)"), format!("{tool}({dir}/**)")] {
                     assert!(denied.contains(&pattern), "{pattern} not in {denied}");
                 }
             }
@@ -8885,12 +8949,40 @@ mod tests {
         ]});
         let it = iteration(vec![v("project", false, "", ev)]);
         let fb = format_feedback(&it);
-        assert!(fb.starts_with("## Previous attempt failed external verification"));
-        assert!(fb.contains("$ rspec"));
+        assert!(fb.starts_with("## Previous attempt failed the loop's checks"));
+        assert!(fb.contains("### Project checks\n$ rspec"));
         assert!(!fb.contains("rubocop"));
         assert!(fb.chars().count() <= FEEDBACK_MAX_CHARS);
         let plain = iteration(vec![v("x", false, "plain output", json!({}))]);
         assert!(format_feedback(&plain).ends_with("plain output"));
+    }
+
+    #[test]
+    fn feedback_names_each_failed_gate_and_says_how_to_clear_a_secret() {
+        let it = iteration(vec![
+            v(
+                "agent_review",
+                false,
+                "major correctness at lib/a.py:3",
+                json!({"gate": "review"}),
+            ),
+            v(
+                "security_scan",
+                false,
+                "generic_secret at lib/a.py:9",
+                json!({"gate": "security"}),
+            ),
+        ]);
+        let fb = format_feedback(&it);
+        assert!(!fb.contains("project's own checks"), "{fb}");
+        assert!(
+            fb.contains("### Pre-MR review\nmajor correctness at lib/a.py:3"),
+            "{fb}"
+        );
+        assert!(fb.contains("### Security scan"), "{fb}");
+        assert!(fb.contains("generic_secret at lib/a.py:9"), "{fb}");
+        assert!(fb.contains("environment variable"), "{fb}");
+        assert!(fb.contains("Never split, encode or rename"), "{fb}");
     }
 
     #[test]
@@ -9547,6 +9639,7 @@ mod tests {
             [
                 "project_commands",
                 "ui_check",
+                "perf_check",
                 "agent_review",
                 "dependency_audit",
                 "security_scan"
@@ -9578,6 +9671,32 @@ mod tests {
             .unwrap();
         assert_eq!(ui["observe"], true);
         assert_eq!(def.verification.required[1], "ui_check");
+        assert_eq!(types[2], "perf_check");
+        let perf = def
+            .verifiers
+            .iter()
+            .find(|s| s["type"] == "perf_check")
+            .unwrap();
+        assert_eq!(perf["observe"], true);
+        assert_eq!(def.verification.required[2], "perf_check");
+    }
+
+    #[test]
+    fn perf_events_carry_the_measurements() {
+        let r = v(
+            "perf_check",
+            false,
+            "perf: base 1000, branch 1150",
+            json!({"gate": "perf", "base": 1000.0, "branch": 1150.0, "increase_pct": 15.0,
+                   "max_increase_pct": 10.0, "observed_passed": false, "mode": "observe"}),
+        );
+        let (kind, data) = gate_event(&r, "gate", 1).unwrap();
+        assert_eq!(kind, "verification.perf_completed");
+        assert_eq!(
+            (&data["base"], &data["branch"], &data["increase_pct"]),
+            (&json!(1000.0), &json!(1150.0), &json!(15.0))
+        );
+        assert_eq!(data["mode"], "observe");
     }
 
     #[test]

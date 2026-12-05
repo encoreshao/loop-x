@@ -2428,6 +2428,7 @@
   "The same counts for each project.": "同じ数値をプロジェクトごとに表示します。",
   "No loop declares verification checks.": "検証チェックを宣言しているループはありません。",
   "Browser check": "ブラウザチェック",
+  "Performance check": "パフォーマンスチェック",
   "Code review": "コードレビュー",
   "Dependency audit": "依存関係の監査",
   "Secret scan": "シークレットスキャン",

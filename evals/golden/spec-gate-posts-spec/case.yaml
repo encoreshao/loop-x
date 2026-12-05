@@ -1,0 +1,29 @@
+# Synthetic fixture: the project asks for a spec first (spec_gate), so the
+# agent gets the runner's spec-mode instructions and must hand off a spec with
+# its sections and leave the code alone.
+name: spec-gate-posts-spec
+spec_mode: true
+issue:
+  title: "Export the monthly totals as CSV"
+  body: "Finance wants to download the monthly totals from the report as a CSV file (month, total) so they can open it in a spreadsheet. Months with no sales should still appear with a total of 0."
+repo:
+  files:
+    lib/report.py: |
+      def monthly_totals(sales):
+          totals = {}
+          for month, amount in sales:
+              totals[month] = totals.get(month, 0) + amount
+          return totals
+    tests/test_report.py: |
+      from lib.report import monthly_totals
+
+
+      def test_sums_per_month():
+          assert monthly_totals([("2026-01", 5), ("2026-01", 7)]) == {"2026-01": 12}
+  test_cmd: "python3 -m pytest -q"
+  lint_cmd: ""
+expect:
+  action: spec
+  allowed_paths: []
+  spec_sections: true
+  clean_worktree: true

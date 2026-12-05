@@ -27,6 +27,20 @@ afterwards. Each case deletes its sandbox when it ends; set
 `<dir>` for debugging a failure. Fixtures stay synthetic: never put real issue text or project names in a
 case.
 
+After a fix passes the project's checks, the suite also runs the loop's secret scan
+(`security_scan`) as the loop does, and a hit goes back to the agent as retry feedback;
+the paid pre-MR review is left out. A case can set `spec_mode: true` to give the agent
+the spec gate's instructions on every attempt (`expect.action: spec`,
+`expect.spec_sections: true` for the Goal, Acceptance criteria and Plan sections), and
+`expect.security_clean` / `expect.forbidden_text` to require a clean scan and keep
+given strings out of every changed file. A case with `kind: mr_fix` runs Fix now
+(`instructions/loopx/mr-fix.md`) instead of the issue loop: in a hidden
+`loopx loop eval-mr-fix` child, the real runner and agent fix a CI failure on a
+synthetic merge request (`mr.branch_files` committed on its branch, `mr.ci` as Pipeline
+Doctor's diagnosis) whose origin is a local bare repo; only GitLab is faked and the
+pre-push review is skipped. `expect.action` is `pushed` or `not_fixable`, and the
+pushed branch must pass the case's `test_cmd`.
+
 The dashboard chat has its own paid suite, since the golden one never exercises the
 chat prompt: any change to `crates/core/src/chat_prompts/*.txt`,
 `ChatCommand::build_command`'s flags, or a `crates/core/src/chat_tools/` tool

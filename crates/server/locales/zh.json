@@ -2428,6 +2428,7 @@
   "The same counts for each project.": "按项目显示相同的统计。",
   "No loop declares verification checks.": "没有循环声明验证检查。",
   "Browser check": "浏览器检查",
+  "Performance check": "性能检查",
   "Code review": "代码审查",
   "Dependency audit": "依赖审计",
   "Secret scan": "密钥扫描",

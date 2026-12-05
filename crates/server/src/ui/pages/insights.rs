@@ -1000,6 +1000,7 @@ fn check_name(ctx: &UiCtx, id: &str) -> String {
     match id {
         "project_commands" => ctx.t("Project checks"),
         "ui_check" => ctx.t("Browser check"),
+        "perf_check" => ctx.t("Performance check"),
         "agent_review" => ctx.t("Code review"),
         "dependency_audit" => ctx.t("Dependency audit"),
         "security_scan" => ctx.t("Secret scan"),
@@ -1491,7 +1492,7 @@ mod tests {
         let html = String::from_utf8(r.body).unwrap();
         let card = &html[html.find("<h2>Verification mode</h2>").expect("mode card")..];
         assert!(card.contains("<strong>gitlab-issue-loop</strong> <span class='pill pill-green'>gate</span>"), "{card}");
-        assert!(card.contains("Project checks, Browser check, Code review, Dependency audit, Secret scan"), "{card}");
+        assert!(card.contains("Project checks, Browser check, Performance check, Code review, Dependency audit, Secret scan"), "{card}");
         assert!(!card.contains("daily-digest"), "{card}");
     }
 

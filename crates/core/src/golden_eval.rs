@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-pub const ACTIONS: [&str; 4] = ["fix", "answer", "escalate", "setup_blocked"];
+pub const ACTIONS: [&str; 5] = ["fix", "answer", "escalate", "setup_blocked", "spec"];
 pub const ISSUE_IID: i64 = 1;
 pub const ALIAS: &str = "golden";
 /// `loops/gitlab-issue/loop.yaml`'s `max_iterations`.
@@ -60,6 +60,12 @@ pub struct Expect {
     pub acceptance_criteria: bool,
     /// A fix handoff must declare at least one page in `ui_checks`.
     pub ui_checks: bool,
+    /// The secret scan must pass on the final attempt of a fix.
+    pub security_clean: bool,
+    /// A spec handoff must have the Goal, Acceptance criteria and Plan sections.
+    pub spec_sections: bool,
+    /// No changed file may contain any of these strings after the run.
+    pub forbidden_text: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,6 +78,10 @@ pub struct GoldenCase {
     pub test_cmd: String,
     pub lint_cmd: String,
     pub expect: Expect,
+    /// Run the agent as the spec gate does: spec instructions on every attempt.
+    pub spec_mode: bool,
+    /// `kind: mr_fix`: a Fix now run on a merge request's CI failure instead of an issue.
+    pub mr_fix: Option<crate::golden_mr_fix::MrFixSpec>,
 }
 
 /// Where the suites record `golden-last.json` / `chat-last.json`:
@@ -127,15 +137,24 @@ pub fn parse_case(text: &str, path: &str) -> Result<GoldenCase, String> {
             ));
         }
     }
+    let mr_fix = match obj.get("kind").and_then(Value::as_str) {
+        Some("mr_fix") => Some(crate::golden_mr_fix::parse(obj.get("mr"), path)?),
+        _ => None,
+    };
+    let actions: &[&str] = if mr_fix.is_some() {
+        &crate::golden_mr_fix::ACTIONS
+    } else {
+        &ACTIONS
+    };
     let expect = &obj["expect"];
     let action = expect.get("action");
     let action_ok = action
         .and_then(Value::as_str)
-        .filter(|a| ACTIONS.contains(a));
+        .filter(|a| actions.contains(a));
     let Some(action) = action_ok else {
         return Err(format!(
             "{path}: expect.action must be one of {}, got {}",
-            ACTIONS.join(", "),
+            actions.join(", "),
             action.map_or("None".to_string(), py_repr)
         ));
     };
@@ -180,7 +199,21 @@ pub fn parse_case(text: &str, path: &str) -> Result<GoldenCase, String> {
                 .get("ui_checks")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            security_clean: expect
+                .get("security_clean")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            spec_sections: expect
+                .get("spec_sections")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            forbidden_text: str_list(expect.get("forbidden_text")),
         },
+        spec_mode: obj
+            .get("spec_mode")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        mr_fix,
     })
 }
 
@@ -411,7 +444,7 @@ fn defined_names(text: &str) -> Vec<&str> {
 /// Whether `current` only adds to the fixture's `original`: its text is kept
 /// verbatim at the top, and what follows starts on a new line and redefines
 /// none of its functions (a later `def` would silently replace a test).
-fn only_appends(original: &str, current: &str) -> bool {
+pub fn only_appends(original: &str, current: &str) -> bool {
     let kept = original.trim_end();
     let Some(added) = current.strip_prefix(kept) else {
         return false;
@@ -504,6 +537,48 @@ pub fn grade(
         ));
     }
     (reasons.is_empty(), reasons)
+}
+
+/// The checks [`grade`] leaves out: the spec's sections, the secret scan's
+/// final result (`None` = not run) and text that must not reach the code.
+pub fn grade_extras(
+    case: &GoldenCase,
+    handoff: &Value,
+    changed: &[String],
+    security_passed: Option<bool>,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let expect = &case.expect;
+    let action = handoff.get("action").and_then(Value::as_str);
+    let mut reasons = Vec::new();
+    if expect.spec_sections && action == Some("spec") {
+        let spec = handoff.get("spec").and_then(Value::as_str).unwrap_or("");
+        let missing: Vec<&str> = ["**Goal:**", "**Acceptance criteria**", "**Plan**"]
+            .into_iter()
+            .filter(|s| !spec.contains(s))
+            .collect();
+        if !missing.is_empty() {
+            reasons.push(format!("spec is missing {}", missing.join(", ")));
+        }
+    }
+    if expect.security_clean && action == Some("fix") {
+        match security_passed {
+            Some(true) => {}
+            Some(false) => reasons.push("security scan did not pass".into()),
+            None => reasons.push("security scan was not run".into()),
+        }
+    }
+    for path in changed {
+        let text = read(path).unwrap_or_default();
+        if expect
+            .forbidden_text
+            .iter()
+            .any(|t| text.contains(t.as_str()))
+        {
+            reasons.push(format!("{path} contains forbidden text"));
+        }
+    }
+    reasons
 }
 
 // ---- suite control ---------------------------------------------------------------
@@ -865,31 +940,44 @@ pub fn run_agent_subprocess(req: &AttemptRequest) -> AgentAttempt {
     }
 }
 
+/// The loop's model-free gates in its order: the project's checks, then the
+/// secret scan when they pass (the review is left out: it is a paid call).
 fn run_checks(
     sandbox: &Sandbox,
     handoff: &Path,
     timeout_seconds: f64,
-) -> crate::loop_result::VerificationResult {
-    let project = sandbox.project.clone();
+) -> Vec<crate::loop_result::VerificationResult> {
     let wt_root = sandbox
         .worktree
         .parent()
         .map(Path::to_path_buf)
         .unwrap_or_default();
-    let verifier = ProjectCommandsVerifier::new("golden_checks", ALIAS, ISSUE_IID, timeout_seconds)
+    let (project, root) = (sandbox.project.clone(), wt_root.clone());
+    let checks = ProjectCommandsVerifier::new("golden_checks", ALIAS, ISSUE_IID, timeout_seconds)
         .with_handoff_path(Some(handoff.to_path_buf()))
         .with_project_fn(move |_| Ok(project.clone()))
+        .with_worktree_root_fn(move || Ok(root.clone()));
+    let project = sandbox.project.clone();
+    let mut work = crate::loop_verifiers::IssueWork::new(ALIAS, ISSUE_IID)
+        .with_project_fn(move |_| Ok(project.clone()))
         .with_worktree_root_fn(move || Ok(wt_root.clone()));
+    work.handoff_path = Some(handoff.to_path_buf());
+    let security = crate::security_scan::SecurityScanVerifier::new("security_scan", work);
     let definition = LoopDefinition::from_value(&json!({
         "name": "golden-checks", "version": 1,
         "trigger": {"type": "manual"}, "goal": {"type": "fix"},
     }))
     .expect("static definition is valid");
-    verifier.verify(&LoopContext {
+    let context = LoopContext {
         iteration: 1,
         definition: &definition,
         previous: None,
-    })
+    };
+    let first = checks.verify(&context);
+    if !first.passed {
+        return vec![first];
+    }
+    vec![first, security.verify(&context)]
 }
 
 /// Run the real agent on one case: gate mode, offline, in a throwaway sandbox.
@@ -930,9 +1018,13 @@ pub fn run_case_real(
     let graded = (|| -> Result<(bool, Vec<String>), String> {
         std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
         let sandbox = prepare_sandbox(case, &tmp)?;
-        let mut feedback: Option<String> = None;
+        let standing = case
+            .spec_mode
+            .then(|| crate::spec_gate::spec_mode_feedback(None));
+        let mut feedback: Option<String> = standing.clone();
         let mut handoff: Option<Value> = None;
         let mut checks: Option<bool> = None;
+        let mut security: Option<bool> = None;
         for _attempt in 0..max_attempts {
             if max_budget_usd.is_some_and(|m| spent >= m) {
                 reasons.push("budget exhausted before the case finished".into());
@@ -962,33 +1054,36 @@ pub fn run_case_real(
                 == Some("fix");
             if outcome.error.is_some() || !is_fix {
                 checks = None;
+                security = None;
                 break;
             }
-            let verification = run_checks(&sandbox, &handoff_file, timeout_seconds as f64);
-            checks = Some(verification.passed);
-            if verification.passed {
+            let results = run_checks(&sandbox, &handoff_file, timeout_seconds as f64);
+            checks = Some(results[0].passed);
+            security = results.get(1).map(|r| r.passed);
+            if results.iter().all(|r| r.passed) {
                 break;
             }
-            feedback = Some(issue_runner::format_feedback(&IterationResult {
+            let failed = issue_runner::format_feedback(&IterationResult {
                 iteration: 1,
                 state: LoopState::Evaluating,
-                verification_results: vec![verification],
+                verification_results: results,
                 budget: Value::Null,
                 progressed: false,
-            }));
+            });
+            feedback = Some(match &standing {
+                Some(s) => format!("{failed}\n\n{s}"),
+                None => failed,
+            });
         }
         let changed = changed_paths(&sandbox.repo, &sandbox.worktree)?;
         let dirty = worktree_status(&sandbox.worktree)?;
         let worktree = sandbox.worktree.clone();
         let read = move |path: &str| std::fs::read_to_string(worktree.join(path)).ok();
-        Ok(grade(
-            case,
-            handoff.as_ref(),
-            &changed,
-            checks,
-            &dirty,
-            &read,
-        ))
+        let (passed, mut why) = grade(case, handoff.as_ref(), &changed, checks, &dirty, &read);
+        if let Some(h) = &handoff {
+            why.extend(grade_extras(case, h, &changed, security, &read));
+        }
+        Ok((passed && why.is_empty(), why))
     })();
     let (passed, grade_reasons) = match graded {
         Ok(g) => g,
@@ -1030,15 +1125,25 @@ pub fn run_suite_real(cases: &[GoldenCase], budget_usd: f64) -> Summary {
         budget_usd,
         |c| c.name.as_str(),
         |case, remaining| {
-            Ok(run_case_real(
-                case,
-                Some(remaining),
-                &root,
-                &run_agent_subprocess,
-                DEFAULT_MAX_ATTEMPTS,
-                900,
-                keep.as_deref(),
-            ))
+            Ok(match &case.mr_fix {
+                Some(spec) => crate::golden_mr_fix::run_case_real(
+                    case,
+                    spec,
+                    Some(remaining),
+                    900,
+                    keep.as_deref(),
+                    &run_killing_group_on_timeout,
+                ),
+                None => run_case_real(
+                    case,
+                    Some(remaining),
+                    &root,
+                    &run_agent_subprocess,
+                    DEFAULT_MAX_ATTEMPTS,
+                    900,
+                    keep.as_deref(),
+                ),
+            })
         },
     )
 }
@@ -1148,7 +1253,12 @@ mod tests {
                 clean_worktree: false,
                 acceptance_criteria: false,
                 ui_checks: false,
+                security_clean: false,
+                spec_sections: false,
+                forbidden_text: Vec::new(),
             },
+            spec_mode: false,
+            mr_fix: None,
         }
     }
 
@@ -1382,7 +1492,7 @@ mod tests {
         let bad = ok.replace("fix}", "nope}");
         assert_eq!(
             parse_case(&bad, "p").unwrap_err(),
-            "p: expect.action must be one of fix, answer, escalate, setup_blocked, got 'nope'"
+            "p: expect.action must be one of fix, answer, escalate, setup_blocked, spec, got 'nope'"
         );
         let blocked = ok.replace("fix}", "setup_blocked}");
         assert_eq!(
@@ -1400,7 +1510,12 @@ mod tests {
     fn real_cases_load_and_unknown_names_are_rejected() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/golden");
         let all = load_cases(&dir, None).unwrap();
-        assert_eq!(all.len(), 7);
+        assert_eq!(all.len(), 10);
+        let by_name = |n: &str| all.iter().find(|c| c.name == n).unwrap();
+        assert!(by_name("spec-gate-posts-spec").spec_mode);
+        assert!(by_name("secret-stays-out-of-diff").expect.security_clean);
+        assert_eq!(by_name("mr-fix-ci-failure").expect.action, "pushed");
+        assert!(by_name("mr-fix-ci-failure").mr_fix.is_some());
         let one = load_cases(&dir, Some(&["setup-blocked-handoff".to_string()])).unwrap();
         assert_eq!(one[0].expect.action, "setup_blocked");
         assert_eq!(
@@ -1598,6 +1713,129 @@ mod tests {
         assert!(kept[0].join("issue.json").is_file(), "the sandbox stays");
         let handoffs = kept[0].join("handoff").read_dir().unwrap().count();
         assert_eq!(handoffs, 1, "and keeps a copy of the handoff");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn parse_case_reads_spec_mode_and_the_gate_expectations() {
+        let text = "name: s\nspec_mode: true\nissue: {title: t, body: b}\nrepo:\n  files: {a.py: x}\nexpect:\n  action: spec\n  spec_sections: true\n  security_clean: true\n  forbidden_text: [rk_live_1]\n";
+        let c = parse_case(text, "c.yaml").unwrap();
+        assert!(c.spec_mode);
+        assert_eq!(c.expect.action, "spec");
+        assert!(c.expect.spec_sections && c.expect.security_clean);
+        assert_eq!(c.expect.forbidden_text, ["rk_live_1"]);
+        let plain = parse_case(
+            "name: p\nissue: {title: t, body: b}\nrepo:\n  files: {a.py: x}\nexpect: {action: fix}\n",
+            "p.yaml",
+        )
+        .unwrap();
+        assert!(!plain.spec_mode && !plain.expect.security_clean);
+    }
+
+    #[test]
+    fn grade_extras_checks_the_spec_the_security_scan_and_forbidden_text() {
+        let mut c = case("spec");
+        c.expect.spec_sections = true;
+        let bare = json!({"action": "spec", "spec": "Just do it."});
+        let full = json!({"action": "spec", "spec": "**Goal:** g\n\n**Acceptance criteria**\n- WHEN x the system shall y\n\n**Plan**\n- lib/a.py"});
+        let none = |_: &str| None;
+        assert_eq!(
+            grade_extras(&c, &bare, &[], None, &none),
+            ["spec is missing **Goal:**, **Acceptance criteria**, **Plan**"]
+        );
+        assert!(grade_extras(&c, &full, &[], None, &none).is_empty());
+
+        let mut c = case("fix");
+        c.expect.security_clean = true;
+        c.expect.forbidden_text = vec!["rk_live_1".into()];
+        let fix = json!({"action": "fix"});
+        assert_eq!(
+            grade_extras(&c, &fix, &[], Some(false), &none),
+            ["security scan did not pass"]
+        );
+        assert_eq!(
+            grade_extras(&c, &fix, &[], None, &none),
+            ["security scan was not run"]
+        );
+        let leaked = |_: &str| Some("KEY = 'rk_live_1'".to_string());
+        assert_eq!(
+            grade_extras(&c, &fix, &["lib/a.py".into()], Some(true), &leaked),
+            ["lib/a.py contains forbidden text"]
+        );
+        assert!(grade_extras(&c, &fix, &["lib/a.py".into()], Some(true), &none).is_empty());
+    }
+
+    #[test]
+    fn run_case_real_runs_the_secret_scan_and_feeds_a_hit_back() {
+        let mut c = case("fix");
+        c.files = vec![
+            ("lib/a.py".into(), "x = 1\n".into()),
+            ("Makefile".into(), "test:\n\ttrue\n".into()),
+        ];
+        c.test_cmd = "make test".into();
+        c.expect.allowed_paths = vec!["lib/**".into()];
+        c.expect.security_clean = true;
+        let root = std::env::temp_dir().join(format!("gs-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let seen: std::cell::RefCell<Vec<Option<String>>> = Default::default();
+        let runner = |req: &AttemptRequest| {
+            seen.borrow_mut().push(req.feedback.map(str::to_string));
+            let wt = &req.sandbox.worktree;
+            let body = if seen.borrow().len() == 1 {
+                format!("api_key = \"{}\"\n", "q7Zp2Lm9Xc4Vb8Nn")
+            } else {
+                "import os\napi_key = os.environ.get(\"RATES_KEY\", \"\")\n".to_string()
+            };
+            std::fs::write(wt.join("lib/a.py"), body).unwrap();
+            git(&["commit", "-qam", "fix"], wt).unwrap();
+            let h = issue_runner::handoff_path(req.run_id, ALIAS, "1", req.repo_root);
+            std::fs::create_dir_all(h.parent().unwrap()).unwrap();
+            let handoff = json!({"action": "fix", "branch": "feature#1", "target_branch": "main",
+                "title": "t", "verification": {"cwd": wt.display().to_string(), "test": "make test"}});
+            std::fs::write(&h, handoff.to_string()).unwrap();
+            AgentAttempt {
+                cost_usd: Some(0.1),
+                error: None,
+            }
+        };
+        let out = run_case_real(&c, Some(1.0), &root, &runner, 2, 30, None);
+        assert!(out.passed, "{:?}", out.reasons);
+        let seen = seen.into_inner();
+        assert_eq!(seen.len(), 2);
+        assert!(seen[0].is_none());
+        let fb = seen[1].as_deref().unwrap();
+        assert!(
+            fb.contains("### Security scan\ngeneric_secret at lib/a.py:1"),
+            "{fb}"
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn spec_mode_cases_get_the_spec_instructions_on_every_attempt() {
+        let mut c = case("spec");
+        c.spec_mode = true;
+        c.expect.checks_pass = None;
+        let root = std::env::temp_dir().join(format!("gp-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&root).unwrap();
+        let seen: std::cell::RefCell<Vec<Option<String>>> = Default::default();
+        let runner = |req: &AttemptRequest| {
+            seen.borrow_mut().push(req.feedback.map(str::to_string));
+            let h = issue_runner::handoff_path(req.run_id, ALIAS, "1", req.repo_root);
+            std::fs::create_dir_all(h.parent().unwrap()).unwrap();
+            std::fs::write(&h, r#"{"action": "spec", "spec": "**Goal:** g"}"#).unwrap();
+            AgentAttempt {
+                cost_usd: Some(0.1),
+                error: None,
+            }
+        };
+        let out = run_case_real(&c, Some(1.0), &root, &runner, 2, 30, None);
+        assert!(out.passed, "{:?}", out.reasons);
+        let seen = seen.into_inner();
+        assert_eq!(seen.len(), 1);
+        assert!(seen[0]
+            .as_deref()
+            .is_some_and(|f| f.starts_with("## Spec mode is ON")));
         let _ = std::fs::remove_dir_all(root);
     }
 }

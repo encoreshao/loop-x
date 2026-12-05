@@ -367,6 +367,28 @@ pub(crate) fn dependency_line(r: &VerificationResult) -> String {
     format!("- Dependency audit: {}", parts.join("; "))
 }
 
+fn perf_line(r: &VerificationResult) -> String {
+    let ev = &r.evidence;
+    if ev.get("error").is_some() {
+        let why = ev.get("reason").and_then(Value::as_str).unwrap_or("");
+        return format!("- Performance: could not run ({})", one_line(why));
+    }
+    let num = |k: &str| ev.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let limit = num("max_increase_pct");
+    let pct = num("increase_pct");
+    let verdict = if pct <= limit {
+        format!("limit +{limit}%")
+    } else {
+        format!("over the +{limit}% limit")
+    };
+    format!(
+        "- Performance (`{}`): {} → {} ({pct:+.1}%, {verdict})",
+        one_line(ev.get("command").and_then(Value::as_str).unwrap_or("")),
+        num("base"),
+        num("branch"),
+    )
+}
+
 /// The MR description's "Pre-review" section from the last verified
 /// iteration, or `None` when neither gate looked at the fix.
 pub fn pre_review_section(result: &LoopResult) -> Option<String> {
@@ -382,11 +404,14 @@ pub fn pre_review_section(result: &LoopResult) -> Option<String> {
         })
     };
     let (review, dependency, security) = (gate("review"), gate("dependency"), gate("security"));
-    let ui = gate("ui");
-    if review.is_none() && dependency.is_none() && security.is_none() && ui.is_none() {
+    let (ui, perf) = (gate("ui"), gate("perf"));
+    if [review, ui, perf, dependency, security]
+        .iter()
+        .all(Option::is_none)
+    {
         return None;
     }
-    let advisory = [review, ui, dependency, security]
+    let advisory = [review, ui, perf, dependency, security]
         .iter()
         .flatten()
         .any(|r| r.evidence.get("mode").and_then(Value::as_str) == Some("observe"));
@@ -401,6 +426,9 @@ pub fn pre_review_section(result: &LoopResult) -> Option<String> {
     }
     if let Some(r) = ui {
         lines.extend(ui_lines(r));
+    }
+    if let Some(r) = perf {
+        lines.push(perf_line(r));
     }
     if let Some(r) = dependency {
         lines.push(dependency_line(r));
@@ -1515,6 +1543,32 @@ mod tests {
             pre_review_section(&loop_result(vec![scan])).unwrap(),
             "## Pre-review\n\n- Security scan: clean"
         );
+    }
+
+    #[test]
+    fn pre_review_section_has_a_performance_line() {
+        let grew = gate_result(
+            "perf_check",
+            "perf: base 1000, branch 1150 (+15.0%, over the +10% limit)",
+            json!({"gate": "perf", "mode": "observe", "base": 1000.0, "branch": 1150.0,
+                   "increase_pct": 15.0, "max_increase_pct": 10.0, "command": "npm run size"}),
+        );
+        assert_eq!(
+            pre_review_section(&loop_result(vec![grew])).unwrap(),
+            "## Pre-review (advisory)\n\n\
+             - Performance (`npm run size`): 1000 → 1150 (+15.0%, over the +10% limit)"
+        );
+        let broken = gate_result(
+            "perf_check",
+            "perf: could not run (no number in the output of `npm run size`)",
+            json!({"gate": "perf", "error": true, "reason": "no number in the output of `npm run size`"}),
+        );
+        assert_eq!(
+            pre_review_section(&loop_result(vec![broken])).unwrap(),
+            "## Pre-review\n\n- Performance: could not run (no number in the output of `npm run size`)"
+        );
+        let off = gate_result("perf_check", "", json!({"gate": "perf", "vacuous": true}));
+        assert_eq!(pre_review_section(&loop_result(vec![off])), None);
     }
 
     #[test]

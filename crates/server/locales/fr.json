@@ -2428,6 +2428,7 @@
   "The same counts for each project.": "Les mêmes chiffres pour chaque projet.",
   "No loop declares verification checks.": "Aucune boucle ne déclare de vérifications.",
   "Browser check": "Vérification navigateur",
+  "Performance check": "Vérification des performances",
   "Code review": "Revue de code",
   "Dependency audit": "Audit des dépendances",
   "Secret scan": "Recherche de secrets",

@@ -68,13 +68,13 @@ actions:
 # security_scan (a model-free scan of the added lines for secrets) run after
 # project_commands passes and are skipped when it fails. `observe: true` keeps
 # a verifier advisory: its result goes to the MR's "Pre-review" section and to
-# Harness -> Gates, never into a retry; agent_review blocks (see below).
+# Harness -> Gates, never into a retry; agent_review and security_scan block.
 # dependency_audit runs the project's
 # own audit tool (npm, Yarn 1, pnpm, bundler-audit, cargo-audit, pip-audit) when
 # the branch changes a lockfile, skipping any tool that isn't installed.
 # security_scan must stay last.
 verification:
-  required: [project_commands, ui_check, agent_review, dependency_audit, security_scan]
+  required: [project_commands, ui_check, perf_check, agent_review, dependency_audit, security_scan]
   mode: gate
 
 verifiers:
@@ -85,6 +85,12 @@ verifiers:
   # "verifiers": ["a11y"] also get axe-core, new violations vs the target only.
   - name: ui_check
     type: ui_check
+    observe: true
+  # Projects with "verifiers": ["perf"] and a perf block ({"command", optional
+  # "pattern" with one capture group, "max_increase_pct" default 10}) get their
+  # own measuring command run on the branch and on the merge-base.
+  - name: perf_check
+    type: perf_check
     observe: true
   # The reviewer: the same engine as MR Review and `loopx review`. It uses the
   # project's .loopx/review.yaml, guidance files and .loopx/checks read at the
@@ -101,9 +107,10 @@ verifiers:
   - name: dependency_audit
     type: dependency_audit
     observe: true
+  # Blocks: a secret in the added lines fails the iteration, and the retry is
+  # told to move it to configuration (at most one extra attempt, max_iterations).
   - name: security_scan
     type: security_scan
-    observe: true
 
 stop_conditions:
   max_iterations: 2

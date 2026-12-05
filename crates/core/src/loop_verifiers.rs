@@ -753,6 +753,8 @@ pub struct IssueContext {
     pub audit_runner: Option<Arc<dyn crate::dependency_audit::AuditRunner>>,
     /// Runs `ui_check`'s browser check (default: `loopx screenshot check`).
     pub ui_runner: Option<Arc<dyn crate::ui_check::UiCheckRunner>>,
+    /// Runs the perf command (tests); the loop's own command runner when unset.
+    pub perf_runner: Option<crate::perf_check::Runner>,
     /// The loop directory (`outputs/screens` lives under it).
     pub repo_root: Option<PathBuf>,
 }
@@ -789,6 +791,7 @@ impl IssueContext {
             cli: "claude".into(),
             audit_runner: None,
             ui_runner: None,
+            perf_runner: None,
             repo_root: None,
         }
     }
@@ -929,6 +932,22 @@ pub fn build_verifiers(
                     issue.work(),
                     runner,
                     root,
+                )));
+            }
+            Some("perf_check") => {
+                let Some(issue) = issue else {
+                    return build_err(format!(
+                        "verifier {label}: type 'perf_check' requires issue context"
+                    ));
+                };
+                let runner = issue
+                    .perf_runner
+                    .clone()
+                    .unwrap_or_else(crate::perf_check::command_runner);
+                verifiers.push(Box::new(crate::perf_check::PerfVerifier::new(
+                    name,
+                    issue.work(),
+                    runner,
                 )));
             }
             Some("agent_review") => {
