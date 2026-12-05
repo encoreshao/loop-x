@@ -15,6 +15,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 - All loops › a loop › History: delete a single run report, or clear the loop's whole history, each after a confirmation.
 - Runs › History: Clear history for the Issue Loop and Topic Monitor sections, after a confirmation.
+- Issues › Worktrees › Changes: a snapshot of each issue worktree after every agent iteration, with what that iteration changed. Snapshots are deleted with the branch.
 
 ### Changed
 

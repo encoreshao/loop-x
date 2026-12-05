@@ -3520,6 +3520,15 @@ body:has(#office .office-motion) .app-toasts{bottom:52px}
 .term-code .sh-str{color:#30d158}
 .term-code .sh-var{color:#ff9f0a}
 .term-code .sh-kw{color:#bf5af2}
+.diff-view{max-height:70vh;overflow:auto}
+.diff-view .diff-add{color:#30d158}
+.diff-view .diff-del{color:#ff453a}
+.diff-view .diff-hunk{color:#64d2ff}
+.diff-view .diff-file{color:#f5f5f7;font-weight:600}
+.diff-stat-add{color:var(--md-success);font-variant-numeric:tabular-nums}
+.diff-stat-del{color:var(--md-error);font-variant-numeric:tabular-nums}
+.branch-actions{display:flex;gap:8px;align-items:center;justify-content:flex-end;margin-left:auto}
+.branch-actions > .btn,.branch-actions .btn{height:32px}
 .term-code .sh-cmd{color:#64d2ff}
 .term-code .sh-fn{color:#0a84ff}
 .term-code .sh-flag{color:#aeaeb2}

@@ -2531,5 +2531,16 @@
   "Delete the run report {name}? This can't be undone.": "Supprimer le rapport d'exécution {name} ? Cette action est irréversible.",
   "Delete all {count} run reports of this loop? This can't be undone.": "Supprimer les {count} rapports d'exécution de cette boucle ? Cette action est irréversible.",
   "Deleted {count} run reports": "{count} rapports d'exécution supprimés",
-  "Deleted {count} run reports; {failed} couldn't be deleted": "{count} rapports d'exécution supprimés ; {failed} n'ont pas pu être supprimés"
+  "Deleted {count} run reports; {failed} couldn't be deleted": "{count} rapports d'exécution supprimés ; {failed} n'ont pas pu être supprimés",
+  "Changes": "Modifications",
+  "Changes for {alias} #{iid}": "Modifications de {alias} #{iid}",
+  "A snapshot of the worktree after each agent iteration. Each one shows only what that iteration changed, including work it committed.": "Un instantané du worktree après chaque itération de l’agent. Chacun montre uniquement ce que cette itération a modifié, y compris le travail qu’elle a commité.",
+  "No snapshots yet. One is taken after each agent iteration that changes the worktree.": "Aucun instantané pour l’instant. Un instantané est pris après chaque itération de l’agent qui modifie le worktree.",
+  "Iteration {n}": "Itération {n}",
+  "Snapshot": "Instantané",
+  "Run": "Exécution",
+  "Taken": "Pris",
+  "Files": "Fichiers",
+  "Lines": "Lignes",
+  "Showing the first {n} lines.": "Affichage des {n} premières lignes."
 }

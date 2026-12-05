@@ -738,6 +738,7 @@ fn remove_clean_branches(repo_path: &str, finished: &[String]) -> Result<Sweep, 
         }
         // -D: a squash-merged MR leaves the branch looking unmerged locally.
         if git(repo_path, &["branch", "-D", branch])? {
+            forget_checkpoints(repo_path, branch);
             sweep.removed.push(branch.to_string());
         } else {
             sweep
@@ -829,7 +830,17 @@ pub fn remove_issue_branch(repo_path: &str, iid: &str) -> Result<String, Failure
     let found = list_issue_branches(repo_path)?
         .into_iter()
         .find(|b| b.iid == iid);
-    force_remove_branch(repo_path, found, &format!("issue #{iid}"))
+    let branch = force_remove_branch(repo_path, found, &format!("issue #{iid}"))?;
+    forget_checkpoints(repo_path, &branch);
+    Ok(branch)
+}
+
+fn forget_checkpoints(repo_path: &str, branch: &str) {
+    if let Some(n) = crate::providers::branch::issue_of_branch(branch) {
+        if let Err(e) = crate::checkpoints::remove(Path::new(repo_path), &n.to_string()) {
+            eprintln!("could not delete the checkpoints of {branch}: {e}");
+        }
+    }
 }
 
 /// [`remove_issue_branch`] for a merge request's `loop/mr-<iid>` branch.
@@ -1443,6 +1454,52 @@ mod tests {
         assert!(!Path::new(&wt3).exists());
         assert!(Path::new(&wt4).exists() && Path::new(&wt5).exists());
         assert_eq!(branches(&repo), "feature#4\nfeature#5\nloop/other");
+    }
+
+    #[test]
+    fn sweeping_a_finished_issue_deletes_its_checkpoints_only() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        let wt3 = new_worktree(&repo, "main", "3", &root, None).unwrap();
+        let wt4 = new_worktree(&repo, "main", "4", &root, None).unwrap();
+        for wt in [&wt3, &wt4] {
+            std::fs::write(Path::new(wt).join("work.txt"), wt.as_str()).unwrap();
+        }
+        crate::checkpoints::capture(Path::new(&wt3), "3", "r", 1)
+            .unwrap()
+            .unwrap();
+        crate::checkpoints::capture(Path::new(&wt4), "4", "r", 1)
+            .unwrap()
+            .unwrap();
+        sh(Path::new(&wt3), &["add", "-A"]);
+        sh(Path::new(&wt3), &["commit", "-qm", "done"]);
+        sweep_finished_issue_branches(&repo, &mut |iid, _| iid == "3").unwrap();
+        assert!(crate::checkpoints::list(Path::new(&repo), "3")
+            .unwrap()
+            .is_empty());
+        assert_eq!(
+            crate::checkpoints::list(Path::new(&repo), "4")
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn removing_an_issue_branch_deletes_its_checkpoints() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        let wt5 = new_worktree(&repo, "main", "5", &root, None).unwrap();
+        std::fs::write(Path::new(&wt5).join("wip.txt"), "x").unwrap();
+        crate::checkpoints::capture(Path::new(&wt5), "5", "r", 1)
+            .unwrap()
+            .unwrap();
+        remove_issue_branch(&repo, "5").unwrap();
+        assert!(crate::checkpoints::list(Path::new(&repo), "5")
+            .unwrap()
+            .is_empty());
     }
 
     #[test]

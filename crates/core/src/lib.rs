@@ -19,6 +19,7 @@ pub mod bundled;
 pub mod chat;
 pub mod chat_eval;
 pub mod chat_tools;
+pub mod checkpoints;
 pub mod claude_status;
 pub mod codex_usage;
 pub mod command_hints;

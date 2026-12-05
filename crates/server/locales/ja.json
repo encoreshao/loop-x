@@ -2531,5 +2531,16 @@
   "Delete the run report {name}? This can't be undone.": "実行レポート {name} を削除しますか？元に戻せません。",
   "Delete all {count} run reports of this loop? This can't be undone.": "このループの実行レポート {count} 件をすべて削除しますか？元に戻せません。",
   "Deleted {count} run reports": "実行レポートを {count} 件削除しました",
-  "Deleted {count} run reports; {failed} couldn't be deleted": "実行レポートを {count} 件削除しました。{failed} 件は削除できませんでした"
+  "Deleted {count} run reports; {failed} couldn't be deleted": "実行レポートを {count} 件削除しました。{failed} 件は削除できませんでした",
+  "Changes": "変更",
+  "Changes for {alias} #{iid}": "{alias} #{iid} の変更",
+  "A snapshot of the worktree after each agent iteration. Each one shows only what that iteration changed, including work it committed.": "エージェントの各イテレーション後のワークツリーのスナップショットです。それぞれ、そのイテレーションでの変更（コミットした作業を含む）だけを表示します。",
+  "No snapshots yet. One is taken after each agent iteration that changes the worktree.": "スナップショットはまだありません。ワークツリーを変更したエージェントのイテレーションごとに 1 つ作成されます。",
+  "Iteration {n}": "イテレーション {n}",
+  "Snapshot": "スナップショット",
+  "Run": "実行",
+  "Taken": "作成",
+  "Files": "ファイル",
+  "Lines": "行",
+  "Showing the first {n} lines.": "最初の {n} 行を表示しています。"
 }

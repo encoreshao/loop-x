@@ -2531,5 +2531,16 @@
   "Delete the run report {name}? This can't be undone.": "删除运行报告 {name}？此操作无法撤销。",
   "Delete all {count} run reports of this loop? This can't be undone.": "删除此循环的全部 {count} 份运行报告？此操作无法撤销。",
   "Deleted {count} run reports": "已删除 {count} 份运行报告",
-  "Deleted {count} run reports; {failed} couldn't be deleted": "已删除 {count} 份运行报告；{failed} 份无法删除"
+  "Deleted {count} run reports; {failed} couldn't be deleted": "已删除 {count} 份运行报告；{failed} 份无法删除",
+  "Changes": "变更",
+  "Changes for {alias} #{iid}": "{alias} #{iid} 的变更",
+  "A snapshot of the worktree after each agent iteration. Each one shows only what that iteration changed, including work it committed.": "每次智能体迭代后工作树的快照。每个快照只显示该次迭代所做的更改，包括它提交的内容。",
+  "No snapshots yet. One is taken after each agent iteration that changes the worktree.": "还没有快照。每次更改工作树的智能体迭代后都会创建一个。",
+  "Iteration {n}": "第 {n} 次迭代",
+  "Snapshot": "快照",
+  "Run": "运行",
+  "Taken": "创建于",
+  "Files": "文件",
+  "Lines": "行",
+  "Showing the first {n} lines.": "仅显示前 {n} 行。"
 }

@@ -206,6 +206,7 @@ fn page(ctx: &UiCtx) -> UiResponse {
         "live" => live_body(ctx, flash.as_deref(), flash_ok),
         "tasks" => tasks_body(ctx),
         "todos" => super::todos::body(ctx, flash.as_deref(), flash_ok),
+        "worktrees" if q.first("iid").is_some() => changes_body(ctx),
         "worktrees" => worktrees_body(ctx, flash.as_deref(), flash_ok),
         _ => projects_body(ctx, flash.as_deref(), flash_ok),
     };
@@ -886,7 +887,7 @@ fn worktrees_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
             match listed {
                 Ok(branches) => {
                     for b in branches {
-                        rows.push(branch_row(ctx, &cached, &gitlab_config, &alias, kind, &b));
+                        rows.push(branch_row(ctx, &cached, &gitlab_config, (&alias, &local_path), kind, &b));
                     }
                 }
                 Err(e) => {
@@ -936,7 +937,7 @@ fn branch_row(
     ctx: &UiCtx,
     cached: &[(String, AliasState)],
     gitlab_config: &Value,
-    alias: &str,
+    (alias, local_path): (&str, &str),
     kind: BranchKind,
     b: &worktree::LoopBranch,
 ) -> String {
@@ -961,6 +962,17 @@ fn branch_row(
         format!("<span class='pill pill-red'>{}</span>", esc_t(ctx, "Uncommitted changes"))
     } else {
         format!("<span class='pill pill-grey'>{}</span>", esc_t(ctx, "Clean"))
+    };
+    let changes = if kind == BranchKind::Issue
+        && loopx_core::checkpoints::count(Path::new(local_path), &b.iid) > 0
+    {
+        format!(
+            "<a class='btn btn-neutral' href='{}'><svg class='icon' aria-hidden='true'><use href='#i-code'/></svg> {}</a>",
+            pyfmt::escape(&changes_url(alias, &b.iid, None)),
+            esc_t(ctx, "Changes")
+        )
+    } else {
+        String::new()
     };
     let remove = if b.in_checkout {
         String::new()
@@ -989,11 +1001,118 @@ fn branch_row(
         )
     };
     format!(
-        "<tr><td>{item}</td><td>{}</td><td><code>{}</code></td><td>{place}</td><td>{state}</td><td>{}</td><td>{remove}</td></tr>",
+        "<tr><td>{item}</td><td>{}</td><td><code>{}</code></td><td>{place}</td><td>{state}</td><td>{}</td><td><div class='branch-actions'>{changes}{remove}</div></td></tr>",
         pyfmt::escape(alias),
         pyfmt::escape(&b.branch),
         pyfmt::escape(&relative_time(ctx.state.now(), &b.last_commit)),
     )
+}
+
+fn changes_url(alias: &str, iid: &str, seq: Option<u32>) -> String {
+    let seq = seq.map(|n| format!("&seq={n}")).unwrap_or_default();
+    format!("{WORKTREES_URL}&alias={}&iid={iid}{seq}", pyfmt::quote(alias, ""))
+}
+
+/// What each agent iteration changed in one issue's worktree, from its checkpoints.
+fn changes_body(ctx: &UiCtx) -> String {
+    let q = ctx.query();
+    let alias = q.first("alias").unwrap_or_default().to_string();
+    let iid = q.first("iid").unwrap_or_default().to_string();
+    let back = format!(
+        "<a class='btn btn-neutral' href='{WORKTREES_URL}'><svg class='icon' aria-hidden='true'><use href='#i-arrow_back'/></svg> {}</a>",
+        esc_t(ctx, "Worktrees")
+    );
+    let header = format!(
+        "<div class='section-header'><h2>{}</h2><div class='branch-actions'>{back}</div></div><p class='section-subtitle'>{}</p>",
+        pyfmt::escape(&ctx.tf("Changes for {alias} #{iid}", &[("alias", &alias), ("iid", &iid)])),
+        esc_t(ctx, "A snapshot of the worktree after each agent iteration. Each one shows only what that iteration changed, including work it committed."),
+    );
+    let checkout = tracked_checkouts(ctx).into_iter().find(|(a, _)| *a == alias).map(|(_, p)| p);
+    let listed = match &checkout {
+        None => Err(ctx.tf("{name} is not a tracked project with a checkout", &[("name", &alias)])),
+        Some(path) => loopx_core::checkpoints::list(Path::new(path), &iid),
+    };
+    let checkpoints = match listed {
+        Ok(c) if !c.is_empty() => c,
+        Ok(_) => {
+            return format!(
+                "<section class='card'>{header}<p style='color: var(--md-on-surface-variant);'>{}</p></section>",
+                esc_t(ctx, "No snapshots yet. One is taken after each agent iteration that changes the worktree.")
+            )
+        }
+        Err(e) => return format!("<section class='card'>{header}{}</section>", error_notice(ctx, &Some(e))),
+    };
+    let selected = q
+        .first("seq")
+        .and_then(|s| s.parse::<u32>().ok())
+        .filter(|n| checkpoints.iter().any(|c| c.seq == *n))
+        .unwrap_or_else(|| checkpoints.last().map_or(1, |c| c.seq));
+    let rows: Vec<String> = checkpoints
+        .iter()
+        .rev()
+        .map(|c| {
+            let label = ctx.tf("Iteration {n}", &[("n", &c.iteration.to_string())]);
+            let link = if c.seq == selected {
+                format!("<strong>{}</strong>", pyfmt::escape(&label))
+            } else {
+                format!("<a href='{}'>{}</a>", pyfmt::escape(&changes_url(&alias, &iid, Some(c.seq))), pyfmt::escape(&label))
+            };
+            format!(
+                "<tr><td>{link}</td><td><code>{}</code></td><td>{}</td><td>{}</td><td><span class='diff-stat-add'>+{}</span> <span class='diff-stat-del'>&minus;{}</span></td></tr>",
+                pyfmt::escape(&c.run_id),
+                pyfmt::escape(&relative_time(ctx.state.now(), &c.created)),
+                c.files,
+                c.insertions,
+                c.deletions,
+            )
+        })
+        .collect();
+    let headers = [
+        esc_t(ctx, "Snapshot"),
+        esc_t(ctx, "Run"),
+        esc_t(ctx, "Taken"),
+        esc_t(ctx, "Files"),
+        esc_t(ctx, "Lines"),
+    ];
+    let diff = match loopx_core::checkpoints::diff(Path::new(checkout.as_deref().unwrap_or_default()), &iid, selected) {
+        Ok(d) => {
+            let note = if d.truncated {
+                format!(
+                    "<p class='section-subtitle'>{}</p>",
+                    pyfmt::escape(&ctx.tf("Showing the first {n} lines.", &[("n", &loopx_core::checkpoints::DIFF_LINE_CAP.to_string())]))
+                )
+            } else {
+                String::new()
+            };
+            format!("<pre class='term-code diff-view'>{}</pre>{note}", diff_lines(&d.text))
+        }
+        Err(e) => error_notice(ctx, &Some(e)),
+    };
+    format!("<section class='card'>{header}{}{diff}</section>", table(&headers, &rows))
+}
+
+fn diff_lines(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            let class = if line.starts_with("+++") || line.starts_with("---") || line.starts_with("diff --git") {
+                "diff-file"
+            } else if line.starts_with("@@") {
+                "diff-hunk"
+            } else if line.starts_with('+') {
+                "diff-add"
+            } else if line.starts_with('-') {
+                "diff-del"
+            } else {
+                ""
+            };
+            let line = pyfmt::escape(line);
+            if class.is_empty() {
+                format!("{line}\n")
+            } else {
+                format!("<span class='{class}'>{line}</span>\n")
+            }
+        })
+        .collect()
 }
 
 /// Deletes one issue's local branch and worktree, refused while a run is going.
@@ -4427,6 +4546,42 @@ mod tests {
         assert!(body.contains("Uncommitted changes"), "{body}");
         assert!(body.contains("<form method='post' action='/gitlab/worktrees/app/7/remove'"), "{body}");
         assert!(body.contains("name='csrf_token'") && body.contains("data-confirm="), "{body}");
+    }
+
+    #[test]
+    fn an_issue_with_snapshots_links_to_its_changes_and_shows_each_iteration() {
+        let (sb, wt7) = sandbox_with_worktrees();
+        let wt = Path::new(&wt7);
+        loopx_core::checkpoints::capture(wt, "7", "run-a", 1).unwrap().unwrap();
+        std::fs::write(wt.join("wip.txt"), "x\n<second>\n").unwrap();
+        loopx_core::checkpoints::capture(wt, "7", "run-a", 2).unwrap().unwrap();
+
+        let list = worktrees_body(&sb.ctx(), None, true);
+        assert!(list.contains("href='/loops/issue-loop?view=worktrees&amp;alias=app&amp;iid=7'"), "{list}");
+        assert!(!list.contains("iid=8'"), "{list}");
+
+        let at = |q: &str| {
+            let req = UiRequest::get(&format!("/loops/issue-loop?view=worktrees&alias=app&iid=7{q}"));
+            changes_body(&UiCtx::new(&sb.state, &req))
+        };
+        let newest = at("");
+        assert!(newest.contains("Changes for app #7"), "{newest}");
+        assert!(newest.contains("<strong>Iteration 2</strong>"), "{newest}");
+        assert!(newest.contains("<span class='diff-add'>+&lt;second&gt;</span>"), "{newest}");
+        assert!(newest.contains("seq=1'>Iteration 1</a>"), "{newest}");
+        let first = at("&seq=1");
+        assert!(first.contains("<strong>Iteration 1</strong>"), "{first}");
+        assert!(!first.contains("&lt;second&gt;"), "{first}");
+        assert!(first.contains("<span class='diff-add'>+x</span>"), "{first}");
+    }
+
+    #[test]
+    fn the_changes_view_without_snapshots_or_with_an_unknown_project_says_so() {
+        let (sb, _) = sandbox_with_worktrees();
+        let at = |q: &str| changes_body(&UiCtx::new(&sb.state, &UiRequest::get(&format!("/loops/issue-loop?view=worktrees{q}"))));
+        assert!(at("&alias=app&iid=8").contains("No snapshots yet"));
+        assert!(at("&alias=nope&iid=7").contains("nope is not a tracked project with a checkout"));
+        assert!(at("&alias=app&iid=x").contains("not an issue number"));
     }
 
     #[test]

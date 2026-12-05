@@ -1047,6 +1047,27 @@ fn issue_dirs(config_path: &Path, alias: &str, issue_iid: &str) -> Vec<String> {
         .collect()
 }
 
+/// Snapshot the issue's folder after an iteration so the dashboard can show
+/// what it changed. A failure is logged and never fails the run.
+fn checkpoint_iteration(ctx: &RunCtx, run_id: &str, alias: &str, issue_iid: &str, iteration: i64) {
+    let Some(dir) = issue_dirs(&project_config_path(ctx), alias, issue_iid)
+        .into_iter()
+        .next()
+        .map(PathBuf::from)
+        .filter(|d| d.join(".git").exists())
+    else {
+        return;
+    };
+    match crate::checkpoints::capture(&dir, issue_iid, run_id, iteration) {
+        Ok(Some(c)) => ctx.log(&format!(
+            "checkpoint {alias} #{issue_iid}: iteration {iteration}, {} files changed",
+            c.files
+        )),
+        Ok(None) => {}
+        Err(e) => ctx.log(&format!("checkpoint {alias} #{issue_iid}: skipped: {e}")),
+    }
+}
+
 /// The issue worktree the golden fixture already created, from the sandbox
 /// config (offline runs may not call `loopx worktree new`).
 fn offline_worktree(alias: &str, issue_iid: &str) -> Result<String, AgentError> {
@@ -1314,11 +1335,9 @@ fn run_cli_with_mcp(
         .get_current_dir()
         .map(Path::to_path_buf)
         .or_else(|| std::env::current_dir().ok());
-    let config_dir_var = if ai_cli == "codex" {
-        "CODEX_HOME"
-    } else {
-        "CLAUDE_CONFIG_DIR"
-    };
+    let config_dir_var = crate::agents::capabilities(ai_cli)
+        .config_dir_env
+        .unwrap_or("CLAUDE_CONFIG_DIR");
     crate::account_switch::apply_start_account(&mut command);
     let config_dir = command_config_dir(&command, config_dir_var, &|k| std::env::var_os(k));
     let session_of = |envelope: Option<&Value>, stderr: &str| {
@@ -3522,6 +3541,7 @@ fn run_pass(
                 // Numbered after any earlier pass's iterations of this issue.
                 let mut latest = latest.clone();
                 latest.iteration += iteration_offset;
+                checkpoint_iteration(&ctx, &run_id, &alias, &issue_iid, latest.iteration);
                 emit_verification_events(
                     &ctx,
                     &run_id,
