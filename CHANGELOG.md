@@ -11,6 +11,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-05
+
 ### Added
 
 - Settings → AI CLI → Utility model: an optional OpenAI-compatible endpoint (a hosted API or a local model server) writes release summaries, merge request title rewrites and review memory, so the selected CLI's quota goes to the work itself; the key is kept in the Keychain, and the selected CLI takes over whenever the endpoint fails.
@@ -28,6 +30,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The landing page (Office or Dashboard chooser) is dark in light mode too, so it shows the glowing white LoopX logo in either scheme.
 - Issue loop › Projects › GitLab: once a GitLab account is added under Connectors, Add project picks that account instead of an instance and access bundle, and the project uses the account's URL and token.
 - Issue loop: when a GitLab comment asks you to choose between options, it now closes with a polite request for your view instead of an imperative "Reply with …" line.
 
@@ -906,7 +909,8 @@ later releases list only what changed since the previous one.
 - `install.sh`, `uninstall.sh` and `setup.sh` with launchd agents and an
   optional nginx front end.
 
-[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/encoreshao/loop-x/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/encoreshao/loop-x/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/encoreshao/loop-x/compare/v0.19.0...v0.20.0
 [0.19.0]: https://github.com/encoreshao/loop-x/compare/v0.18.0...v0.19.0
