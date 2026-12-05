@@ -101,6 +101,8 @@ fn with_html_class(html: String, class: &str) -> String {
 const CHOOSER_CSS: &str = "<style>\
 html.chooser-mode .sidebar,html.chooser-mode .topbar,html.chooser-mode .ai-panel,html.chooser-mode .app-bg,html.chooser-mode .update-banner{display:none!important}\
 html.chooser-mode .content-area,html.chooser-mode .main-scroll,html.chooser-mode .wrap{margin:0;padding:0;max-width:none;border-radius:0;overflow:visible}\
+.chooser{color-scheme:dark;--md-primary:#0A84FF;--md-primary-container:#1B3A5E;--md-on-primary-container:#64B1FF;--md-surface-dim:#1C1C1E;--md-surface:#242426;\
+--md-on-surface:#F5F5F7;--md-on-surface-variant:#AEAEB2;--md-outline-variant:#3A3A3C}\
 .chooser{position:fixed;top:0;left:0;right:0;bottom:0;z-index:100;display:flex;overflow:auto;box-sizing:border-box;padding:2rem 1.25rem;color:var(--md-on-surface);\
 background:radial-gradient(900px 520px at 50% 18%,color-mix(in srgb,var(--md-primary) 14%,transparent),transparent 70%),var(--md-surface-dim)}\
 .chooser-inner{margin:auto;width:min(760px,100%);display:flex;flex-direction:column;align-items:center;gap:2.25rem;text-align:center}\
@@ -108,7 +110,7 @@ background:radial-gradient(900px 520px at 50% 18%,color-mix(in srgb,var(--md-pri
 .chooser-lang button,.chooser-lang .icon{color:var(--md-on-surface-variant)}\
 .chooser-mark{display:grid;place-items:center;margin:0 auto}\
 .chooser-mark .brand-mark{width:96px;height:96px}\
-.chooser-brand{display:flex;justify-content:center}.chooser-brand .brand-name-img{height:76px;width:auto}\
+.chooser-brand{display:flex;justify-content:center}.chooser-name{display:block;height:76px;width:auto}\
 .chooser h1{margin:.6rem 0 0;font-size:clamp(2rem,5vw,2.9rem);font-weight:750;letter-spacing:-.02em;line-height:1.1}\
 .chooser-sub{margin:.55rem 0 0;font-size:1.05rem;color:var(--md-on-surface-variant)}\
 .chooser-human{display:inline-flex;align-items:center;gap:.55rem;margin:1.1rem 0 0;padding:.4rem .95rem .4rem .75rem;border-radius:999px;font-size:.88rem;font-weight:600;letter-spacing:.01em;\
@@ -153,8 +155,7 @@ pub fn chooser_response(ctx: &UiCtx) -> UiResponse {
         )
     };
     let brand_name = format!(
-        "<img class='brand-name-img on-light' src='{}' alt='LoopX'><img class='brand-name-img on-dark' src='{}' alt='LoopX'>",
-        assets::brand_url("name-light.png"),
+        "<img class='chooser-name' src='{}' alt='LoopX'>",
         assets::brand_url("name.png")
     );
     let body = format!(
@@ -958,12 +959,12 @@ mod tests {
         }
         let f = fx(four());
         let body = page(&f, "/?mode=choose", None, None).body_text();
-        // One name image per background: white lettering for dark, ink lettering for light.
+        // The landing page is dark in either scheme, so it shows the white lettering only.
         assert!(
-            body.contains(&format!("src='{}'", assets::brand_url("name.png")))
-                && body.contains(&format!("src='{}'", assets::brand_url("name-light.png"))),
+            body.contains(&format!("<img class='chooser-name' src='{}'", assets::brand_url("name.png"))),
             "{body}"
         );
+        assert!(body.contains(".chooser{color-scheme:dark;"), "{body}");
         let unversioned = body.match_indices("/brand/").any(|(i, _)| !body[i..].split(['\'', '"']).next().unwrap().contains("?v="));
         assert!(!unversioned, "every brand image is versioned: {body}");
         assert!(body.contains("alt='LoopX'"));
