@@ -24,6 +24,8 @@ outputs/chat-docs/
 outputs/chat-pending/
 outputs/node-shims/
 outputs/agent-activity.json
+outputs/agent-activity/
+outputs/agent-trace.jsonl
 
 # The unified log every `claude` CLI invocation across this project writes
 # to (see crates/core/src/runner_util.rs append_unified_log,
