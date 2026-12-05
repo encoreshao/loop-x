@@ -2606,5 +2606,10 @@
   "Saved; leave empty to keep": "保存済み（空欄のままで維持）",
   "Short text goes to {model}.": "短いテキストは {model} で生成します。",
   "Not set up: short text goes to the selected AI CLI.": "未設定：短いテキストは選択中の AI CLI で生成します。",
-  "An OpenAI-compatible endpoint, such as a local model server, for short text: release summaries, merge request title rewrites and review memory. The selected AI CLI's quota then goes to the work itself, and it takes over whenever the endpoint fails. Use https, or http on localhost. Clear the URL to remove it.": "リリース概要、マージリクエストのタイトル書き直し、レビューメモリなどの短いテキスト用の OpenAI 互換エンドポイント（ローカルのモデルサーバーなど）。選択中の AI CLI のクォータは本来の作業に使われ、エンドポイントが失敗したときは AI CLI が引き継ぎます。https、または localhost の http を使ってください。URL を空にすると削除します。"
+  "An OpenAI-compatible endpoint, such as a local model server, for short text: release summaries, merge request title rewrites and review memory. The selected AI CLI's quota then goes to the work itself, and it takes over whenever the endpoint fails. Use https, or http on localhost. Clear the URL to remove it.": "リリース概要、マージリクエストのタイトル書き直し、レビューメモリなどの短いテキスト用の OpenAI 互換エンドポイント（ローカルのモデルサーバーなど）。選択中の AI CLI のクォータは本来の作業に使われ、エンドポイントが失敗したときは AI CLI が引き継ぎます。https、または localhost の http を使ってください。URL を空にすると削除します。",
+  "Installed": "インストール済み",
+  "No plugins installed.": "インストール済みのプラグインはありません。",
+  "No personal skills in ~/.claude/skills.": "~/.claude/skills に個人スキルはありません。",
+  "{plugins} plugins and {skills} personal skills available to Claude Code.": "Claude Code で使えるプラグイン {plugins} 個と個人スキル {skills} 個。",
+  "Personal skills": "個人スキル"
 }

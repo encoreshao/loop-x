@@ -128,29 +128,40 @@ fn marketplaces(config: &Path) -> BTreeMap<String, PathBuf> {
         .collect()
 }
 
-/// `name@marketplace` of every installed plugin.
-pub fn installed(config: &Path) -> BTreeSet<String> {
+/// `name@marketplace` of every installed plugin, with the folder it was installed to.
+fn installed_records(config: &Path) -> BTreeMap<String, Option<PathBuf>> {
     read_json(&config.join("plugins/installed_plugins.json"))
         .and_then(|v| v.get("plugins")?.as_object().cloned())
         .map(|m| {
             m.into_iter()
-                .filter(|(_, installs)| installs.as_array().is_some_and(|a| !a.is_empty()))
-                .map(|(id, _)| id)
+                .filter_map(|(id, installs)| {
+                    let first = installs.as_array()?.first()?.clone();
+                    let path = first
+                        .get("installPath")
+                        .and_then(Value::as_str)
+                        .map(PathBuf::from);
+                    Some((id, path))
+                })
                 .collect()
         })
         .unwrap_or_default()
 }
 
-fn is_recommended(name: &str, marketplace: &str) -> bool {
-    RECOMMENDED
-        .iter()
-        .any(|r| r.name == name && r.marketplace == marketplace)
+/// `name@marketplace` of every installed plugin.
+pub fn installed(config: &Path) -> BTreeSet<String> {
+    installed_records(config).into_keys().collect()
 }
 
-/// Every plugin of the added marketplaces, then the recommended ones whose
-/// marketplace is not added.
+fn is_recommended(name: &str) -> bool {
+    RECOMMENDED.iter().any(|r| r.name == name)
+}
+
+/// Every plugin of the added marketplaces, then installed plugins no added
+/// marketplace lists, then the recommended ones whose marketplace is not added
+/// and that are not installed under the same name from elsewhere.
 pub fn catalog(config: &Path) -> Vec<Plugin> {
-    let installed = installed(config);
+    let records = installed_records(config);
+    let installed: BTreeSet<&String> = records.keys().collect();
     let added = marketplaces(config);
     let mut out = Vec::new();
     for (marketplace, dir) in &added {
@@ -172,21 +183,46 @@ pub fn catalog(config: &Path) -> Vec<Plugin> {
                 marketplace: marketplace.clone(),
                 description: text("description").unwrap_or_default(),
                 category: text("category"),
-                recommended: is_recommended(name, marketplace),
+                recommended: is_recommended(name),
                 installed: installed.contains(&format!("{name}@{marketplace}")),
                 repo: None,
             });
         }
     }
+    for (id, path) in &records {
+        if out.iter().any(|p| &p.id() == id) {
+            continue;
+        }
+        let Some((name, marketplace)) = id.rsplit_once('@') else {
+            continue;
+        };
+        let manifest = path
+            .as_ref()
+            .and_then(|dir| read_json(&dir.join(".claude-plugin/plugin.json")));
+        let description = manifest
+            .as_ref()
+            .and_then(|m| m.get("description")?.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        out.push(Plugin {
+            name: name.to_string(),
+            marketplace: marketplace.to_string(),
+            description,
+            category: None,
+            recommended: is_recommended(name),
+            installed: true,
+            repo: None,
+        });
+    }
     for r in &RECOMMENDED {
-        if !added.contains_key(r.marketplace) {
+        let elsewhere = out.iter().any(|p| p.name == r.name && p.installed);
+        if !added.contains_key(r.marketplace) && !elsewhere {
             out.push(Plugin {
                 name: r.name.into(),
                 marketplace: r.marketplace.into(),
                 description: r.description.into(),
                 category: None,
                 recommended: true,
-                installed: installed.contains(&format!("{}@{}", r.name, r.marketplace)),
+                installed: false,
                 repo: Some(r.repo.into()),
             });
         }
@@ -194,16 +230,90 @@ pub fn catalog(config: &Path) -> Vec<Plugin> {
     out
 }
 
-/// The recommended plugins in their listed order.
+/// The recommended plugins in their listed order: the installed copy when one
+/// of that name is installed from any marketplace, else the listed one.
 pub fn recommended(catalog: &[Plugin]) -> Vec<&Plugin> {
     RECOMMENDED
         .iter()
         .filter_map(|r| {
             catalog
                 .iter()
-                .find(|p| p.name == r.name && p.marketplace == r.marketplace)
+                .find(|p| p.name == r.name && p.installed)
+                .or_else(|| {
+                    catalog
+                        .iter()
+                        .find(|p| p.name == r.name && p.marketplace == r.marketplace)
+                })
         })
         .collect()
+}
+
+/// Every installed plugin, by name.
+pub fn installed_plugins(catalog: &[Plugin]) -> Vec<&Plugin> {
+    let mut out: Vec<&Plugin> = catalog.iter().filter(|p| p.installed).collect();
+    out.sort_by(|a, b| {
+        a.name
+            .cmp(&b.name)
+            .then_with(|| a.marketplace.cmp(&b.marketplace))
+    });
+    out
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    pub path: PathBuf,
+}
+
+/// The `description` of a `SKILL.md` front matter, folded block scalars included.
+fn skill_description(text: &str) -> String {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return String::new();
+    }
+    let front: Vec<&str> = lines.take_while(|l| l.trim() != "---").collect();
+    let Some(i) = front.iter().position(|l| l.starts_with("description:")) else {
+        return String::new();
+    };
+    let value = front[i]["description:".len()..].trim();
+    let value = if value.is_empty() || value.starts_with('>') || value.starts_with('|') {
+        front[i + 1..]
+            .iter()
+            .take_while(|l| l.starts_with([' ', '\t']) || l.trim().is_empty())
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        value.to_string()
+    };
+    value.trim_matches(['"', '\'']).to_string()
+}
+
+/// Skills installed by hand under the profile's `skills` folder, by name.
+pub fn personal_skills(config: &Path) -> Vec<Skill> {
+    let Ok(entries) = std::fs::read_dir(config.join("skills")) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Skill> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                return None;
+            }
+            let file = e.path().join("SKILL.md");
+            let text = std::fs::read_to_string(&file).ok()?;
+            Some(Skill {
+                name,
+                description: skill_description(&text),
+                path: file,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    out
 }
 
 /// Plugins matching every word of `query` in their name, description,
@@ -413,6 +523,69 @@ mod tests {
         assert_eq!(sp.len(), 1);
         assert_eq!(sp[0].description, "From the catalog");
         assert!(sp[0].recommended && sp[0].repo.is_none());
+    }
+
+    #[test]
+    fn a_recommended_plugin_installed_from_another_marketplace_counts_as_installed() {
+        let d = profile(
+            json!([{"name": "superpowers", "description": "Mirrored copy"}]),
+            &["superpowers@demo", "code-review@elsewhere"],
+        );
+        let c = catalog(d.path());
+        let rec = recommended(&c);
+        let sp = rec.iter().find(|p| p.name == "superpowers").unwrap();
+        assert!(sp.installed && sp.marketplace == "demo", "{sp:?}");
+        let cr = rec.iter().find(|p| p.name == "code-review").unwrap();
+        assert!(cr.installed && cr.marketplace == "elsewhere", "{cr:?}");
+        assert_eq!(rec.len(), RECOMMENDED.len());
+        assert!(!c.iter().any(|p| p.name == "superpowers" && !p.installed));
+        assert_eq!(
+            job_args(Action::Uninstall, "code-review@elsewhere", d.path()).unwrap(),
+            ["plugin", "uninstall", "code-review@elsewhere"]
+        );
+    }
+
+    #[test]
+    fn installed_lists_every_installed_plugin_by_name() {
+        let d = profile(
+            json!([{"name": "deploy", "description": "Ships it"}]),
+            &["zeta@gone", "deploy@demo"],
+        );
+        let c = catalog(d.path());
+        let ids: Vec<_> = installed_plugins(&c).iter().map(|p| p.id()).collect();
+        assert_eq!(ids, ["deploy@demo", "zeta@gone"]);
+    }
+
+    #[test]
+    fn personal_skills_are_listed_with_their_description() {
+        let d = tempfile::tempdir().unwrap();
+        let skills = d.path().join("skills");
+        for (name, body) in [
+            (
+                "b-skill",
+                "---\nname: b-skill\ndescription: \"Does B\"\n---\nbody",
+            ),
+            ("a-skill", "---\ndescription: Does A\n---\n"),
+            ("no-front", "just text"),
+        ] {
+            std::fs::create_dir_all(skills.join(name)).unwrap();
+            std::fs::write(skills.join(name).join("SKILL.md"), body).unwrap();
+        }
+        std::fs::create_dir_all(skills.join("empty-dir")).unwrap();
+        std::fs::create_dir_all(skills.join(".trash/old")).unwrap();
+        std::fs::write(skills.join(".trash/old/SKILL.md"), "x").unwrap();
+        let got: Vec<_> = personal_skills(d.path())
+            .into_iter()
+            .map(|s| (s.name, s.description))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("a-skill".to_string(), "Does A".to_string()),
+                ("b-skill".to_string(), "Does B".to_string()),
+                ("no-front".to_string(), String::new()),
+            ]
+        );
     }
 
     #[test]

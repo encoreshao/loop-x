@@ -213,8 +213,57 @@ fn last_job_note(ctx: &UiCtx) -> String {
     format!("<div class='flash {class}'><p>{}</p></div>", pyfmt::escape(&message))
 }
 
-/// "Recommended" and "Find plugins": Claude Code plugins the user can install.
-fn plugins_html(ctx: &UiCtx, installing_setup: bool) -> (String, String) {
+/// Every installed plugin, with its Uninstall button, then the hand-installed skills.
+fn installed_html(ctx: &UiCtx, catalog: &[Plugin], busy: Option<&str>, csrf: &str) -> String {
+    use loopx_core::skill_catalog;
+    let plugins = skill_catalog::installed_plugins(catalog);
+    let plugins_html = if plugins.is_empty() {
+        format!("<p class='section-subtitle'>{}</p>", pyfmt::escape(&ctx.t("No plugins installed.")))
+    } else {
+        plugin_table(ctx, &plugin_rows(ctx, &plugins, busy, csrf))
+    };
+    let config = skill_catalog::config_dir(&ctx.state.user_home);
+    let skills = skill_catalog::personal_skills(&config);
+    let skills_html = if skills.is_empty() {
+        format!(
+            "<p class='section-subtitle'>{}</p>",
+            pyfmt::escape(&ctx.t("No personal skills in ~/.claude/skills."))
+        )
+    } else {
+        let rows: String = skills
+            .iter()
+            .map(|sk| {
+                format!(
+                    "<tr><td><strong>{}</strong><div class='plugin-source'>{}</div></td><td>{}</td></tr>",
+                    pyfmt::escape(&sk.name),
+                    pyfmt::escape(&match sk.path.strip_prefix(&ctx.state.user_home) {
+                        Ok(rel) => format!("~/{}", rel.display()),
+                        Err(_) => sk.path.display().to_string(),
+                    }),
+                    pyfmt::escape(&sk.description),
+                )
+            })
+            .collect();
+        format!(
+            "<div class='table-wrap'><table class='daemons plugins'>\
+<thead><tr><th>{}</th><th>{}</th></tr></thead><tbody>{rows}</tbody></table></div>",
+            pyfmt::escape(&ctx.t("Skill")),
+            pyfmt::escape(&ctx.t("What it does")),
+        )
+    };
+    format!(
+        "<p class='section-subtitle'>{}</p>{plugins_html}<h3>{}</h3>{skills_html}",
+        pyfmt::escape(&ctx.tf(
+            "{plugins} plugins and {skills} personal skills available to Claude Code.",
+            &[("plugins", &plugins.len().to_string()), ("skills", &skills.len().to_string())],
+        )),
+        pyfmt::escape(&ctx.t("Personal skills")),
+    )
+}
+
+/// "Recommended", "Find plugins" and "Installed": Claude Code plugins the user can
+/// install, and what is already installed.
+fn plugins_html(ctx: &UiCtx, installing_setup: bool) -> (String, String, String) {
     use loopx_core::skill_catalog;
     let config = skill_catalog::config_dir(&ctx.state.user_home);
     let catalog = skill_catalog::catalog(&config);
@@ -274,7 +323,8 @@ fn plugins_html(ctx: &UiCtx, installing_setup: bool) -> (String, String) {
             plugin_table(ctx, &plugin_rows(ctx, &hits, busy.as_deref(), &csrf))
         }
     };
-    (recommended_html, format!("{form}{results}"))
+    let installed = installed_html(ctx, &catalog, busy.as_deref(), &csrf);
+    (recommended_html, format!("{form}{results}"), installed)
 }
 
 pub fn skills_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
@@ -356,12 +406,13 @@ onkeydown=\"if (event.key === 'Enter' || event.key === ' ') {{ event.preventDefa
             pyfmt::escape(&ctx.t("What it does"))
         )
     };
-    let (recommended_html, search_html) = plugins_html(ctx, installing);
+    let (recommended_html, search_html, installed_html) = plugins_html(ctx, installing);
     let mut scope = Scope::new(ctx.lang);
     scope
         .var("flash_html", flash_html(flash, flash_ok))
         .var("recommended_html", recommended_html)
         .var("search_html", search_html)
+        .var("installed_html", installed_html)
         .var("skills_html", skills_html);
     Template::named("settings_skills_body")
         .render(&scope)
@@ -519,7 +570,7 @@ mod tests {
     fn recommended_plugins_are_offered_and_never_installed_by_the_page() {
         let user = tempfile::tempdir().unwrap();
         let html = page_at(user.path(), "/settings?view=skills", "claude");
-        let rec = &html[html.find("<h2>Recommended").unwrap()..html.find("<h2>Required skills").unwrap()];
+        let rec = &html[html.find("<h2>Recommended").unwrap()..html.find("<h2>Installed").unwrap()];
         assert!(rec.contains("encore-skills") && rec.contains("action='/skills/install'"), "{rec}");
         for id in ["superpowers@superpowers-marketplace", "code-review@claude-plugins-official"] {
             assert!(rec.contains(&format!("name='plugin' value='{id}'")), "{id}: {rec}");
@@ -545,7 +596,7 @@ mod tests {
         assert!(html.contains("working…"), "{html}");
         assert!(!html.contains("value='superpowers@superpowers-marketplace'"), "{html}");
         assert!(html.contains("value='code-review@claude-plugins-official'"), "{html}");
-        let rec = |h: &str| h[h.find("<h2>Recommended").unwrap()..h.find("<h2>Required skills").unwrap()].to_string();
+        let rec = |h: &str| h[h.find("<h2>Recommended").unwrap()..h.find("<h2>Installed").unwrap()].to_string();
         assert!(rec(&html).contains(" disabled>"), "{html}");
         assert!(html.contains("location.reload"), "{html}");
 
@@ -581,6 +632,32 @@ mod tests {
     }
 
     #[test]
+    fn installed_lists_plugins_from_any_marketplace_and_personal_skills() {
+        let user = tempfile::tempdir().unwrap();
+        marketplace(user.path(), &["deploy@demo", "superpowers@claude-plugins-official"]);
+        let skill = user.path().join(".claude/skills/my-skill");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "---\ndescription: Does <i>mine</i>\n---\n").unwrap();
+        let html = page_at(user.path(), "/settings?view=skills", "claude");
+        let rec = &html[html.find("<h2>Recommended").unwrap()..html.find("<h2>Installed").unwrap()];
+        assert!(rec.contains("name='plugin' value='superpowers@claude-plugins-official'"), "{rec}");
+        assert!(!rec.contains("superpowers@superpowers-marketplace"), "{rec}");
+        let inst = &html[html.find("<h2>Installed").unwrap()..html.find("<h2>Required skills").unwrap()];
+        for id in ["deploy@demo", "superpowers@claude-plugins-official"] {
+            assert!(inst.contains(&format!("name='plugin' value='{id}'")), "{id}: {inst}");
+        }
+        assert!(!inst.contains("lint-helper"), "{inst}");
+        assert!(inst.contains("my-skill") && inst.contains("Does &lt;i&gt;mine&lt;/i&gt;"), "{inst}");
+        assert!(inst.contains("~/.claude/skills/my-skill/SKILL.md"), "{inst}");
+
+        let empty = tempfile::tempdir().unwrap();
+        let html = page_at(empty.path(), "/settings?view=skills", "claude");
+        let inst = &html[html.find("<h2>Installed").unwrap()..html.find("<h2>Required skills").unwrap()];
+        assert!(inst.contains("No plugins installed."), "{inst}");
+        assert!(inst.contains("No personal skills"), "{inst}");
+    }
+
+    #[test]
     fn skills_installed_as_plugins_are_installed_and_show_where_they_are() {
         let user = tempfile::tempdir().unwrap();
         let config = user.path().join(".claude");
@@ -600,7 +677,8 @@ mod tests {
         }});
         std::fs::write(config.join("plugins/installed_plugins.json"), record.to_string()).unwrap();
         let html = page(user.path());
-        assert_eq!(html.matches("pill pill-green").count(), 3, "{html}");
+        let required = &html[html.find("<h2>Required skills").unwrap()..];
+        assert_eq!(required.matches("pill pill-green").count(), 3, "{html}");
         assert!(!html.contains("/plugin install"), "{html}");
         for file in ["1.0.0/skills/video-scout/SKILL.md", "abc123/skills/inspire-showcase/SKILL.md"] {
             assert!(html.contains(file), "{file}: {html}");

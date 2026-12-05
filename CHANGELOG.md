@@ -14,6 +14,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Added
 
 - Settings → AI CLI → Utility model: an optional OpenAI-compatible endpoint (a hosted API or a local model server) writes release summaries, merge request title rewrites and review memory, so the selected CLI's quota goes to the work itself; the key is kept in the Keychain, and the selected CLI takes over whenever the endpoint fails.
+- Settings → Skills → Installed: every installed Claude Code plugin, whichever marketplace it came from, with Uninstall, and the personal skills in `~/.claude/skills`.
 - Settings → Skills: search the plugin catalogs of your Claude Code marketplaces and install or uninstall plugins from the page, with encore-skills, superpowers and Anthropic's official development plugins recommended (nothing is installed until you choose to).
 - Settings → AI CLI → ACP agent (experimental): loops can run any agent that speaks the Agent Client Protocol, started from a command you set. LoopX answers the permission requests it receives (edits only inside the run's folders) and records the cost the agent reports; chat, Inbox Triage and plugins stay on Claude Code.
 - Settings → AI CLI → Fallback CLI: scheduled runs held back by a usage pause run on another installed CLI instead, and a run that reaches its CLI's usage limit part way through is run again once on the fallback with a note on where it stopped; the activity feed names the CLI a run moved to.
@@ -28,6 +29,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 - Issue loop › Projects › GitLab: once a GitLab account is added under Connectors, Add project picks that account instead of an instance and access bundle, and the project uses the account's URL and token.
 - Issue loop: when a GitLab comment asks you to choose between options, it now closes with a polite request for your view instead of an imperative "Reply with …" line.
+
+### Fixed
+
+- Settings → Skills → Recommended: a recommended plugin installed from a different marketplace (such as superpowers from the official one) now shows as installed.
 
 ## [0.21.0] - 2026-12-04
 

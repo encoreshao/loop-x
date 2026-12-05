@@ -2606,5 +2606,10 @@
   "Saved; leave empty to keep": "Enregistrée ; laissez vide pour la conserver",
   "Short text goes to {model}.": "Les textes courts passent par {model}.",
   "Not set up: short text goes to the selected AI CLI.": "Non configuré : les textes courts passent par l’AI CLI sélectionnée.",
-  "An OpenAI-compatible endpoint, such as a local model server, for short text: release summaries, merge request title rewrites and review memory. The selected AI CLI's quota then goes to the work itself, and it takes over whenever the endpoint fails. Use https, or http on localhost. Clear the URL to remove it.": "Un point de terminaison compatible OpenAI, par exemple un serveur de modèles local, pour les textes courts : résumés de version, réécriture des titres de merge request et mémoire des revues. Le quota de l’AI CLI sélectionnée va alors au travail lui-même, et elle prend le relais dès que le point de terminaison échoue. Utilisez https, ou http sur localhost. Videz l’URL pour le supprimer."
+  "An OpenAI-compatible endpoint, such as a local model server, for short text: release summaries, merge request title rewrites and review memory. The selected AI CLI's quota then goes to the work itself, and it takes over whenever the endpoint fails. Use https, or http on localhost. Clear the URL to remove it.": "Un point de terminaison compatible OpenAI, par exemple un serveur de modèles local, pour les textes courts : résumés de version, réécriture des titres de merge request et mémoire des revues. Le quota de l’AI CLI sélectionnée va alors au travail lui-même, et elle prend le relais dès que le point de terminaison échoue. Utilisez https, ou http sur localhost. Videz l’URL pour le supprimer.",
+  "Installed": "Installés",
+  "No plugins installed.": "Aucun plugin installé.",
+  "No personal skills in ~/.claude/skills.": "Aucun skill personnel dans ~/.claude/skills.",
+  "{plugins} plugins and {skills} personal skills available to Claude Code.": "{plugins} plugins et {skills} skills personnels disponibles pour Claude Code.",
+  "Personal skills": "Skills personnels"
 }

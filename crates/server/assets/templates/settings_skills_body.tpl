@@ -17,6 +17,10 @@
 ⟦recommended_html⟧
 </section>
 <section class="card">
+<div class="section-header">⟦_SECTION_ICON_SKILLS⟧<h2>⟦html.escape(_t('Installed'))⟧</h2></div>
+⟦installed_html⟧
+</section>
+<section class="card">
 <div class="section-header">⟦_SECTION_ICON_SKILLS⟧<h2>⟦html.escape(_t('Required skills'))⟧</h2></div>
 ⟦skills_html⟧
 </section>

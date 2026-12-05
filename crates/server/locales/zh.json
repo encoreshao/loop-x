@@ -2606,5 +2606,10 @@
   "Saved; leave empty to keep": "已保存；留空则保留",
   "Short text goes to {model}.": "短文本由 {model} 生成。",
   "Not set up: short text goes to the selected AI CLI.": "未设置：短文本由所选的 AI CLI 生成。",
-  "An OpenAI-compatible endpoint, such as a local model server, for short text: release summaries, merge request title rewrites and review memory. The selected AI CLI's quota then goes to the work itself, and it takes over whenever the endpoint fails. Use https, or http on localhost. Clear the URL to remove it.": "用于短文本（发布摘要、合并请求标题改写和评审记忆）的 OpenAI 兼容端点，例如本地模型服务器。这样所选 AI CLI 的配额就留给真正的工作，端点失败时由 AI CLI 接管。请使用 https，或 localhost 上的 http。清空 URL 即可移除。"
+  "An OpenAI-compatible endpoint, such as a local model server, for short text: release summaries, merge request title rewrites and review memory. The selected AI CLI's quota then goes to the work itself, and it takes over whenever the endpoint fails. Use https, or http on localhost. Clear the URL to remove it.": "用于短文本（发布摘要、合并请求标题改写和评审记忆）的 OpenAI 兼容端点，例如本地模型服务器。这样所选 AI CLI 的配额就留给真正的工作，端点失败时由 AI CLI 接管。请使用 https，或 localhost 上的 http。清空 URL 即可移除。",
+  "Installed": "已安装",
+  "No plugins installed.": "尚未安装任何插件。",
+  "No personal skills in ~/.claude/skills.": "~/.claude/skills 中没有个人技能。",
+  "{plugins} plugins and {skills} personal skills available to Claude Code.": "Claude Code 可用的 {plugins} 个插件和 {skills} 个个人技能。",
+  "Personal skills": "个人技能"
 }
