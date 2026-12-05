@@ -412,15 +412,58 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
         }
     }
     let roster = super::usage_roster::card(ctx);
+    let utility = utility_model_card(ctx, csrf);
     if current == "claude" {
         format!(
-            "<div class='grid'>{panel}{}{roster}{}</div>",
+            "<div class='grid'>{panel}{}{roster}{}{utility}</div>",
             super::claude_account::card(ctx),
             claude_accounts_card(ctx, csrf)
         )
     } else {
-        format!("<div class='grid'>{panel}{roster}</div>")
+        format!("<div class='grid'>{panel}{roster}{utility}</div>")
     }
+}
+
+/// "Utility model": an OpenAI-compatible endpoint for short text, so the
+/// selected CLI's quota goes to the work itself. The key lives in the Keychain.
+fn utility_model_card(ctx: &UiCtx, csrf: &str) -> String {
+    use loopx_core::utility_model;
+    let stored = utility_model::load(&ctx.state.ai_cli_config_path());
+    let has_key = crate::ui::voice::secret_store(ctx.state)
+        .get(utility_model::KEY_ACCOUNT)
+        .ok()
+        .flatten()
+        .is_some();
+    let state = match &stored {
+        Some(m) => ctx.tf("Short text goes to {model}.", &[("model", &m.model)]),
+        None => ctx.t("Not set up: short text goes to the selected AI CLI."),
+    };
+    let key_placeholder = if has_key {
+        ctx.t("Saved; leave empty to keep")
+    } else {
+        ctx.t("Optional")
+    };
+    format!(
+        "<section class='card utility-model'><div class='section-header'>{icon}<h2>{title}</h2></div>\
+<p class='section-subtitle'>{subtitle}</p>\
+<form method='post' action='/ai-cli/utility-model' class='utility-model-form'>{csrf}\
+<label><span>{url_label}</span><input type='url' name='base_url' value='{url}' placeholder='http://localhost:11434/v1' spellcheck='false' autocomplete='off'></label>\
+<label><span>{model_label}</span><input type='text' name='model' value='{model}' spellcheck='false' autocomplete='off'></label>\
+<label><span>{key_label}</span><input type='password' name='api_key' placeholder='{key_placeholder}' autocomplete='off'></label>\
+<button type='submit' class='btn btn-neutral'>{save}</button></form>\
+<p class='utility-model-state'>{state}</p></section>",
+        icon = consts::ds("_SECTION_ICON_AI_CLI"),
+        title = pyfmt::escape(&ctx.t("Utility model")),
+        subtitle = pyfmt::escape(&ctx.t("An OpenAI-compatible endpoint, such as a local model server, for short text: release summaries, merge request title rewrites and review memory. The selected AI CLI's quota then goes to the work itself, and it takes over whenever the endpoint fails. Use https, or http on localhost. Clear the URL to remove it.")),
+        url_label = pyfmt::escape(&ctx.t("Endpoint URL")),
+        url = pyfmt::escape(stored.as_ref().map_or("", |m| m.base_url.as_str())),
+        model_label = pyfmt::escape(&ctx.t("Model")),
+        model = pyfmt::escape(stored.as_ref().map_or("", |m| m.model.as_str())),
+        key_label = pyfmt::escape(&ctx.t("API key")),
+        key_placeholder = pyfmt::escape(&key_placeholder),
+        save = pyfmt::escape(&ctx.t("Save")),
+        state = pyfmt::escape(&state),
+    )
 }
 
 /// "Claude accounts": the account runs start on, the extra signed-in accounts a

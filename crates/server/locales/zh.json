@@ -2598,5 +2598,13 @@
   "Recommended": "推荐",
   "Skills worth having for development work. Nothing is installed until you choose to.": "适合开发工作的技能。在你选择之前不会安装任何内容。",
   "Find plugins": "查找插件",
-  "Find and install Claude Code plugins and skills, and check the skills LoopX itself depends on.": "查找并安装 Claude Code 插件和技能，并检查 LoopX 本身依赖的技能。"
+  "Find and install Claude Code plugins and skills, and check the skills LoopX itself depends on.": "查找并安装 Claude Code 插件和技能，并检查 LoopX 本身依赖的技能。",
+  "Model": "模型",
+  "Optional": "可选",
+  "Utility model": "辅助模型",
+  "Endpoint URL": "端点 URL",
+  "Saved; leave empty to keep": "已保存；留空则保留",
+  "Short text goes to {model}.": "短文本由 {model} 生成。",
+  "Not set up: short text goes to the selected AI CLI.": "未设置：短文本由所选的 AI CLI 生成。",
+  "An OpenAI-compatible endpoint, such as a local model server, for short text: release summaries, merge request title rewrites and review memory. The selected AI CLI's quota then goes to the work itself, and it takes over whenever the endpoint fails. Use https, or http on localhost. Clear the URL to remove it.": "用于短文本（发布摘要、合并请求标题改写和评审记忆）的 OpenAI 兼容端点，例如本地模型服务器。这样所选 AI CLI 的配额就留给真正的工作，端点失败时由 AI CLI 接管。请使用 https，或 localhost 上的 http。清空 URL 即可移除。"
 }

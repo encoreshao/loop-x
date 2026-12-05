@@ -2,7 +2,8 @@
 
 use super::job::{self, ChatTurn};
 use super::ReleaseError;
-use crate::agents::sealed::{sealed_call, storable_message, SealedHooks};
+use crate::agents::sealed::{storable_message, SealedHooks};
+use crate::utility_model::short_text_call;
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::Path;
@@ -113,7 +114,7 @@ pub fn refine(
             let _ = writeln!(f, "{m}");
         }
     };
-    let result = sealed_call(
+    let result = short_text_call(
         &prompt(&title, &description, request),
         180.0,
         &mut log,

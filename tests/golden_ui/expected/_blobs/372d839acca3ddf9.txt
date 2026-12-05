@@ -1932,8 +1932,14 @@ ul.plain li { font-size: 0.9rem; }
 .claude-acct-add label { display: grid; gap: 0.35rem; margin: 0; min-width: 0; font-size: 0.85rem; color: var(--md-on-surface-variant); }
 .claude-accts .claude-acct-add input[type='text'] { width: 100%; box-sizing: border-box; height: 2.75rem; padding: 0 0.9rem; border-radius: 12px; font-size: 0.95rem; }
 .claude-acct-add .btn { height: 2.75rem; padding-top: 0; padding-bottom: 0; font-size: 0.9rem; white-space: nowrap; }
+.utility-model-form { display: grid; grid-template-columns: 2fr 1fr 1fr auto; gap: 0.75rem 1rem; align-items: end; margin: 0; }
+.utility-model-form label { display: grid; gap: 0.35rem; margin: 0; min-width: 0; font-size: 0.85rem; color: var(--md-on-surface-variant); }
+.utility-model .utility-model-form input { width: 100%; box-sizing: border-box; height: 2.75rem; padding: 0 0.9rem; border-radius: 12px; font-size: 0.95rem; }
+.utility-model-form .btn { height: 2.75rem; padding-top: 0; padding-bottom: 0; font-size: 0.9rem; white-space: nowrap; }
+.utility-model-state { margin: 0.75rem 0 0; font-size: 0.85rem; color: var(--md-on-surface-variant); }
 @media (max-width: 720px) {
   .claude-acct-add { grid-template-columns: 1fr; }
+  .utility-model-form { grid-template-columns: 1fr; }
   .claude-accts .claude-acct-pref { flex-wrap: wrap; }
 }
 .lazy-stale { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.75rem; font-size: 0.8rem; color: var(--md-on-surface-variant); }
@@ -2736,6 +2742,7 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
    "broken"), just visibly muted while scanning the list. */
 .topic-settings-row.is-disabled { opacity: 0.6; }
 .claude-acct-add input[type='text'],
+.utility-model-form input,
 .daemon-action-form input[type='text'],
 .daemon-action-form input[type='password'],
 .daemon-action-form input[type='time'],
@@ -3090,6 +3097,7 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .custom-select-option:hover,
 .custom-select-option:focus-visible { background: var(--md-primary); color: #fff; outline: none; }
 .claude-acct-add input[type='text']:focus,
+.utility-model-form input:focus,
 .daemon-action-form input[type='text']:focus,
 .daemon-action-form input[type='password']:focus,
 .daemon-action-form select:focus,

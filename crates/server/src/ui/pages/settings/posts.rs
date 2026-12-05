@@ -43,6 +43,7 @@ pub fn register(r: &mut Registry) {
     r.post("/ai-cli/usage-pause", ai_cli_usage_pause);
     r.post("/ai-cli/fallback", ai_cli_fallback);
     r.post("/ai-cli/acp-agent", ai_cli_acp_agent);
+    r.post("/ai-cli/utility-model", ai_cli_utility_model);
     r.post("/ai-cli/concurrency", ai_cli_concurrency);
     r.post("/ai-cli/auto-switch", ai_cli_auto_switch);
     r.post("/ai-cli/accounts/add", ai_cli_account_add);
@@ -543,6 +544,28 @@ fn ai_cli_acp_agent(ctx: &UiCtx) -> UiResponse {
     )
 }
 
+fn ai_cli_utility_model(ctx: &UiCtx) -> UiResponse {
+    use loopx_core::utility_model;
+    let form = ctx.form();
+    let path = ctx.state.ai_cli_config_path();
+    let store = crate::ui::voice::secret_store(ctx.state);
+    let saved = utility_model::save(
+        form.first("base_url").unwrap_or(""),
+        form.first("model").unwrap_or(""),
+        &path,
+    )
+    .and_then(|msg| {
+        let key = form.first("api_key").unwrap_or("").trim();
+        if utility_model::load(&path).is_none() {
+            store.delete(utility_model::KEY_ACCOUNT).map_err(|e| e.to_string())?;
+        } else if !key.is_empty() {
+            store.set(utility_model::KEY_ACCOUNT, key).map_err(|e| e.to_string())?;
+        }
+        Ok(msg)
+    });
+    result(saved, "/settings?tab=ai-cli")
+}
+
 fn ai_cli_auto_switch(ctx: &UiCtx) -> UiResponse {
     // A checkbox is only sent when it is ticked.
     let on = ctx.form().first("enabled").is_some();
@@ -800,6 +823,39 @@ mod tests {
         assert!(page.contains("value='npx some-agent --acp'"), "{page}");
         assert_eq!(post(&st, url, "csrf_token=tok&command=").status, 303);
         assert_eq!(cfg(), json!({"cli": "acp"}));
+    }
+
+    #[test]
+    fn the_ai_cli_tab_stores_the_utility_model_with_its_key_in_the_keychain() {
+        use loopx_core::utility_model::KEY_ACCOUNT;
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        std::fs::write(d.path().join("ai_cli.json"), r#"{"cli": "claude"}"#).unwrap();
+        let url = "/ai-cli/utility-model";
+        let store = crate::ui::voice::secret_store(&st);
+        let cfg = || -> Value {
+            serde_json::from_str(&std::fs::read_to_string(d.path().join("ai_cli.json")).unwrap()).unwrap()
+        };
+        let page = || st.registry.dispatch(&st, &UiRequest::get("/settings?tab=ai-cli")).unwrap().body_text();
+        assert!(page().contains("action='/ai-cli/utility-model'"));
+        assert_eq!(post(&st, url, "base_url=http%3A%2F%2Flocalhost%3A11434%2Fv1&model=m").status, 403);
+        let body = "csrf_token=tok&base_url=http%3A%2F%2Flocalhost%3A11434%2Fv1%2F&model=small&api_key=sk-1";
+        assert_eq!(post(&st, url, body).status, 303);
+        assert_eq!(cfg()["utility_model"], json!({"base_url": "http://localhost:11434/v1", "model": "small"}));
+        assert_eq!(store.get(KEY_ACCOUNT).unwrap().as_deref(), Some("sk-1"));
+        let html = page();
+        assert!(html.contains("value='http://localhost:11434/v1'") && html.contains("value='small'"), "{html}");
+        assert!(!html.contains("sk-1"));
+        let keep = "csrf_token=tok&base_url=http%3A%2F%2Flocalhost%3A11434%2Fv1&model=other&api_key=";
+        assert_eq!(post(&st, url, keep).status, 303);
+        assert_eq!(store.get(KEY_ACCOUNT).unwrap().as_deref(), Some("sk-1"));
+        let insecure = "csrf_token=tok&base_url=http%3A%2F%2Fexample.com%2Fv1&model=x&api_key=sk-2";
+        post(&st, url, insecure);
+        assert_eq!(cfg()["utility_model"]["model"], "other");
+        assert_eq!(store.get(KEY_ACCOUNT).unwrap().as_deref(), Some("sk-1"));
+        assert_eq!(post(&st, url, "csrf_token=tok&base_url=&model=other").status, 303);
+        assert_eq!(cfg(), json!({"cli": "claude"}));
+        assert_eq!(store.get(KEY_ACCOUNT).unwrap(), None);
     }
 
     #[test]

@@ -663,10 +663,10 @@ pub fn refresh_if_due(
     raised
 }
 
-/// The real distiller: one sealed call on the selected CLI.
+/// The real distiller: the utility model, or one sealed call on the selected CLI.
 pub fn sealed_distill(notes: &[ReviewNote]) -> Result<Vec<String>, String> {
     let mut log = |_: &str| {};
-    crate::agents::sealed::sealed_call(
+    crate::utility_model::short_text_call(
         &distill_prompt(notes),
         120.0,
         &mut log,

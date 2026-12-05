@@ -179,6 +179,7 @@ pub mod topics;
 pub mod ui_check;
 pub mod update_check;
 pub mod user_memory;
+pub mod utility_model;
 pub mod verify_commands;
 pub mod voice;
 pub mod webhooks;

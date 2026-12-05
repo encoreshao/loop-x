@@ -136,7 +136,7 @@ pub fn set_acp_agent_command(command: &str, path: &Path) -> Result<String, Strin
 }
 
 /// Rewrites one key of the file, keeping the others.
-fn update_config(path: &Path, key: &str, value: Option<Value>) -> Result<(), String> {
+pub(crate) fn update_config(path: &Path, key: &str, value: Option<Value>) -> Result<(), String> {
     let mut config = load_config(path);
     match value {
         Some(v) => config.insert(key.into(), v),

@@ -2,7 +2,8 @@
 
 use super::collect::Change;
 use super::ReleaseError;
-use crate::agents::sealed::{sealed_call, storable_message, SealedHooks};
+use crate::agents::sealed::{storable_message, SealedHooks};
+use crate::utility_model::short_text_call;
 use serde::Deserialize;
 
 const INSTRUCTIONS: &str = include_str!("../../../../instructions/loopx/release-mr.md");
@@ -84,7 +85,7 @@ pub fn summarize(
     log: &mut dyn FnMut(&str),
 ) -> Result<Summary, ReleaseError> {
     let cli = crate::ai_cli_config::selected_cli();
-    let result = sealed_call(&prompt(changes), 180.0, log, Some(0.5), hooks)
+    let result = short_text_call(&prompt(changes), 180.0, log, Some(0.5), hooks)
         .map_err(|e| ReleaseError::Other(storable_message(&cli, &e)))?;
     parse(&result.text)
 }
