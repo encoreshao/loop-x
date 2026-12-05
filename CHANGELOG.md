@@ -32,6 +32,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Settings → Skills: setting up encore-skills works from the installed app on a Mac without a LoopX source checkout (it failed with "setup.sh not found").
 - Issue loop: a single-issue run (a follow-up timer, Run now) on an issue that is already closed no longer runs the agent or posts a Slack report; it cancels the issue's waiting timers instead. Single-issue Slack reports now show the issue's title and link.
 - Settings → Skills → Recommended: a recommended plugin installed from a different marketplace (such as superpowers from the official one) now shows as installed.
 

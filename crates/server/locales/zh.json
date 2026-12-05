@@ -660,7 +660,7 @@
   "required": "必填",
   "run-loop-now.sh not found at {path}": "在 {path} 未找到 run-loop-now.sh",
   "setup in progress…": "正在安装…",
-  "setup.sh not found at {path}": "在 {path} 未找到 setup.sh",
+  "Could not write the setup script: {error}": "无法写入安装脚本：{error}",
   "target branch": "目标分支",
   "test command": "测试命令",
   "topic name": "主题名称",

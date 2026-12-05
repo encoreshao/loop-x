@@ -660,7 +660,7 @@
   "required": "obligatoire",
   "run-loop-now.sh not found at {path}": "run-loop-now.sh introuvable à l'emplacement {path}",
   "setup in progress…": "installation en cours…",
-  "setup.sh not found at {path}": "setup.sh introuvable à l'emplacement {path}",
+  "Could not write the setup script: {error}": "Impossible d’écrire le script d’installation : {error}",
   "target branch": "branche cible",
   "test command": "commande de test",
   "topic name": "nom du sujet",

@@ -105,6 +105,8 @@ fn return_to(form: &Form) -> String {
 
 // ---- skills ---------------------------------------------------------------------------
 
+const ENCORE_SKILLS_SETUP: &str = include_str!("../../../../../../bin/scripts/setup.sh");
+
 fn skills_install(ctx: &UiCtx) -> UiResponse {
     let loc = "/settings?view=skills";
     let status_path = install_status_path(ctx);
@@ -112,18 +114,19 @@ fn skills_install(ctx: &UiCtx) -> UiResponse {
     {
         return plain(false, ctx.t("A setup is already in progress"), loc);
     }
-    let script = ctx.state.repo_root.join("bin").join("scripts").join("setup.sh");
-    if !script.exists() {
+    // Embedded so the installed app, which has no repository checkout, can run it.
+    let outputs = ctx.state.repo_root.join("outputs");
+    let script = outputs.join("encore-skills-setup.sh");
+    if let Err(e) = std::fs::create_dir_all(&outputs)
+        .and_then(|_| std::fs::write(&script, ENCORE_SKILLS_SETUP))
+    {
         return plain(
             false,
-            ctx.tf("setup.sh not found at {path}", &[("path", &script.display().to_string())]),
+            ctx.tf("Could not write the setup script: {error}", &[("error", &e.to_string())]),
             loc,
         );
     }
-    let log = ctx.state.repo_root.join("outputs").join("skills_install.log");
-    if let Some(dir) = log.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
+    let log = outputs.join("skills_install.log");
     let _ = status::write_status(&status_path, "installing", &[]);
     if ctx.state.spawn_processes {
         use std::os::unix::process::CommandExt;
@@ -136,7 +139,7 @@ fn skills_install(ctx: &UiCtx) -> UiResponse {
             )
         };
         let command = format!(
-            "{} >>{} 2>&1; ec=$?; if [ $ec -eq 0 ]; then {}; else {}; fi",
+            "bash {} >>{} 2>&1; ec=$?; if [ $ec -eq 0 ]; then {}; else {}; fi",
             q(&script.display().to_string()),
             q(&log.display().to_string()),
             write("done"),
@@ -729,6 +732,18 @@ mod tests {
         let loops: Value =
             serde_json::from_str(&std::fs::read_to_string(dir.join("loops.json")).unwrap()).unwrap();
         loops[0]["schedule"].clone()
+    }
+
+    #[test]
+    fn encore_skills_setup_runs_without_a_repository_checkout() {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        assert!(!d.path().join("bin/scripts/setup.sh").exists());
+        assert_eq!(post(&st, "/skills/install", "csrf_token=tok").status, 303);
+        let status = loopx_core::status::read_status(&d.path().join("outputs/skills_install_status.json"));
+        assert_eq!(status["state"], "installing", "{status}");
+        let script = std::fs::read_to_string(d.path().join("outputs/encore-skills-setup.sh")).unwrap();
+        assert!(script.contains("encoreshao/encore-skills"), "{script}");
     }
 
     #[test]

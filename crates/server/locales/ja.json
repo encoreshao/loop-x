@@ -660,7 +660,7 @@
   "required": "必須",
   "run-loop-now.sh not found at {path}": "{path} に run-loop-now.sh が見つかりません",
   "setup in progress…": "セットアップ中…",
-  "setup.sh not found at {path}": "{path} に setup.sh が見つかりません",
+  "Could not write the setup script: {error}": "セットアップスクリプトを書き込めませんでした: {error}",
   "target branch": "ターゲットブランチ",
   "test command": "テストコマンド",
   "topic name": "トピック名",
