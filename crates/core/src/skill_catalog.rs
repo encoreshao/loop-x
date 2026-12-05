@@ -356,6 +356,7 @@ pub fn search<'a>(catalog: &'a [Plugin], query: &str, limit: usize) -> Vec<&'a P
 pub enum Action {
     Install,
     Uninstall,
+    AddMarketplace,
 }
 
 impl Action {
@@ -363,12 +364,48 @@ impl Action {
         match self {
             Action::Install => "install",
             Action::Uninstall => "uninstall",
+            Action::AddMarketplace => "add-marketplace",
         }
     }
 }
 
+/// `owner/repo` from a GitHub repository name or URL; `None` for anything else.
+pub fn github_repo(text: &str) -> Option<String> {
+    let t = text.trim();
+    let t = t
+        .strip_prefix("https://")
+        .or_else(|| t.strip_prefix("http://"))
+        .unwrap_or(t);
+    let t = t.strip_prefix("github.com/").unwrap_or(t);
+    let t = t.trim_end_matches('/');
+    let t = t.strip_suffix(".git").unwrap_or(t);
+    let (owner, repo) = t.split_once('/')?;
+    let part_ok = |p: &str| {
+        !p.is_empty()
+            && !p.starts_with(['.', '-'])
+            && p.chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (part_ok(owner) && part_ok(repo)).then(|| format!("{owner}/{repo}"))
+}
+
+/// The name of the marketplace added from the GitHub repository `repo`, if any.
+pub fn added_marketplace(config: &Path, repo: &str) -> Option<String> {
+    let Some(Value::Object(known)) = read_json(&config.join("plugins/known_marketplaces.json"))
+    else {
+        return None;
+    };
+    known.into_iter().find_map(|(name, v)| {
+        v.pointer("/source/repo")
+            .and_then(Value::as_str)
+            .is_some_and(|r| r.eq_ignore_ascii_case(repo))
+            .then_some(name)
+    })
+}
+
 /// The `claude` arguments for `action` on the plugin `id` (`name@marketplace`),
 /// refused unless the catalog lists it (install) or it is installed (uninstall).
+/// For adding a marketplace, `id` is a GitHub repository not added yet.
 pub fn job_args(action: Action, id: &str, config: &Path) -> Result<Vec<String>, String> {
     let catalog = catalog(config);
     let found = catalog.iter().find(|p| p.id() == id);
@@ -394,6 +431,19 @@ pub fn job_args(action: Action, id: &str, config: &Path) -> Result<Vec<String>, 
                 return Err(format!("{id} is not installed"));
             }
             Ok(vec!["plugin".into(), "uninstall".into(), id.to_string()])
+        }
+        Action::AddMarketplace => {
+            let repo = github_repo(id)
+                .ok_or_else(|| format!("{id} is not a GitHub repository (owner/repo)"))?;
+            if added_marketplace(config, &repo).is_some() {
+                return Err(format!("{repo} is already added"));
+            }
+            Ok(vec![
+                "plugin".into(),
+                "marketplace".into(),
+                "add".into(),
+                repo,
+            ])
         }
     }
 }
@@ -631,6 +681,53 @@ mod tests {
             ["plugin", "uninstall", "deploy@demo"]
         );
         assert!(job_args(Action::Uninstall, "docs@demo", p).is_err());
+    }
+
+    #[test]
+    fn github_repos_are_read_from_names_and_urls_and_nothing_else() {
+        for ok in [
+            "encoreshao/inspire-video",
+            " https://github.com/encoreshao/inspire-video ",
+            "github.com/encoreshao/inspire-video.git",
+            "https://github.com/encoreshao/inspire-video/",
+        ] {
+            assert_eq!(
+                github_repo(ok).as_deref(),
+                Some("encoreshao/inspire-video"),
+                "{ok}"
+            );
+        }
+        for bad in [
+            "inspire-video",
+            "a/b/c",
+            "-x/repo",
+            "owner/..",
+            "owner/re po",
+            "owner/repo;rm",
+            "https://example.com/owner/repo",
+            "lint helper",
+        ] {
+            assert_eq!(github_repo(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_marketplace_is_added_once_from_a_github_repo() {
+        let d = demo();
+        let p = d.path();
+        assert_eq!(
+            job_args(
+                Action::AddMarketplace,
+                "https://github.com/someone/tools",
+                p
+            )
+            .unwrap(),
+            ["plugin", "marketplace", "add", "someone/tools"]
+        );
+        assert!(job_args(Action::AddMarketplace, "not a repo", p).is_err());
+        assert_eq!(added_marketplace(p, "X/Demo").as_deref(), Some("demo"));
+        assert!(job_args(Action::AddMarketplace, "x/demo", p).is_err());
+        assert_eq!(added_marketplace(p, "someone/tools"), None);
     }
 
     #[test]

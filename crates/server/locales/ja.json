@@ -2611,5 +2611,12 @@
   "No plugins installed.": "インストール済みのプラグインはありません。",
   "No personal skills in ~/.claude/skills.": "~/.claude/skills に個人スキルはありません。",
   "{plugins} plugins and {skills} personal skills available to Claude Code.": "Claude Code で使えるプラグイン {plugins} 個と個人スキル {skills} 個。",
-  "Personal skills": "個人スキル"
+  "Personal skills": "個人スキル",
+  "Adding the marketplace {repo}…": "マーケットプレイス {repo} を追加しています…",
+  "Added the marketplace {repo}. Its plugins are listed under Find plugins.": "マーケットプレイス {repo} を追加しました。そのプラグインは「プラグインを探す」に表示されます。",
+  "The marketplace {repo} lists no plugins.": "マーケットプレイス {repo} にはプラグインがありません。",
+  "Add the marketplace at github.com/{repo}? Nothing is installed until you install one of its plugins.": "github.com/{repo} のマーケットプレイスを追加しますか？プラグインをインストールするまで何もインストールされません。",
+  "Add marketplace": "マーケットプレイスを追加",
+  "A marketplace not added yet. Add it to list and install its plugins here.": "まだ追加されていないマーケットプレイスです。追加すると、ここでプラグインを一覧・インストールできます。",
+  "Search by name, purpose or category, or enter a GitHub owner/repo": "名前・用途・カテゴリで検索、または GitHub の owner/repo を入力"
 }

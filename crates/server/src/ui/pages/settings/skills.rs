@@ -203,6 +203,10 @@ fn last_job_note(ctx: &UiCtx) -> String {
     let message = match (text("state").as_str(), text("action").as_str()) {
         ("done", "install") => ctx.tf("Installed {plugin}. Start a new Claude Code session to use it.", &[("plugin", &plugin)]),
         ("done", "uninstall") => ctx.tf("Uninstalled {plugin}.", &[("plugin", &plugin)]),
+        ("done", "add-marketplace") => ctx.tf(
+            "Added the marketplace {repo}. Its plugins are listed under Find plugins.",
+            &[("repo", &plugin)],
+        ),
         ("failed", _) => ctx.tf(
             "Could not change {plugin}. Details are in {log}.",
             &[("plugin", &plugin), ("log", &plugin_log_path(ctx).display().to_string())],
@@ -261,6 +265,54 @@ fn installed_html(ctx: &UiCtx, catalog: &[Plugin], busy: Option<&str>, csrf: &st
     )
 }
 
+/// A GitHub repository typed into the search: its marketplace's plugins once it
+/// is added, else a button that adds it.
+fn repo_results(
+    ctx: &UiCtx,
+    config: &std::path::Path,
+    catalog: &[Plugin],
+    repo: &str,
+    busy: Option<&str>,
+    csrf: &str,
+) -> String {
+    use loopx_core::skill_catalog;
+    if let Some(name) = skill_catalog::added_marketplace(config, repo) {
+        let plugins: Vec<&Plugin> = catalog.iter().filter(|p| p.marketplace == name).collect();
+        if plugins.is_empty() {
+            return format!(
+                "<p class='section-subtitle'>{}</p>",
+                pyfmt::escape(&ctx.tf("The marketplace {repo} lists no plugins.", &[("repo", repo)]))
+            );
+        }
+        return plugin_table(ctx, &plugin_rows(ctx, &plugins, busy, csrf));
+    }
+    let action = if busy == Some(repo) {
+        pill("pill-blue", consts::ds("_SPINNER_ICON"), &ctx.t("working…"))
+    } else {
+        let disabled = if busy.is_some() { " disabled" } else { "" };
+        format!(
+            "<div class='plugin-action'><form method='post' action='/skills/plugins/add-marketplace' class='plugin-action-form'>{csrf}\
+<input type='hidden' name='plugin' value='{}'>\
+<button type='submit' class='btn btn-primary plugin-action-btn' data-confirm=\"{}\"{disabled}>{}</button></form></div>",
+            pyfmt::escape(repo),
+            pyfmt::escape(&ctx.tf(
+                "Add the marketplace at github.com/{repo}? Nothing is installed until you install one of its plugins.",
+                &[("repo", repo)],
+            )),
+            pyfmt::escape(&ctx.t("Add marketplace")),
+        )
+    };
+    plugin_table(
+        ctx,
+        &format!(
+            "<tr><td><strong>{}</strong><div class='plugin-source'>github.com/{}</div></td><td>{}</td><td class='plugin-action-cell'>{action}</td></tr>",
+            pyfmt::escape(repo),
+            pyfmt::escape(repo),
+            pyfmt::escape(&ctx.t("A marketplace not added yet. Add it to list and install its plugins here.")),
+        ),
+    )
+}
+
 /// "Recommended", "Find plugins" and "Installed": Claude Code plugins the user can
 /// install, and what is already installed.
 fn plugins_html(ctx: &UiCtx, installing_setup: bool) -> (String, String, String) {
@@ -300,11 +352,13 @@ fn plugins_html(ctx: &UiCtx, installing_setup: bool) -> (String, String, String)
 <input type='search' name='q' value='{}' placeholder='{}' aria-label='{}' autocomplete='off'>\
 <button type='submit' class='btn btn-neutral plugin-search-btn'>{}</button></form>",
         pyfmt::escape(&query),
-        pyfmt::escape(&ctx.t("Search by name, purpose or category")),
+        pyfmt::escape(&ctx.t("Search by name, purpose or category, or enter a GitHub owner/repo")),
         pyfmt::escape(&ctx.t("Search plugins")),
         pyfmt::escape(&ctx.t("Search")),
     );
-    let results = if query.is_empty() {
+    let results = if let Some(repo) = skill_catalog::github_repo(&query) {
+        repo_results(ctx, &config, &catalog, &repo, busy.as_deref(), &csrf)
+    } else if query.is_empty() {
         format!(
             "<p class='section-subtitle'>{}</p>",
             pyfmt::escape(&ctx.tf(
@@ -655,6 +709,53 @@ mod tests {
         let inst = &html[html.find("<h2>Installed").unwrap()..html.find("<h2>Required skills").unwrap()];
         assert!(inst.contains("No plugins installed."), "{inst}");
         assert!(inst.contains("No personal skills"), "{inst}");
+    }
+
+    #[test]
+    fn searching_a_github_repo_adds_its_marketplace_then_lists_its_plugins() {
+        let user = tempfile::tempdir().unwrap();
+        marketplace(user.path(), &["deploy@demo"]);
+        std::fs::write(
+            user.path().join(".claude/plugins/known_marketplaces.json"),
+            r#"{"demo": {"source": {"source": "github", "repo": "someone/demo"}}}"#,
+        )
+        .unwrap();
+        let found = |q: &str| {
+            let html = page_at(user.path(), &format!("/settings?view=skills&q={q}"), "claude");
+            html[html.find("<h2>Find plugins").unwrap()..html.find("<h2>Recommended").unwrap()].to_string()
+        };
+        let add = found("https://github.com/someone/new-tools");
+        assert!(add.contains("action='/skills/plugins/add-marketplace'"), "{add}");
+        assert!(add.contains("name='plugin' value='someone/new-tools'"), "{add}");
+        assert!(add.contains("github.com/someone/new-tools"), "{add}");
+
+        let listed = found("someone/demo");
+        assert!(!listed.contains("add-marketplace"), "{listed}");
+        assert!(listed.contains("name='plugin' value='lint-helper@demo'"), "{listed}");
+        assert!(listed.contains("name='plugin' value='deploy@demo'"), "{listed}");
+    }
+
+    #[test]
+    fn adding_a_marketplace_returns_to_its_search() {
+        let user = tempfile::tempdir().unwrap();
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), user.path(), &d.path().join("update"), "tok", None);
+        let post = |body: &str| {
+            st.registry
+                .dispatch(
+                    &st,
+                    &UiRequest::new(axum::http::Method::POST, "/skills/plugins/add-marketplace")
+                        .with_body(body.to_string()),
+                )
+                .unwrap()
+        };
+        let ok = post("csrf_token=tok&plugin=someone%2Fnew-tools");
+        assert_eq!(ok.status, 303);
+        let loc = ok.header("location").unwrap();
+        assert!(loc.starts_with("/settings?view=skills&q=someone%2Fnew-tools&flash="), "{loc}");
+        assert!(loc.contains("ok=1"), "{loc}");
+        let bad = post("csrf_token=tok&plugin=rm+-rf");
+        assert!(bad.header("location").unwrap().contains("ok=0"));
     }
 
     #[test]

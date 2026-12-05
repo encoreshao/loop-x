@@ -14,6 +14,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Added
 
 - Settings → AI CLI → Utility model: an optional OpenAI-compatible endpoint (a hosted API or a local model server) writes release summaries, merge request title rewrites and review memory, so the selected CLI's quota goes to the work itself; the key is kept in the Keychain, and the selected CLI takes over whenever the endpoint fails.
+- Settings → Skills: enter a GitHub `owner/repo` (or its URL) in Find plugins to add that plugin marketplace, then install its plugins from the same search, like `/plugin marketplace add` and `/plugin install`.
 - Settings → Skills → Installed: every installed Claude Code plugin, whichever marketplace it came from, with Uninstall, and the personal skills in `~/.claude/skills`.
 - Settings → Skills: search the plugin catalogs of your Claude Code marketplaces and install or uninstall plugins from the page, with encore-skills, superpowers and Anthropic's official development plugins recommended (nothing is installed until you choose to).
 - Settings → AI CLI → ACP agent (experimental): loops can run any agent that speaks the Agent Client Protocol, started from a command you set. LoopX answers the permission requests it receives (edits only inside the run's folders) and records the cost the agent reports; chat, Inbox Triage and plugins stay on Claude Code.

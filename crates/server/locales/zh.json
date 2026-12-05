@@ -2611,5 +2611,12 @@
   "No plugins installed.": "尚未安装任何插件。",
   "No personal skills in ~/.claude/skills.": "~/.claude/skills 中没有个人技能。",
   "{plugins} plugins and {skills} personal skills available to Claude Code.": "Claude Code 可用的 {plugins} 个插件和 {skills} 个个人技能。",
-  "Personal skills": "个人技能"
+  "Personal skills": "个人技能",
+  "Adding the marketplace {repo}…": "正在添加插件市场 {repo}…",
+  "Added the marketplace {repo}. Its plugins are listed under Find plugins.": "已添加插件市场 {repo}。其插件列在“查找插件”中。",
+  "The marketplace {repo} lists no plugins.": "插件市场 {repo} 中没有插件。",
+  "Add the marketplace at github.com/{repo}? Nothing is installed until you install one of its plugins.": "添加 github.com/{repo} 的插件市场？在你安装其中的插件之前不会安装任何内容。",
+  "Add marketplace": "添加插件市场",
+  "A marketplace not added yet. Add it to list and install its plugins here.": "尚未添加的插件市场。添加后即可在此列出并安装其插件。",
+  "Search by name, purpose or category, or enter a GitHub owner/repo": "按名称、用途或类别搜索，或输入 GitHub 的 owner/repo"
 }

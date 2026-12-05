@@ -23,6 +23,7 @@ pub fn register(r: &mut Registry) {
     r.post("/skills/install", skills_install);
     r.post("/skills/plugins/install", plugin_install);
     r.post("/skills/plugins/uninstall", plugin_uninstall);
+    r.post("/skills/plugins/add-marketplace", marketplace_add);
     r.post("/daemons/loops/:name/enable", loop_enable);
     r.post("/daemons/loops/:name/disable", loop_disable);
     r.post("/daemons/loops/:name/schedule", loop_schedule);
@@ -171,15 +172,28 @@ fn plugin_uninstall(ctx: &UiCtx) -> UiResponse {
     plugin_job(ctx, loopx_core::skill_catalog::Action::Uninstall)
 }
 
+fn marketplace_add(ctx: &UiCtx) -> UiResponse {
+    plugin_job(ctx, loopx_core::skill_catalog::Action::AddMarketplace)
+}
+
 /// Installs or uninstalls one catalog plugin with `claude plugin`, in the
 /// background; the Skills page shows its progress and outcome.
 fn plugin_job(ctx: &UiCtx, action: loopx_core::skill_catalog::Action) -> UiResponse {
     use loopx_core::skill_catalog;
-    let loc = "/settings?view=skills";
+    let mut id = ctx.form().first("plugin").unwrap_or("").trim().to_string();
+    let adding = action == skill_catalog::Action::AddMarketplace;
+    if adding {
+        id = skill_catalog::github_repo(&id).unwrap_or(id);
+    }
+    // Back to the repository's search, which lists its plugins once it is added.
+    let loc = match adding.then(|| skill_catalog::github_repo(&id)).flatten() {
+        Some(repo) => format!("/settings?view=skills&q={}", crate::ui::pyfmt::quote(&repo, "")),
+        None => "/settings?view=skills".to_string(),
+    };
+    let loc = loc.as_str();
     if plugin_busy(ctx).is_some() {
         return plain(false, ctx.t("Another plugin is still being changed"), loc);
     }
-    let id = ctx.form().first("plugin").unwrap_or("").trim().to_string();
     let config = skill_catalog::config_dir(&ctx.state.user_home);
     let args = match skill_catalog::job_args(action, &id, &config) {
         Ok(a) => a,
@@ -204,6 +218,9 @@ fn plugin_job(ctx: &UiCtx, action: loopx_core::skill_catalog::Action) -> UiRespo
     let message = match action {
         skill_catalog::Action::Install => ctx.tf("Installing {plugin}…", &[("plugin", &id)]),
         skill_catalog::Action::Uninstall => ctx.tf("Uninstalling {plugin}…", &[("plugin", &id)]),
+        skill_catalog::Action::AddMarketplace => {
+            ctx.tf("Adding the marketplace {repo}…", &[("repo", &id)])
+        }
     };
     plain(true, message, loc)
 }
