@@ -1,10 +1,14 @@
-// The office's fixed world: the room shell, lounge furniture, plants, art, the AI
-// centre rack, and everything outside the windows. The round desk, its chairs and
-// screens are built by layout.js. Ported from the approved prototype; every coordinate is in metres with
-// the back wall at z = ROOM.Z0 and the windows looking north (towards -z).
+// The office's fixed world: the LoopX tower, whose floors 99 (lounge), 100 (studio) and 101
+// (engineering) are cut away at the front so all three can be seen, its lobby on the street,
+// the glass lift up the east side, the roof, and the street (the Huangpu riverfront is river.js). Each floor is the same
+// room shell; the furniture, plants, art and the AI centre rack go on their floors. The desks,
+// their chairs and screens are built by layout.js, the wings by annex.js. Every coordinate is in
+// metres with the back wall at z = ROOM.Z0 and the windows looking north (towards -z); a floor's
+// furniture is laid out at y = 0 inside its floor group, which sits at floorY(floor).
 
 const V = new URL(import.meta.url).search;
-const [art, shops, town, annex] = await Promise.all([import("./art.js" + V), import("./shops.js" + V), import("./town.js" + V), import("./annex.js" + V)]);
+const [art, shops, town, annex, river] = await Promise.all([import("./art.js" + V), import("./shops.js" + V), import("./town.js" + V), import("./annex.js" + V), import("./river.js" + V)]);
+const { TOWER, LIFT, floorY } = annex;
 
 export const ROOM = { W: 48, Z0: -10.5, Z1: 12.5 };
 const D = ROOM.Z1 - ROOM.Z0, ZC = (ROOM.Z0 + ROOM.Z1) / 2;
@@ -24,8 +28,6 @@ export function rng(seed) {
   };
 }
 
-/// The scene's lights: sky/ground fill, the sun (casts shadows), a warm lounge
-/// lamp and four ceiling lights over the work and waiting areas that come on at night.
 /// Stops recomputing the matrices of everything under `root` (the root too, unless it is a
 /// scene) except the subtrees in `movers`: for objects that never move after being built.
 export function freezeStatic(root, movers = []) {
@@ -42,21 +44,28 @@ export function freezeStatic(root, movers = []) {
   walk(root);
 }
 
+/// The scene's lights: sky/ground fill, the sun (casts shadows), a warm lounge
+/// lamp and six ceiling lights, two a floor, that come on at night.
 export function buildLights(scene, THREE) {
   const hemi = new THREE.HemisphereLight(0xdfe8ff, 0x6b5a45, 0.8);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff1dd, 1.0);
-  sun.position.set(8, 26, 16);
+  // Aimed at the LoopX floors, so their shadows are the sharp ones.
+  const aim = floorY(100) + 3;
+  sun.position.set(8, aim + 26, 16);
+  sun.target.position.set(0, aim, 0);
+  scene.add(sun.target);
   sun.castShadow = true;
   sun.shadow.mapSize.set(3072, 3072);
   Object.assign(sun.shadow.camera, { left: -32, right: 32, top: 26, bottom: -26, near: 1, far: 80 });
   scene.add(sun);
   const warm = new THREE.PointLight(0xffc27a, 40, 18);
-  warm.position.set(9, 4.5, 3);
+  warm.position.set(9, floorY(99) + 4.5, 3);
   scene.add(warm);
-  const tableLights = [[-7.8, 5.5, -3], [-7.8, 5.5, 4], [9, 5.5, 3], [2.2, 5.5, 9], [-19.5, 5.5, 1], [19.5, 5.5, 1]].map((p) => {
-    const l = new THREE.PointLight(0xffe2b0, 0, 16);
-    l.position.set(...p);
+  // Two ceiling lights a floor: over the round desk and the standing desks, the studio, the lounge.
+  const tableLights = [[101, -8, 1], [101, 12, 4], [100, 8, 0], [100, -12, -2], [99, 10, 3], [99, -11, 0]].map(([f, x, z]) => {
+    const l = new THREE.PointLight(0xffe2b0, 0, 18);
+    l.position.set(x, floorY(f) + 5.5, z);
     scene.add(l);
     return l;
   });
@@ -73,8 +82,9 @@ export function buildWorld(scene, THREE, opts = {}) {
   const { W, Z0 } = ROOM;
 
   const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.05, ...o });
+  let here = scene;
   const bm = (c) => new THREE.MeshBasicMaterial({ color: c });
-  function box(w, h, d, mat, x = 0, y = 0, z = 0, parent = scene) {
+  function box(w, h, d, mat, x = 0, y = 0, z = 0, parent = here) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
     m.castShadow = true;
@@ -82,7 +92,7 @@ export function buildWorld(scene, THREE, opts = {}) {
     parent.add(m);
     return m;
   }
-  function cyl(r1, r2, h, mat, x, y, z, parent = scene, seg = 16) {
+  function cyl(r1, r2, h, mat, x, y, z, parent = here, seg = 16) {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg), mat);
     m.position.set(x, y, z);
     m.castShadow = true;
@@ -111,15 +121,26 @@ export function buildWorld(scene, THREE, opts = {}) {
     return s;
   }
 
-  // ---------- room ----------
-  box(W, 0.3, D, M(0x9a7a56, { roughness: 0.55 }), 0, -0.15, ZC);
-  // Back wall with six real window openings: the outdoors shows through them.
-  const wallMat = M(0xe9e6df);
+  // ---------- the three floors ----------
+  // `here` is where box/cyl/blob put things by default: the floor being furnished.
+  const floors = {};
+  for (const f of TOWER.floors) {
+    const g = new THREE.Group();
+    g.position.y = floorY(f);
+    scene.add(g);
+    floors[f] = g;
+  }
+  const wallMat = M(0xe9e6df), sideMat = M(0xe3e0d8), frame = M(0xf7f5f0, { roughness: 0.5 });
+  const glass = new THREE.MeshStandardMaterial({ color: 0xcfe9ff, transparent: true, opacity: 0.14, roughness: 0.05, metalness: 0.1, depthWrite: false });
+  const slabMat = M(0x9a7a56, { roughness: 0.55 }), fascia = M(0xdfe3e8, { roughness: 0.4, metalness: 0.2 });
   const WIN_W = 2.8, WIN_Y0 = 2.5, WIN_Y1 = 5.5, WINX = [-20.5, -16.5, -12, -8, -4, 6.5, 10, 13.5, 17.5, 21.5];
-  {
+  /// One floor's shell into `here`: the slab, the back wall with real window openings (the outdoors
+  /// shows through them), the side walls, a glass rail along the
+  /// open front and the floor's number and department on the slab's front edge.
+  function shell(label) {
+    box(W, 0.6, D, slabMat, 0, -0.3, ZC);
+    box(W + 0.6, 0.6, 0.08, fascia, 0, -0.3, ROOM.Z1 + 0.04).castShadow = false;
     let cur = -W / 2;
-    const frame = M(0xf7f5f0, { roughness: 0.5 });
-    const glass = new THREE.MeshStandardMaterial({ color: 0xcfe9ff, transparent: true, opacity: 0.14, roughness: 0.05, metalness: 0.1, depthWrite: false });
     WINX.forEach((wx) => {
       const a = wx - WIN_W / 2;
       box(a - cur, 7, 0.3, wallMat, (cur + a) / 2, 3.5, Z0 - 0.15);
@@ -134,23 +155,39 @@ export function buildWorld(scene, THREE, opts = {}) {
       box(WIN_W, 0.07, 0.07, frame, wx, cy + 0.2, zf);
       const g = new THREE.Mesh(new THREE.PlaneGeometry(WIN_W, h), glass);
       g.position.set(wx, cy, Z0 - 0.15);
-      scene.add(g);
+      here.add(g);
       box(WIN_W + 0.4, 0.07, 0.4, frame, wx, WIN_Y0 - 0.02, Z0 + 0.18); // sill
       cur = wx + WIN_W / 2;
     });
     box(W / 2 - cur, 7, 0.3, wallMat, (cur + W / 2) / 2, 3.5, Z0 - 0.15);
+    for (const sx of [-1, 1]) box(0.3, 7, D, sideMat, sx * (W / 2 + 0.15), 3.5, ZC);
+    box(W, 0.25, 0.1, M(0x6e5a42), 0, 0.12, Z0 + 0.05);
+    const rail = new THREE.Mesh(new THREE.PlaneGeometry(W, 1.1), glass);
+    rail.position.set(0, 0.55, ROOM.Z1 - 0.05);
+    here.add(rail);
+    box(W, 0.06, 0.08, frame, 0, 1.1, ROOM.Z1 - 0.05).castShadow = false;
+    const plate = new THREE.Mesh(
+      new THREE.PlaneGeometry(9, 0.56),
+      new THREE.MeshBasicMaterial({ map: art.signTexture(THREE, label, { width: 1152, height: 72, background: "#1d2230", color: "#ffffff", size: 46 }), toneMapped: false })
+    );
+    plate.position.set(-W / 2 + 5, -0.3, ROOM.Z1 + 0.09);
+    here.add(plate);
   }
-  box(0.3, 7, D, M(0xe3e0d8), -W / 2 - 0.15, 3.5, ZC);
-  box(0.3, 7, D, M(0xe3e0d8), W / 2 + 0.15, 3.5, ZC);
-  box(W, 0.25, 0.1, M(0x6e5a42), 0, 0.12, Z0 + 0.05);
-  // Office-zone carpet and the round lounge rug.
+  const department = { 99: strings.floor_99, 100: strings.floor_100, 101: strings.floor_101 };
+  for (const f of TOWER.floors) {
+    here = floors[f];
+    shell(`${f}  ·  ${department[f] || ""}`);
+  }
+  // Engineering's carpet under the round desk, the lounge's round rug.
+  here = floors[101];
   box(CARPET.x1 - CARPET.x0, 0.02, CARPET.z1 - CARPET.z0, M(0x39465c, { roughness: 1 }), (CARPET.x0 + CARPET.x1) / 2, 0.01, ZC).castShadow = false;
-  cyl(6.2, 6.2, 0.03, M(0x8c4a3c, { roughness: 1 }), 9.5, 0.02, 3, scene, 48).castShadow = false;
-  cyl(4.9, 4.9, 0.035, M(0xd9c7a0, { roughness: 1 }), 9.5, 0.025, 3, scene, 48).castShadow = false;
+  here = floors[99];
+  cyl(6.2, 6.2, 0.03, M(0x8c4a3c, { roughness: 1 }), 9.5, 0.02, 3, here, 48).castShadow = false;
+  cyl(4.9, 4.9, 0.035, M(0xd9c7a0, { roughness: 1 }), 9.5, 0.025, 3, here, 48).castShadow = false;
 
   // ---------- indoor plants, several kinds ----------
   const leafM = (c) => M(c, { roughness: 0.8 });
-  function blob(x, y, z, r, c, sx = 1, sy = 1, sz = 1, parent = scene) {
+  function blob(x, y, z, r, c, sx = 1, sy = 1, sz = 1, parent = here) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 9), leafM(c));
     m.position.set(x, y, z);
     m.scale.set(sx, sy, sz);
@@ -211,17 +248,142 @@ export function buildWorld(scene, THREE, opts = {}) {
       blob(x + Math.cos(a) * r, (1.2 + R() * 0.5) * s, z + Math.sin(a) * r, 0.09 * s, [0xf4a6c3, 0xffffff, 0xffd24a][i % 3]);
     }
   }
+  here = floors[99];
   ficus(-1.2, 11.7, 0.9);
   ficus(14, 11.7);
+  fiddle(14.3, -8.3, 1);
+  flowering(14.3, 0, 0.9);
+  palm(-22.5, 11.5, 1);
+  monstera(-22.5, -9.5, 1);
+  here = floors[100];
+  monstera(-14, 11.7, 1);
+  snake(2.4, 11.7, 0.9);
+  ficus(22.5, 11.5);
+  here = floors[101];
   palm(-14, -9.7, 1.1);
   snake(-2.8, -9.7, 1);
-  fiddle(14.3, -8.3, 1);
-  monstera(-14, 11.7, 1);
-  flowering(14.3, 0, 0.9);
-  palm(-14, 2.5, 0.8);
-  snake(2.4, 11.7, 0.9);
+  palm(-15, 7.5, 0.8);
+  ficus(14, 11.7);
+  const steel = M(0x4a4f5a), dark = M(0x23262d);
+  const screenTex = (draw, w = 512, h = 256) => {
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    draw(c.getContext("2d"), w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const glowPlane = (tex, w, h, x, y, z, rotY = 0) => {
+    const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, toneMapped: false }));
+    p.position.set(x, y, z);
+    p.rotation.y = rotY;
+    here.add(p);
+    return p;
+  };
 
-  // ---------- lounge furniture ----------
+  // ---------- floor 101, engineering: standing desks and a whiteboard ----------
+  for (const x of [10, 15]) {
+    box(2.2, 0.06, 0.9, M(0xe8e4dc, { roughness: 0.45 }), x, 1.1, 6);
+    box(0.1, 1.08, 0.1, steel, x - 0.9, 0.54, 6);
+    box(0.1, 1.08, 0.1, steel, x + 0.9, 0.54, 6);
+    box(1.0, 0.6, 0.05, dark, x, 1.65, 5.7);
+    glowPlane(screenTex((g, w, h) => {
+      g.fillStyle = "#0d1420";
+      g.fillRect(0, 0, w, h);
+      for (let i = 0; i < 14; i++) {
+        g.fillStyle = ["#3ddc84", "#7aa2ff", "#ffd24a", "#c9d1d9"][i % 4];
+        g.fillRect(24 + (i % 3) * 20, 16 + i * 16, 80 + ((i * 53) % 300), 8);
+      }
+    }), 0.92, 0.52, x, 1.65, 5.73).rotation.y = Math.PI;
+  }
+  box(2.6, 1.5, 0.06, M(0xf4f4f4), 12, 1.9, -4);
+  box(2.7, 0.06, 0.12, steel, 12, 1.12, -4);
+  for (const lx of [-1.2, 1.2]) box(0.06, 1.1, 0.06, steel, 12 + lx, 0.55, -4);
+  [[11.2, 2.3, 0xffd24a], [11.8, 2.1, 0xff8dba], [12.6, 2.35, 0x7ac4ff], [13, 1.7, 0x9be27a]].forEach(([x, y, c]) => box(0.26, 0.26, 0.02, M(c), x, y, -3.95).castShadow = false);
+
+  // ---------- floor 100, the studio: a green-screen set, the chat wall, a podcast corner ----------
+  here = floors[100];
+  box(10, 5.2, 0.1, M(0x2fbf4a, { roughness: 0.9 }), 8, 2.6, Z0 + 0.25);
+  box(10, 0.02, 3.6, M(0x2fbf4a, { roughness: 0.9 }), 8, 0.012, Z0 + 2.1).castShadow = false;
+  // Camera on a tripod facing the set, two softboxes and a ring light.
+  for (const a of [0, 2.1, 4.2]) {
+    const leg = box(0.04, 1.5, 0.04, steel, 8 + Math.sin(a) * 0.3, 0.72, -3.4 + Math.cos(a) * 0.3);
+    leg.rotation.set(Math.cos(a) * 0.2, 0, -Math.sin(a) * 0.2);
+  }
+  box(0.4, 0.3, 0.6, dark, 8, 1.6, -3.4);
+  cyl(0.11, 0.11, 0.3, M(0x111111, { metalness: 0.5, roughness: 0.2 }), 8, 1.6, -3.85).rotation.x = Math.PI / 2;
+  const softbox = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff4e0, emissiveIntensity: 0.8 });
+  for (const x of [4, 12]) {
+    cyl(0.03, 0.03, 2.2, steel, x, 1.1, -5);
+    const b = box(1.0, 0.8, 0.5, softbox, x, 2.4, -5);
+    b.rotation.y = x < 8 ? -0.6 : 0.6;
+  }
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.4, 0.05, 8, 32), softbox);
+  ring.position.set(8, 1.6, -3.2);
+  here.add(ring);
+  // The chat wall over the chat desk: speech bubbles on a big screen.
+  box(4.4, 2.6, 0.1, dark, -6, 3.8, Z0 + 0.12);
+  glowPlane(screenTex((g, w, h) => {
+    g.fillStyle = "#10141c";
+    g.fillRect(0, 0, w, h);
+    const bubble = (x, y, bw, col) => {
+      g.fillStyle = col;
+      g.beginPath();
+      g.roundRect(x, y, bw, 40, 18);
+      g.fill();
+    };
+    [[30, 24, 220, "#3a8bff"], [250, 76, 230, "#e8ecf2"], [30, 128, 180, "#3a8bff"], [210, 180, 270, "#e8ecf2"]].forEach((b) => bubble(...b));
+  }), 4.2, 2.4, -6, 3.8, Z0 + 0.18);
+  // Podcast corner: a round table, two mics on arms, acoustic panels on the wall, and a sofa.
+  cyl(0.9, 0.9, 0.06, M(0x5b3f2a), 19, 0.78, -4);
+  cyl(0.08, 0.08, 0.78, steel, 19, 0.39, -4);
+  for (const dx of [-0.45, 0.45]) {
+    cyl(0.02, 0.02, 0.45, steel, 19 + dx, 1.03, -4);
+    cyl(0.07, 0.07, 0.18, dark, 19 + dx, 1.32, -4);
+  }
+  const foam = [M(0x3a3f6a, { roughness: 1 }), M(0x6a3a4f, { roughness: 1 })];
+  for (let i = 0; i < 6; i++) box(0.08, 0.9, 0.9, foam[i % 2], W / 2 - 0.05, 1.4 + (i % 2) * 0.95, -8.5 + Math.floor(i / 2) * 1.6);
+  const sofa3 = M(0x5a4a8f, { roughness: 0.9 });
+  box(1.0, 0.5, 3.4, sofa3, 20.6, 0.25, 8);
+  box(0.25, 0.9, 3.4, sofa3, 21.2, 0.7, 8);
+  box(1.6, 0.08, 1.0, M(0x4a3a2a), 18.6, 0.45, 8);
+
+  // ---------- floor 99, the lounge: café tables in the west half, an aquarium on the back wall ----------
+  here = floors[99];
+  const tableTop = M(0xe8dcc8), stool = [M(0xd1604b), M(0x4b79c4), M(0xd1a84b)];
+  [[-17, -4], [-11, -4], [-17, 4], [-11, 4], [-5, 4]].forEach(([x, z], i) => {
+    cyl(0.75, 0.75, 0.05, tableTop, x, 0.76, z);
+    cyl(0.06, 0.06, 0.76, steel, x, 0.38, z, here, 8);
+    for (let k = 0; k < 3; k++) {
+      const a = k * 2.1 + i;
+      cyl(0.25, 0.25, 0.08, stool[(i + k) % 3], x + Math.cos(a) * 1.05, 0.48, z + Math.sin(a) * 1.05, here, 12);
+      cyl(0.04, 0.04, 0.45, steel, x + Math.cos(a) * 1.05, 0.22, z + Math.sin(a) * 1.05, here, 6);
+    }
+  });
+  box(5.2, 2.2, 0.9, dark, -2.4, 1.1 + 0.4, Z0 + 0.6);
+  box(5.4, 0.4, 1.0, M(0x5b3f2a), -2.4, 0.2, Z0 + 0.6);
+  const tank = glowPlane(screenTex((g, w, h) => {
+    const grad = g.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, "#5fc8ff");
+    grad.addColorStop(1, "#0b4f7a");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h);
+    g.fillStyle = "#2f8f4e";
+    for (let i = 0; i < 9; i++) g.fillRect(20 + i * 55, h - 40 - (i % 3) * 30, 10, 60 + (i % 3) * 30);
+    [["#ff8a3d", 90, 80], ["#ffd24a", 300, 120], ["#ff4d8d", 410, 60], ["#7aa2ff", 200, 170]].forEach(([c, x, y]) => {
+      g.fillStyle = c;
+      g.beginPath();
+      g.ellipse(x, y, 22, 12, 0, 0, 7);
+      g.moveTo(x + 18, y);
+      g.lineTo(x + 36, y - 12);
+      g.lineTo(x + 36, y + 12);
+      g.fill();
+    });
+  }), 5.0, 2.0, -2.4, 1.5, Z0 + 1.06);
+  tank.material.transparent = false;
+
+  // ---------- floor 99, lounge furniture ----------
   // Coffee bar on the back wall.
   box(7, 1, 0.9, M(0x6a4a30), 9, 0.5, -9.8);
   box(7.2, 0.08, 1.0, M(0xe8e4dc), 9, 1.04, -9.8);
@@ -258,28 +420,29 @@ export function buildWorld(scene, THREE, opts = {}) {
   cyl(0.03, 0.03, 2.4, M(0x333333), 14, 1.2, 0.8);
   const lampShade = cyl(0.45, 0.3, 0.5, M(0xfff0c8, { emissive: 0xffd88a, emissiveIntensity: 0.8 }), 14, 2.5, 0.8).material;
 
-  // The wings: meeting nook and workstations to the west, ping-pong, library and pantry to the east.
-  annex.buildAnnex(scene, THREE, { M, R });
+  // The wings: the meeting nook (100), the workstations (101), ping-pong, library and pantry (99).
+  annex.buildAnnex(floors, THREE, { M, R });
 
-  // ---------- the LoopX logo on the back wall, right of centre ----------
+  here = scene;
+  // ---------- floor 101: the LoopX logo on the back wall, right of centre ----------
   {
     const p = new THREE.Mesh(
       new THREE.PlaneGeometry(7, 2.4),
       new THREE.MeshBasicMaterial({ map: art.logoTexture(THREE), transparent: true, depthWrite: false, toneMapped: false })
     );
     p.position.set(1.4, 4.2, Z0 + 0.11);
-    scene.add(p);
+    floors[101].add(p);
   }
 
   // ---------- AI centre: three racks of blinking LEDs, no label ----------
   const aiLeds = [];
   const aiCore = new THREE.Group();
   aiCore.position.set(AI_CENTRE.x, 0, AI_CENTRE.z);
-  scene.add(aiCore);
+  floors[101].add(aiCore);
   const aiLight = new THREE.PointLight(0x5c8cff, 14, 10);
   aiLight.position.set(0, 2.8, 0.6);
   aiCore.add(aiLight);
-  const aiTop = new THREE.Vector3(AI_CENTRE.x, 2.6, AI_CENTRE.z + 0.5);
+  const aiTop = new THREE.Vector3(AI_CENTRE.x, floorY(101) + 2.6, AI_CENTRE.z + 0.5);
   {
     const body = M(0x1d2230, { roughness: 0.4, metalness: 0.5 });
     const door = new THREE.MeshStandardMaterial({ color: 0x0b0e16, roughness: 0.2, metalness: 0.6 });
@@ -296,13 +459,13 @@ export function buildWorld(scene, THREE, opts = {}) {
     });
   }
 
-  // ---------- paintings inside, graffiti on the outer side walls ----------
+  // ---------- paintings in the studio, graffiti on the lobby's outer side walls ----------
   const frameColours = [0x2b2b2b, 0xf2f2f2, 0xb8914a, 0x6a4a30];
   for (const [kind, x, y, z, w, h, rotY] of art.paintingPlacements(Z0)) {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     g.rotation.y = rotY;
-    scene.add(g);
+    floors[100].add(g);
     box(w + 0.2, h + 0.2, 0.08, M(frameColours[Math.floor(R() * 4)], { roughness: 0.5 }), 0, 0, 0, g);
     const p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: art.paintingTexture(THREE, kind, R), toneMapped: false }));
     p.position.z = 0.05;
@@ -367,10 +530,6 @@ export function buildWorld(scene, THREE, opts = {}) {
   scene.add(grass);
   const pavement = M(0xcfcfd2);
   om(new THREE.BoxGeometry(300, 0.04, 2.6), pavement, 0, -0.3, -12.6); // sidewalk
-  om(new THREE.BoxGeometry(300, 0.04, 9), M(0x3b3f46), 0, -0.28, -40); // road
-  const dash = bm(0xf2f2f2), dashGeo = new THREE.BoxGeometry(2.5, 0.045, 0.2);
-  for (let x = -140; x <= 140; x += 6) om(dashGeo, dash, x, -0.27, -40);
-  om(new THREE.BoxGeometry(300, 0.04, 2.6), pavement, 0, -0.3, -46.5);
 
   // Trees of six kinds.
   function tree(type, x, z, s) {
@@ -409,7 +568,11 @@ export function buildWorld(scene, THREE, opts = {}) {
     .forEach((a) => tree(...a));
   {
     const types = ["round", "pine", "birch", "cherry", "autumn", "poplar"];
-    for (let i = 0; i < 30; i++) tree(types[Math.floor(R() * 6)], (R() - 0.5) * 140, -20 - R() * 14, 0.9 + R() * 0.6);
+    const { x: px, z: pz } = river.RIVER.pearl;
+    for (let i = 0; i < 30; i++) {
+      const x = (R() - 0.5) * 140, z = -15 - R() * 6;
+      if (Math.hypot(x - px, z - pz) > 8) tree(types[Math.floor(R() * 6)], x, z, 0.9 + R() * 0.6);
+    }
   }
   // Flowerbed and hedge under the windows.
   for (let x = -23.5; x <= 23.5; x += 1.6) {
@@ -461,18 +624,143 @@ export function buildWorld(scene, THREE, opts = {}) {
   }
   const buildingMats = [];
   const dayWindows = windowsTexture(false), nightWindows = windowsTexture(true);
-  for (let x = -110; x <= 110; x += 11) {
-    const w = 7 + R() * 6, h = 12 + R() * 26;
-    const t = dayWindows.clone();
-    t.needsUpdate = true;
+  /// A wall of windows `w` by `h` metres: grey glass by day, lit window by window at night.
+  function windowMat(w, h, color = jitter(0xdfe6ee, 0.02, 0.08)) {
+    const t = dayWindows.clone(), te = nightWindows.clone();
+    t.needsUpdate = te.needsUpdate = true;
     t.repeat.set(Math.max(1, Math.round(w / 4)), Math.max(1, Math.round(h / 8)));
-    const te = nightWindows.clone();
-    te.needsUpdate = true;
     te.repeat.copy(t.repeat);
-    const mat = new THREE.MeshStandardMaterial({ map: t, color: jitter(0xdfe6ee, 0.02, 0.08), roughness: 0.8, emissive: 0xffffff, emissiveMap: te, emissiveIntensity: 0 });
+    const mat = new THREE.MeshStandardMaterial({ map: t, color, roughness: 0.8, emissive: 0xffffff, emissiveMap: te, emissiveIntensity: 0 });
     buildingMats.push(mat);
-    om(new THREE.BoxGeometry(w, h, 9), mat, x + (R() - 0.5) * 3, h / 2 - 0.3, -62 - R() * 10);
+    return mat;
   }
+  // Puxi behind the Bund, leaving room for the bridges' ramps.
+  for (let x = -110; x <= 110; x += 11) {
+    const w = 7 + R() * 6, h = 18 + R() * 60;
+    if (river.RIVER.bridges.some((b) => Math.abs(x - b) < 9)) continue;
+    om(new THREE.BoxGeometry(w, h, 9), windowMat(w, h), x + (R() - 0.5) * 3, h / 2 - 0.3, -108 - R() * 10);
+  }
+  // The Huangpu, the Bund across it, its bridges and Lujiazui's towers.
+  const huangpu = river.buildRiver(scene, THREE, { M, bm, om, R, jitter, windowMat, street: shops.STREET });
+  // ---------- the tower: the lobby, the floors below 99, the lift, the roof ----------
+  const cloudM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
+  const mistM = new THREE.SpriteMaterial({ map: haloTex("255,255,255"), transparent: true, depthWrite: false, opacity: 0.95 });
+  const LOBBY_H = 5.5, roofY = floorY(101) + 7.6;
+  {
+    const { x: dx } = annex.LOBBY_DOOR, DOOR = 2.4;
+    box(W, 0.3, D, M(0xd8d4cc, { roughness: 0.35 }), 0, -0.15, ZC);
+    box(W, LOBBY_H, 0.3, wallMat, 0, LOBBY_H / 2, Z0 - 0.15);
+    for (const sx of [-1, 1]) box(0.3, LOBBY_H, D, sideMat, sx * (W / 2 + 0.15), LOBBY_H / 2, ZC);
+    // The glass front, a mullion every four metres, and the door gap.
+    for (const [x0, x1] of [[-W / 2, dx - DOOR / 2], [dx + DOOR / 2, W / 2]]) {
+      const pane = new THREE.Mesh(new THREE.PlaneGeometry(x1 - x0, LOBBY_H - 0.3), glass);
+      pane.position.set((x0 + x1) / 2, (LOBBY_H - 0.3) / 2, ROOM.Z1);
+      scene.add(pane);
+    }
+    for (let x = -W / 2; x <= W / 2; x += 4) box(0.12, LOBBY_H, 0.16, frame, x, LOBBY_H / 2, ROOM.Z1);
+    box(W, 0.3, 0.2, frame, 0, LOBBY_H - 0.15, ROOM.Z1);
+    for (const sx of [-1, 1]) box(0.14, LOBBY_H, 0.2, frame, dx + (sx * DOOR) / 2, LOBBY_H / 2, ROOM.Z1);
+    box(2.2, 0.03, 1.4, M(0x5a3d2b), dx, 0.07, ROOM.Z1 + 0.8).castShadow = false;
+    // Reception: a long desk, a sofa and two palms.
+    box(6, 1.1, 1.2, M(0xf2f2f2, { roughness: 0.3 }), -4, 0.55, 2);
+    box(6.2, 0.08, 1.4, M(0x8a6a48), -4, 1.14, 2);
+    box(4, 0.5, 1, M(0x3f6f8f, { roughness: 0.9 }), -16, 0.25, 6);
+    box(4, 0.9, 0.25, M(0x3f6f8f, { roughness: 0.9 }), -16, 0.7, 6.6);
+    palm(-22, 10, 1.2);
+    palm(10, 10, 1.2);
+    // The LoopX name over the entrance.
+    const logo = new THREE.Mesh(new THREE.PlaneGeometry(10, 3.4), new THREE.MeshBasicMaterial({ map: art.logoTexture(THREE), transparent: true, depthWrite: false, toneMapped: false }));
+    logo.position.set(dx - 10, LOBBY_H + 2, ROOM.Z1 + 0.2);
+    scene.add(logo);
+  }
+  // Floors 1 to 98, lit window by window at night; a band of cloud hides how many there are.
+  {
+    const h = floorY(99) - 0.6 - LOBBY_H;
+    const t = dayWindows.clone(), te = nightWindows.clone();
+    t.needsUpdate = te.needsUpdate = true;
+    t.repeat.set(12, Math.round(h / 3));
+    te.repeat.copy(t.repeat);
+    const mat = new THREE.MeshStandardMaterial({ map: t, color: 0xdfe6ee, roughness: 0.5, metalness: 0.2, emissive: 0xffffff, emissiveMap: te, emissiveIntensity: 0 });
+    buildingMats.push(mat);
+    om(new THREE.BoxGeometry(W + 0.6, h, D + 0.3), mat, 0, LOBBY_H + h / 2, ZC + 0.15);
+    for (let i = 0; i < 34; i++) {
+      const a = (i / 34) * Math.PI * 2 + R() * 0.15, s = 16 + R() * 10;
+      const puff = new THREE.Sprite(mistM);
+      puff.scale.set(s, s * 0.45, 1);
+      puff.position.set(2 + Math.cos(a) * (28 + R() * 5), 14 + R() * 7, ZC + Math.sin(a) * (15 + R() * 4));
+      scene.add(puff);
+    }
+  }
+  // The lift shaft inside the east wing, from the lobby up through the roof: glass on its north,
+  // south and west sides, a door gap in the west side with a frame at each stop, steel posts at the
+  // corners, the machine room on the roof.
+  {
+    const posts = M(0x8a929e, { metalness: 0.6, roughness: 0.3 }), h = roofY + 0.1;
+    const { x0, x1, z0, z1 } = LIFT, DOOR = 1.7, DOOR_H = 2.7;
+    for (const x of [x0, x1]) for (const z of [z0, z1]) om(new THREE.BoxGeometry(0.14, h, 0.14), posts, x, h / 2, z);
+    for (const z of [z0, z1]) om(new THREE.PlaneGeometry(x1 - x0, h), glass, (x0 + x1) / 2, h / 2, z);
+    const dz0 = LIFT.z - DOOR / 2, dz1 = LIFT.z + DOOR / 2;
+    for (const [za, zb] of [[z0, dz0], [dz1, z1]]) {
+      const g = om(new THREE.PlaneGeometry(zb - za, h), glass, x0, h / 2, (za + zb) / 2);
+      g.rotation.y = Math.PI / 2;
+    }
+    const stops = [0, ...TOWER.floors.map(floorY)], tops = [...stops.slice(1).map((y) => y - 0.6), roofY - 0.6];
+    stops.forEach((y, i) => {
+      for (const z of [dz0, dz1]) om(new THREE.BoxGeometry(0.16, DOOR_H, 0.12), posts, x0, y + DOOR_H / 2, z);
+      om(new THREE.BoxGeometry(0.16, 0.14, DOOR + 0.12), posts, x0, y + DOOR_H, LIFT.z);
+      const above = om(new THREE.PlaneGeometry(DOOR, tops[i] - y - DOOR_H), glass, x0, (y + DOOR_H + tops[i]) / 2, LIFT.z);
+      above.rotation.y = Math.PI / 2;
+    });
+    om(new THREE.BoxGeometry(x1 - x0 + 0.4, 2.4, z1 - z0 + 0.4), M(0xb8bcc4), LIFT.x, roofY + 1.2, LIFT.z);
+  }
+  const liftCar = new THREE.Group();
+  {
+    const steel = M(0xcfd3da, { metalness: 0.6, roughness: 0.3 }), pane = glass.clone();
+    pane.opacity = 0.25;
+    box(2.8, 0.14, 2.8, M(0x3b3f46), 0, -0.07, 0, liftCar);
+    box(2.8, 0.14, 2.8, steel, 0, 2.9, 0, liftCar);
+    for (const [x, z] of [[-1.35, -1.35], [-1.35, 1.35], [1.35, -1.35], [1.35, 1.35]]) box(0.1, 2.9, 0.1, steel, x, 1.45, z, liftCar);
+    for (const [w, x, z, ry] of [[2.7, 1.35, 0, Math.PI / 2], [2.7, 0, -1.35, 0], [2.7, 0, 1.35, 0]]) {
+      const g = new THREE.Mesh(new THREE.PlaneGeometry(w, 2.7), pane);
+      g.position.set(x, 1.45, z);
+      g.rotation.y = ry;
+      liftCar.add(g);
+    }
+    box(1.2, 0.04, 1.2, new THREE.MeshBasicMaterial({ color: 0xfff4d6 }), 0, 2.82, 0, liftCar).castShadow = false;
+    box(1.0, 0.06, 0.06, steel, 1.3, 1.0, 0, liftCar).rotation.y = Math.PI / 2;
+    liftCar.position.set(LIFT.x, floorY(101), LIFT.z);
+    scene.add(liftCar);
+  }
+  // The roof: a parapet, a helipad, air-conditioning units, an aerial with a beacon, and the
+  // LoopX name standing at the front edge for the street to see.
+  const beaconM = bm(0xff2a1a);
+  {
+    box(W + 0.6, 0.6, D + 0.3, M(0xbfc3c9), 0, roofY - 0.3, ZC + 0.15);
+    const parapet = M(0xdfe3e8, { roughness: 0.4, metalness: 0.2 });
+    box(W + 0.6, 1.0, 0.3, parapet, 0, roofY + 0.5, Z0 - 0.15);
+    box(W + 0.6, 1.0, 0.3, parapet, 0, roofY + 0.5, ROOM.Z1 + 0.15);
+    for (const sx of [-1, 1]) box(0.3, 1.0, D + 0.3, parapet, sx * (W / 2 + 0.15), roofY + 0.5, ZC);
+    cyl(5.4, 5.4, 0.08, M(0x2b2e36), 10, roofY + 0.04, -2, scene, 40).castShadow = false;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.14, 6, 48), bm(0xffd24a));
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(10, roofY + 0.1, -2);
+    scene.add(ring);
+    const white = bm(0xf2f2f2);
+    for (const dx of [-1.1, 1.1]) box(0.45, 0.04, 3.4, white, 10 + dx, roofY + 0.1, -2).castShadow = false;
+    box(1.8, 0.04, 0.45, white, 10, roofY + 0.1, -2).castShadow = false;
+    for (const [x, z] of [[-6, -6], [-3, -6], [-6, -3]]) {
+      box(2.2, 1.4, 2.2, M(0xa9aeb6, { metalness: 0.4 }), x, roofY + 0.7, z);
+      cyl(0.8, 0.8, 0.1, M(0x2b2e36), x, roofY + 1.45, z, scene, 20);
+    }
+    cyl(0.12, 0.25, 14, M(0x8a929e, { metalness: 0.6 }), -18, roofY + 7, -6, scene, 8);
+    for (const y of [4, 8, 11]) box(1.6, 0.08, 0.08, M(0x8a929e), -18, roofY + y, -6).castShadow = false;
+    om(new THREE.SphereGeometry(0.35, 12, 9), beaconM, -18, roofY + 14.2, -6);
+    const board = new THREE.Mesh(new THREE.PlaneGeometry(16, 5.4), new THREE.MeshBasicMaterial({ map: art.logoTexture(THREE), transparent: true, depthWrite: false, toneMapped: false }));
+    board.position.set(-8, roofY + 4.4, ROOM.Z1 - 0.4);
+    scene.add(board);
+    for (const x of [-14, -2]) box(0.16, 2.2, 0.16, M(0x4a4f5a), x, roofY + 1.6, ROOM.Z1 - 0.5);
+  }
+
   // Hills behind the city.
   [[-70, -135, 80, 0x6f9fa0], [10, -140, 100, 0x7aa6a8], [95, -130, 70, 0x6f9fa0], [-135, -125, 60, 0x78a389]].forEach(([x, z, r, c]) => {
     om(new THREE.SphereGeometry(1, 24, 12), M(c, { roughness: 1 }), x, -4, z).scale.set(r, r * 0.22, r * 0.5);
@@ -480,7 +768,6 @@ export function buildWorld(scene, THREE, opts = {}) {
 
   // ---------- moving things: clouds, cars, birds, walkers ----------
   const clouds = [], cars = [], birds = [], walkers = [];
-  const cloudM = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92 });
   const carLightM = bm(0xcfd3da);
   for (let i = 0; i < 10; i++) {
     const g = new THREE.Group(), n = 4 + Math.floor(R() * 3);
@@ -568,6 +855,7 @@ export function buildWorld(scene, THREE, opts = {}) {
     // Each car drives, brakes to a halt for a while now and then, and sets off again at a new pace.
     cars.push({ g, dir: lane ? 1 : -1, v: 0, top: 3 + R() * 7, goal: 3 + R() * 7, timer: R() * 8, resting: R() < 0.2 });
   }
+  huangpu.addTraffic(car, cars);
   const birdM = bm(0x333333), wingGeo = new THREE.BoxGeometry(0.5, 0.02, 0.18);
   function placeBird(b, t) {
     b.g.position.set(b.cx + Math.cos(b.a) * b.r, b.y + Math.sin(b.a * 3) * 0.8, b.cz + Math.sin(b.a) * b.r * 0.5);
@@ -615,6 +903,8 @@ export function buildWorld(scene, THREE, opts = {}) {
   const handles = {
     clouds, cars, birds, walkers,
     folk: streetFolk.folk,
+    /// The lift car, the height it is at and who has called it (agents.js drives it).
+    lift: { car: liftCar, rider: null },
     lamps: { posts: lampM, shade: lampShade },
     carLights: carLightM,
     buildingMats,
@@ -646,12 +936,15 @@ export function buildWorld(scene, THREE, opts = {}) {
       grass.material.color.copy(mix(0x24402a, 0x75b455, dayF)).lerp(new C(0x8a6a3c), tw * 0.12);
       cloudM.color.copy(mix(0x39425f, 0xffffff, dayF)).lerp(new C(0xffb08a), tw * 0.5);
       cloudM.opacity = lerp(0.7, 0.92, dayF);
+      mistM.color.copy(cloudM.color);
       for (const m of buildingMats) m.emissiveIntensity = 1 - dayF;
+      huangpu.setNight(dayF);
       for (const b of birds) b.g.visible = dayF > 0.35;
     },
     /// Advances the ambient motion by `dt` seconds (`t` = seconds since start).
     tick(dt, t) {
       for (const l of aiLeds) l.mat.emissiveIntensity = Math.sin((still ? 0 : t) * l.s * handles.aiRate + l.p) > 0.1 ? 1.4 : 0.12;
+      beaconM.color.setHex(still || t % 1.6 < 0.25 ? 0xff2a1a : 0x3a0a06);
       if (still) return;
       for (const c of clouds) {
         c.position.x += dt * 0.8;
@@ -672,12 +965,18 @@ export function buildWorld(scene, THREE, opts = {}) {
         }
         let goal = c.resting ? 0 : c.top;
         if (gap < 4.5 + c.v * 0.9) goal = 0;
+        // Give way to a bridge car crossing the street.
+        for (const bx of river.RIVER.bridges) {
+          const d = (bx - c.g.position.x) * c.dir;
+          if (d > 3.5 && d < 9 && huangpu.crossingBusy(bx)) goal = 0;
+        }
         c.v += Math.max(-9 * dt, Math.min(3 * dt, goal - c.v));
         c.g.position.x += c.v * c.dir * dt;
-        if (c.g.position.x > 115) c.g.position.x = -115;
-        if (c.g.position.x < -115) c.g.position.x = 115;
+        if (c.g.position.x > 150) c.g.position.x = -150;
+        if (c.g.position.x < -150) c.g.position.x = 150;
       }
       streetFolk.tick(dt, t);
+      huangpu.tick(dt);
       for (const b of birds) {
         b.a += b.sp * dt;
         placeBird(b, t);

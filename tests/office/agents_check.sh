@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Checks the Office colleagues: always exactly five (E1-E3 share the loops, E4 owns the
-# Creator's video jobs, E5 answers the chat) seated 72 degrees apart around the round desk
-# whatever the loop count, every loop dealt to exactly one of them, their state following their loops (working > waiting > failed > idle), a chat
+# Creator's video jobs, E5 answers the chat), E1-E3 seated 120 degrees apart around the round
+# desk on floor 101 and E4/E5 at their studio desks on floor 100 whatever the loop count, every loop dealt to exactly one of them, their state following their loops (working > waiting > failed > idle), a chat
 # question putting the chat colleague to work until it is answered, idle
 # colleagues talking to each other (and stopping when one gets work), the details card
 # listing a colleague's loops, a hostile loop name staying canvas text, and nobody talking
-# under reduced motion; during the workday (09-17h) one idle colleague at a time walks to the
-# coffee shop or the bookstore, stays and comes back, and returns at once when given work, while
+# under reduced motion; during the workday (09-17h) one idle colleague at a time rides the lift
+# down and walks to the coffee shop or the bookstore, stays and comes back, and returns at once when given work, while
 # nobody goes out after hours. No console errors.
 #
 # Drives headless Chrome over the DevTools pipe (tests/office/cdp.py, standard
@@ -50,6 +50,7 @@ fails = []
 NAMES = ["E1", "E2", "E3", "E4", "E5"]
 LOOP_NAMES = NAMES[:3]
 DESK = (-8.0, 1.0, 4.7)
+STUDIO = {"E4": (8.0, 4.6), "E5": (-6.0, 4.6)}
 
 def job(name, state):
     d = loop(name, state)
@@ -89,13 +90,18 @@ def check_three(d, label):
     if [a["name"] for a in d] != NAMES:
         fails.append(f"{label}: people are {[a['name'] for a in d]}, expected {NAMES}")
         return
-    for a in d:
+    round_ = [a for a in d if a["name"] in LOOP_NAMES]
+    for a in round_:
         r = math.hypot(a["x"] - DESK[0], a["z"] - DESK[1])
-        if abs(r - DESK[2]) > 0.05 or not a["seated"] or a["walking"]:
-            fails.append(f"{label}: {a['name']} is not seated at the desk: {a}")
-    angles = sorted(math.degrees(math.atan2(a["z"] - DESK[1], a["x"] - DESK[0])) % 360 for a in d)
-    gaps = [(angles[(i + 1) % 5] - angles[i]) % 360 for i in range(5)]
-    if any(abs(g - 72) > 1 for g in gaps):
+        if abs(r - DESK[2]) > 0.05 or a["floor"] != 101 or not a["seated"] or a["walking"]:
+            fails.append(f"{label}: {a['name']} is not seated at the round desk on 101: {a}")
+    for a in d:
+        if a["name"] in STUDIO and (math.hypot(a["x"] - STUDIO[a["name"]][0], a["z"] - STUDIO[a["name"]][1]) > 0.05
+                                    or a["floor"] != 100 or not a["seated"] or a["walking"]):
+            fails.append(f"{label}: {a['name']} is not seated at the studio desk on 100: {a}")
+    angles = sorted(math.degrees(math.atan2(a["z"] - DESK[1], a["x"] - DESK[0])) % 360 for a in round_)
+    gaps = [(angles[(i + 1) % 3] - angles[i]) % 360 for i in range(len(angles))]
+    if any(abs(g - 120) > 1 for g in gaps):
         fails.append(f"{label}: seats are not spaced evenly around the desk: gaps {gaps}")
 
 def expected_state(loops):
@@ -248,7 +254,7 @@ with Chrome() as c:
     c.screenshot(f"{out}/inside-13h.png")
 
 # 6b. Trips to the shops: only in the workday, one at a time, and back at once for work.
-SHOP = {"coffee": (-78.0, -70.0), "books": (-66.0, -58.0)}
+SHOP = {"coffee": (-38.0, -30.0), "books": (-48.0, -40.0)}
 def idle_loops():
     return [loop("a-loop", "idle"), loop("b-loop", "idle"), loop("c-loop", "idle")]
 
@@ -272,11 +278,11 @@ with Chrome() as c:
     lo, hi = SHOP[place]
     # They stand inside the shop, idle, with the label saying so.
     try:
-        c.wait_for(f"window.__office.debug().some(a => a.name === {json.dumps(who)} && a.at === {json.dumps(place)})", timeout=60, interval=0.5)
+        c.wait_for(f"window.__office.debug().some(a => a.name === {json.dumps(who)} && a.at === {json.dumps(place)})", timeout=100, interval=0.5)
     except TimeoutError:
         fails.append(f"trips: {who} never reached the {place} shop: {debug(c)}")
     me = next((a for a in debug(c) if a["name"] == who), None)
-    if me and not (lo < me["x"] < hi and 5.5 < me["z"] < 12.5 and me["state"] == "idle" and not me["seated"]):
+    if me and not (lo < me["x"] < hi and 5.5 < me["z"] < 12.5 and me["floor"] == 0 and me["state"] == "idle" and not me["seated"]):
         fails.append(f"trips: {who} is not standing idle inside the {place} shop: {me}")
     c.evaluate(f"window.__office.select({json.dumps(who)})")
     card = c.evaluate("(() => { const n = document.querySelector('.office-panel-note'); return n && !n.hidden ? n.textContent : ''; })()")
@@ -298,7 +304,7 @@ with Chrome() as c:
     try:
         # visitNow only sends someone who is free (not out strolling), so retry until it does.
         c.wait_for("window.__office.visitNow('books')", timeout=60, interval=0.5)
-        c.wait_for("window.__office.debug().some(a => a.at === 'books')", timeout=60, interval=0.5)
+        c.wait_for("window.__office.debug().some(a => a.at === 'books')", timeout=100, interval=0.5)
         c.screenshot(f"{out}/bookstore-10h.png")
         c.wait_for("window.__office.debug().every(a => !a.away)", timeout=120, interval=0.5)
     except TimeoutError:
@@ -324,7 +330,7 @@ with Chrome() as c:
     if not press("Coffee shop"):
         fails.append("assign: the card has no Coffee shop button")
     try:
-        c.wait_for("window.__office.debug().find(a => a.name === 'E1').at === 'coffee'", timeout=60, interval=0.5)
+        c.wait_for("window.__office.debug().find(a => a.name === 'E1').at === 'coffee'", timeout=100, interval=0.5)
     except TimeoutError:
         fails.append(f"assign: E1 did not walk to the coffee shop after hours: {debug(c)}")
     if not press("Call back to desk"):
@@ -397,14 +403,14 @@ with Chrome() as c:
             most = max(most, sum(1 for a in d if a["at"] == "roam"))
             for a in d:
                 if a["at"] == "roam" or a["walking"]:
-                    pts.append((a["x"], a["z"]))
+                    pts.append((a["x"], a["z"], a["floor"]))
                     if a["name"] in last and a["walking"]:
                         speeds.append(math.hypot(a["x"] - last[a["name"]][0], a["z"] - last[a["name"]][1]) / 0.5)
                 last[a["name"]] = (a["x"], a["z"])
-        out = [p for p in pts if not (-23.4 < p[0] < 23.4 and -9.2 < p[1] < 12.4)]
+        out = [p[:2] for p in pts if not (-23.4 < p[0] < 23.4 and -9.2 < p[1] < 12.4)]
         if out:
             fails.append(f"roam: someone left the office: {out[:3]}")
-        if any(math.hypot(x - DESK[0], z - DESK[1]) < 4.0 for x, z in pts):
+        if any(f == 101 and math.hypot(x - DESK[0], z - DESK[1]) < 4.0 for x, z, f in pts):
             fails.append("roam: someone walked through the desk")
         if most < 2:
             fails.append("roam: never more than one colleague strolled at a time")
@@ -444,6 +450,6 @@ if fails:
     for f in fails:
         print("  - " + f)
     sys.exit(1)
-print("PASS: five seats around the round desk, loops dealt out, states from loops, video and chat colleagues, talking, details card, hostile name, shop trips in the workday only, reduced motion")
+print("PASS: three seats around the round desk and two in the studio, loops dealt out, states from loops, video and chat colleagues, talking, details card, hostile name, shop trips in the workday only, reduced motion")
 PY
 echo "screenshots in $OUT"

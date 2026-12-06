@@ -372,7 +372,8 @@ export function signTexture(THREE, text, { width, height, background, color, siz
 /// and right (x=23.96) walls face inward; the rest hang on the back wall between
 /// the windows.
 const LEFT = [[2, -7.5, 4.5, 2.4, 1.7], [5, -4, 3.9, 1.4, 1.8], [0, -0.5, 4, 2.4, 1.7], [1, 8, 4.2, 2, 1.4], [4, 10.8, 4, 1.4, 1.5]];
-const RIGHT = [[3, -7.5, 4, 2, 1.5], [5, -4, 4, 1.5, 1.9], [2, 4, 4.3, 3, 1.8], [6, 0, 3.9, 1.6, 1.3], [0, 8.5, 4, 2.4, 1.7], [1, 11, 3.9, 1.5, 1.5]];
+// The right wall keeps z 0-3 clear for the lift shaft.
+const RIGHT = [[3, -7.5, 4, 2, 1.5], [5, -4, 4, 1.5, 1.9], [2, 5.4, 4.3, 2.6, 1.8], [0, 8.6, 4, 2.4, 1.7], [1, 11, 3.9, 1.5, 1.5]];
 export function paintingPlacements(z0) {
   return [
     ...LEFT.map(([k, z, y, w, h]) => [k, -23.96, y, z, w, h, Math.PI / 2]),

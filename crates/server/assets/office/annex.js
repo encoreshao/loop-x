@@ -1,45 +1,106 @@
-// The wings of the office that are not the round desk: on the west side a meeting nook with a
-// whiteboard and a row of spare workstations, on the east a ping-pong table, a library wall with
-// reading chairs and bean bags, a vending machine, a printer and a fridge. The same file holds
-// what the colleagues need to walk about: `FLOOR` (where they may stand), `OBSTACLES` (circles
-// to walk round), `STOPS` (places worth strolling to) and `planPath`, which routes a walk round
-// the obstacles. All coordinates are in metres, like world.js.
+// The LoopX tower's floors and what the colleagues need to walk about them. LoopX has floors 99
+// (the lounge: coffee bar, sofas, café tables, an aquarium, ping-pong, the library wall and the
+// pantry), 100 (the studio: a green-screen set, the video and chat desks, the meeting nook and a
+// podcast corner) and 101 (engineering: the round desk, the AI centre and the workstations). A
+// glass lift inside the east wing links them with the lobby on the street. `TOWER`/`floorY` say
+// where each floor is, `LIFT` where the lift is, `FLOOR` where people may stand, `OBSTACLES`
+// (circles to walk round) and `STOPS` (places worth strolling to) are per floor, and `planPath`
+// routes a walk round the obstacles of one floor. `buildAnnex` draws the wings.
+// All coordinates are in metres, like world.js.
+
+/// Floor 99's floor is `base` metres up; each floor is `floorH` tall (slab included).
+export const TOWER = { base: 30, floorH: 7.6, floors: [99, 100, 101] };
+/// The height of floor `n`'s floor; the street (anything below 99) is 0.
+export const floorY = (n) => (n < 99 ? 0 : TOWER.base + (n - 99) * TOWER.floorH);
+/// The floor (0 = street) whose floor is nearest the height `y`.
+export function floorAt(y) {
+  let best = 0;
+  for (const f of TOWER.floors) if (Math.abs(floorY(f) - y) < Math.abs(floorY(best) - y)) best = f;
+  return best;
+}
+/// The lift: its car's centre (in a glass shaft against the east wall, the door facing west), the
+/// point just outside its door on every floor, and the shaft's x and z extents.
+export const LIFT = { x: 22.6, z: 1.6, door: [19.9, 1.6], x0: 21.1, x1: 24, z0: 0.1, z1: 3.1 };
+const SHAFT = [LIFT.x, LIFT.z, 1.7];
+/// The lobby's front door onto the street.
+export const LOBBY_DOOR = { x: 18, z: 12.5 };
 
 /// The walkable floor: nobody strolls outside it.
 export const FLOOR = { x0: -23.2, x1: 23.2, z0: -9.0, z1: 12.2 };
 
-/// Circles `[x, z, radius]` a walk goes round: the round desk with its chairs, the plants, the
-/// lounge furniture, the racks and everything the wings add.
-export const OBSTACLES = [
-  [-8, 1, 5.4],
-  // plants
-  [-14, -9.7, 0.9], [-14, 2.5, 0.8], [-14, 11.7, 0.9], [-1.2, 11.7, 0.8], [-2.8, -9.7, 0.8], [2.4, 11.7, 0.8], [14, 11.7, 0.9], [14.3, -8.3, 0.8], [14.3, 0, 0.9],
-  // the back wall: AI racks, bookshelf, coffee bar, water cooler
-  [-1.15, -9.1, 0.9], [0, -9.1, 0.9], [1.15, -9.1, 0.9], [3.4, -9.9, 1.0], [6.4, -9.5, 1.0], [8.2, -9.5, 1.0], [10, -9.5, 1.0], [11.8, -9.5, 1.0], [13, -9.5, 0.7],
-  // lounge: high table, sofas, armchair, coffee table, floor lamp
-  [8, -3, 0.9], [13.4, 2.7, 0.9], [13.4, 4, 1.1], [13.4, 5.3, 0.9], [9.7, 8, 0.9], [10.8, 8, 1.1], [12, 8, 0.9], [8.2, 4, 0.8], [10.8, 4, 1.2], [14, 0.8, 0.6],
-  // west wing: meeting table and chairs, workstations
-  [-20.6, -6, 1.35], [-19.4, -6, 1.35], [-22.9, 3.2, 1.2], [-22.9, 5.8, 1.2], [-22.9, 8.4, 1.2], [-22.9, 11, 1.2],
-  // east wing: ping-pong table, library chairs and bean bags, vending machine, printer, fridge
-  [19.5, -4.1, 1.2], [19.5, -3, 1.2], [19.5, -1.9, 1.2], [21.6, 5, 0.8], [21.6, 9.4, 0.8], [18.6, 9.8, 0.9], [20.3, 10.8, 0.9],
-  [20.5, -9.6, 1.0], [17.5, -9.6, 1.0], [22.5, -9.6, 0.9],
-];
+/// Circles `[x, z, radius]` a walk goes round, per floor.
+export const OBSTACLES = {
+  99: [
+    SHAFT,
+    // plants
+    [-1.2, 11.7, 0.8], [14, 11.7, 0.9], [14.3, -8.3, 0.8], [14.3, 0, 0.9], [-22.5, 11.5, 0.9], [-22.5, -9.5, 0.9],
+    // the back wall: aquarium, bookshelf, coffee bar, water cooler
+    [-4.2, -9.6, 0.9], [-2.4, -9.6, 0.9], [-0.6, -9.6, 0.9], [3.4, -9.9, 1.0], [6.4, -9.5, 1.0], [8.2, -9.5, 1.0], [10, -9.5, 1.0], [11.8, -9.5, 1.0], [13, -9.5, 0.7],
+    // lounge: high table, sofas, armchair, coffee table, floor lamp
+    [8, -3, 0.9], [13.4, 2.7, 0.9], [13.4, 4, 1.1], [13.4, 5.3, 0.9], [9.7, 8, 0.9], [10.8, 8, 1.1], [12, 8, 0.9], [8.2, 4, 0.8], [10.8, 4, 1.2], [14, 0.8, 0.6],
+    // café tables in the west half
+    [-17, -4, 1.2], [-11, -4, 1.2], [-17, 4, 1.2], [-11, 4, 1.2], [-5, 4, 1.2],
+    // east wing: ping-pong table, library chairs and bean bags, vending machine, printer, fridge
+    [19.5, -4.1, 1.2], [19.5, -3, 1.2], [19.5, -1.9, 1.2], [21.6, 5, 0.8], [21.6, 9.4, 0.8], [18.6, 9.8, 0.9], [20.3, 10.8, 0.9],
+    [20.5, -9.6, 1.0], [17.5, -9.6, 1.0], [22.5, -9.6, 0.9], [23, -6.6, 0.9], [16.2, -9.7, 0.9], [23, 11.7, 0.9],
+  ],
+  100: [
+    SHAFT,
+    // plants
+    [-14, 11.7, 0.9], [2.4, 11.7, 0.8], [-23, -9.7, 0.9], [22.5, 11.5, 0.9],
+    // meeting nook: table and chairs
+    [-20.6, -6, 1.35], [-19.4, -6, 1.35],
+    // the studio set: camera, two softboxes; the video and chat desks
+    [8, -3.4, 0.6], [4, -5, 0.6], [12, -5, 0.6], [8, 3.5, 1.1], [-6, 3.5, 1.1],
+    // podcast corner and sofa
+    [19, -4, 1.4], [19.5, 8, 1.7],
+  ],
+  101: [
+    SHAFT,
+    // the round desk with its chairs
+    [-8, 1, 5.4],
+    // plants
+    [-14, -9.7, 0.9], [-15, 7.5, 0.8], [-2.8, -9.7, 0.8], [-17.2, 11.7, 0.9], [14, 11.7, 0.9],
+    // AI racks
+    [-1.15, -9.1, 0.9], [0, -9.1, 0.9], [1.15, -9.1, 0.9],
+    // workstations along the west wall
+    [-22.9, 3.2, 1.2], [-22.9, 5.8, 1.2], [-22.9, 8.4, 1.2], [-22.9, 11, 1.2],
+    // standing desks and the whiteboard
+    [10, 6, 1.2], [15, 6, 1.2], [12, -4, 1.0],
+  ],
+};
 
-/// Places to stroll to: `[x, z, faceX, faceZ, pose]`. `pose` is how they stand there: `stand`,
+/// Places to stroll to: `[x, z, faceX, faceZ, pose, floor]`. `pose` is how they stand there: `stand`,
 /// `read` (a book open in both hands), `sip` (a mug), `play` (swinging a paddle) or `think`.
 export const STOPS = [
-  // the back wall
-  [0, -7.5, 0, -9.1, "think"], [3.4, -8.3, 3.4, -9.9, "read"], [8.2, -8.2, 8.2, -9.6, "sip"], [11.8, -8.2, 11.8, -9.6, "sip"], [13, -8.1, 13, -9.5, "sip"],
-  // the lounge
-  [8, -1.8, 8, -3, "sip"], [11.5, 1.6, 11.5, 4, "stand"], [9, 6.2, 10.8, 4, "stand"], [15.5, 3.8, 20, 3.8, "stand"],
-  // the middle of the office
-  [1.5, 4.5, 6, 4.5, "stand"], [-0.5, 9.5, -0.5, 14, "think"], [4.5, 10, 4.5, 14, "think"],
-  // the west wing
-  [-22.1, -6, -24, -6, "think"], [-15.4, -6, -16.4, -6, "stand"], [-20, -3.4, -20, -6, "stand"], [-20, -8.6, -20, -6, "stand"],
-  [-20.4, 3.2, -22.9, 3.2, "stand"], [-20.4, 8.4, -22.9, 8.4, "stand"], [-20.4, 11, -22.9, 11, "stand"], [-18, 6.5, -23, 6.5, "stand"],
-  // the east wing
-  [19.5, -6.1, 19.5, -3, "play"], [19.5, 0.1, 19.5, -3, "play"], [20.5, -8.1, 20.5, -9.6, "stand"], [17.5, -8.1, 17.5, -9.6, "stand"], [22.5, -8.1, 22.5, -9.6, "sip"],
-  [22.1, 3.4, 24, 3.4, "read"], [22.1, 7.2, 24, 7.2, "read"], [22.1, 11, 24, 11, "read"], [17.4, 7.6, 21.6, 7.6, "stand"],
+  ...[
+    // the back wall: aquarium, bookshelf, coffee bar, water cooler
+    [-2.4, -8, -2.4, -9.6, "think"], [3.4, -8.3, 3.4, -9.9, "read"], [8.2, -8.2, 8.2, -9.6, "sip"], [11.8, -8.2, 11.8, -9.6, "sip"], [13, -8.1, 13, -9.5, "sip"],
+    // the lounge and the café tables
+    [8, -1.8, 8, -3, "sip"], [11.5, 1.6, 11.5, 4, "stand"], [9, 6.2, 10.8, 4, "stand"], [-14, -4, -17, -4, "sip"], [-8, 4, -11, 4, "sip"],
+    // the open front, looking down on the city
+    [-6, 11.2, -6, 20, "think"], [4.5, 11.2, 4.5, 20, "sip"],
+    // east wing
+    [19.5, -6.1, 19.5, -3, "play"], [19.5, 0.1, 19.5, -3, "play"], [20.5, -8.1, 20.5, -9.6, "stand"], [17.5, -8.1, 17.5, -9.6, "stand"], [22.5, -8.1, 22.5, -9.6, "sip"],
+    [22.1, 4.2, 24, 4.2, "read"], [22.1, 7.2, 24, 7.2, "read"], [22.1, 11, 24, 11, "read"], [17.4, 7.6, 21.6, 7.6, "stand"],
+  ].map((s) => [...s, 99]),
+  ...[
+    // meeting nook
+    [-22.1, -6, -24, -6, "think"], [-15.4, -6, -16.4, -6, "stand"], [-20, -3.4, -20, -6, "stand"], [-20, -8.6, -20, -6, "stand"],
+    // behind the camera, watching the set
+    [6.2, -1.8, 8, -9, "think"], [10, -1.8, 8, -9, "stand"],
+    // the chat wall and the podcast corner
+    [-6, -7.6, -6, -10, "think"], [17, -6.4, 19, -4, "stand"], [21, -1.6, 19, -4, "think"],
+    [0, 11.2, 0, 20, "sip"],
+  ].map((s) => [...s, 100]),
+  ...[
+    // the AI centre and the middle of the office
+    [0, -7.5, 0, -9.1, "think"], [1.5, 4.5, 6, 4.5, "stand"], [-0.5, 11.2, -0.5, 20, "think"],
+    // workstations
+    [-20.4, 3.2, -22.9, 3.2, "stand"], [-20.4, 8.4, -22.9, 8.4, "stand"], [-20.4, 11, -22.9, 11, "stand"], [-18, 6.5, -23, 6.5, "stand"],
+    // standing desks and the whiteboard
+    [10, 7.6, 10, 6, "think"], [15, 7.6, 15, 6, "stand"], [12, -2.4, 12, -4, "think"],
+  ].map((s) => [...s, 101]),
 ];
 
 const CELL = 0.5, MARGIN = 0.25;
@@ -60,7 +121,7 @@ function clear(a, b, obstacles) {
 /// when nothing is in the way, else the shortest route round the obstacles on a half-metre grid,
 /// pulled taut. Where either end stands inside an obstacle's margin the route starts or ends at
 /// the nearest free cell.
-export function planPath(from, to, obstacles = OBSTACLES) {
+export function planPath(from, to, obstacles) {
   if (clear(from, to, obstacles)) return [to];
   const id = (c, r) => r * COLS + c;
   const cellOf = (p) => [Math.max(0, Math.min(COLS - 1, Math.round((p[0] - FLOOR.x0) / CELL))), Math.max(0, Math.min(ROWS - 1, Math.round((p[1] - FLOOR.z0) / CELL)))];
@@ -157,10 +218,9 @@ export function planPath(from, to, obstacles = OBSTACLES) {
   return out;
 }
 
-/// Draws the wings into `scene`. `ctx`: {M (material factory), R (seeded random)}.
-export function buildAnnex(scene, THREE, { M, R }) {
-  const group = new THREE.Group();
-  scene.add(group);
+/// Draws the wings into the floor groups `floors` (keyed 99, 100, 101). `ctx`: {M (material factory), R (seeded random)}.
+export function buildAnnex(floors, THREE, { M, R }) {
+  let group = floors[100];
   const box = (w, h, d, mat, x, y, z) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     m.position.set(x, y, z);
@@ -203,7 +263,7 @@ export function buildAnnex(scene, THREE, { M, R }) {
     else box(0.08, 0.7, 0.55, mat, x + back * 0.24, 0.88, z);
   }
 
-  // ---------- west wing: the meeting nook ----------
+  // ---------- floor 100, west wing: the meeting nook ----------
   flat(7, 6, M(0x2f5f66, { roughness: 1 }), -20, -6);
   box(3.2, 0.08, 1.5, M(0xcfa66e, { roughness: 0.4 }), -20, 0.8, -6);
   for (const [lx, lz] of [[-21.4, -6.5], [-18.6, -6.5], [-21.4, -5.5], [-18.6, -5.5]]) box(0.08, 0.78, 0.08, steel, lx, 0.39, lz);
@@ -225,7 +285,10 @@ export function buildAnnex(scene, THREE, { M, R }) {
   box(0.1, 1.0, 0.1, steel, -16.3, 0.5, -6);
   box(0.5, 0.05, 0.9, steel, -16.3, 0.03, -6);
 
-  // ---------- west wing: spare workstations ----------
+  bush(-23, -9.7, 1);
+
+  // ---------- floor 101, west wing: workstations ----------
+  group = floors[101];
   flat(4.4, 10.4, M(0x39465c, { roughness: 1 }), -21.9, 7.1);
   [3.2, 5.8, 8.4, 11].forEach((z, i) => {
     box(0.9, 0.06, 1.7, M(0xe8e4dc, { roughness: 0.45 }), -23.1, 0.76, z);
@@ -241,9 +304,9 @@ export function buildAnnex(scene, THREE, { M, R }) {
   });
   [-9.2, -8.5].forEach((z) => box(0.6, 1.3, 0.6, M(0x7a8594), -23.5, 0.65, z));
   bush(-17.2, 11.7, 0.9);
-  bush(-23, -9.7, 1);
 
-  // ---------- east wing: ping-pong ----------
+  // ---------- floor 99, east wing: ping-pong ----------
+  group = floors[99];
   flat(5, 7.4, M(0x2f4a3a, { roughness: 1 }), 19.5, -3);
   box(1.5, 0.05, 2.74, M(0x1f6f4a, { roughness: 0.5 }), 19.5, 0.78, -3);
   box(0.03, 0.005, 2.74, white, 19.5, 0.81, -3).castShadow = false;
@@ -292,6 +355,4 @@ export function buildAnnex(scene, THREE, { M, R }) {
   bush(23, -6.6, 1.1);
   bush(23, 11.7, 0.9);
   bush(16.2, -9.7, 0.9);
-
-  return group;
 }

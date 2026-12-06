@@ -11,6 +11,11 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- Office: LoopX now occupies floors 99 to 101 of a tower, shown cut away from the front. Floor 101 is Engineering: the three loop colleagues work at the round desk beside the AI centre. Floor 100 is the Studio: the video and chat colleagues have their own desks, alongside a green-screen set, the meeting nook and a podcast corner. Floor 99 is the Lounge, with the coffee bar, café tables, an aquarium, ping-pong and the library. Colleagues ride a glass lift between floors and down to the street. The street now has a ramen bar, a florist, a bakery, an arcade and a gelato shop beside the coffee shop and the bookstore, plus a zebra crossing, a bus stop and a food truck. The view can be dragged up and down the tower.
+- Office: the tower now stands in Lujiazui, Shanghai, its windows facing the Huangpu River: a riverside promenade, the Bund across it (Custom House clock tower, HSBC dome, Peace Hotel), the Nanpu and Yangpu bridges carrying avenues that cross the street in front of the office, with cars driving over them, barges, cruisers, ferries, tugs and speedboats on the river, and the Oriental Pearl Tower, Jin Mao, the World Financial Center and Shanghai Tower nearby, floodlit at night.
+
 ## [0.23.0] - 2026-12-06
 
 ### Added

@@ -1,23 +1,24 @@
-// The office's five colleagues, seated around the round desk. Three share the loops (sorted
-// by name, dealt out in turn); the fourth owns the Creator's video jobs (Find videos, Generate
+// The office's five colleagues: three at the round desk on floor 101 share the loops (sorted
+// by name, dealt out in turn); in the studio on floor 100 the fourth owns the Creator's video jobs (Find videos, Generate
 // video: the `creator` entries of the state feed) and the fifth answers the chat. While one of
 // their loops or jobs runs they type at their screen, while one waits for approval they raise a
 // hand, while one failed they hold their head. A question asked in the chat sends the chat
 // colleague to work until the answer is done. People with nothing to do now and then turn to each other and talk
 // about something worth discussing (a speech bubble). During the workday (09:00-17:00 on the
-// scene's clock) an idle colleague now and then walks out along the street in front of the office,
+// scene's clock) an idle colleague now and then takes the lift down to the street,
 // to the coffee shop (mostly in the morning) or the bookstore (mostly in the evening), stays a
 // while and comes back; at most one is away at a time and anyone who gets work returns at once.
 // With nothing to do each colleague also gets up on their own now and then and strolls round the
-// office (any hour): a few stops among the meeting nook, the pantry, the ping-pong table, the library
-// wall and the lounge (annex.js), at a pace that changes from leg to leg, with the odd pause on
+// tower (any hour): a few stops on any of the three floors (annex.js), riding the lift between
+// them, at a pace that changes from leg to leg, with the odd pause on
 // the way; work calling them back sends them to their desk at a hurry.
 // Name tags, glyph bubbles, speech and the stage pill (what their work is at: coding, reviewing,
 // awaiting your spec approval...) are canvas sprites, so a loop name is always text, never
-// markup. Working people get a faint data beam to the AI centre rack.
+// markup. Working people on the AI centre's floor get a faint data beam to its rack. There is one
+// lift car: whoever calls it waits at the door until it is free and has come to their floor.
 
 const V = new URL(import.meta.url).search;
-const [{ rng, freezeStatic }, { buildLayout, furnish, SEATS, DESK }, { appearanceFor, buildPerson }, { SHOPS, PLAZA_Z, DOOR_APPROACH_Z }, { STOPS, planPath }] = await Promise.all([
+const [{ rng, freezeStatic }, { buildLayout, furnish, SEATS, DESK }, { appearanceFor, buildPerson }, { SHOPS, PLAZA_Z, DOOR_APPROACH_Z }, { STOPS, OBSTACLES, planPath, floorY, floorAt, LIFT, LOBBY_DOOR }] = await Promise.all([
   import("./world.js" + V),
   import("./layout.js" + V),
   import("./people.js" + V),
@@ -50,8 +51,8 @@ const STAY_S = [12, 20], TRIP_GAP_S = [25, 50], FIRST_TRIP_S = 12;
 /// stops a stroll has. The pace of a leg is drawn from a range, so nobody walks at one speed.
 const ROAM_GAP_S = [9, 22], FIRST_ROAM_S = [14, 26], ROAM_PAUSE_S = [3, 8], ROAM_STOPS = [1, 3];
 const ROAM_SPEED = [1.2, 3.6], TRIP_SPEED = [2.1, 3.3], HURRY_SPEED = 3.6;
-/// Radius of the walk around the desk, clear of the chairs, and the exit point on the office's front edge.
-const RING = DESK.seat + 1.2, EXIT_Z = 13.2;
+/// Radius of the walk around the desk, clear of the chairs; how fast the lift goes (metres a second).
+const RING = DESK.seat + 1.2, LIFT_SPEED = 12;
 /// Lines of an assigned conversation, in order; `{topic}` is what the user picked or typed.
 const TALK_LINES = ["talk_line_1", "talk_line_2", "talk_line_3", "talk_line_4"];
 const HUMAN_TOPICS = ["human_1", "human_2", "human_3", "human_4", "human_5", "human_6", "human_7", "human_8"];
@@ -249,8 +250,8 @@ export function createAgents(ctx) {
       speed: 0, goal: WALK_SPEED, gait: 0, hold: 0, strollT: 3, nextRoam: between(FIRST_ROAM_S),
       yaw: 0, yawT: 0, pose: { lx: 0.15, rx: 0.15, lz: 0, rz: 0, hx: 0, bx: 0 },
     };
-    // Seated at once, facing the plant.
-    p.group.position.set(seat.x, 0, seat.z);
+    // Seated at once, facing the desk.
+    p.group.position.set(seat.x, seat.y, seat.z);
     a.faceYaw = Math.atan2(-(seat.face[0] - seat.x), -(seat.face[1] - seat.z));
     a.yaw = a.yawT = a.faceYaw;
     p.group.rotation.y = a.yaw;
@@ -299,10 +300,12 @@ export function createAgents(ctx) {
     return (strings[t.key] || "").replace("{loop}", t.loop || "");
   }
   function startTalk() {
-    const idle = people.filter((a) => a.state === "idle" && !a.trip && !a.roam);
+    const free = people.filter((a) => a.state === "idle" && !a.trip && !a.roam);
+    // Two on the same floor.
+    const a = free[Math.floor(R() * free.length)];
+    const idle = a ? free.filter((b) => b.seat.floor === a.seat.floor) : [];
     if (idle.length < 2) return false;
-    const i = Math.floor(R() * idle.length);
-    const a = idle[i], b = idle[(i + 1 + Math.floor(R() * (idle.length - 1))) % idle.length];
+    const i = idle.indexOf(a), b = idle[(i + 1 + Math.floor(R() * (idle.length - 1))) % idle.length];
     talk = { a, b, t: 0, turn: 0, speaker: R() < 0.5 ? a : b };
     say(talk.speaker, talk.speaker === a ? b : a);
     return true;
@@ -344,17 +347,32 @@ export function createAgents(ctx) {
   // ---------- trips to the shops ----------
   const inWorkday = () => hour >= WORK_START && hour < WORK_END;
   const between = ([lo, hi]) => lo + R() * (hi - lo);
-  /// The points from `a`'s seat to a visitor's spot in the shop: slide out past the chair, round the
-  /// desk at RING to the open front, along the sidewalk to the door and in.
+  /// The points (`[x, z, y]`) from `from` (`[x, z]` on floor `f`) to `to` on floor `t`: round the
+  /// furniture, by lift between floors. The street (floor 0) has nothing to walk round.
+  function route(from, f, to, t) {
+    const plan = (a, b, fl) => (fl ? planPath(a, b, OBSTACLES[fl]) : [b]).map(([x, z]) => [x, z, floorY(fl)]);
+    const inLift = Math.hypot(from[0] - LIFT.x, from[1] - LIFT.z) < 0.3;
+    if (f === t && !inLift) return plan(from, to, f);
+    const board = inLift ? [] : [...plan(from, LIFT.door, f), [LIFT.x, LIFT.z, floorY(f)]];
+    return [...board, [LIFT.x, LIFT.z, floorY(t)], [...LIFT.door, floorY(t)], ...plan(LIFT.door, to, t)];
+  }
+  /// From `a`'s seat out to clear floor: at the round desk, slide past the chair (at `slide`) and out
+  /// to RING; at a studio desk, step back from it.
+  function leaveSeat(a, slide) {
+    const s = a.seat;
+    if (s.round) return [ringAt(slide, DESK.seat), ringAt(slide, RING)].map(([x, z]) => [x, z, s.y]);
+    const dx = s.x - s.face[0], dz = s.z - s.face[1], d = Math.hypot(dx, dz);
+    return [[s.x + (dx / d) * 1.3, s.z + (dz / d) * 1.3, s.y]];
+  }
+  const slideFrom = (a) => a.seat.angle + (R() < 0.5 ? 1 : -1) * 0.35;
+  /// The points from `a`'s seat to a visitor's spot in the shop: out of the seat, down in the lift,
+  /// out of the lobby, along the sidewalk to the shop's door and in.
   function routeOut(a, place) {
     const shop = SHOPS[place], spot = shop.spots[a.idx % shop.spots.length];
-    const at = (ang, r) => [DESK.x + Math.cos(ang) * r, DESK.z + Math.sin(ang) * r];
-    const target = Math.PI / 2, from = a.seat.angle, d = angDiff(from, target), dir = d >= 0 ? 1 : -1;
-    const slide = from + dir * 0.35, steps = Math.max(1, Math.ceil((Math.abs(d) - 0.35) / 0.4));
-    const pts = [at(slide, DESK.seat), at(slide, RING)];
-    for (let i = 1; i <= steps; i++) pts.push(at(slide + dir * (Math.abs(d) - 0.35) * (i / steps), RING));
-    pts.push([DESK.x, EXIT_Z], [shop.cx, PLAZA_Z], [shop.cx, DOOR_APPROACH_Z], [shop.cx, shop.door[1] - 0.3], [shop.cx, shop.door[1] - 1.4], [spot.x, spot.z]);
-    return { pts, spot };
+    const out = leaveSeat(a, slideFrom(a)), last = out[out.length - 1];
+    const pts = [...out, ...route(last, a.seat.floor, [LOBBY_DOOR.x, LOBBY_DOOR.z - 1.2], 0)];
+    pts.push([LOBBY_DOOR.x, LOBBY_DOOR.z + 1.1], [shop.cx, PLAZA_Z], [shop.cx, DOOR_APPROACH_Z], [shop.cx, shop.door[1] - 0.3], [shop.cx, shop.door[1] - 1.4], [spot.x, spot.z]);
+    return { pts: pts.map(([x, z, y = 0]) => [x, z, y]), spot };
   }
   function startTrip(a, place) {
     const { pts, spot } = routeOut(a, place);
@@ -371,7 +389,7 @@ export function createAgents(ctx) {
     // Drop the spot it stands on, if that is the first point.
     const p = a.group.position;
     if (back.length && Math.hypot(back[0][0] - p.x, back[0][1] - p.z) < 0.2) back.shift();
-    a.path = [...back, [a.seat.x, a.seat.z]];
+    a.path = [...back, [a.seat.x, a.seat.z, a.seat.y]];
     trip.phase = "back";
     trip.done = [];
     repace(a);
@@ -419,27 +437,27 @@ export function createAgents(ctx) {
   function repace(a) {
     a.goal = a.state !== "idle" || a.chat ? HURRY_SPEED : a.roam ? between(ROAM_SPEED) : a.trip ? between(TRIP_SPEED) : WALK_SPEED;
   }
-  /// Up to `n` stops nobody else is heading for, in random order.
+  /// Up to `n` stops nobody else is heading for, in random order, mostly on `a`'s own floor.
   function pickStops(a, n) {
     const taken = new Set(people.filter((p) => p !== a && p.roam && p.roam.stop).map((p) => p.roam.stop));
-    const pool = STOPS.filter((s) => !taken.has(s));
+    const pool = STOPS.filter((s) => !taken.has(s) && (s[5] === a.seat.floor || R() < 0.15));
     const out = [];
     while (out.length < n && pool.length) out.push(pool.splice(Math.floor(R() * pool.length), 1)[0]);
     return out;
   }
-  /// Adds the walk to `stop` (round the furniture) to the end of `a`'s path.
+  /// Adds the walk to `stop` (round the furniture, by lift to another floor) to the end of `a`'s path.
   function headFor(a, stop) {
-    const p = a.group.position, last = a.path.length ? a.path[a.path.length - 1] : [p.x, p.z];
-    a.path.push(...planPath(last, [stop[0], stop[1]]));
+    const p = a.group.position, last = a.path.length ? a.path[a.path.length - 1] : [p.x, p.z, p.y];
+    a.path.push(...route(last, floorAt(last[2]), [stop[0], stop[1]], stop[5]));
     a.roam.stop = stop;
     a.roam.phase = "out";
   }
-  /// Slide out past the chair, then walk to a few stops about the office.
+  /// Get up from the seat, then walk to a few stops about the tower.
   function startRoam(a) {
-    const dir = R() < 0.5 ? 1 : -1, slide = a.seat.angle + dir * 0.35;
+    const slide = slideFrom(a);
     const n = ROAM_STOPS[0] + Math.floor(R() * (ROAM_STOPS[1] - ROAM_STOPS[0] + 1));
     a.roam = { phase: "out", done: [], stay: 0, look: 0, pose: "stand", slide, queue: pickStops(a, n), stop: null };
-    a.path = [ringAt(slide, DESK.seat), ringAt(slide, RING)];
+    a.path = leaveSeat(a, slide);
     a.hold = 0;
     a.strollT = 2 + R() * 4;
     if (!a.roam.queue.length) {
@@ -452,13 +470,13 @@ export function createAgents(ctx) {
     repace(a);
     setState(a, a.state);
   }
-  /// Home by the shortest way round the furniture, in through the ring and the gap at the chair.
+  /// Home by the shortest way round the furniture (and the lift), back in the way they got up.
   function roamBack(a) {
-    const r = a.roam, p = a.group.position;
+    const r = a.roam, p = a.group.position, out = leaveSeat(a, r.slide), door = out[out.length - 1];
     r.phase = "back";
     r.stop = null;
     r.queue = [];
-    a.path = [...planPath([p.x, p.z], ringAt(r.slide, RING)), ringAt(r.slide, DESK.seat), [a.seat.x, a.seat.z]];
+    a.path = [...route([p.x, p.z], floorAt(p.y), door, a.seat.floor), ...out.slice(0, -1).reverse(), [a.seat.x, a.seat.z, a.seat.y]];
     repace(a);
   }
   function endRoam(a) {
@@ -517,19 +535,46 @@ export function createAgents(ctx) {
       if (a.hold > 0) a.hold -= dt;
       a.speed += Math.max(-5 * dt, Math.min(2.2 * dt, (a.hold > 0 ? 0 : a.goal) - a.speed));
     } else a.speed = a.goal;
+    const lift = handles.lift, atLift = (x, z) => Math.hypot(x - LIFT.x, z - LIFT.z) < 0.3;
+    // Out of the car and not heading back in: the lift is free for the next caller.
+    if (lift.rider === a && !atLift(p.x, p.z) && !(a.path.length && atLift(a.path[0][0], a.path[0][1]))) lift.rider = null;
     if (moving) {
-      const [tx, tz] = a.path[0];
-      const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz), step = a.speed * dt;
-      if (d <= step) {
-        p.x = tx;
-        p.z = tz;
-        (a.trip || a.roam).done.push(a.path.shift());
-      } else if (step > 0) {
-        p.x += (dx / d) * step;
-        p.z += (dz / d) * step;
-        a.yawT = Math.atan2(-dx, -dz);
+      const [tx, tz, ty] = a.path[0];
+      // Step into the lift only once it is ours and has come to this floor; then ride it.
+      let wait = false;
+      if (atLift(tx, tz) && !atLift(p.x, p.z)) {
+        if (lift.rider && lift.rider !== a) wait = true;
+        else {
+          lift.rider = a;
+          wait = Math.abs(lift.car.position.y - p.y) > 0.02;
+        }
       }
-      walking = a.speed > 0.15;
+      if (wait) {
+        a.speed = 0;
+        a.yawT = Math.atan2(-(LIFT.x - p.x), -(LIFT.z - p.z));
+      } else if (Math.abs(ty - p.y) > 0.001) {
+        const step = LIFT_SPEED * dt;
+        p.y += Math.max(-step, Math.min(step, ty - p.y));
+        if (Math.abs(ty - p.y) <= 0.001) {
+          p.y = ty;
+          (a.trip || a.roam).done.push(a.path.shift());
+        }
+        lift.car.position.y = p.y;
+        // Riding, they look out over the street.
+        a.yawT = Math.PI;
+      } else {
+        const dx = tx - p.x, dz = tz - p.z, d = Math.hypot(dx, dz), step = a.speed * dt;
+        if (d <= step) {
+          p.x = tx;
+          p.z = tz;
+          (a.trip || a.roam).done.push(a.path.shift());
+        } else if (step > 0) {
+          p.x += (dx / d) * step;
+          p.z += (dz / d) * step;
+          a.yawT = Math.atan2(-dx, -dz);
+        }
+        walking = a.speed > 0.15;
+      }
     } else if (a.trip && a.trip.phase === "in") {
       a.yawT = Math.atan2(-(a.trip.spot.face[0] - p.x), -(a.trip.spot.face[1] - p.z));
     } else if (a.roam && a.roam.phase === "in") {
@@ -653,7 +698,7 @@ export function createAgents(ctx) {
       }
     }
     // A faint data beam from the AI centre while working at the desk.
-    const on = atDesk && a.state === "working";
+    const on = atDesk && a.state === "working" && a.seat.floor === DESK.floor;
     const ln = a.beam;
     const want = on ? (still ? 0.45 : 0.45 + Math.sin(t * 5 + a.idx) * 0.15) : 0;
     ln.material.opacity = still ? want : lerp(ln.material.opacity, want, Math.min(1, dt * 6));
@@ -703,6 +748,12 @@ export function createAgents(ctx) {
       stepTrips(dt);
       stepRoams(dt);
       stepTalk(dt);
+      // A called lift comes to the caller's floor.
+      const lift = handles.lift, caller = lift.rider;
+      if (caller && !still) {
+        const car = lift.car.position, y = caller.group.position.y, step = LIFT_SPEED * dt;
+        if (Math.hypot(caller.group.position.x - LIFT.x, caller.group.position.z - LIFT.z) >= 0.3) car.y += Math.max(-step, Math.min(step, y - car.y));
+      }
       for (const s of layout.seats) s.lit = false;
       let working = 0;
       for (const a of people) {
@@ -815,7 +866,9 @@ export function createAgents(ctx) {
         name: a.name,
         state: a.state,
         x: Math.round(a.group.position.x * 100) / 100,
+        y: Math.round(a.group.position.y * 100) / 100,
         z: Math.round(a.group.position.z * 100) / 100,
+        floor: floorAt(a.group.position.y),
         seated: a.sit > 0.5,
         walking: a.path.length > 0,
         at: a.trip ? (a.trip.phase === "in" ? a.trip.place : "walking") : a.roam ? "roam" : "desk",

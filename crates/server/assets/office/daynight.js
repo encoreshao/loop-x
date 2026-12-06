@@ -58,7 +58,8 @@ export function createDayNight(THREE, scene, handles, lights) {
     lights.hemi.intensity = lerp(0.3, 0.8, dayF);
     lights.hemi.color.copy(mix(0x3a4a7a, 0xdfe8ff, dayF)).lerp(new C(0x6a5aa8), pre * 0.5);
     lights.warm.intensity = lerp(90, 40, dayF);
-    for (const l of lights.tableLights) l.intensity = nightF * 55 + tw * 12;
+    // The floors under one another are shaded from the sun: their ceiling lights stay on by day too.
+    for (const l of lights.tableLights) l.intensity = 30 + nightF * 30 + tw * 12;
 
     env.day = dayF;
     env.tw = tw;

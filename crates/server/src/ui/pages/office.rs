@@ -248,7 +248,7 @@ fn script_json(v: &Value) -> String {
 
 fn client_strings(ctx: &UiCtx) -> Value {
     let mut all = base_strings(ctx);
-    for more in [assign_strings(ctx), toast_strings(ctx), needs_you_strings(ctx)] {
+    for more in [assign_strings(ctx), toast_strings(ctx), needs_you_strings(ctx), tower_strings(ctx)] {
         all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     }
     all
@@ -299,6 +299,20 @@ fn assign_strings(ctx: &UiCtx) -> Value {
     })
 }
 
+/// The floor plates' department names and the street's shop signs.
+fn tower_strings(ctx: &UiCtx) -> Value {
+    json!({
+        "ramen_shop": ctx.t("Ramen bar"),
+        "florist": ctx.t("Florist"),
+        "bakery": ctx.t("Bakery"),
+        "arcade": ctx.t("Arcade"),
+        "gelato": ctx.t("Gelato"),
+        "floor_99": ctx.t("Lounge"),
+        "floor_100": ctx.t("Studio"),
+        "floor_101": ctx.t("Engineering"),
+    })
+}
+
 fn base_strings(ctx: &UiCtx) -> Value {
     json!({
         "state_working": ctx.t("Working"),
@@ -319,7 +333,7 @@ fn base_strings(ctx: &UiCtx) -> Value {
         "dusk": ctx.t("Dusk"),
         "night": ctx.t("Night"),
         "no_webgl": ctx.t("The office view needs WebGL, which this browser has turned off. Use the Dashboard instead."),
-        "canvas_label": ctx.t("3D office: three colleagues sit around a round desk"),
+        "canvas_label": ctx.t("3D office: the LoopX tower, floors 99 to 101, with the colleagues at work"),
         "loops": ctx.t("Loops"),
         "no_loops": ctx.t("No loops yet"),
         "answering": ctx.t("Answering your question"),
@@ -422,7 +436,7 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 <input type='hidden' id='office-csrf' value=\"{token}\">\
 <script type='module' src='/office/assets/office.js?v={version}' onerror=\"{load_failed_js}\"></script>\
 </section>",
-        label = h(&ctx.t("3D office: three colleagues sit around a round desk")),
+        label = h(&ctx.t("3D office: the LoopX tower, floors 99 to 101, with the colleagues at work")),
         panel_label = h(&ctx.t("Colleague details")),
         close = h(&ctx.t("Close")),
         loops = h(&ctx.t("Loops")),

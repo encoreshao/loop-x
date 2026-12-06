@@ -1,6 +1,6 @@
 // Entry module for the Office view: checks WebGL (falling back to the List view
 // with a note), mounts the renderer in #office, builds the world, runs day/night
-// and the render loop, and seats the three colleagues around the round desk, dealing
+// and the render loop, and seats the colleagues on floors 100 and 101 of the LoopX tower, dealing
 // them the loops of `/office/state`. Test
 // hooks in the URL hash: `h=<hour>` overrides the clock, `sel=E1` opens a colleague, `left`/`right`/`in` pick a
 // camera (e.g. `#left&h=23`). Hovering a person highlights their name tag; clicking
@@ -155,36 +155,40 @@ async function main() {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x20232a);
-  const camera = new THREE.PerspectiveCamera(42, w0 / h0, 0.1, 250);
-  camera.position.set(0, 42, 62);
+  const camera = new THREE.PerspectiveCamera(42, w0 / h0, 0.1, 300);
+  // Facing the cut-away floors 99-101, with the street at the foot of the tower in view.
+  camera.position.set(0, 40, 84);
   const controls = new OrbitControls(camera, canvas);
-  controls.target.set(0, 1, 5);
+  controls.target.set(0, 30, 2);
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI / 2.05;
-  // Dragging the view slides it along the street (right-drag or two fingers turns it), within the town.
-  controls.screenSpacePanning = false;
+  // Dragging the view slides it along the street and up and down the tower (right-drag or two
+  // fingers turns it), within the town.
+  controls.screenSpacePanning = true;
   controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
   controls.minDistance = 5;
-  controls.maxDistance = 120;
-  const PAN_LIMIT = { x: 95, zMin: -30, zMax: 60 };
+  controls.maxDistance = 150;
+  const PAN_LIMIT = { x: 95, zMin: -30, zMax: 60, yMin: 0, yMax: 62 };
   const hooks = hashHooks();
+  // `left`: the shops west of the lobby; `right`: the lift in the east wing; `in`: the round desk on 101.
   if (hooks.camera === "left") {
-    camera.position.set(-68, 12, 38);
-    controls.target.set(-68, 1.5, 8);
+    camera.position.set(-44, 10, 44);
+    controls.target.set(-44, 2, 9);
   } else if (hooks.camera === "right") {
-    camera.position.set(52, 9, 1);
-    controls.target.set(22, 3.5, 1);
+    camera.position.set(12, 42, 26);
+    controls.target.set(21, 38.5, 1.6);
   } else if (hooks.camera === "in") {
-    camera.position.set(-8, 7.5, 12);
-    controls.target.set(-8, 1.6, 1);
+    camera.position.set(-8, 51.5, 16);
+    controls.target.set(-8, 46.8, 1);
   }
   controls.update();
 
   const lights = buildLights(scene, THREE);
   const { handles } = buildWorld(scene, THREE, { strings, reducedMotion });
-  // Only the clouds, cars, birds, walkers, sun and moon move; the rest keeps its matrices.
+  // Only the clouds, cars, birds, walkers, the lift, sun and moon move; the rest keeps its matrices.
   const movers = [
+    handles.lift.car,
     ...handles.clouds, ...handles.cars.map((c) => c.g), ...handles.birds.map((b) => b.g), ...handles.walkers.map((w) => w.g),
     ...handles.folk.map((f) => f.g),
     handles.sun.mesh, handles.sun.halo, handles.moon.mesh, handles.moon.halo,
@@ -322,9 +326,9 @@ async function main() {
     agents.setHighlight([hovered, selected].filter(Boolean));
     requestRender();
   }
-  // What can hide a person from the pointer: the room's static objects and furniture,
+  // What can hide a person from the pointer: the tower's static objects and furniture,
   // not the sky, the ground or the city outside.
-  const ROOM_BOX = new THREE.Box3(new THREE.Vector3(-16, -1, -12), new THREE.Vector3(16, 12, 14));
+  const ROOM_BOX = new THREE.Box3(new THREE.Vector3(-25, -1, -12), new THREE.Vector3(28, 56, 14));
   let indoor = null, indoorList = [], indoorFurniture = null;
   function occluders() {
     if (!indoor) {
@@ -509,15 +513,15 @@ async function main() {
     requestRender();
   });
   if (reducedMotion) controls.enableDamping = false;
-  /// Keeps the view's centre inside the town (the camera moves with it).
+  /// Keeps the view's centre inside the town and no higher than the roof (the camera moves with it).
   function keepInTown() {
-    const t = controls.target;
-    const x = Math.max(-PAN_LIMIT.x, Math.min(PAN_LIMIT.x, t.x)), z = Math.max(PAN_LIMIT.zMin, Math.min(PAN_LIMIT.zMax, t.z));
-    if (x === t.x && z === t.z) return;
+    const t = controls.target, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const x = clamp(t.x, -PAN_LIMIT.x, PAN_LIMIT.x), y = clamp(t.y, PAN_LIMIT.yMin, PAN_LIMIT.yMax), z = clamp(t.z, PAN_LIMIT.zMin, PAN_LIMIT.zMax);
+    if (x === t.x && y === t.y && z === t.z) return;
     camera.position.x += x - t.x;
+    camera.position.y += y - t.y;
     camera.position.z += z - t.z;
-    t.x = x;
-    t.z = z;
+    t.set(x, y, z);
   }
   function canRun() {
     return !disposed && onScreen && !document.hidden;
