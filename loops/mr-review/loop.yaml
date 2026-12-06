@@ -1,5 +1,6 @@
 # Definition for the MR Review loop (bin/loop_plugins/mr_review.py, run
-# through LoopKit). Reads MR diffs; the only writes are GitLab draft notes.
+# through LoopKit). Reads MR diffs; the only writes are GitLab draft notes,
+# published only when the user turns Auto-comment on.
 name: mr-review-loop
 version: 1
 

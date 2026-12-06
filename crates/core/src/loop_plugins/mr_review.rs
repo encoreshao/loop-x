@@ -1,9 +1,10 @@
 //! MR Review loop on LoopKit: pre-reviews open, non-draft GitLab merge requests
 //! assigned to the user (as assignee or reviewer; their own only on "Review now") and leaves
-//! the findings as *draft* review notes only (mirrors
+//! the findings as *draft* review notes (mirrors
 //! `bin/loop_plugins/mr_review.py`). The user publishes them from the MR
-//! (Review -> Submit). This plugin never calls bulk_publish, approve, or the
-//! published `/notes` endpoint.
+//! (Review -> Submit), unless they turned Auto-comment on: then the loop
+//! publishes its own drafts one by one. It never calls bulk_publish, approve,
+//! or the published `/notes` endpoint.
 //!
 //! The dashboard's Merge requests tab lists the user's MRs ([`list_my_mrs`])
 //! and keeps per-MR choices in [`MrPrefs`]: MRs to skip, and MRs to review on
@@ -599,7 +600,44 @@ fn clear_old_drafts(
     mr: &Value,
     keep: &BTreeSet<String>,
 ) -> Result<(), ConnectorError> {
-    let mut ours: Vec<i64> = Vec::new();
+    let ours: Vec<i64> = signed_drafts(conn, mr)?
+        .into_iter()
+        .filter(|(_, row)| {
+            let note = py_str(&row["note"]);
+            let reply = row.get("discussion_id").is_some_and(py_truthy);
+            let kept =
+                review::render::parse_finding_marker(&note).is_some_and(|f| keep.contains(&f.id));
+            !reply && !kept
+        })
+        .map(|(id, _)| id)
+        .collect();
+    for id in ours {
+        conn.api(
+            "DELETE",
+            &format!("{}/{id}", drafts_path(mr)),
+            &ApiOpts::default().once(),
+        )?;
+    }
+    Ok(())
+}
+
+/// Publish every draft this loop left on the MR (Auto-comment), one by one so
+/// the user's own unsigned drafts stay unpublished.
+fn publish_own_drafts(conn: &dyn Connector, mr: &Value) -> Result<u64, ConnectorError> {
+    let ours = signed_drafts(conn, mr)?;
+    for (id, _) in &ours {
+        conn.api(
+            "PUT",
+            &format!("{}/{id}/publish", drafts_path(mr)),
+            &ApiOpts::default().once(),
+        )?;
+    }
+    Ok(ours.len() as u64)
+}
+
+/// `(id, row)` of every draft note on the MR carrying the LoopX signature.
+fn signed_drafts(conn: &dyn Connector, mr: &Value) -> Result<Vec<(i64, Value)>, ConnectorError> {
+    let mut ours = Vec::new();
     let sig = SIGNATURE.trim();
     for page in 1..=MAX_DRAFT_PAGES {
         let rows = conn.api(
@@ -618,15 +656,12 @@ fn clear_old_drafts(
                 .filter(|v| py_truthy(v))
                 .map(py_str)
                 .unwrap_or_default();
-            let reply = obj.get("discussion_id").is_some_and(py_truthy);
-            let kept =
-                review::render::parse_finding_marker(&note).is_some_and(|f| keep.contains(&f.id));
-            if note.trim_end().ends_with(sig) && !reply && !kept {
+            if note.trim_end().ends_with(sig) {
                 if let Some(n) = id
                     .as_i64()
                     .or_else(|| id.as_str().and_then(|s| s.parse().ok()))
                 {
-                    ours.push(n);
+                    ours.push((n, row.clone()));
                 }
             }
         }
@@ -634,14 +669,7 @@ fn clear_old_drafts(
             break;
         }
     }
-    for id in ours {
-        conn.api(
-            "DELETE",
-            &format!("{}/{id}", drafts_path(mr)),
-            &ApiOpts::default().once(),
-        )?;
-    }
-    Ok(())
+    Ok(ours)
 }
 
 fn post_all(
@@ -732,6 +760,12 @@ fn post_all(
 pub fn post_review(conn: &dyn Connector, mr: &Value, answer: &Value) -> Result<Value, PostError> {
     let (mut drafts, mut fallback) = (0u64, 0u64);
     match post_all(conn, mr, answer, &mut drafts, &mut fallback) {
+        Ok(()) if answer["publish"] == true => match publish_own_drafts(conn, mr) {
+            Ok(n) => Ok(json!({"drafts": drafts, "fallback_general": fallback, "published": n})),
+            Err(e) => Ok(
+                json!({"drafts": drafts, "fallback_general": fallback, "partial": e.class_name()}),
+            ),
+        },
         Ok(()) => Ok(json!({"drafts": drafts, "fallback_general": fallback})),
         Err(e) => {
             if drafts > 0 {
@@ -797,12 +831,14 @@ fn row_ref(account_id: &str, row: &Value) -> String {
 /// The user's per-MR choices, kept beside the loop's `seen.json`
 /// (`<state root>/mr-review-loop/mr-prefs.json`): MRs never to review, MRs
 /// to review on the next run even when already reviewed, and MRs whose review
-/// failed (with why), left alone on every commit until "Review now".
+/// failed (with why), left alone on every commit until "Review now". Plus the
+/// loop-wide Auto-comment switch: publish reviews instead of leaving them pending.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MrPrefs {
     pub skip: BTreeSet<String>,
     pub requested: BTreeSet<String>,
     pub failed: BTreeMap<String, String>,
+    pub auto_comment: bool,
 }
 
 impl MrPrefs {
@@ -836,6 +872,7 @@ impl MrPrefs {
             skip: set("skip"),
             requested: set("requested"),
             failed,
+            auto_comment: data["auto_comment"] == true,
         }
     }
 
@@ -848,8 +885,8 @@ impl MrPrefs {
             std::fs::create_dir_all(dir)?;
         }
         let tmp = path.with_extension("json.tmp");
-        let body =
-            json!({"skip": prefs.skip, "requested": prefs.requested, "failed": prefs.failed});
+        let body = json!({"skip": prefs.skip, "requested": prefs.requested, "failed": prefs.failed,
+                   "auto_comment": prefs.auto_comment});
         std::fs::write(&tmp, serde_json::to_string_pretty(&body)? + "\n")?;
         std::fs::rename(&tmp, &path)?;
         Ok(prefs)
@@ -1187,6 +1224,15 @@ pub fn post_review_hosted(
         });
     }
     match r.code.draft_review(&cr, &notes, SIGNATURE) {
+        Ok(o) if answer["publish"] == true && o.posted > 0 => {
+            match r.code.submit_review(&cr, SIGNATURE) {
+                Ok(()) => Ok(
+                    json!({"drafts": o.posted, "fallback_general": o.fallback, "published": o.posted}),
+                ),
+                Err(e) => Ok(json!({"drafts": o.posted, "fallback_general": o.fallback,
+                                    "partial": provider_err(e).class_name()})),
+            }
+        }
         Ok(o) => Ok(json!({"drafts": o.posted, "fallback_general": o.fallback})),
         Err(ProviderError::PendingReviewExists) => Err(PostError::Denied(
             "you already have a pending review on this pull request".into(),
@@ -2731,6 +2777,9 @@ impl LoopPlugin for MrReview {
             cleaned["keep_draft_ids"] = json!(still_open);
             cleaned["replies"] = json!(replies);
         }
+        if MrPrefs::load(&state_root).auto_comment {
+            cleaned["publish"] = json!(true);
+        }
         let url = payload.get("web_url").map_or(String::new(), py_str);
         let posted = match &self.poster {
             Some(p) => p(conn.as_ref(), payload, &cleaned),
@@ -2783,6 +2832,9 @@ impl LoopPlugin for MrReview {
         };
         if would_block {
             summary_text.push_str(" \u{b7} checks would block");
+        }
+        if result.get("published").is_some() {
+            summary_text.push_str(" \u{b7} published");
         }
         Ok(Outcome::new(&item.key, Status::Done, summary_text)
             .with_url(url)
@@ -3067,6 +3119,43 @@ mod tests {
             .as_str()
             .unwrap()
             .starts_with("\u{1f534} **Blocker** \u{b7} Correctness\n\neval on params"));
+    }
+
+    #[test]
+    fn auto_comment_is_off_until_saved_on() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!MrPrefs::load(d.path()).auto_comment);
+        MrPrefs::update(d.path(), |p| p.auto_comment = true).unwrap();
+        assert!(MrPrefs::load(d.path()).auto_comment);
+    }
+
+    #[test]
+    fn auto_comment_publishes_only_the_loops_own_drafts() {
+        let conn = Conn::new(|m, p, _| {
+            if m == "GET" && p.contains("/draft_notes") {
+                return Ok(json!([
+                    {"id": 5, "note": format!("finding{SIGNATURE}")},
+                    {"id": 6, "note": "the user's own draft"}
+                ]));
+            }
+            Ok(json!({}))
+        });
+        let answer = json!({"summary": "s", "publish": true,
+                            "findings": [finding("app/a.rb", 2, "major", "x")]});
+        let out = post_review(&Shared(conn.clone()), &mr(), &answer).unwrap();
+        assert_eq!(out["published"], 1);
+        let puts: Vec<String> = conn
+            .calls()
+            .into_iter()
+            .filter(|(m, ..)| m == "PUT")
+            .map(|(_, p, ..)| p)
+            .collect();
+        assert_eq!(puts.len(), 1);
+        assert!(puts[0].ends_with("/draft_notes/5/publish"), "{puts:?}");
+        assert!(conn
+            .calls()
+            .iter()
+            .all(|(_, p, ..)| !p.contains("bulk_publish")));
     }
 
     #[test]
@@ -3875,6 +3964,25 @@ mod tests {
             posted.lock().unwrap().push(a.clone());
             Ok(json!({"drafts": a["findings"].as_array().unwrap().len(), "fallback_general": 0}))
         }))
+    }
+
+    #[test]
+    fn after_item_asks_to_publish_only_when_auto_comment_is_on() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ctx = c();
+        ctx.state_dir = Some(d.path().to_path_buf());
+        let answer = json!({"summary": "s", "findings": [finding("app/a.rb", 2, "major", "x")]});
+        let posted = Arc::new(Mutex::new(vec![]));
+        with_poster(posted.clone())
+            .after_item(&item(), &answer, &ctx)
+            .unwrap();
+        MrPrefs::update(d.path(), |p| p.auto_comment = true).unwrap();
+        with_poster(posted.clone())
+            .after_item(&item(), &answer, &ctx)
+            .unwrap();
+        let p = posted.lock().unwrap();
+        assert!(p[0].get("publish").is_none());
+        assert_eq!(p[1]["publish"], true);
     }
 
     #[test]

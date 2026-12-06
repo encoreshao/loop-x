@@ -28,6 +28,7 @@ const BACK: &str = "/loops/mr-review-loop?view=mrs";
 pub fn register(r: &mut Registry) {
     r.get("/loops/mr-review-loop/mrs/fragment", mrs_fragment);
     r.post("/loops/mr-review-loop/mrs/auto", set_auto);
+    r.post("/loops/mr-review-loop/mrs/auto-comment", set_auto_comment);
     r.post("/loops/mr-review-loop/mrs/review", review_now);
     r.post("/loops/mr-review-loop/mrs/fix", fix_now);
 }
@@ -348,6 +349,20 @@ fn mr_row(ctx: &UiCtx, mr: &MyMr, prefs: &MrPrefs, seen: &dyn Fn(&str) -> bool, 
     )
 }
 
+/// The loop-wide switch: off leaves each review pending for the user to submit.
+fn auto_comment_html(ctx: &UiCtx, on: bool) -> String {
+    let label = h(&ctx.t("Auto-comment"));
+    let hint = h(&ctx.t("Publish review comments automatically. Off: they stay pending until you submit them on the merge request."));
+    let (cls, next) = if on { ("is-on", "off") } else { ("is-off", "on") };
+    format!(
+        "<form method='post' action='/loops/mr-review-loop/mrs/auto-comment' class='daemon-action-form mr-comment-toggle'>{}\
+<input type='hidden' name='auto_comment' value='{next}'>\
+<button type='submit' class='switch {cls}' role='switch' aria-checked='{on}' aria-label='{label}' title='{hint}'>\
+<span class='switch-thumb'></span></button><span class='mr-auto-label' title='{hint}'>{label}</span></form>",
+        ctx.csrf_input()
+    )
+}
+
 fn mr_card(heading: &str, subtitle: &str, run_now: &str, rows: &[String], empty: &str) -> String {
     let list = if rows.is_empty() {
         format!("<p class='section-subtitle'>{}</p>", h(empty))
@@ -402,7 +417,11 @@ pub fn mrs_html(ctx: &UiCtx, listed: Result<Vec<AccountMrs>, String>) -> String 
             }
         }
     }
-    let run_now = run_now_action_html(ctx, "/loops/mr-review-loop/run-now", &ctx.csrf_input(), None);
+    let run_now = format!(
+        "<div class='mr-head-actions'>{}{}</div>",
+        auto_comment_html(ctx, prefs.auto_comment),
+        run_now_action_html(ctx, "/loops/mr-review-loop/run-now", &ctx.csrf_input(), None)
+    );
     format!(
         "{errors}<div class='grid mr-view'>{}{}</div>",
         mr_card(
@@ -494,6 +513,15 @@ fn set_auto(ctx: &UiCtx) -> UiResponse {
     match saved {
         Ok(_) if on => UiResponse::flash_redirect(true, &ctx.t("Auto review turned on for this merge request"), BACK),
         Ok(_) => UiResponse::flash_redirect(true, &ctx.t("This merge request will be skipped"), BACK),
+        Err(e) => UiResponse::flash_redirect(false, &ctx.tf("Could not save: {detail}", &[("detail", &e.to_string())]), BACK),
+    }
+}
+
+fn set_auto_comment(ctx: &UiCtx) -> UiResponse {
+    let on = ctx.form().first("auto_comment") == Some("on");
+    match MrPrefs::update(&state_root(ctx), |p| p.auto_comment = on) {
+        Ok(_) if on => UiResponse::flash_redirect(true, &ctx.t("Reviews will be published as comments"), BACK),
+        Ok(_) => UiResponse::flash_redirect(true, &ctx.t("Reviews will stay pending for you to submit"), BACK),
         Err(e) => UiResponse::flash_redirect(false, &ctx.tf("Could not save: {detail}", &[("detail", &e.to_string())]), BACK),
     }
 }
@@ -743,6 +771,30 @@ mod tests {
         assert!(MrPrefs::load(&root).skip.contains("work:9!7"));
         post(&st, "/loops/mr-review-loop/mrs/auto", "csrf_token=tok&mr=work%3A9%217&auto=on");
         assert!(MrPrefs::load(&root).skip.is_empty());
+    }
+
+    #[test]
+    fn auto_comment_is_off_by_default_and_the_switch_saves_it() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        let root = d.path().join("outputs/loops");
+        let html = render(&st, Ok(vec![account(vec![mr("1", |_| {})])]));
+        assert!(html.contains("action='/loops/mr-review-loop/mrs/auto-comment'"));
+        assert!(html.contains("name='auto_comment' value='on'"), "off by default");
+        let r = post(&st, "/loops/mr-review-loop/mrs/auto-comment", "csrf_token=tok&auto_comment=on");
+        assert_eq!(r.status, 303);
+        assert!(MrPrefs::load(&root).auto_comment);
+        assert!(render(&st, Ok(vec![])).contains("Connect a GitLab"));
+        let html = render(&st, Ok(vec![account(vec![])]));
+        assert!(html.contains("name='auto_comment' value='off'") && html.contains("aria-checked='true'"));
+        post(&st, "/loops/mr-review-loop/mrs/auto-comment", "csrf_token=tok&auto_comment=off");
+        assert!(!MrPrefs::load(&root).auto_comment);
+        let forged = st
+            .registry
+            .dispatch(&st, &UiRequest::new(Method::POST, "/loops/mr-review-loop/mrs/auto-comment").with_body("auto_comment=on"))
+            .unwrap();
+        assert_eq!(forged.status, 403);
+        assert!(!MrPrefs::load(&root).auto_comment);
     }
 
     #[test]

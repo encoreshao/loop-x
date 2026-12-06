@@ -2627,5 +2627,9 @@
   "Add the marketplace at github.com/{repo}? Nothing is installed until you install one of its plugins.": "添加 github.com/{repo} 的插件市场？在你安装其中的插件之前不会安装任何内容。",
   "Add marketplace": "添加插件市场",
   "A marketplace not added yet. Add it to list and install its plugins here.": "尚未添加的插件市场。添加后即可在此列出并安装其插件。",
-  "Search by name, purpose or category, or enter a GitHub owner/repo": "按名称、用途或类别搜索，或输入 GitHub 的 owner/repo"
+  "Search by name, purpose or category, or enter a GitHub owner/repo": "按名称、用途或类别搜索，或输入 GitHub 的 owner/repo",
+  "Auto-comment": "自动评论",
+  "Publish review comments automatically. Off: they stay pending until you submit them on the merge request.": "自动发布评审评论。关闭时，评论会保持待提交状态，直到你在合并请求中提交。",
+  "Reviews will be published as comments": "评审将作为评论发布",
+  "Reviews will stay pending for you to submit": "评审将保持待提交状态，等你提交"
 }

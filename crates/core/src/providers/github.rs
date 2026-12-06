@@ -485,6 +485,25 @@ impl CodeHost for GitHub {
         out.posted = notes.len();
         Ok(out)
     }
+    fn submit_review(&self, cr: &ChangeRequest, signature: &str) -> PResult<()> {
+        let reviews_path = format!("{}/pulls/{}/reviews", self.r(), cr.number);
+        let me = me_of(self.conn.as_ref())?;
+        let ours = paged(self.conn.as_ref(), &reviews_path, DEFAULT_CAP, None)?
+            .into_iter()
+            .find(|r| {
+                s(r, "state") == "PENDING"
+                    && r.get("user").map(|u| s(u, "login")) == Some(me.clone())
+                    && signed(&s(r, "body"), signature)
+            });
+        if let Some(r) = ours {
+            self.send(
+                "POST",
+                &format!("{reviews_path}/{}/events", s(&r, "id")),
+                json!({"event": "COMMENT"}),
+            )?;
+        }
+        Ok(())
+    }
     fn open_change_request(
         &self,
         branch: &str,
@@ -959,6 +978,27 @@ mod tests {
                 Ok(json!({}))
             }
         })
+    }
+
+    #[test]
+    fn submit_review_comments_on_only_the_loops_own_pending_review() {
+        let http = review_http(
+            json!([
+                {"id": 3, "state": "PENDING", "body": format!("x{SIG}"), "user": {"login": "me"}},
+                {"id": 4, "state": "PENDING", "body": format!("y{SIG}"), "user": {"login": "other"}}
+            ]),
+            |_, _| Ok(json!({})),
+        );
+        host(http.clone())
+            .submit_review(&pr_from(&pr(5, "x")), SIG)
+            .unwrap();
+        let calls = http.calls.lock().unwrap();
+        let posts: Vec<_> = calls.iter().filter(|c| c.method == "POST").collect();
+        assert_eq!(posts.len(), 1);
+        assert!(posts[0]
+            .url
+            .ends_with("/repos/o/r/pulls/5/reviews/3/events"));
+        assert_eq!(posts[0].json_body, Some(json!({"event": "COMMENT"})));
     }
 
     #[test]

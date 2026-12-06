@@ -2627,5 +2627,9 @@
   "Add the marketplace at github.com/{repo}? Nothing is installed until you install one of its plugins.": "Ajouter la marketplace github.com/{repo} ? Rien n’est installé tant que vous n’installez pas l’un de ses plugins.",
   "Add marketplace": "Ajouter la marketplace",
   "A marketplace not added yet. Add it to list and install its plugins here.": "Marketplace pas encore ajoutée. Ajoutez-la pour lister et installer ses plugins ici.",
-  "Search by name, purpose or category, or enter a GitHub owner/repo": "Rechercher par nom, usage ou catégorie, ou saisir un owner/repo GitHub"
+  "Search by name, purpose or category, or enter a GitHub owner/repo": "Rechercher par nom, usage ou catégorie, ou saisir un owner/repo GitHub",
+  "Auto-comment": "Commentaire automatique",
+  "Publish review comments automatically. Off: they stay pending until you submit them on the merge request.": "Publier automatiquement les commentaires de revue. Désactivé : ils restent en attente jusqu’à ce que vous les soumettiez sur la merge request.",
+  "Reviews will be published as comments": "Les revues seront publiées en commentaires",
+  "Reviews will stay pending for you to submit": "Les revues resteront en attente jusqu’à ce que vous les soumettiez"
 }

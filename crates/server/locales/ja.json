@@ -2627,5 +2627,9 @@
   "Add the marketplace at github.com/{repo}? Nothing is installed until you install one of its plugins.": "github.com/{repo} のマーケットプレイスを追加しますか？プラグインをインストールするまで何もインストールされません。",
   "Add marketplace": "マーケットプレイスを追加",
   "A marketplace not added yet. Add it to list and install its plugins here.": "まだ追加されていないマーケットプレイスです。追加すると、ここでプラグインを一覧・インストールできます。",
-  "Search by name, purpose or category, or enter a GitHub owner/repo": "名前・用途・カテゴリで検索、または GitHub の owner/repo を入力"
+  "Search by name, purpose or category, or enter a GitHub owner/repo": "名前・用途・カテゴリで検索、または GitHub の owner/repo を入力",
+  "Auto-comment": "自動コメント",
+  "Publish review comments automatically. Off: they stay pending until you submit them on the merge request.": "レビューコメントを自動で公開します。オフの場合、マージリクエストで送信するまで保留のままになります。",
+  "Reviews will be published as comments": "レビューはコメントとして公開されます",
+  "Reviews will stay pending for you to submit": "レビューは送信するまで保留のままになります"
 }

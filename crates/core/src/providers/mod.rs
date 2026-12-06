@@ -350,6 +350,14 @@ pub trait CodeHost: Send + Sync {
         notes: &[DraftNote],
         signature: &str,
     ) -> PResult<DraftOutcome>;
+    /// Submit this loop's pending review (the one whose body ends with
+    /// `signature`) as a plain comment: never approves or requests changes.
+    fn submit_review(&self, _cr: &ChangeRequest, _signature: &str) -> PResult<()> {
+        Err(ProviderError::Unsupported {
+            kind: self.provider().kind().into(),
+            role: "submit_review",
+        })
+    }
     fn open_change_request(
         &self,
         branch: &str,

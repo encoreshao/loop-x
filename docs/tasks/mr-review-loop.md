@@ -454,8 +454,12 @@ clears the requests it read.
 
 ## Safety boundary
 
-- Writes only `POST /projects/:id/merge_requests/:iid/draft_notes`. It never
-  publishes (`bulk_publish`), approves, or posts a normal note.
+- Writes only `POST /projects/:id/merge_requests/:iid/draft_notes` (GitHub: one
+  pending review). With **Auto-comment** on (Merge requests tab, off by
+  default) it then publishes its own signed drafts one by one
+  (`PUT …/draft_notes/:id/publish`; GitHub: submits its review as `COMMENT`).
+  It never calls `bulk_publish` (that would publish the user's own drafts too),
+  approves, requests changes, or posts a normal note.
 - MR title, description and diff are untrusted; the model runs sealed and the
   prompt says so. Draft text is built from validated findings only: the path
   must be in the diff, the line an integer, the severity known, the body

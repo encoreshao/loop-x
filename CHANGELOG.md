@@ -11,6 +11,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Added
+
+- MR Review: an Auto-comment switch on the Merge requests tab, off by default. Off, reviews stay as pending drafts (a pending review on GitHub) that you submit yourself, as before. On, the loop publishes its own review comments as soon as it posts them. It never approves, never requests changes, and never publishes drafts you wrote yourself.
+
 ### Changed
 
 - Office: LoopX now occupies floors 99 to 101 of a tower, shown cut away from the front. Floor 101 is Engineering: the three loop colleagues work at the round desk beside the AI centre. Floor 100 is the Studio: the video and chat colleagues have their own desks, alongside a green-screen set, the meeting nook and a podcast corner. Floor 99 is the Lounge, with the coffee bar, café tables, an aquarium, ping-pong and the library. Colleagues ride a glass lift between floors and down to the street. The street now has a ramen bar, a florist, a bakery, an arcade and a gelato shop beside the coffee shop and the bookstore, plus a zebra crossing, a bus stop and a food truck. The view can be dragged up and down the tower.
