@@ -17,11 +17,11 @@ loop renders it as:
 
 - one inline draft per finding: severity and area up front
   (`🟠 **Major** · Data & migrations — title`), then the problem and an
-  optional **Suggested fix**. Then comes a collapsed **🤖 Prompt for AI agents**:
-  one self-contained instruction a coding agent can follow. Last is a hidden
+  optional **Suggested fix**. Last is a hidden
   `<!-- loopx-finding {...} -->` marker holding the finding's stable id
   (path, area and normalised title, so it survives line shifts), severity,
-  area, path, line and that instruction. In the marker, `-`, `>` and `@` are
+  area, path, line and the model's `fix_prompt` (one self-contained
+  instruction a coding agent can follow; Fix now reads it, readers never see it). In the marker, `-`, `>` and `@` are
   JSON-escaped, so it can't close the comment early or mention anyone. When
   the draft is published, Fix now reads the marker for the thread's severity
   instead of parsing the heading;
@@ -372,7 +372,7 @@ use the defaults.
 
 ```yaml
 version: 1
-profile: chill          # quiet (major+, at most 8 findings) | chill (minor+, 15) | assertive (nit+, 25)
+profile: chill          # minimum severity reported: quiet (major+) | chill (minor+) | assertive (nit+)
 path_filters:           # globs: * and ? within a segment, ** across segments,
   - "!docs/**"          #   no "/" = any depth; "!" excludes
 path_instructions:      # guidance for matching files, sent with the diff
@@ -463,7 +463,10 @@ clears the requests it read.
 - MR title, description and diff are untrusted; the model runs sealed and the
   prompt says so. Draft text is built from validated findings only: the path
   must be in the diff, the line an integer, the severity known, the body
-  trimmed to 2000 chars, at most 15 findings. Word-start `@` is defused so a
+  trimmed to 2000 chars. There is no fixed number of findings: the review
+  raises what is worth fixing, unless **Findings per review** (Merge requests
+  tab, "AI decides" by default) sets a limit, which keeps the most severe
+  (security-gate findings always stay). Word-start `@` is defused so a
   model-echoed `@all` cannot ping anyone.
 - The diff sent to the model is capped at 150 KB with a visible truncation
   marker.

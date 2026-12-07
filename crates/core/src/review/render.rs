@@ -96,13 +96,6 @@ pub fn finding_note(f: &Value) -> String {
             defuse(&tools.join(", "))
         ));
     }
-    let agent = text_of(f, "fix_prompt");
-    if !agent.is_empty() {
-        note.push_str(&format!(
-            "\n\n<details><summary>\u{1f916} Prompt for AI agents</summary>\n\n{}\n\n</details>",
-            defuse(&agent)
-        ));
-    }
     if let Some(marker) = finding_marker(f) {
         note.push_str(&format!("\n\n{marker}"));
     }
@@ -366,12 +359,12 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn finding_note_carries_the_agent_prompt_and_a_parseable_marker() {
+    fn finding_note_keeps_the_agent_prompt_only_in_its_hidden_marker() {
         let f = json!({"id": "a1b2c3d4e5", "path": "db/m-1.rb", "line": 3, "severity": "major",
                        "category": "data", "title": "t", "body": "b",
                        "fix_prompt": "Add `lock_timeout` --> then @all /close"});
         let note = finding_note(&f);
-        assert!(note.contains("<summary>\u{1f916} Prompt for AI agents</summary>"));
+        assert!(!note.contains("Prompt for AI agents"));
         let marker_line = note.lines().last().unwrap();
         assert!(marker_line.starts_with("<!-- loopx-finding "));
         assert_eq!(marker_line.matches("-->").count(), 1, "{marker_line}");
@@ -381,7 +374,6 @@ mod tests {
         assert_eq!(parsed.line, 3);
         assert_eq!(parsed.severity, "major");
         assert_eq!(parsed.fix_prompt, "Add `lock_timeout` --> then @all /close");
-        assert!(!note.contains("then @all"), "the visible prompt is defused");
     }
 
     #[test]

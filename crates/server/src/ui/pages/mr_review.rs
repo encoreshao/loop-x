@@ -1,10 +1,10 @@
 //! The MR Review loop's own parts of `/loops/mr-review-loop`: the Latest results
 //! card (each MR with its title, author and age) and the Merge requests view (the
 //! user's open MRs, live from GitLab, with per-MR Auto review and Review now; own MRs get Review now only),
-//! plus the two POSTs behind that view.
+//! plus the POSTs behind that view.
 
 use super::connectors as conn;
-use super::loops_common::{aware, flash_html, relative_time_dt, run_now_action_html};
+use super::loops_common::{aware, custom_select, flash_html, relative_time_dt, run_now_action_html};
 use crate::ui::icons::icon;
 use crate::ui::pyfmt::escape as h;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
@@ -29,6 +29,7 @@ pub fn register(r: &mut Registry) {
     r.get("/loops/mr-review-loop/mrs/fragment", mrs_fragment);
     r.post("/loops/mr-review-loop/mrs/auto", set_auto);
     r.post("/loops/mr-review-loop/mrs/auto-comment", set_auto_comment);
+    r.post("/loops/mr-review-loop/mrs/max-findings", set_max_findings);
     r.post("/loops/mr-review-loop/mrs/review", review_now);
     r.post("/loops/mr-review-loop/mrs/fix", fix_now);
 }
@@ -363,6 +364,24 @@ fn auto_comment_html(ctx: &UiCtx, on: bool) -> String {
     )
 }
 
+const FINDING_LIMITS: [usize; 5] = [3, 5, 10, 15, 20];
+
+/// The loop-wide findings limit; none (the default) lets the review decide.
+fn max_findings_html(ctx: &UiCtx, limit: Option<usize>) -> String {
+    let label = h(&ctx.t("Findings per review"));
+    let hint = h(&ctx.t("AI decides: the review raises every finding worth fixing. A limit keeps the most severe."));
+    let options: Vec<(String, String)> = FINDING_LIMITS
+        .iter()
+        .map(|n| (n.to_string(), ctx.tf("At most {n}", &[("n", &n.to_string())])))
+        .collect();
+    let current = limit.map(|n| n.to_string());
+    format!(
+        "<form method='post' action='/loops/mr-review-loop/mrs/max-findings' class='mr-limit' onchange='this.requestSubmit()' title='{hint}'>{}<span class='mr-auto-label'>{label}</span>{}</form>",
+        ctx.csrf_input(),
+        custom_select("max_findings", &options, current.as_deref(), Some(&ctx.t("AI decides")))
+    )
+}
+
 fn mr_card(heading: &str, subtitle: &str, run_now: &str, rows: &[String], empty: &str) -> String {
     let list = if rows.is_empty() {
         format!("<p class='section-subtitle'>{}</p>", h(empty))
@@ -418,7 +437,8 @@ pub fn mrs_html(ctx: &UiCtx, listed: Result<Vec<AccountMrs>, String>) -> String 
         }
     }
     let run_now = format!(
-        "<div class='mr-head-actions'>{}{}</div>",
+        "<div class='mr-head-actions'>{}{}{}</div>",
+        max_findings_html(ctx, prefs.max_findings),
         auto_comment_html(ctx, prefs.auto_comment),
         run_now_action_html(ctx, "/loops/mr-review-loop/run-now", &ctx.csrf_input(), None)
     );
@@ -522,6 +542,21 @@ fn set_auto_comment(ctx: &UiCtx) -> UiResponse {
     match MrPrefs::update(&state_root(ctx), |p| p.auto_comment = on) {
         Ok(_) if on => UiResponse::flash_redirect(true, &ctx.t("Reviews will be published as comments"), BACK),
         Ok(_) => UiResponse::flash_redirect(true, &ctx.t("Reviews will stay pending for you to submit"), BACK),
+        Err(e) => UiResponse::flash_redirect(false, &ctx.tf("Could not save: {detail}", &[("detail", &e.to_string())]), BACK),
+    }
+}
+
+fn set_max_findings(ctx: &UiCtx) -> UiResponse {
+    let limit = ctx
+        .form()
+        .first("max_findings")
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|n| FINDING_LIMITS.contains(n));
+    match MrPrefs::update(&state_root(ctx), |p| p.max_findings = limit) {
+        Ok(_) => match limit {
+            Some(n) => UiResponse::flash_redirect(true, &ctx.tf("Each review keeps at most {n} findings", &[("n", &n.to_string())]), BACK),
+            None => UiResponse::flash_redirect(true, &ctx.t("Each review decides how many findings to raise"), BACK),
+        },
         Err(e) => UiResponse::flash_redirect(false, &ctx.tf("Could not save: {detail}", &[("detail", &e.to_string())]), BACK),
     }
 }
@@ -795,6 +830,26 @@ mod tests {
             .unwrap();
         assert_eq!(forged.status, 403);
         assert!(!MrPrefs::load(&root).auto_comment);
+    }
+
+    #[test]
+    fn findings_limit_is_off_by_default_and_the_picker_saves_it() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        let root = d.path().join("outputs/loops");
+        let html = render(&st, Ok(vec![account(vec![mr("7", |_| {})])]));
+        assert!(html.contains("action='/loops/mr-review-loop/mrs/max-findings'"));
+        assert!(html.contains("<option value='' selected>AI decides</option>"), "off by default");
+        let r = post(&st, "/loops/mr-review-loop/mrs/max-findings", "csrf_token=tok&max_findings=5");
+        assert_eq!(r.status, 303);
+        assert_eq!(MrPrefs::load(&root).max_findings, Some(5));
+        let html = render(&st, Ok(vec![account(vec![mr("7", |_| {})])]));
+        assert!(html.contains("<option value='5' selected>At most 5</option>"));
+        post(&st, "/loops/mr-review-loop/mrs/max-findings", "csrf_token=tok&max_findings=999");
+        assert_eq!(MrPrefs::load(&root).max_findings, None, "only the offered limits");
+        post(&st, "/loops/mr-review-loop/mrs/max-findings", "csrf_token=tok&max_findings=10");
+        post(&st, "/loops/mr-review-loop/mrs/max-findings", "csrf_token=tok&max_findings=");
+        assert_eq!(MrPrefs::load(&root).max_findings, None);
     }
 
     #[test]

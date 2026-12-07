@@ -14,9 +14,14 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Added
 
 - MR Review: an Auto-comment switch on the Merge requests tab, off by default. Off, reviews stay as pending drafts (a pending review on GitHub) that you submit yourself, as before. On, the loop publishes its own review comments as soon as it posts them. It never approves, never requests changes, and never publishes drafts you wrote yourself.
+- Todos: a Clear all button on the Issues → Todos view empties the cached list in one step. GitLab is not touched, and only todos newer than the last fetch come back.
+- MR Review: a Findings per review picker on the Merge requests tab. "AI decides" (the default) posts every finding the review thinks is worth fixing; a limit (3 to 20) keeps the most severe.
 
 ### Changed
 
+- Inbox Triage: category labels now live under one `LoopX` group (`LoopX/Urgent`, `LoopX/Action`, `LoopX/FYI`, ...). Gmail creates the `LoopX` parent label when it is missing and renames an existing `Loop/<name>` label in place, so already-labelled mail moves with it. Saved `Loop/` labels in `inboxes.json` are read as `LoopX/`. Outlook categories cannot nest, so new `LoopX/` categories are created beside the old ones.
+- MR Review: review comments no longer show the collapsed "🤖 Prompt for AI agents" section. The instruction still travels in the hidden marker, so Fix now uses it as before.
+- MR Review: a review no longer stops at a fixed number of findings (8, 15 or 25 by profile). The repository `profile` now sets only the minimum severity.
 - Office: LoopX now occupies floors 99 to 101 of a tower, shown cut away from the front. Floor 101 is Engineering: the three loop colleagues work at the round desk beside the AI centre. Floor 100 is the Studio: the video and chat colleagues have their own desks, alongside a green-screen set, the meeting nook and a podcast corner. Floor 99 is the Lounge, with the coffee bar, café tables, an aquarium, ping-pong and the library. Colleagues ride a glass lift between floors and down to the street. The street now has a ramen bar, a florist, a bakery, an arcade and a gelato shop beside the coffee shop and the bookstore, plus a zebra crossing, a bus stop and a food truck. The view can be dragged up and down the tower.
 - Office: the tower now stands in Lujiazui, Shanghai, its windows facing the Huangpu River: a riverside promenade, the Bund across it (Custom House clock tower, HSBC dome, Peace Hotel), the Nanpu and Yangpu bridges carrying avenues that cross the street in front of the office, with cars driving over them, barges, cruisers, ferries, tugs and speedboats on the river, and the Oriental Pearl Tower, Jin Mao, the World Financial Center and Shanghai Tower nearby, floodlit at night.
 

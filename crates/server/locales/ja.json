@@ -2631,5 +2631,14 @@
   "Auto-comment": "自動コメント",
   "Publish review comments automatically. Off: they stay pending until you submit them on the merge request.": "レビューコメントを自動で公開します。オフの場合、マージリクエストで送信するまで保留のままになります。",
   "Reviews will be published as comments": "レビューはコメントとして公開されます",
-  "Reviews will stay pending for you to submit": "レビューは送信するまで保留のままになります"
+  "Reviews will stay pending for you to submit": "レビューは送信するまで保留のままになります",
+  "Findings per review": "レビューごとの指摘数",
+  "AI decides: the review raises every finding worth fixing. A limit keeps the most severe.": "AI に任せる: 修正に値する指摘をすべて挙げます。上限を設けると重大度の高いものを残します。",
+  "At most {n}": "最大 {n} 件",
+  "AI decides": "AI に任せる",
+  "Each review keeps at most {n} findings": "各レビューの指摘は最大 {n} 件になります",
+  "Each review decides how many findings to raise": "各レビューが指摘数を判断します",
+  "Cleared {n} cached todos. GitLab is unchanged.": "キャッシュされた ToDo を {n} 件消去しました。GitLab は変更されていません。",
+  "Clear every cached todo from this list? GitLab is not changed, and only todos newer than the last fetch will appear again.": "この一覧のキャッシュされた ToDo をすべて消去しますか? GitLab は変更されず、前回の取得より新しい ToDo だけが再び表示されます。",
+  "Clear all": "すべて消去"
 }

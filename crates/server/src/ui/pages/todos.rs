@@ -1,6 +1,6 @@
 //! The Todos view of the Issues page (`/loops/issue-loop?view=todos`): the user's
 //! GitLab todos mirrored in `todos.json`, plus `POST /todos/settings`,
-//! `POST /todos/refresh` and `POST /todos/<instance>/<id>/done`.
+//! `POST /todos/refresh`, `POST /todos/clear` and `POST /todos/<instance>/<id>/done`.
 
 use super::loops_common::flash_html;
 use crate::ui::icons::icon;
@@ -18,6 +18,7 @@ pub fn register(r: &mut Registry) {
     r.post("/todos/settings", save_settings);
     r.post("/todos/refresh", refresh);
     r.post("/todos/bulk-done", bulk_done);
+    r.post("/todos/clear", clear);
     r.post("/todos/:instance/:id/done", mark_done);
     r.post("/todos/:instance/:id/draft", start_draft);
     r.post("/todos/:instance/:id/approve", approve_draft);
@@ -186,6 +187,25 @@ fn refresh(ctx: &UiCtx) -> UiResponse {
     }
 }
 
+/// Forget the cached todos here; GitLab is untouched. Their open drafts are discarded.
+fn clear(ctx: &UiCtx) -> UiResponse {
+    let (now, dir) = (ctx.state.now(), approvals_dir(ctx));
+    match locked(ctx, |s| {
+        let drafted: Vec<(String, i64)> = s
+            .instances
+            .iter()
+            .flat_map(|(name, i)| i.todos.values().filter(|t| t.draft_approval_id.is_some()).map(move |t| (name.clone(), t.id)))
+            .collect();
+        for (instance, id) in drafted {
+            let _ = todos_draft::discard(s, &dir, &instance, id, now);
+        }
+        todos::clear(s)
+    }) {
+        Ok(n) => back(ctx, true, &ctx.tf("Cleared {n} cached todos. GitLab is unchanged.", &[("n", &n.to_string())])),
+        Err(r) => r,
+    }
+}
+
 fn mark_done(ctx: &UiCtx) -> UiResponse {
     let (instance, id, now) = (ctx.param("instance").to_string(), todo_id(ctx), ctx.state.now());
     let client = match client(ctx, &instance) {
@@ -334,7 +354,7 @@ fn settings_card(ctx: &UiCtx, store: &TodoStore, filter: &str) -> String {
 <button type='submit' class='switch {switch_class}' role='switch' aria-checked='{checked}' aria-label='{label}' title='{label}'><span class='switch-thumb'></span></button></form>\
 <span class='loop-toggle-text'>{label}</span></div>\
 <form method='post' action='/todos/settings' class='todo-seg' title=\"{every}\">{csrf}<input type='hidden' name='enabled' value='{keep}'>{s5}{s10}</form>\
-<form method='post' action='/todos/refresh' class='todo-form'>{csrf}<button class='todo-btn' type='submit'>{ricon} {refresh}</button></form>\
+<form method='post' action='/todos/refresh' class='todo-form'>{csrf}<button class='todo-btn' type='submit'>{ricon} {refresh}</button></form>{clear}\
 <span class='todo-meta'>{last}</span></div></section>",
         every = pyfmt::escape(&ctx.t("Fetch every")),
         s5 = seg(5, ctx.t("5 minutes")),
@@ -342,6 +362,20 @@ fn settings_card(ctx: &UiCtx, store: &TodoStore, filter: &str) -> String {
         ricon = icon("refresh"),
         refresh = pyfmt::escape(&ctx.t("Refresh now")),
         last = pyfmt::escape(&last),
+        clear = clear_form(ctx, store, &csrf),
+    )
+}
+
+/// Shown only while something is cached; asks first, since the cleared todos do not come back.
+fn clear_form(ctx: &UiCtx, store: &TodoStore, csrf: &str) -> String {
+    if store.instances.values().all(|i| i.todos.is_empty()) {
+        return String::new();
+    }
+    format!(
+        "<form method='post' action='/todos/clear' class='todo-form'>{csrf}<button class='todo-btn' type='submit' data-confirm=\"{confirm}\">{icon} {label}</button></form>",
+        confirm = pyfmt::escape(&ctx.t("Clear every cached todo from this list? GitLab is not changed, and only todos newer than the last fetch will appear again.")),
+        icon = icon("delete"),
+        label = pyfmt::escape(&ctx.t("Clear all")),
     )
 }
 
@@ -691,11 +725,28 @@ mod tests {
     #[test]
     fn every_post_route_requires_csrf() {
         let sb = Sb::new();
-        for url in ["/todos/settings", "/todos/refresh", "/todos/bulk-done", "/todos/work/1/done", "/todos/work/1/draft", "/todos/work/1/approve", "/todos/work/1/discard"] {
+        for url in ["/todos/settings", "/todos/refresh", "/todos/bulk-done", "/todos/clear", "/todos/work/1/done", "/todos/work/1/draft", "/todos/work/1/approve", "/todos/work/1/discard"] {
             let req = crate::ui::routes::UiRequest::new(Method::POST, url);
             let r = sb.state.registry.dispatch(&sb.state, &req).unwrap();
             assert_eq!(r.status, 403, "{url}");
         }
+    }
+
+    #[test]
+    fn clear_empties_the_cached_todos_and_keeps_the_settings_and_last_fetch() {
+        let sb = Sb::new();
+        sb.seed(true, vec![todo(1, "mentioned", Duration::hours(1), "pending"), todo(2, "assigned", Duration::hours(2), "done")]);
+        let html = sb.get("/loops/issue-loop?view=todos");
+        assert!(html.contains("action='/todos/clear'") && html.contains("data-confirm="), "{html}");
+        let r = sb.post("/todos/clear", "filter=pending");
+        assert_eq!(r.status, 303);
+        assert!(r.header("Location").unwrap().contains("filter=pending"));
+        let store = todos::load(&sb.store_path()).unwrap();
+        assert!(store.instances.values().all(|i| i.todos.is_empty()));
+        assert!(store.settings.enabled);
+        assert_eq!(store.instances["work"].last_capture, Some(now()), "older todos are not imported again");
+        let html = sb.get("/loops/issue-loop?view=todos");
+        assert!(html.contains("Nothing here yet.") && !html.contains("action='/todos/clear'"));
     }
 
     #[test]

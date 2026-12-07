@@ -2631,5 +2631,14 @@
   "Auto-comment": "自动评论",
   "Publish review comments automatically. Off: they stay pending until you submit them on the merge request.": "自动发布评审评论。关闭时，评论会保持待提交状态，直到你在合并请求中提交。",
   "Reviews will be published as comments": "评审将作为评论发布",
-  "Reviews will stay pending for you to submit": "评审将保持待提交状态，等你提交"
+  "Reviews will stay pending for you to submit": "评审将保持待提交状态，等你提交",
+  "Findings per review": "每次评审的问题数",
+  "AI decides: the review raises every finding worth fixing. A limit keeps the most severe.": "由 AI 决定：评审会提出所有值得修复的问题。设置上限后保留最严重的问题。",
+  "At most {n}": "最多 {n} 条",
+  "AI decides": "由 AI 决定",
+  "Each review keeps at most {n} findings": "每次评审最多保留 {n} 条问题",
+  "Each review decides how many findings to raise": "每次评审自行决定提出多少问题",
+  "Cleared {n} cached todos. GitLab is unchanged.": "已清除 {n} 条缓存的待办。GitLab 未更改。",
+  "Clear every cached todo from this list? GitLab is not changed, and only todos newer than the last fetch will appear again.": "清除此列表中所有缓存的待办？GitLab 不会更改，之后只会显示比上次获取更新的待办。",
+  "Clear all": "全部清除"
 }

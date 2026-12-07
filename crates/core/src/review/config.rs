@@ -5,7 +5,7 @@
 
 use super::context::PathInstruction;
 use super::glob;
-use super::taxonomy::{MAX_FINDINGS, SEVERITIES};
+use super::taxonomy::SEVERITIES;
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -70,13 +70,6 @@ impl Profile {
             Profile::Quiet => "major",
             Profile::Chill => "minor",
             Profile::Assertive => "nit",
-        }
-    }
-    fn finding_cap(self) -> usize {
-        match self {
-            Profile::Quiet => 8,
-            Profile::Chill => MAX_FINDINGS,
-            Profile::Assertive => 25,
         }
     }
     fn name(self) -> &'static str {
@@ -193,7 +186,6 @@ pub struct AutoReview {
 pub struct ReviewConfig {
     pub profile: &'static str,
     pub min_severity: String,
-    pub finding_cap: usize,
     pub path_filters: Vec<String>,
     pub path_instructions: Vec<PathInstruction>,
     pub auto_review: AutoReview,
@@ -218,7 +210,6 @@ pub fn resolve(src: Sources<'_>) -> ReviewConfig {
     let mut cfg = ReviewConfig {
         profile: Profile::Chill.name(),
         min_severity: Profile::Chill.min_severity().into(),
-        finding_cap: Profile::Chill.finding_cap(),
         path_filters: Vec::new(),
         path_instructions: Vec::new(),
         tools: BTreeMap::new(),
@@ -234,7 +225,6 @@ pub fn resolve(src: Sources<'_>) -> ReviewConfig {
     for k in [
         "profile",
         "min_severity",
-        "finding_cap",
         "path_filters",
         "path_instructions",
         "auto_review",
@@ -274,8 +264,7 @@ fn apply(cfg: &mut ReviewConfig, layer: ReviewLayer, source: &str) {
     if let Some(p) = layer.profile {
         cfg.profile = p.name();
         cfg.min_severity = p.min_severity().into();
-        cfg.finding_cap = p.finding_cap();
-        for k in ["profile", "min_severity", "finding_cap"] {
+        for k in ["profile", "min_severity"] {
             mark(cfg, k);
         }
     }
@@ -392,7 +381,6 @@ impl ReviewConfig {
         json!({
             "profile": {"value": self.profile, "from": src("profile")},
             "min_severity": {"value": self.min_severity, "from": src("min_severity")},
-            "finding_cap": {"value": self.finding_cap, "from": src("finding_cap")},
             "path_filters": {"value": self.path_filters, "from": src("path_filters")},
             "path_instructions": {"value": self.path_instructions.iter()
                 .map(|p| json!({"path": p.path, "instructions": p.instructions}))
@@ -432,10 +420,7 @@ mod tests {
             repo: None,
             personal: None,
         });
-        assert_eq!(
-            (c.profile, c.min_severity.as_str(), c.finding_cap),
-            ("chill", "minor", 15)
-        );
+        assert_eq!((c.profile, c.min_severity.as_str()), ("chill", "minor"));
         assert!(c.auto_review.enabled);
         assert!(c.notes.is_empty());
         let c = resolve(Sources {
@@ -454,17 +439,14 @@ mod tests {
             None,
             Some("major"),
         );
-        assert_eq!((c.min_severity.as_str(), c.finding_cap), ("nit", 25));
+        assert_eq!(c.min_severity, "nit");
         assert_eq!(c.provenance["profile"], "repo");
         let c = cfg(
             "profile: assertive\npath_filters: ['!docs/**']\nauto_review: {ignore_authors: [bot]}\n",
             Some(json!({"profile": "quiet", "path_filters": ["!spec/**"], "auto_review": {"enabled": false}})),
             None,
         );
-        assert_eq!(
-            (c.profile, c.min_severity.as_str(), c.finding_cap),
-            ("quiet", "major", 8)
-        );
+        assert_eq!((c.profile, c.min_severity.as_str()), ("quiet", "major"));
         assert_eq!(c.provenance["profile"], "projects.json");
         assert_eq!(c.path_filters, ["!docs/**", "!spec/**"]);
         assert!(!c.auto_review.enabled);
@@ -594,6 +576,6 @@ mod tests {
         let e = c.explain();
         assert_eq!(e["profile"]["from"], "repo");
         assert_eq!(e["path_filters"]["from"], "default");
-        assert_eq!(e["finding_cap"]["value"], 8);
+        assert_eq!(e["min_severity"]["value"], "major");
     }
 }

@@ -11,7 +11,10 @@ use std::path::{Path, PathBuf};
 
 pub const PROVIDERS: [&str; 2] = ["gmail", "outlook"];
 pub const OAUTH_PROVIDERS: [&str; 2] = ["google", "microsoft"];
-pub const LABEL_PREFIX: &str = "Loop/";
+/// Every category label lives under one `LoopX` group (a parent label in Gmail).
+pub const LABEL_PREFIX: &str = "LoopX/";
+/// Where category labels lived before; saved configs are moved under [`LABEL_PREFIX`].
+pub const LEGACY_LABEL_PREFIX: &str = "Loop/";
 
 pub fn default_config_path() -> PathBuf {
     home_dir().join("inboxes.json")
@@ -24,15 +27,15 @@ pub fn default_oauth_path() -> PathBuf {
 /// The shipped category list (a fresh copy: callers may mutate it).
 pub fn default_categories() -> Value {
     json!([
-        {"key": "urgent", "label": "Loop/Urgent", "draft": true,
+        {"key": "urgent", "label": "LoopX/Urgent", "draft": true,
          "description": "Needs a response today: a direct ask from a real person with a deadline, a blocker, or a client/boss escalation."},
-        {"key": "action", "label": "Loop/Action", "draft": false,
+        {"key": "action", "label": "LoopX/Action", "draft": false,
          "description": "Needs a reply or task from the user, but not today."},
-        {"key": "fyi", "label": "Loop/FYI", "draft": false,
+        {"key": "fyi", "label": "LoopX/FYI", "draft": false,
          "description": "Worth reading, no action: updates, CCs, announcements."},
-        {"key": "notifications", "label": "Loop/Notifications", "draft": false,
+        {"key": "notifications", "label": "LoopX/Notifications", "draft": false,
          "description": "Automated mail: GitLab, CI, calendar, SaaS alerts."},
-        {"key": "newsletters", "label": "Loop/Newsletters", "draft": false,
+        {"key": "newsletters", "label": "LoopX/Newsletters", "draft": false,
          "description": "Marketing, digests, subscriptions."},
     ])
 }
@@ -181,7 +184,7 @@ fn is_email(s: &str) -> bool {
 }
 
 /// Errors for a category list (an inbox's own, or `default_categories`). Every
-/// label must start with `Loop/`: "only Loop/* labels are ever applied" is a
+/// label must start with `LoopX/`: "only LoopX/* labels are ever applied" is a
 /// safety promise, since a hand-edited `TRASH`/`SPAM`/`UNREAD` would otherwise
 /// be applied to real mail.
 pub fn validate_categories(categories: &Value) -> Vec<String> {
@@ -216,7 +219,7 @@ pub fn validate_categories(categories: &Value) -> Vec<String> {
         });
         if !label_ok {
             errors.push(format!(
-                "{wher}: label must start with 'Loop/' (e.g. 'Loop/Urgent')"
+                "{wher}: label must start with 'LoopX/' (e.g. 'LoopX/Urgent')"
             ));
         }
         if !obj.get("description").is_some_and(Value::is_string) {
@@ -341,9 +344,40 @@ pub fn load_config(path: &Path) -> Result<Value, InboxConfigError> {
     }
     let text = std::fs::read_to_string(path)
         .map_err(|e| InboxConfigError::Io(path.display().to_string(), e.to_string()))?;
-    let data: Value = serde_json::from_str(&text)
+    let mut data: Value = serde_json::from_str(&text)
         .map_err(|e| InboxConfigError::Invalid(format!("{}: invalid JSON: {e}", path.display())))?;
+    move_legacy_labels(&mut data);
     validate_config(data, path)
+}
+
+/// `Loop/FYI` -> `LoopX/FYI` in the default and per-inbox category lists.
+fn move_legacy_labels(data: &mut Value) {
+    if let Some(d) = data.get_mut("default_categories") {
+        relabel(d);
+    }
+    for inbox in data
+        .get_mut("inboxes")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        if let Some(c) = inbox.get_mut("categories") {
+            relabel(c);
+        }
+    }
+}
+
+fn relabel(list: &mut Value) {
+    for c in list.as_array_mut().into_iter().flatten() {
+        let moved = c
+            .get("label")
+            .and_then(Value::as_str)
+            .and_then(|l| l.strip_prefix(LEGACY_LABEL_PREFIX))
+            .map(|rest| format!("{LABEL_PREFIX}{rest}"));
+        if let Some(l) = moved {
+            c["label"] = Value::String(l);
+        }
+    }
 }
 
 pub fn load_config_or_empty(path: &Path) -> Result<Value, InboxConfigError> {
@@ -653,7 +687,7 @@ mod tests {
     #[test]
     fn custom_categories_need_urgent() {
         let custom =
-            json!([{"key": "fyi", "label": "Loop/FYI", "description": "x", "draft": false}]);
+            json!([{"key": "fyi", "label": "LoopX/FYI", "description": "x", "draft": false}]);
         assert!(has(
             &validate_inbox(&inbox(json!({"categories": custom}))),
             "urgent"
@@ -672,6 +706,37 @@ mod tests {
     }
 
     #[test]
+    fn saved_loop_labels_load_under_the_loopx_group() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("inboxes.json");
+        let old = json!([{"key": "urgent", "label": "Loop/Urgent", "description": "x", "draft": true},
+                         {"key": "fyi", "label": "Loop/FYI", "description": "x", "draft": false}]);
+        let mut one = inbox(json!({"categories": old.clone()}));
+        one["name"] = json!("work");
+        std::fs::write(
+            &p,
+            json!({"default_categories": old, "inboxes": [one]}).to_string(),
+        )
+        .unwrap();
+        let config = load_config(&p).unwrap();
+        let labels = |v: &Value| {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["label"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            labels(&config["default_categories"]),
+            [json!("LoopX/Urgent"), json!("LoopX/FYI")]
+        );
+        assert_eq!(
+            labels(&config["inboxes"][0]["categories"]),
+            [json!("LoopX/Urgent"), json!("LoopX/FYI")]
+        );
+    }
+
+    #[test]
     fn categories_for_defaults_override_and_copy() {
         let config = json!({"default_categories": default_categories(), "inboxes": []});
         assert_eq!(
@@ -679,7 +744,7 @@ mod tests {
             default_categories().as_array().unwrap().clone()
         );
         let custom =
-            json!([{"key": "urgent", "label": "Loop/Urgent", "description": "x", "draft": true}]);
+            json!([{"key": "urgent", "label": "LoopX/Urgent", "description": "x", "draft": true}]);
         assert_eq!(
             categories_for(&inbox(json!({"categories": custom.clone()})), &config),
             custom.as_array().unwrap().clone()
@@ -759,8 +824,8 @@ mod tests {
     fn upsert_edit_without_categories_keeps_existing_and_explicit_replaces() {
         let d = tempdir().unwrap();
         let p = d.path().join("inboxes.json");
-        let custom = json!([{"key": "urgent", "label": "Loop/Urgent", "description": "Needs me today", "draft": true},
-                            {"key": "fyi", "label": "Loop/FYI", "description": "Everything else", "draft": false}]);
+        let custom = json!([{"key": "urgent", "label": "LoopX/Urgent", "description": "Needs me today", "draft": true},
+                            {"key": "fyi", "label": "LoopX/FYI", "description": "Everything else", "draft": false}]);
         upsert_inbox(&inbox(json!({"categories": custom.clone()})), true, &p);
         let mut fields = inbox(json!({"label": "Edited"}));
         fields.as_object_mut().unwrap().remove("categories");
@@ -837,8 +902,7 @@ mod tests {
 
     #[test]
     fn malformed_custom_categories_are_rejected() {
-        let good =
-            json!({"key": "urgent", "label": "Loop/Urgent", "description": "today", "draft": true});
+        let good = json!({"key": "urgent", "label": "LoopX/Urgent", "description": "today", "draft": true});
         let with = |k: &str, v: Value| {
             let mut g = good.clone();
             g[k] = v;
@@ -850,10 +914,10 @@ mod tests {
             g
         };
         for (bad, needle) in [
-            (with("label", json!("TRASH")), "Loop/"),
-            (with("label", json!("SPAM")), "Loop/"),
-            (with("label", json!("Loop/")), "Loop/"),
-            (with("label", json!(5)), "Loop/"),
+            (with("label", json!("TRASH")), "LoopX/"),
+            (with("label", json!("SPAM")), "LoopX/"),
+            (with("label", json!("LoopX/")), "LoopX/"),
+            (with("label", json!(5)), "LoopX/"),
             (without("description"), "description"),
             (without("draft"), "draft"),
             (with("draft", json!("yes")), "draft"),
@@ -863,12 +927,12 @@ mod tests {
             let errors = validate_inbox(&inbox(json!({"categories": [bad.clone()]})));
             assert!(has(&errors, needle), "{bad}: {errors:?}");
         }
-        let dup = json!([good.clone(), with("label", json!("Loop/Other"))]);
+        let dup = json!([good.clone(), with("label", json!("LoopX/Other"))]);
         assert!(has(
             &validate_inbox(&inbox(json!({"categories": dup}))),
             "duplicate"
         ));
-        let ok = json!([good, {"key": "fyi", "label": "Loop/FYI", "description": "Everything else", "draft": false}]);
+        let ok = json!([good, {"key": "fyi", "label": "LoopX/FYI", "description": "Everything else", "draft": false}]);
         assert!(validate_inbox(&inbox(json!({"categories": ok}))).is_empty());
     }
 
@@ -876,20 +940,19 @@ mod tests {
     fn default_categories_are_validated_on_load() {
         let d = tempdir().unwrap();
         let p = d.path().join("inboxes.json");
-        let good =
-            json!({"key": "urgent", "label": "Loop/Urgent", "description": "today", "draft": true});
+        let good = json!({"key": "urgent", "label": "LoopX/Urgent", "description": "today", "draft": true});
         for (defaults, needle) in [
             (json!("not a list"), "default_categories"),
             (
-                json!([{"key": "fyi", "label": "Loop/FYI", "description": "x", "draft": false}]),
+                json!([{"key": "fyi", "label": "LoopX/FYI", "description": "x", "draft": false}]),
                 "urgent",
             ),
             (
                 json!([{"key": "urgent", "label": "UNREAD", "description": "x", "draft": true}]),
-                "Loop/",
+                "LoopX/",
             ),
             (
-                json!([{"key": "urgent", "label": "Loop/Urgent"}]),
+                json!([{"key": "urgent", "label": "LoopX/Urgent"}]),
                 "description",
             ),
         ] {

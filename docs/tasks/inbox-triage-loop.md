@@ -4,7 +4,7 @@
 
 Triage new unread mail in each connected inbox (Gmail or Outlook) since the
 last run: categorise every message into one of a fixed-by-default, editable
-category set, apply the matching `Loop/*` label or category, and draft a
+category set, apply the matching `LoopX/*` label or category, and draft a
 threaded reply for anything urgent — left in the mailbox's own Drafts folder
 for the user to review and send. Every run also sends a Slack digest, one
 message per distinct `slack_bundle` used by the connected inboxes (the
@@ -67,21 +67,21 @@ an `inboxes` array:
 | `urgent_brief` | Free text steering what counts as urgent for this inbox, same idea as a topic's `brief`. |
 | `vip_senders` | Addresses that are always categorised `urgent`, enforced in Python after the AI responds — never left to the prompt alone. |
 | `exclude_senders` | Exact addresses or `@domain` suffixes. A matching message is filtered out of what's fetched: it is never sent to the AI and never labelled. |
-| `categories` | `null` uses `default_categories`; a custom list must still include an `urgent` key, since the VIP-sender rule above always needs one to apply. Every entry is a `key`/`label`/`description`/`draft` object, keys are unique, and every label must start with `Loop/` — enforced when `inboxes.json` is loaded, for `default_categories` too. |
+| `categories` | `null` uses `default_categories`; a custom list must still include an `urgent` key, since the VIP-sender rule above always needs one to apply. Every entry is a `key`/`label`/`description`/`draft` object, keys are unique, and every label must start with `LoopX/` — enforced when `inboxes.json` is loaded, for `default_categories` too. A saved `Loop/<name>` label is read as `LoopX/<name>`. |
 | `slack_bundle` | Same meaning as in `topics.json` — `null` uses the default Slack webhook, or names an access bundle's webhook override. |
 
 Default categories (overridable per inbox, but a custom set must keep an
-`urgent` entry, and every label must start with `Loop/` — the label is what
+`urgent` entry, and every label must start with `LoopX/` — the label is what
 gets applied to real mail, so a hand-edited system label such as `TRASH`,
 `SPAM` or `UNREAD` is rejected rather than applied):
 
 | Category | Label | Meaning | Draft reply |
 |---|---|---|---|
-| `urgent` | `Loop/Urgent` | Needs a response today: a direct ask from a real person with a deadline, a blocker, a client/boss escalation | yes |
-| `action` | `Loop/Action` | Needs a reply or task, but not today | no |
-| `fyi` | `Loop/FYI` | Worth reading, no action: updates, CCs, announcements | no |
-| `notifications` | `Loop/Notifications` | Automated: GitLab, CI, calendar, SaaS alerts | no |
-| `newsletters` | `Loop/Newsletters` | Marketing, digests, subscriptions | no |
+| `urgent` | `LoopX/Urgent` | Needs a response today: a direct ask from a real person with a deadline, a blocker, a client/boss escalation | yes |
+| `action` | `LoopX/Action` | Needs a reply or task, but not today | no |
+| `fyi` | `LoopX/FYI` | Worth reading, no action: updates, CCs, announcements | no |
+| `notifications` | `LoopX/Notifications` | Automated: GitLab, CI, calendar, SaaS alerts | no |
+| `newsletters` | `LoopX/Newsletters` | Marketing, digests, subscriptions | no |
 
 Per run, per inbox: unread Inbox messages newer than the high-water mark are
 fetched oldest-first (first run ever, with no high-water mark yet: the last
@@ -137,8 +137,10 @@ any inbox still sends the digest, saying so.
   send, so for Gmail this guarantee is code-enforced instead: the loop's
   code never calls a send endpoint even though the token could.
 - **Never archives, deletes, moves, or changes read state.** The only
-  mailbox writes anywhere in this loop are: creating `Loop/*` labels
-  (Gmail) or master categories (Outlook), applying one to a message, and
+  mailbox writes anywhere in this loop are: creating `LoopX/*` labels
+  under a `LoopX` group label, made when missing, or renaming an older
+  `Loop/<name>` label to `LoopX/<name>` so its mail moves along (Gmail), or
+  master categories (Outlook, which has no nesting), applying one to a message, and
   creating a reply draft. Outlook's reply draft is a single `createReply`
   call with `{"comment": body}` — the reply text goes above the quoted
   original, and nothing else about the original message is touched.

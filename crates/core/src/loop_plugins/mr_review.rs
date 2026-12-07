@@ -29,8 +29,7 @@ use crate::review::render::flat_path;
 pub use crate::review::render::{finding_note, summary_note};
 use crate::review::taxonomy::verdict_label;
 pub use crate::review::taxonomy::{
-    DIFF_CAP_BYTES, MAX_BODY, MAX_FINDINGS, MAX_NOTE, MAX_OVERVIEW, MAX_RISKS, MAX_SUMMARY,
-    MAX_TITLE,
+    DIFF_CAP_BYTES, MAX_BODY, MAX_NOTE, MAX_OVERVIEW, MAX_RISKS, MAX_SUMMARY, MAX_TITLE,
 };
 use crate::seen_store::SeenStore;
 use serde_json::{json, Map, Value};
@@ -332,8 +331,8 @@ fn review_meta(cfg: &review::config::ReviewConfig, filtered: usize, guidance: us
     {
         notes.push(format!("Profile: {}", cfg.profile));
     }
-    let mut meta = json!({"min_severity": cfg.min_severity, "finding_cap": cfg.finding_cap,
-                          "profile": cfg.profile, "notes": notes});
+    let mut meta =
+        json!({"min_severity": cfg.min_severity, "profile": cfg.profile, "notes": notes});
     if !cfg.tools.is_empty() {
         meta["tools"] = json!(cfg.tools);
     }
@@ -831,14 +830,16 @@ fn row_ref(account_id: &str, row: &Value) -> String {
 /// The user's per-MR choices, kept beside the loop's `seen.json`
 /// (`<state root>/mr-review-loop/mr-prefs.json`): MRs never to review, MRs
 /// to review on the next run even when already reviewed, and MRs whose review
-/// failed (with why), left alone on every commit until "Review now". Plus the
-/// loop-wide Auto-comment switch: publish reviews instead of leaving them pending.
+/// failed (with why), left alone on every commit until "Review now". Plus two
+/// loop-wide choices: Auto-comment (publish reviews instead of leaving them
+/// pending) and an optional limit on findings per review (none: the model decides).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MrPrefs {
     pub skip: BTreeSet<String>,
     pub requested: BTreeSet<String>,
     pub failed: BTreeMap<String, String>,
     pub auto_comment: bool,
+    pub max_findings: Option<usize>,
 }
 
 impl MrPrefs {
@@ -873,6 +874,10 @@ impl MrPrefs {
             requested: set("requested"),
             failed,
             auto_comment: data["auto_comment"] == true,
+            max_findings: data["max_findings"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .map(|n| n as usize),
         }
     }
 
@@ -886,7 +891,7 @@ impl MrPrefs {
         }
         let tmp = path.with_extension("json.tmp");
         let body = json!({"skip": prefs.skip, "requested": prefs.requested, "failed": prefs.failed,
-                   "auto_comment": prefs.auto_comment});
+                   "auto_comment": prefs.auto_comment, "max_findings": prefs.max_findings});
         std::fs::write(&tmp, serde_json::to_string_pretty(&body)? + "\n")?;
         std::fs::rename(&tmp, &path)?;
         Ok(prefs)
@@ -2554,9 +2559,6 @@ impl LoopPlugin for MrReview {
                     .filter(|v| py_truthy(v))
                     .map_or("minor".to_string(), py_str)
             });
-        let cap = review_meta
-            .and_then(|r| r["finding_cap"].as_u64())
-            .map_or(MAX_FINDINGS, |c| c as usize);
         let review::findings::Cleaned {
             summary,
             verdict,
@@ -2665,14 +2667,12 @@ impl LoopPlugin for MrReview {
             .pointer("/gates/security")
             .filter(|v| v.is_object());
         let security = security_meta.map(security_result);
-        // Gate findings first: at most MAX_GATE_INLINE, so the cap never drops them.
-        let kept: Vec<Value> = security_meta
-            .map(gate_findings)
-            .unwrap_or_default()
-            .into_iter()
-            .chain(kept)
-            .take(cap)
-            .collect();
+        // Gate findings first: at most MAX_GATE_INLINE, so the user's limit never drops them.
+        let gated = security_meta.map(gate_findings).unwrap_or_default();
+        let limit = MrPrefs::load(&state_root)
+            .max_findings
+            .map_or(usize::MAX, |n| n.max(gated.len()));
+        let kept: Vec<Value> = gated.into_iter().chain(kept).take(limit).collect();
         let account = py_str(&payload["account"]);
         let conn = self
             .connectors
@@ -3489,7 +3489,7 @@ mod tests {
         it.payload["delta_from"] = json!("old");
         it.payload["delta_diff"] = json!("--- a/app/a.rb\n+++ b/app/a.rb\n@@ -3 +3,2 @@\n c\n+d\n");
         it.meta = json!({"review": {"mode": "delta", "delta_from": "old",
-                                    "min_severity": "minor", "finding_cap": 15, "notes": []}});
+                                    "min_severity": "minor", "notes": []}});
         let answer = json!({"summary": "s", "findings": [
             {"path": "app/a.rb", "line": 4, "severity": "major", "category": "correctness",
              "title": "In the new commit", "body": "b"},
@@ -3536,7 +3536,7 @@ mod tests {
         let mut it = item();
         it.payload["diff_refs"]["head_sha"] = json!("h");
         it.meta = json!({"review": {"mode": "delta", "delta_from": "old", "pause_after": 2,
-                                    "min_severity": "minor", "finding_cap": 15, "notes": []}});
+                                    "min_severity": "minor", "notes": []}});
         let still = review::findings::finding_id("app/a.rb", "correctness", "Still");
         assert_eq!(still.len(), 10);
         let answer = json!({"summary": "s", "previous": [{"id": "prev000001", "status": "addressed"},
@@ -3672,7 +3672,7 @@ mod tests {
     fn the_walkthrough_is_cleaned_and_stamped_with_the_head_sha_when_asked_for() {
         let mut it = item();
         it.payload["diff_refs"]["head_sha"] = json!("abcdef1234567890");
-        it.meta = json!({"review": {"walkthrough": true, "min_severity": "minor", "finding_cap": 15, "notes": []}});
+        it.meta = json!({"review": {"walkthrough": true, "min_severity": "minor", "notes": []}});
         let answer = json!({"summary": "s", "findings": [], "walkthrough": {
             "groups": [{"title": "Eval", "paths": ["app/a.rb"], "summary": "x"}], "effort": 2, "merge_risk": "high"}});
         let posted = Arc::new(Mutex::new(vec![]));
@@ -3967,6 +3967,45 @@ mod tests {
     }
 
     #[test]
+    fn the_users_findings_limit_keeps_the_most_severe() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ctx = c();
+        ctx.state_dir = Some(d.path().to_path_buf());
+        MrPrefs::update(d.path(), |p| p.max_findings = Some(2)).unwrap();
+        let findings: Vec<Value> = ["minor", "major", "minor", "blocker"]
+            .iter()
+            .enumerate()
+            .map(|(i, s)| finding("app/a.rb", 2, s, &i.to_string()))
+            .collect();
+        let posted = Arc::new(Mutex::new(vec![]));
+        with_poster(posted.clone())
+            .after_item(
+                &item(),
+                &json!({"summary": "s", "findings": findings}),
+                &ctx,
+            )
+            .unwrap();
+        let p = posted.lock().unwrap();
+        let sev: Vec<&str> = p[0]["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["severity"].as_str().unwrap())
+            .collect();
+        assert_eq!(sev, ["blocker", "major"]);
+    }
+
+    #[test]
+    fn findings_limit_is_off_by_default_and_saved_with_the_prefs() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(MrPrefs::load(d.path()).max_findings, None);
+        MrPrefs::update(d.path(), |p| p.max_findings = Some(5)).unwrap();
+        assert_eq!(MrPrefs::load(d.path()).max_findings, Some(5));
+        MrPrefs::update(d.path(), |p| p.max_findings = None).unwrap();
+        assert_eq!(MrPrefs::load(d.path()).max_findings, None);
+    }
+
+    #[test]
     fn after_item_asks_to_publish_only_when_auto_comment_is_on() {
         let d = tempfile::tempdir().unwrap();
         let mut ctx = c();
@@ -3986,7 +4025,7 @@ mod tests {
     }
 
     #[test]
-    fn after_item_filters_severity_unknown_paths_and_caps() {
+    fn after_item_filters_severity_and_unknown_paths_and_keeps_the_rest() {
         let mut findings = vec![
             finding("app/a.rb", 2, "nit", "n"),
             finding("ghost.rb", 1, "blocker", "g"),
@@ -4002,7 +4041,7 @@ mod tests {
             .unwrap();
         let p = posted.lock().unwrap();
         let kept = p[0]["findings"].as_array().unwrap();
-        assert_eq!(kept.len(), MAX_FINDINGS);
+        assert_eq!(kept.len(), 30, "no limit unless the user sets one");
         assert!(kept
             .iter()
             .all(|f| f["path"] == "app/a.rb" && f["severity"] != "nit"));
@@ -4729,13 +4768,7 @@ ATTACH can stall traffic.\n\n**Suggested fix:** Set `lock_timeout` first."
             "changed_paths stays complete for the gates"
         );
         let review = &items[0].meta["review"];
-        assert_eq!(
-            (
-                review["min_severity"].as_str(),
-                review["finding_cap"].as_u64()
-            ),
-            (Some("major"), Some(8))
-        );
+        assert_eq!(review["min_severity"], "major");
         assert_eq!(
             review["notes"],
             json!(["2 file(s) not reviewed (path filters)", "Profile: quiet"])
@@ -4863,7 +4896,7 @@ ATTACH can stall traffic.\n\n**Suggested fix:** Set `lock_timeout` first."
             .discover(&c())
             .unwrap();
         assert_eq!(items[0].meta["review"]["profile"], "assertive");
-        assert_eq!(items[0].meta["review"]["finding_cap"], 25);
+        assert_eq!(items[0].meta["review"]["min_severity"], "nit");
     }
 
     #[test]
@@ -4923,9 +4956,9 @@ ATTACH can stall traffic.\n\n**Suggested fix:** Set `lock_timeout` first."
     }
 
     #[test]
-    fn after_item_uses_the_profile_floor_and_cap_and_shows_the_scope() {
+    fn after_item_uses_the_profile_floor_and_shows_the_scope() {
         let mut it = item();
-        it.meta = json!({"review": {"min_severity": "major", "finding_cap": 2, "profile": "quiet",
+        it.meta = json!({"review": {"min_severity": "major", "profile": "quiet",
                                     "notes": ["Profile: quiet"]}});
         let findings: Vec<Value> = ["minor", "major", "major", "blocker"]
             .iter()
@@ -4938,7 +4971,7 @@ ATTACH can stall traffic.\n\n**Suggested fix:** Set `lock_timeout` first."
             .unwrap();
         let p = posted.lock().unwrap();
         let kept = p[0]["findings"].as_array().unwrap();
-        assert_eq!(kept.len(), 2);
+        assert_eq!(kept.len(), 3);
         assert!(kept.iter().all(|f| f["severity"] != "minor"));
         assert!(summary_note(&p[0])
             .unwrap()
@@ -4996,9 +5029,7 @@ ATTACH can stall traffic.\n\n**Suggested fix:** Set `lock_timeout` first."
         let review = items[0].meta.as_object_mut().unwrap().remove("review");
         assert_eq!(
             review,
-            Some(
-                json!({"min_severity": "minor", "finding_cap": 15, "profile": "chill", "notes": [], "mode": "full"})
-            )
+            Some(json!({"min_severity": "minor", "profile": "chill", "notes": [], "mode": "full"}))
         );
         assert_eq!(
             items[0].meta,
@@ -5267,16 +5298,25 @@ ATTACH can stall traffic.\n\n**Suggested fix:** Set `lock_timeout` first."
     }
 
     #[test]
-    fn gate_findings_survive_the_findings_cap() {
-        let ai: Vec<Value> = (0..15)
+    fn gate_findings_survive_the_users_findings_limit() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ctx = c();
+        ctx.state_dir = Some(d.path().to_path_buf());
+        MrPrefs::update(d.path(), |p| p.max_findings = Some(1)).unwrap();
+        let ai: Vec<Value> = (0..5)
             .map(|i| finding("app/a.rb", 2, "blocker", &i.to_string()))
             .collect();
-        let (_, cleaned) = run_gated(
-            &gated_item(&keys_diff(2)),
-            json!({"summary": "s", "findings": ai}),
-        );
+        let posted = Arc::new(Mutex::new(vec![]));
+        with_poster(posted.clone())
+            .after_item(
+                &gated_item(&keys_diff(2)),
+                &json!({"summary": "s", "findings": ai}),
+                &ctx,
+            )
+            .unwrap();
+        let cleaned = posted.lock().unwrap()[0].clone();
         let findings = cleaned["findings"].as_array().unwrap();
-        assert_eq!(findings.len(), MAX_FINDINGS);
+        assert_eq!(findings.len(), 2);
         assert_eq!(
             findings
                 .iter()

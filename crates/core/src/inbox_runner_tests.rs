@@ -332,8 +332,8 @@ fn happy_path_labels_drafts_and_records_seen() {
     assert_eq!(
         log.labelled,
         vec![
-            ("m1".into(), "id-Loop/Urgent".into()),
-            ("m2".into(), "id-Loop/FYI".into())
+            ("m1".into(), "id-LoopX/Urgent".into()),
+            ("m2".into(), "id-LoopX/FYI".into())
         ]
     );
     assert_eq!(log.drafts, vec![("m1".to_string(), "On it.".to_string())]);

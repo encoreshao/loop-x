@@ -663,7 +663,7 @@ mod tests {
             "GET",
             "/v1.0/me/outlook/masterCategories",
             200,
-            Some(json!({"value": [{"displayName": "Loop/Urgent"}]})),
+            Some(json!({"value": [{"displayName": "LoopX/Urgent"}]})),
         );
         stub.add(
             "POST",
@@ -672,9 +672,9 @@ mod tests {
             Some(json!({})),
         );
         let m = provider(&stub)
-            .ensure_labels(&["Loop/Urgent".into(), "Loop/FYI".into()])
+            .ensure_labels(&["LoopX/Urgent".into(), "LoopX/FYI".into()])
             .unwrap();
-        assert_eq!(m["Loop/FYI"], "Loop/FYI");
+        assert_eq!(m["LoopX/FYI"], "LoopX/FYI");
         let created: Vec<Value> = stub
             .bodies("POST", "/v1.0/me/outlook/masterCategories")
             .iter()
@@ -682,7 +682,7 @@ mod tests {
             .collect();
         assert_eq!(
             created,
-            vec![json!({"displayName": "Loop/FYI", "color": "preset7"})]
+            vec![json!({"displayName": "LoopX/FYI", "color": "preset7"})]
         );
     }
 
@@ -696,18 +696,18 @@ mod tests {
             Some(json!({"categories": ["Mine"]})),
         );
         stub.add("PATCH", &format!("{M}/m1"), 200, Some(json!({})));
-        provider(&stub).apply_label("m1", "Loop/FYI").unwrap();
+        provider(&stub).apply_label("m1", "LoopX/FYI").unwrap();
         let body: Value =
             serde_json::from_str(&stub.bodies("PATCH", &format!("{M}/m1"))[0]).unwrap();
-        assert_eq!(body, json!({"categories": ["Mine", "Loop/FYI"]}));
+        assert_eq!(body, json!({"categories": ["Mine", "LoopX/FYI"]}));
         let again = Stub::new();
         again.add(
             "GET",
             &format!("{M}/m1"),
             200,
-            Some(json!({"categories": ["Loop/FYI"]})),
+            Some(json!({"categories": ["LoopX/FYI"]})),
         );
-        provider(&again).apply_label("m1", "Loop/FYI").unwrap();
+        provider(&again).apply_label("m1", "LoopX/FYI").unwrap();
         assert!(again.bodies("PATCH", &format!("{M}/m1")).is_empty());
     }
 

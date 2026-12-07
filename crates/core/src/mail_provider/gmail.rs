@@ -406,17 +406,33 @@ impl MailProvider for GmailProvider {
         }
         let mut mapping = HashMap::new();
         for name in labels {
-            if !existing.contains_key(name) {
-                let created = self.call(
-                    "POST",
-                    "/users/me/labels",
-                    Some(json!({"name": name, "labelListVisibility": "labelShow", "messageListVisibility": "show"})),
-                )?;
-                let id = created
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| MailError::Other("KeyError: 'id'".into()))?;
-                existing.insert(name.clone(), id.to_string());
+            // Gmail nests `A/B` under `A` only when `A` exists.
+            let parents: Vec<&str> = name.match_indices('/').map(|(i, _)| &name[..i]).collect();
+            for parent in parents.into_iter().chain([name.as_str()]) {
+                if existing.contains_key(parent) {
+                    continue;
+                }
+                let id = match legacy_label(parent).and_then(|old| existing.get(&old).cloned()) {
+                    Some(old_id) => {
+                        self.call(
+                            "PATCH",
+                            &format!("/users/me/labels/{old_id}"),
+                            Some(json!({"name": parent})),
+                        )?;
+                        old_id
+                    }
+                    None => self
+                        .call(
+                            "POST",
+                            "/users/me/labels",
+                            Some(json!({"name": parent, "labelListVisibility": "labelShow", "messageListVisibility": "show"})),
+                        )?
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .ok_or_else(|| MailError::Other("KeyError: 'id'".into()))?
+                        .to_string(),
+                };
+                existing.insert(parent.to_string(), id);
             }
             mapping.insert(name.clone(), existing[name].clone());
         }
@@ -473,6 +489,12 @@ impl MailProvider for GmailProvider {
             crate::mail_http::quote_path(&self.base.account)
         ))
     }
+}
+
+/// The pre-`LoopX/` name of a category label (`LoopX/FYI` was `Loop/FYI`).
+fn legacy_label(name: &str) -> Option<String> {
+    name.strip_prefix(crate::inbox_config::LABEL_PREFIX)
+        .map(|rest| format!("{}{rest}", crate::inbox_config::LEGACY_LABEL_PREFIX))
 }
 
 #[cfg(test)]
@@ -841,33 +863,91 @@ mod tests {
     }
 
     #[test]
-    fn ensure_labels_creates_only_the_missing_ones() {
+    fn ensure_labels_creates_only_the_missing_ones_under_an_existing_group() {
         let stub = Stub::new();
         stub.add("GET", &format!("{U}/labels"), 200,
-                 Some(json!({"labels": [{"id": "L1", "name": "Loop/Urgent"}, {"id": "INBOX", "name": "INBOX"}]})));
+                 Some(json!({"labels": [{"id": "G", "name": "LoopX"}, {"id": "L1", "name": "LoopX/Urgent"},
+                                        {"id": "INBOX", "name": "INBOX"}]})));
         stub.add(
             "POST",
             &format!("{U}/labels"),
             200,
-            Some(json!({"id": "L2", "name": "Loop/FYI"})),
+            Some(json!({"id": "L2", "name": "LoopX/FYI"})),
         );
         let m = provider(&stub, None)
-            .ensure_labels(&["Loop/Urgent".into(), "Loop/FYI".into()])
+            .ensure_labels(&["LoopX/Urgent".into(), "LoopX/FYI".into()])
             .unwrap();
-        assert_eq!(m["Loop/Urgent"], "L1");
-        assert_eq!(m["Loop/FYI"], "L2");
-        let created: Vec<Value> = stub
-            .bodies("POST", &format!("{U}/labels"))
+        assert_eq!(m["LoopX/Urgent"], "L1");
+        assert_eq!(m["LoopX/FYI"], "L2");
+        assert_eq!(created_names(&stub), vec![json!("LoopX/FYI")]);
+    }
+
+    fn created_names(stub: &Stub) -> Vec<Value> {
+        stub.bodies("POST", &format!("{U}/labels"))
             .iter()
-            .map(|b| serde_json::from_str(b).unwrap())
-            .collect();
-        assert_eq!(
-            created
-                .iter()
-                .map(|c| c["name"].clone())
-                .collect::<Vec<_>>(),
-            vec![json!("Loop/FYI")]
+            .map(|b| serde_json::from_str::<Value>(b).unwrap()["name"].clone())
+            .collect()
+    }
+
+    #[test]
+    fn ensure_labels_creates_the_group_label_first_when_it_is_missing() {
+        let stub = Stub::new();
+        stub.add(
+            "GET",
+            &format!("{U}/labels"),
+            200,
+            Some(json!({"labels": []})),
         );
+        stub.add(
+            "POST",
+            &format!("{U}/labels"),
+            200,
+            Some(json!({"id": "G"})),
+        );
+        stub.add(
+            "POST",
+            &format!("{U}/labels"),
+            200,
+            Some(json!({"id": "L1"})),
+        );
+        stub.add(
+            "POST",
+            &format!("{U}/labels"),
+            200,
+            Some(json!({"id": "L2"})),
+        );
+        let m = provider(&stub, None)
+            .ensure_labels(&["LoopX/Urgent".into(), "LoopX/FYI".into()])
+            .unwrap();
+        assert_eq!(
+            created_names(&stub),
+            vec![json!("LoopX"), json!("LoopX/Urgent"), json!("LoopX/FYI")]
+        );
+        assert_eq!(
+            (m["LoopX/Urgent"].as_str(), m["LoopX/FYI"].as_str()),
+            ("L1", "L2")
+        );
+    }
+
+    #[test]
+    fn ensure_labels_renames_a_legacy_loop_label_so_its_mail_moves_along() {
+        let stub = Stub::new();
+        stub.add("GET", &format!("{U}/labels"), 200,
+                 Some(json!({"labels": [{"id": "G", "name": "LoopX"}, {"id": "OLD", "name": "Loop/FYI"}]})));
+        stub.add(
+            "PATCH",
+            &format!("{U}/labels/OLD"),
+            200,
+            Some(json!({"id": "OLD", "name": "LoopX/FYI"})),
+        );
+        let m = provider(&stub, None)
+            .ensure_labels(&["LoopX/FYI".into()])
+            .unwrap();
+        assert_eq!(m["LoopX/FYI"], "OLD");
+        assert!(created_names(&stub).is_empty());
+        let renamed: Value =
+            serde_json::from_str(&stub.bodies("PATCH", &format!("{U}/labels/OLD"))[0]).unwrap();
+        assert_eq!(renamed, json!({"name": "LoopX/FYI"}));
     }
 
     #[test]

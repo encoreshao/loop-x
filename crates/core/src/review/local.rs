@@ -325,7 +325,6 @@ pub fn run(
             total += vcost.unwrap_or(0.0);
         }
     }
-    found.truncate(cfg.finding_cap);
     Ok(Review {
         base,
         summary: cleaned.summary,

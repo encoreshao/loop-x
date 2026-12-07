@@ -359,7 +359,7 @@ pub fn work_item(case: &ReviewCase) -> WorkItem {
     .with_url(url)
 }
 
-/// The cleaned answer, capped like the loop's (`findings`, `verdict`).
+/// The cleaned answer, as the loop cleans it (`findings`, `verdict`).
 pub fn clean_answer(case: &ReviewCase, answer: &Value) -> (Vec<Value>, String) {
     let allowed: BTreeSet<&str> = case
         .changes
@@ -367,8 +367,7 @@ pub fn clean_answer(case: &ReviewCase, answer: &Value) -> (Vec<Value>, String) {
         .filter_map(|c| c["new_path"].as_str())
         .collect();
     let cfg = case_config(case);
-    let mut cleaned = findings::clean(answer, &allowed, &cfg.min_severity);
-    cleaned.findings.truncate(cfg.finding_cap);
+    let cleaned = findings::clean(answer, &allowed, &cfg.min_severity);
     (cleaned.findings, cleaned.verdict.to_string())
 }
 

@@ -2631,5 +2631,14 @@
   "Auto-comment": "Commentaire automatique",
   "Publish review comments automatically. Off: they stay pending until you submit them on the merge request.": "Publier automatiquement les commentaires de revue. Désactivé : ils restent en attente jusqu’à ce que vous les soumettiez sur la merge request.",
   "Reviews will be published as comments": "Les revues seront publiées en commentaires",
-  "Reviews will stay pending for you to submit": "Les revues resteront en attente jusqu’à ce que vous les soumettiez"
+  "Reviews will stay pending for you to submit": "Les revues resteront en attente jusqu’à ce que vous les soumettiez",
+  "Findings per review": "Remarques par revue",
+  "AI decides: the review raises every finding worth fixing. A limit keeps the most severe.": "L’IA décide : la revue signale chaque remarque qui mérite une correction. Une limite garde les plus graves.",
+  "At most {n}": "Au plus {n}",
+  "AI decides": "L’IA décide",
+  "Each review keeps at most {n} findings": "Chaque revue garde au plus {n} remarques",
+  "Each review decides how many findings to raise": "Chaque revue décide du nombre de remarques",
+  "Cleared {n} cached todos. GitLab is unchanged.": "{n} tâches en cache effacées. GitLab n’est pas modifié.",
+  "Clear every cached todo from this list? GitLab is not changed, and only todos newer than the last fetch will appear again.": "Effacer toutes les tâches en cache de cette liste ? GitLab n’est pas modifié, et seules les tâches plus récentes que la dernière récupération réapparaîtront.",
+  "Clear all": "Tout effacer"
 }

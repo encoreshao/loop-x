@@ -1,7 +1,6 @@
 //! Review limits, severities, verdicts and areas shared by every review surface.
 
 pub const DIFF_CAP_BYTES: usize = 150_000;
-pub const MAX_FINDINGS: usize = 15;
 pub const MAX_BODY: usize = 2000;
 pub const MAX_SUMMARY: usize = 600;
 pub const MAX_TITLE: usize = 120;

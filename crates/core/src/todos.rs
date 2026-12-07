@@ -222,6 +222,18 @@ pub fn is_reply_worthy(action: &str) -> bool {
     )
 }
 
+/// Forget every cached todo; returns how many. `last_capture` stays, so the next
+/// fetch imports only todos newer than the last one, not the cleared backlog again.
+pub fn clear(store: &mut TodoStore) -> usize {
+    let mut n = 0;
+    for state in store.instances.values_mut() {
+        n += state.todos.len();
+        state.todos.clear();
+        state.last_error = None;
+    }
+    n
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +262,20 @@ mod tests {
             target_url: String::new(),
             draft_approval_id: None,
         }
+    }
+
+    #[test]
+    fn a_cleared_backlog_is_not_imported_again() {
+        let mut store = TodoStore::default();
+        let st = store.instances.entry("work".into()).or_default();
+        merge_fetch(st, vec![todo(1, Duration::hours(1))], now());
+        assert_eq!(clear(&mut store), 1);
+        let later = now() + Duration::hours(1);
+        let mut fresh = todo(2, Duration::zero());
+        fresh.created_at = later;
+        let st = store.instances.get_mut("work").unwrap();
+        merge_fetch(st, vec![todo(1, Duration::hours(1)), fresh], later);
+        assert_eq!(st.todos.keys().copied().collect::<Vec<_>>(), [2]);
     }
 
     #[test]
