@@ -441,7 +441,8 @@ impl IssueWork {
 }
 
 /// Re-runs the project's own `test_cmd`/`lint_cmd` (from projects.json) in the
-/// worktree the agent used for this issue. No worktree means no code change, so
+/// worktree the agent used for this issue, plus CI's bundle audit when the
+/// bundle has one. No worktree means no code change, so
 /// a vacuous pass; with `handoff_path` (gate mode) anything but
 /// `{"action": "fix"}` is vacuous too.
 pub struct ProjectCommandsVerifier {
@@ -553,6 +554,10 @@ impl ProjectCommandsVerifier {
                 }
             }
             chosen.push((kind, command, source));
+        }
+        let ran = chosen.iter().map(|(_, c, _)| c.as_str());
+        if let Some(audit) = crate::verify_commands::ci_audit_command(&worktree, ran) {
+            chosen.push(("audit", audit.to_string(), "ci"));
         }
 
         let (mut commands, mut lines, mut passed) = (Vec::new(), Vec::new(), true);
@@ -1275,6 +1280,39 @@ mod tests {
         let r = run(&v);
         assert!(r.passed);
         assert_eq!(r.evidence["commands"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_bundle_with_bundler_audit_also_runs_cis_audit() {
+        let (d, v) = pc_gated(
+            json!({}),
+            json!({"test": "make test", "lint": "make check"}),
+        );
+        fs::write(
+            d.path().join("wt/repo-issue-7/Gemfile.lock"),
+            "GEM\n  specs:\n    bundler-audit (0.9.2)\n",
+        )
+        .unwrap();
+        let r = run(&v);
+        let audit = &r.evidence["commands"][2];
+        assert_eq!(audit["kind"], "audit");
+        assert_eq!(
+            audit["command"],
+            crate::verify_commands::BUNDLE_AUDIT_COMMAND
+        );
+        assert_eq!(audit["source"], "ci");
+        assert_eq!(r.passed, audit["passed"] == json!(true));
+
+        let (d, v) = pc_gated(
+            json!({}),
+            json!({"test": "make test", "lint": "bundle exec bundle audit"}),
+        );
+        fs::write(
+            d.path().join("wt/repo-issue-7/Gemfile.lock"),
+            "GEM\n  specs:\n    bundler-audit (0.9.2)\n",
+        )
+        .unwrap();
+        assert_eq!(run(&v).evidence["commands"].as_array().unwrap().len(), 2);
     }
 
     #[test]

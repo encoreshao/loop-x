@@ -84,7 +84,11 @@ and its reason. LoopX then posts one finish note listing them.
 4. Run the project's own lint and test commands in the worktree (the same ones
    a normal change to this project uses; look at its README, Makefile,
    package.json, Gemfile or CI config) and make them pass. Prefer the narrowest
-   test command that covers your changes plus the project's lint.
+   test command that covers your changes plus the project's lint. When
+   `Gemfile.lock` lists `bundler-audit`, LoopX also runs
+   `bundle exec bundle-audit check --update` before pushing, as CI does: run it
+   too, and fix a reported gem with `bundle update <gem> --conservative`
+   (commit `Gemfile.lock`), never with an ignore in `.bundler-audit.yml`.
 5. Commit only the files you changed: `git add <file> ...` then
    `git commit -m "<short description>"`. Never `git add -A` or `git add .`,
    never amend, rebase, reset or check out, and **never push**: LoopX re-runs

@@ -72,6 +72,35 @@ pub const STACK_PREFIXES: &[&str] = &[
     "go vet",
 ];
 
+/// Commands the agent may run to fix what a check found, never accepted as a
+/// check itself: a `bundle update` exits 0 whatever the code does.
+pub const AGENT_ONLY_PREFIXES: &[&str] = &["bundle update"];
+
+/// What a Rails project's CI runs as its dependency audit, when its bundle
+/// includes bundler-audit: the whole lockfile against a fresh advisory
+/// database, honouring the project's own `.bundler-audit.yml`.
+pub const BUNDLE_AUDIT_COMMAND: &str = "bundle exec bundle-audit check --update";
+
+/// [`BUNDLE_AUDIT_COMMAND`] when `dir`'s bundle includes bundler-audit and
+/// none of `already` is an audit, so every push meets the audit CI will run.
+pub fn ci_audit_command<'a>(
+    dir: &std::path::Path,
+    already: impl IntoIterator<Item = &'a str>,
+) -> Option<&'static str> {
+    let lock = std::fs::read_to_string(dir.join("Gemfile.lock")).ok()?;
+    if !lock
+        .lines()
+        .any(|l| l.trim_start().starts_with("bundler-audit ("))
+    {
+        return None;
+    }
+    let is_audit = |c: &str| c.contains("bundle audit") || c.contains("bundle-audit");
+    if already.into_iter().any(is_audit) {
+        return None;
+    }
+    Some(BUNDLE_AUDIT_COMMAND)
+}
+
 /// Environment assignments allowed in front of a stack command.
 pub const ENV_PREFIXES: &[&str] = &["RAILS_ENV=test ", "NODE_ENV=test ", "CI=true "];
 
@@ -150,12 +179,10 @@ pub fn check_setup_command(cmd: &str) -> Result<(), String> {
 /// The Claude permission patterns granting every stack command, bare and
 /// behind each allowed environment prefix.
 pub fn claude_patterns() -> Vec<String> {
-    let mut out: Vec<String> = STACK_PREFIXES
-        .iter()
-        .map(|p| format!("Bash({p}*)"))
-        .collect();
+    let prefixes = || STACK_PREFIXES.iter().chain(AGENT_ONLY_PREFIXES);
+    let mut out: Vec<String> = prefixes().map(|p| format!("Bash({p}*)")).collect();
     for env in ENV_PREFIXES {
-        out.extend(STACK_PREFIXES.iter().map(|p| format!("Bash({env}{p}*)")));
+        out.extend(prefixes().map(|p| format!("Bash({env}{p}*)")));
     }
     out
 }
@@ -293,6 +320,50 @@ mod tests {
         ] {
             assert!(check_verify_command(c).is_err(), "{c}");
         }
+    }
+
+    #[test]
+    fn bundle_update_is_granted_to_the_agent_but_never_a_check() {
+        assert!(claude_patterns().contains(&"Bash(bundle update*)".to_string()));
+        assert!(check_verify_command("bundle update nokogiri --conservative").is_err());
+    }
+
+    fn lockfile(text: &str) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("Gemfile.lock"), text).unwrap();
+        d
+    }
+
+    const WITH_AUDIT: &str =
+        "GEM\n  specs:\n    bundler-audit (0.9.2)\n      thor (~> 1.0)\n    rails (7.1.0)\n";
+
+    #[test]
+    fn ci_audit_runs_when_the_bundle_has_bundler_audit() {
+        let d = lockfile(WITH_AUDIT);
+        assert_eq!(
+            ci_audit_command(d.path(), ["bundle exec rspec", "bundle exec rubocop ."]),
+            Some(BUNDLE_AUDIT_COMMAND)
+        );
+        assert_eq!(check_verify_command(BUNDLE_AUDIT_COMMAND), Ok(()));
+    }
+
+    #[test]
+    fn ci_audit_is_skipped_without_bundler_audit_or_when_already_chosen() {
+        let d = lockfile("GEM\n  specs:\n    rails (7.1.0)\n");
+        assert_eq!(ci_audit_command(d.path(), []), None);
+        assert_eq!(
+            ci_audit_command(tempfile::tempdir().unwrap().path(), []),
+            None
+        );
+        let d = lockfile(WITH_AUDIT);
+        assert_eq!(
+            ci_audit_command(d.path(), ["bundle exec bundle audit"]),
+            None
+        );
+        assert_eq!(
+            ci_audit_command(d.path(), ["bundle exec bundle-audit check"]),
+            None
+        );
     }
 
     #[test]

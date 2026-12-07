@@ -305,6 +305,10 @@ impl GitWorkspace {
                 }
             }
         }
+        let ran = chosen.iter().map(|(_, c)| c.as_str());
+        if let Some(audit) = crate::verify_commands::ci_audit_command(dir, ran) {
+            chosen.push(("audit", audit.to_string()));
+        }
         let (mut passed, mut details) = (true, Vec::<String>::new());
         for (kind, cmd) in chosen {
             let cmd = cmd.as_str();
@@ -1034,6 +1038,26 @@ mod tests {
             )
             .unwrap();
         assert!(!ok.summary.contains('\n'), "{}", ok.summary);
+    }
+
+    #[test]
+    fn a_bundle_with_bundler_audit_also_runs_cis_audit() {
+        let d = tempfile::tempdir().unwrap();
+        let (ws, dir, _) = setup(d.path());
+        std::fs::write(dir.join("Makefile"), "test:\n\ttrue\n").unwrap();
+        std::fs::write(
+            dir.join("Gemfile.lock"),
+            "GEM\n  specs:\n    bundler-audit (0.9.2)\n",
+        )
+        .unwrap();
+        let v = Verification {
+            test: "make test".into(),
+            lint: String::new(),
+        };
+        let r = ws.checks(&dir, &v).unwrap();
+        let audit = crate::verify_commands::BUNDLE_AUDIT_COMMAND;
+        assert!(r.summary.contains(&format!("`{audit}`")), "{}", r.summary);
+        assert_eq!(r.passed, r.summary.contains(&format!("`{audit}` passed")));
     }
 
     #[test]

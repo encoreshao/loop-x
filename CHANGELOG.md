@@ -19,6 +19,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Issue loop and MR fixes: in a Rails project whose bundle includes bundler-audit, the checks before every push (opening an MR, Fix now, CI auto-fix, review feedback, conflict rebases) now also run `bundle exec bundle-audit check --update` on the whole lockfile, as CI does, so a vulnerable gem stops the push instead of failing the pipeline. The agent may run `bundle update <gem> --conservative` to move a flagged gem to a patched version.
 - Inbox Triage: category labels now live under one `LoopX` group (`LoopX/Urgent`, `LoopX/Action`, `LoopX/FYI`, ...). Gmail creates the `LoopX` parent label when it is missing and renames an existing `Loop/<name>` label in place, so already-labelled mail moves with it. Saved `Loop/` labels in `inboxes.json` are read as `LoopX/`. Outlook categories cannot nest, so new `LoopX/` categories are created beside the old ones.
 - MR Review: review comments no longer show the collapsed "🤖 Prompt for AI agents" section. The instruction still travels in the hidden marker, so Fix now uses it as before.
 - MR Review: a review no longer stops at a fixed number of findings (8, 15 or 25 by profile). The repository `profile` now sets only the minimum severity.
