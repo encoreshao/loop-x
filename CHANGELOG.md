@@ -28,6 +28,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Slack reports: the issue loop's run report is now titled "Issue Loop" instead of "Daily Issue Loop", and the profile sync's message "Profile sync" instead of "Weekly profile sync", since both can run on any schedule or on demand.
 - Issue loop: every new issue now starts from what is on origin's target branch right now. Before, a checkout whose remote only fetched some branches (a single-branch clone) could branch new issues off a stale copy of the target branch. The local target branch is also fast-forwarded, like `git pull`; a checkout with uncommitted changes on it is left as it is.
 
 ## [0.23.0] - 2026-12-06

@@ -40,7 +40,7 @@ pub struct IssueLine {
 /// The run-level facts the events don't carry.
 #[derive(Debug, Clone, Default)]
 pub struct RunFacts {
-    /// "Daily Issue Loop" for the scheduled batch, else the run's own name.
+    /// "Issue Loop" for the scheduled batch, else the run's own name.
     pub title: String,
     pub run_id: String,
     pub elapsed_seconds: f64,
@@ -372,7 +372,7 @@ pub fn build(lines: &[IssueLine], facts: &RunFacts) -> Report {
     }
     Report {
         title: if facts.title.is_empty() {
-            "Daily Issue Loop".into()
+            ISSUE_LOOP_TITLE.into()
         } else {
             facts.title.clone()
         },

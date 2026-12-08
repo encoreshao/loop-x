@@ -4935,7 +4935,7 @@ pub fn run_all_issues(
     send_run_report(
         ctx,
         run_id,
-        &format!("Daily {}", crate::issue_report::ISSUE_LOOP_TITLE),
+        crate::issue_report::ISSUE_LOOP_TITLE,
         &results,
         started.elapsed().as_secs_f64(),
         wrapup_error,
@@ -5117,7 +5117,7 @@ pub fn send_run_report(
             .unwrap_or_else(|| json!({}));
         project_slack_target(alias, &project, gitlab_config.as_deref()).0
     };
-    let scheduled = title == format!("Daily {}", issue_report::ISSUE_LOOP_TITLE);
+    let scheduled = title == issue_report::ISSUE_LOOP_TITLE;
     let state_path = report_state_path(ctx);
     for (bundle, lines) in issue_report::by_bundle(lines, &bundle_of) {
         let key = bundle.clone().unwrap_or_default();
@@ -7429,7 +7429,7 @@ mod tests {
             gate_outcome: Some("mr_opened".into()),
             setup_fixed: Some(1),
         };
-        send_run_report(&ctx, "R", "Daily Issue Loop", &[run], 5.0, None);
+        send_run_report(&ctx, "R", "Issue Loop", &[run], 5.0, None);
         let sent = sent.lock().unwrap();
         assert!(
             sent[0].contains("Fix login (setup fixed automatically: 1 blocker)"),
@@ -7495,7 +7495,7 @@ mod tests {
                 gate_outcome: Some(outcome.to_string()),
                 setup_fixed: fixed,
             };
-            send_run_report(&ctx, "R", "Daily Issue Loop", &[run], 5.0, None);
+            send_run_report(&ctx, "R", "Issue Loop", &[run], 5.0, None);
             let sent = sent.lock().unwrap();
             assert!(sent[0].contains("Fix login"), "{}", sent[0]);
             assert!(
@@ -9442,24 +9442,17 @@ mod tests {
             issue_head: None,
         }));
         let count = || sent.lock().unwrap().len();
-        send_run_report(&ctx, "R1", "Daily Issue Loop", &[], 1.0, None);
+        send_run_report(&ctx, "R1", "Issue Loop", &[], 1.0, None);
         assert_eq!(count(), 1, "the first report goes out");
-        send_run_report(&ctx, "R2", "Daily Issue Loop", &[], 1.0, None);
+        send_run_report(&ctx, "R2", "Issue Loop", &[], 1.0, None);
         assert_eq!(count(), 1, "nothing new within two days: skipped");
         send_run_report(&ctx, "R3", "GitLab issue run: web #1", &[], 1.0, None);
         assert_eq!(count(), 2, "an on-demand run always reports");
-        send_run_report(
-            &ctx,
-            "R4",
-            "Daily Issue Loop",
-            &[],
-            1.0,
-            Some("boom".into()),
-        );
+        send_run_report(&ctx, "R4", "Issue Loop", &[], 1.0, Some("boom".into()));
         assert_eq!(count(), 3, "a failed wrap-up is never quiet");
         let old = (Utc::now() - Duration::days(3)).to_rfc3339();
         std::fs::write(report_state_path(&ctx), json!({ "": old }).to_string()).unwrap();
-        send_run_report(&ctx, "R5", "Daily Issue Loop", &[], 1.0, None);
+        send_run_report(&ctx, "R5", "Issue Loop", &[], 1.0, None);
         assert_eq!(count(), 4, "after two days it reports again");
     }
 
@@ -9520,7 +9513,7 @@ mod tests {
             gate_outcome: None,
             setup_fixed: None,
         };
-        send_run_report(&ctx, "R", "Daily Issue Loop", &[failed], 61.0, None);
+        send_run_report(&ctx, "R", "Issue Loop", &[failed], 61.0, None);
         let sent = sent.lock().unwrap();
         assert_eq!(sent.len(), 2, "{sent:?}");
         assert!(

@@ -728,7 +728,7 @@ mod tests {
         assert_eq!(sent.len(), 1, "one message for the whole pass");
         assert_eq!(
             sent[0].title,
-            "Weekly profile sync: 2 drafted, 0 updated, 0 proposals, 1 failed of 3 projects"
+            "Profile sync: 2 drafted, 0 updated, 0 proposals, 1 failed of 3 projects"
         );
         let text = loopx_core::slack_report::plain_text(&sent[0]);
         assert!(

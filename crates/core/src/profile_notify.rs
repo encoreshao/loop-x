@@ -495,7 +495,7 @@ pub fn report(f: &Finished) -> Option<Report> {
             };
             message(
                 format!(
-                    "Weekly profile sync: {drafted} drafted, {updated} updated, {}, {failed} failed of {}",
+                    "Profile sync: {drafted} drafted, {updated} updated, {}, {failed} failed of {}",
                     plural(proposals, "proposal", "proposals"),
                     plural(outcomes.len(), "project", "projects")
                 ),
@@ -878,7 +878,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             r.title,
-            "Weekly profile sync: 2 drafted, 0 updated, 3 proposals, 1 failed of 12 projects"
+            "Profile sync: 2 drafted, 0 updated, 3 proposals, 1 failed of 12 projects"
         );
         assert_eq!(r.status.as_ref().unwrap().state, State::Warning);
         let t = text(&r);
