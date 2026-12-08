@@ -40,8 +40,8 @@ pub struct RunLoopOpts {
     pub exe: String,
     /// Wrap the entry in `zsh -i -l -c` (the real thing); tests turn it off.
     pub login_shell: bool,
-    /// `caffeinate`, run as `-i -s -w <our pid>` so the Mac does not sleep mid-run
-    /// even when the app (and its own keep-awake) is closed.
+    /// `caffeinate`, run as `-s -w <our pid>` so the Mac does not sleep mid-run
+    /// while on AC power (lid closed included); on battery it sleeps as usual.
     pub caffeinate: Option<PathBuf>,
     /// Reads the Claude subscription's usage windows before a scheduled run,
     /// when the user set a pause threshold.
@@ -262,7 +262,7 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     if let Some(caffeinate) = &opts.caffeinate {
         // Exits on its own when this process does.
         let _ = Command::new(caffeinate)
-            .args(["-i", "-s", "-w", &std::process::id().to_string()])
+            .args(["-s", "-w", &std::process::id().to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -1585,7 +1585,7 @@ mod tests {
             0
         );
         let args = std::fs::read_to_string(&args_file).unwrap();
-        assert_eq!(args.trim(), format!("-i -s -w {}", std::process::id()));
+        assert_eq!(args.trim(), format!("-s -w {}", std::process::id()));
     }
 
     #[test]

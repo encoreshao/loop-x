@@ -238,6 +238,34 @@ pub fn restart(agents_dir: &Path, ctl: &Launchctl, uid: u32) -> Result<(), Strin
     }
 }
 
+/// Stop the installed listener while the LoopX app is closed: `unload -w`
+/// keeps the plist (so it stays installed) but also stops launchd starting it
+/// at the next login. [`resume`] undoes it. Not installed: nothing to do.
+pub fn pause(agents_dir: &Path, ctl: &Launchctl) -> Result<(), String> {
+    toggle(agents_dir, ctl, "unload")
+}
+
+/// Load the installed listener again when the LoopX app starts.
+pub fn resume(agents_dir: &Path, ctl: &Launchctl) -> Result<(), String> {
+    toggle(agents_dir, ctl, "load")
+}
+
+fn toggle(agents_dir: &Path, ctl: &Launchctl, verb: &str) -> Result<(), String> {
+    if !is_installed(agents_dir) {
+        return Ok(());
+    }
+    let plist = agents_dir.join(PLIST_NAME).display().to_string();
+    match ctl.run(&[verb, "-w", &plist], TIMEOUT) {
+        Err(e) => Err(format!("launchctl {verb} failed to run: {e}")),
+        Ok(r) if r.code != 0 => Err(format!(
+            "launchctl {verb} exited {}: {}",
+            r.code,
+            r.stderr.trim()
+        )),
+        Ok(_) => Ok(()),
+    }
+}
+
 /// The Slack app manifest to paste into "Create app > From a manifest".
 pub fn app_manifest_yaml() -> String {
     "\
@@ -710,6 +738,31 @@ mod tests {
             fx.calls().last().unwrap(),
             "kickstart -k gui/501/com.hermes.loopx-slack"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pause_and_resume_unload_and_reload_the_installed_listener_and_keep_its_plist() {
+        let fx = Fx::new();
+        let ctl = fx.ctl(None, "");
+        let (p, s) = ready(&fx);
+        install(&p, &s, &fx.launchd(), &fx.agents(), &ctl, &fx.launch()).unwrap();
+        let plist = fx.agents().join(PLIST_NAME).display().to_string();
+        pause(&fx.agents(), &ctl).unwrap();
+        assert_eq!(fx.calls().last().unwrap(), &format!("unload -w {plist}"));
+        assert!(is_installed(&fx.agents()));
+        resume(&fx.agents(), &ctl).unwrap();
+        assert_eq!(fx.calls().last().unwrap(), &format!("load -w {plist}"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pause_and_resume_do_nothing_when_the_listener_is_not_installed() {
+        let fx = Fx::new();
+        let ctl = fx.ctl(None, "");
+        pause(&fx.agents(), &ctl).unwrap();
+        resume(&fx.agents(), &ctl).unwrap();
+        assert!(!fx.p("calls.log").exists());
     }
 
     #[cfg(unix)]

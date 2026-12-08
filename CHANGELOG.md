@@ -13,7 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
-- Mac app: an "Always stay awake on power, even with the lid closed" switch under Settings > General > Power. It registers a `caffeinate -s` login item, so the Mac stays reachable over SSH and the network while plugged in, even when LoopX is closed. On battery it sleeps as usual.
+- Mac app: an "Always stay awake on power, even with the lid closed" switch under Settings > General > Power, so the Mac stays reachable over SSH and the network while it is plugged in and LoopX is open. On battery it sleeps as usual.
 - Loops: each loop's Status card shows a Next run tile beside Last run, with the time the scheduler will start it next and its schedule ("Paused" when the loop is off, "Due now" when it is waiting for the next scheduler tick).
 - MR Review: an Auto-comment switch on the Merge requests tab, off by default. Off, reviews stay as pending drafts (a pending review on GitHub) that you submit yourself, as before. On, the loop publishes its own review comments as soon as it posts them. It never approves, never requests changes, and never publishes drafts you wrote yourself.
 - Todos: a Clear all button on the Issues → Todos view empties the cached list in one step. GitLab is not touched, and only todos newer than the last fetch come back.
@@ -21,6 +21,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Quitting the LoopX app now stops everything it runs: loop runs in progress are stopped and the queue is emptied, the backend exits and is not started again at login, and an installed Slack listener is paused until LoopX opens again. New `loopx app quit|launched` and `loopx slack pause|resume` commands do this.
+- Keeping the Mac awake while a loop runs now applies only on AC power (lid closed included); on battery the Mac sleeps as usual, which can cut a long run short.
 - Issue loop and MR fixes: in a Rails project whose bundle includes bundler-audit, the checks before every push (opening an MR, Fix now, CI auto-fix, review feedback, conflict rebases) now also run `bundle exec bundle-audit check --update` on the whole lockfile, as CI does, so a vulnerable gem stops the push instead of failing the pipeline. The agent may run `bundle update <gem> --conservative` to move a flagged gem to a patched version.
 - Inbox Triage: category labels now live under one `LoopX` group (`LoopX/Urgent`, `LoopX/Action`, `LoopX/FYI`, ...). Gmail creates the `LoopX` parent label when it is missing and renames an existing `Loop/<name>` label in place, so already-labelled mail moves with it. Saved `Loop/` labels in `inboxes.json` are read as `LoopX/`. Outlook categories cannot nest, so new `LoopX/` categories are created beside the old ones.
 - MR Review: review comments no longer show the collapsed "🤖 Prompt for AI agents" section. The instruction still travels in the hidden marker, so Fix now uses it as before.

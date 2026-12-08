@@ -6,8 +6,8 @@ set -euo pipefail
 #   bin/scripts/build_loopx_app.sh <path-to-loopx-binary> [--out dist/LoopX.app] [--arch universal|arm64|x86_64] [--sign IDENTITY] [--install [DIR]]
 #
 # The bundle embeds <path-to-loopx-binary> as Contents/Helpers/loopx plus a LaunchAgent plist under
-# Contents/Library/LaunchAgents, which the app registers with SMAppService so the backend outlives
-# the app. --sign (default: $LOOPX_SIGN_IDENTITY) signs with a codesigning identity from
+# Contents/Library/LaunchAgents, which the app registers with SMAppService so launchd supervises the
+# backend; the app unregisters it again when it quits. --sign (default: $LOOPX_SIGN_IDENTITY) signs with a codesigning identity from
 # `security find-identity -v -p codesigning`, e.g. "Apple Development: ..." or "Developer ID
 # Application: ..."; without one the bundle is ad-hoc signed. Only an Apple-issued identity keeps
 # LoopX's Keychain items locked to LoopX across rebuilds (keychain::locked_to_this_app).
@@ -34,7 +34,6 @@ LOOPX_BIN=""
 SIGN_IDENTITY="${LOOPX_SIGN_IDENTITY:--}"
 BUNDLE_ID="com.hermes.loopx"
 AGENT_LABEL="com.hermes.loopx.backend"
-AWAKE_LABEL="com.hermes.loopx.awake"
 
 usage() { sed -n '4,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 
@@ -183,30 +182,7 @@ cat > "$OUT/Contents/Library/LaunchAgents/$AGENT_LABEL.plist" <<PLIST
 </plist>
 PLIST
 
-# Registered only when the user turns on "Stay awake on power" in Settings. caffeinate -s holds a
-# PreventSystemSleep assertion, which macOS honors on AC power only, lid closed included.
-cat > "$OUT/Contents/Library/LaunchAgents/$AWAKE_LABEL.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$AWAKE_LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/usr/bin/caffeinate</string>
-    <string>-s</string>
-  </array>
-  <key>AssociatedBundleIdentifiers</key>
-  <array><string>$BUNDLE_ID</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Background</string>
-</dict>
-</plist>
-PLIST
-
-plutil -lint "$OUT/Contents/Info.plist" "$OUT/Contents/Library/LaunchAgents/$AGENT_LABEL.plist" \
-  "$OUT/Contents/Library/LaunchAgents/$AWAKE_LABEL.plist" >/dev/null
+plutil -lint "$OUT/Contents/Info.plist" "$OUT/Contents/Library/LaunchAgents/$AGENT_LABEL.plist" >/dev/null
 
 if [ "$SIGN_IDENTITY" = "-" ]; then
   echo "==> ad-hoc signing (LoopX's Keychain items stay readable by /usr/bin/security)"

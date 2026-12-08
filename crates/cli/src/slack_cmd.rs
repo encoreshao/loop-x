@@ -24,7 +24,8 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 const USAGE: &str = "Usage: loopx slack <listen [--account ID] | test [--account ID] | manifest\n\
-       | status [DIRS] | install [--yes] [DIRS] | uninstall [DIRS] | restart [DIRS]>\n\
+       | status [DIRS] | install [--yes] [DIRS] | uninstall [DIRS] | restart [DIRS]\n\
+       | pause [DIRS] | resume [DIRS]>\n\
 DIRS: [--launch-agents-dir DIR] [--launchd-dir DIR] [--real-launchd]";
 
 /// `EX_CONFIG`: launchd's restart throttle is then the only retry.
@@ -41,6 +42,8 @@ pub fn run(args: &[String]) -> ExitCode {
         "install" => install_cmd(rest),
         "uninstall" => uninstall_cmd(rest),
         "restart" => restart_cmd(rest),
+        "pause" => set_paused(rest, true),
+        "resume" => set_paused(rest, false),
         "manifest" if rest.is_empty() => {
             print!("{}", install::app_manifest_yaml());
             ExitCode::SUCCESS
@@ -115,7 +118,7 @@ fn keep_awake_on_ac() {
     }
     let pid = std::process::id().to_string();
     let _ = std::process::Command::new("/usr/bin/caffeinate")
-        .args(["-i", "-s", "-w", &pid])
+        .args(["-s", "-w", &pid])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -581,6 +584,38 @@ fn uninstall_cmd(args: &[String]) -> ExitCode {
             println!("Removed the Slack listener ({})", install::LABEL);
             ExitCode::SUCCESS
         }
+        Err(e) => {
+            eprintln!("loopx slack: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `pause` / `resume`: what quitting and starting the LoopX app do to an
+/// installed listener. Not installed is a silent success.
+pub fn set_paused(args: &[String], paused: bool) -> ExitCode {
+    let opts = match parse_opts(args, false) {
+        Ok(o) => o,
+        Err(e) => return usage_error(&e),
+    };
+    let target = resolve_target(&opts, &EnvInfo::from_process(), false);
+    if !install::is_installed(&target.agents_dir) {
+        return ExitCode::SUCCESS;
+    }
+    let ctl = match &target.ctl {
+        Ctl::Use(c) => c,
+        Ctl::NoLaunchctl(why) | Ctl::Refused(why) => {
+            eprintln!("loopx slack: {why}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = if paused {
+        install::pause(&target.agents_dir, ctl)
+    } else {
+        install::resume(&target.agents_dir, ctl)
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("loopx slack: {e}");
             ExitCode::from(1)

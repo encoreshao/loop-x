@@ -14,6 +14,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let updater = Updater()
     let scheduler: SchedulerRunner
     let settingsModel: SettingsModel
+    private lazy var lifecycle: AppLifecycle? = model.backendConfig.loopxBinary.map {
+        AppLifecycle(runLoopx: AppLifecycle.process($0), backend: model.backendConfig.backendService)
+    }
     private var settingsWindow: NSWindow?
 
     override init() {
@@ -22,8 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island = IslandModel(app: model)
         notch = NotchController(model: model, island: island)
         status = StatusItemController(model: model)
-        settingsModel = SettingsModel(store: settings, login: LaunchAtLogin(service: SMAppServiceAdapter(.mainApp)),
-                                      awake: LaunchAtLogin(service: SMAppServiceAdapter(.agent(plistName: "com.hermes.loopx.awake.plist"))))
+        settingsModel = SettingsModel(store: settings, login: LaunchAtLogin(service: SMAppServiceAdapter(.mainApp)))
         scheduler = SchedulerRunner(binary: model.backendConfig.loopxBinary, shouldPoll: {
             SchedulerPolicy.shouldPoll(power: .current(), enabled: settings.pauseSchedulerOnLowPower)
         })
@@ -89,6 +91,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkey.register(settingsModel.hotkey)
         scheduler.setEnabled(settingsModel.runScheduler)
         notifier.requestAuthorization()
+        model.refreshKeepAwake()
+        if let lifecycle { DispatchQueue.global(qos: .utility).async { lifecycle.launched() } }
         model.start()
         if !settingsModel.launchAtLogin { dashboard.show() }
         offerCLIInstall()
@@ -259,7 +263,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        hotkey.unregister(); model.stop()   // the backend keeps running: it is its own LaunchAgent
+        hotkey.unregister(); scheduler.setEnabled(false); model.stop()
+        lifecycle?.quit(backendPid: model.lock?.pid)
     }
 
     private func askTakeover(_ offer: TakeoverOffer) {

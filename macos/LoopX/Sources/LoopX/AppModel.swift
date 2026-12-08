@@ -157,7 +157,8 @@ final class AppModel: ObservableObject {
 
     /// Also called when the setting changes, so the toggle takes effect without waiting for a snapshot.
     func refreshKeepAwake() {
-        keepAwake.update(snapshot: hasSnapshot ? snapshot : nil, enabled: settings.keepAwakeWhileRunning)
+        keepAwake.update(snapshot: hasSnapshot ? snapshot : nil, enabled: settings.keepAwakeWhileRunning,
+                         always: settings.stayAwakeOnPower)
     }
 
     func recompute(now: Date = Date()) {

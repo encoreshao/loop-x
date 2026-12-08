@@ -56,6 +56,8 @@ fn top_level_help_lists_every_slack_subcommand() {
         "install",
         "uninstall",
         "restart",
+        "pause",
+        "resume",
         "manifest",
     ] {
         assert!(
@@ -258,6 +260,19 @@ fn install_status_restart_uninstall_round_trip_in_a_scratch_dir() {
         .trim_end()
         .ends_with(&format!("kickstart -k gui/{uid}/com.hermes.loopx-slack")));
 
+    for (cmd, verb) in [
+        (&["app", "quit"][..], "unload"),
+        (&["app", "launched"], "load"),
+    ] {
+        let o = sb.run(cmd);
+        assert_eq!(o.status.code(), Some(0), "{cmd:?}: {:?}", text(&o));
+        assert!(sb
+            .calls()
+            .trim_end()
+            .ends_with(&format!("{verb} -w {}", plist.display())));
+        assert!(plist.exists());
+    }
+
     let o = sb.run(&["slack", "uninstall"]);
     assert_eq!(o.status.code(), Some(0), "{:?}", text(&o));
     assert!(!plist.exists());
@@ -267,6 +282,9 @@ fn install_status_restart_uninstall_round_trip_in_a_scratch_dir() {
     // Twice is fine and calls nothing more.
     let n = sb.calls().lines().count();
     assert_eq!(sb.run(&["slack", "uninstall"]).status.code(), Some(0));
+    assert_eq!(sb.calls().lines().count(), n);
+    // Quitting the app with no listener installed calls nothing.
+    assert_eq!(sb.run(&["app", "quit"]).status.code(), Some(0));
     assert_eq!(sb.calls().lines().count(), n);
     // And restart now says why it cannot.
     let o = sb.run(&["slack", "restart"]);

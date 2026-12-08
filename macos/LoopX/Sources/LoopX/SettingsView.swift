@@ -11,18 +11,15 @@ final class SettingsModel: ObservableObject {
     @Published var notifyTasks: Bool { didSet { store.notifyTasks = notifyTasks } }
     @Published var pauseOnLowPower: Bool { didSet { store.pauseSchedulerOnLowPower = pauseOnLowPower } }
     @Published var keepAwake: Bool { didSet { store.keepAwakeWhileRunning = keepAwake; onChange() } }
+    @Published var stayAwakeOnPower: Bool { didSet { store.stayAwakeOnPower = stayAwakeOnPower; onChange() } }
     @Published var launchAtLogin: Bool
     @Published var loginNeedsApproval: Bool
-    @Published var stayAwakeOnPower: Bool
-    @Published var awakeNeedsApproval: Bool
-    @Published var awakeError: String?
     @Published var error: String?
     @Published var accountStatus: [OAuthProvider: String] = [:]
     @Published var signingIn: OAuthProvider?
     private let oauth = OAuthSession()
     private let store: SettingsStore
     private let login: LaunchAtLogin
-    private let awake: LaunchAtLogin
     @Published var cliStatus: CLIInstaller.Status = .notInstalled
     @Published var tabIndex = 0
     @Published var accent: Accent
@@ -42,12 +39,11 @@ final class SettingsModel: ObservableObject {
     func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     func open(_ url: URL) { NSWorkspace.shared.open(url) }
 
-    init(store: SettingsStore, login: LaunchAtLogin, awake: LaunchAtLogin) {
-        self.store = store; self.login = login; self.awake = awake
+    init(store: SettingsStore, login: LaunchAtLogin) {
+        self.store = store; self.login = login
         displayMode = store.displayMode; hotkey = store.hotkey; dashboardWindow = store.dashboardWindow; runScheduler = store.runScheduler; notifyTasks = store.notifyTasks
-        keepAwake = store.keepAwakeWhileRunning; pauseOnLowPower = store.pauseSchedulerOnLowPower
+        keepAwake = store.keepAwakeWhileRunning; stayAwakeOnPower = store.stayAwakeOnPower; pauseOnLowPower = store.pauseSchedulerOnLowPower
         launchAtLogin = login.isEnabled; loginNeedsApproval = login.needsApproval
-        stayAwakeOnPower = awake.isEnabled; awakeNeedsApproval = awake.needsApproval
         accent = store.accent; colorMode = store.colorMode
     }
 
@@ -103,12 +99,6 @@ final class SettingsModel: ObservableObject {
         do { try login.setEnabled(on); error = nil }
         catch { self.error = error.localizedDescription }
         launchAtLogin = login.isEnabled; loginNeedsApproval = login.needsApproval
-    }
-
-    func setStayAwakeOnPower(_ on: Bool) {
-        do { try awake.setEnabled(on); awakeError = nil }
-        catch { awakeError = error.localizedDescription }
-        stayAwakeOnPower = awake.isEnabled; awakeNeedsApproval = awake.needsApproval
     }
 }
 
@@ -218,13 +208,8 @@ struct SettingsView: View {
             }
             MDCard("Power") {
                 MDSwitchRow("Keep my Mac awake while a loop is running", isOn: $settings.keepAwake)
-                MDNote("Prevents idle sleep only while a loop or topic is running, so a long run is not cut off. The screen can still turn off, and closing the lid still sleeps the Mac.")
-                MDSwitchRow("Always stay awake on power, even with the lid closed", isOn: Binding(get: { settings.stayAwakeOnPower }, set: settings.setStayAwakeOnPower))
-                if settings.awakeNeedsApproval {
-                    Text("Approve LoopX in System Settings > General > Login Items.").font(.system(size: 12)).foregroundStyle(MD.warning)
-                }
-                if let e = settings.awakeError { Text(e).font(.system(size: 12)).foregroundStyle(MD.error) }
-                MDNote("Keeps the Mac reachable over SSH and the network while it is plugged in, even when LoopX is closed. On battery it sleeps as usual. Remote Login under System Settings > General > Sharing must also be on for SSH.")
+                MDSwitchRow("Always stay awake on power, even with the lid closed", isOn: $settings.stayAwakeOnPower)
+                MDNote("Both apply only while the Mac is plugged in and LoopX is open; on battery, or once you quit LoopX, it sleeps as usual. The screen can still turn off. Staying awake keeps the Mac reachable over SSH, which also needs Remote Login under System Settings > General > Sharing.")
             }
             MDCard("Notifications") {
                 MDSwitchRow("Notify when a task starts, completes or fails", isOn: $settings.notifyTasks)

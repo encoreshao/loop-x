@@ -8,7 +8,7 @@
 
 use crate::status;
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// A valid pid recorded in a status file: a positive integer other than 1.
@@ -155,6 +155,18 @@ pub fn stop_topic_loop_with(
 /// gone as `failed`: a run killed outright never writes its own result.
 /// Statuses with no pid are left alone. Returns how many were settled.
 pub fn settle_dead_runs(home: &Path) -> usize {
+    status_paths(home)
+        .iter()
+        .filter(|path| {
+            let status = status::read_status(path);
+            status.get("state").and_then(Value::as_str) == Some("running")
+                && recorded_pid(&status).is_some_and(|p| !process_alive(p))
+                && status::write_status(path, "failed", &[]).is_ok()
+        })
+        .count()
+}
+
+fn status_paths(home: &Path) -> Vec<PathBuf> {
     let outputs = home.join("outputs");
     let mut paths = vec![outputs.join("status.json")];
     if let Ok(dir) = std::fs::read_dir(outputs.join("status")) {
@@ -165,14 +177,40 @@ pub fn settle_dead_runs(home: &Path) -> usize {
         );
     }
     paths
-        .iter()
-        .filter(|path| {
-            let status = status::read_status(path);
-            status.get("state").and_then(Value::as_str) == Some("running")
-                && recorded_pid(&status).is_some_and(|p| !process_alive(p))
-                && status::write_status(path, "failed", &[]).is_ok()
-        })
-        .count()
+}
+
+/// Quitting the LoopX app: empties the run queue, kills every run in progress
+/// (queued or started directly) and marks its status `stopped`. Returns how
+/// many live runs were stopped.
+pub fn stop_all_runs(home: &Path, queue: &Path) -> usize {
+    use crate::run_queue::{stop_entry, RunQueue};
+    let queue = RunQueue::new(queue);
+    let now = crate::loop_scheduler::isoformat(chrono::Local::now().naive_local());
+    let snap = queue.snapshot(0);
+    // Waiting entries first, so the worker cannot start one as a running one dies.
+    for e in snap.queued.iter().chain(&snap.running) {
+        let _ = stop_entry(&queue, &e.id, &now);
+    }
+    let mut stopped = snap.running.len();
+    for path in status_paths(home) {
+        let status = status::read_status(&path);
+        if status.get("state").and_then(Value::as_str) == Some("running")
+            && !stop_with(&status, &path, Duration::from_secs(3))
+        {
+            stopped += 1;
+        }
+    }
+    let topics_path = home
+        .join("outputs")
+        .join("topic-monitor")
+        .join("status.json");
+    let topics = status::read_topic_status(&topics_path);
+    for (name, entry) in topics["topics"].as_object().into_iter().flatten() {
+        if entry.get("state").and_then(Value::as_str) == Some("running") {
+            let _ = status::write_topic_status(&topics_path, name, "stopped", &[]);
+        }
+    }
+    stopped
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -347,6 +385,50 @@ mod tests {
             .process_group(0)
             .spawn()
             .unwrap()
+    }
+
+    #[test]
+    #[allow(clippy::zombie_processes)]
+    fn stopping_all_runs_kills_queued_direct_and_topic_runs() {
+        use crate::run_queue::{Reason, RunQueue};
+        let home = tempfile::tempdir().unwrap();
+        let queue = RunQueue::new(home.path().join("run_queue.json"));
+        let queued_run = sleeper();
+        let direct_run = sleeper();
+        queue
+            .enqueue("a-loop", Reason::Manual, "2026-12-08T10:00:00")
+            .unwrap();
+        queue
+            .enqueue("b-loop", Reason::Manual, "2026-12-08T10:00:01")
+            .unwrap();
+        let started = queue.claim_next("2026-12-08T10:00:02", 1).unwrap().unwrap();
+        queue
+            .set_pid(&started.id, i64::from(queued_run.id()))
+            .unwrap();
+        let path =
+            |loop_name| crate::loop_scheduler::status_path_for_loop(loop_name, Some(home.path()));
+        status::write_status(
+            &path("issue-loop"),
+            "running",
+            &[("pid", json!(direct_run.id()))],
+        )
+        .unwrap();
+        status::write_status(&path("idle-loop"), "idle", &[]).unwrap();
+        let topics = home.path().join("outputs/topic-monitor/status.json");
+        status::write_topic_status(&topics, "rust", "running", &[]).unwrap();
+
+        assert_eq!(stop_all_runs(home.path(), queue.path()), 2);
+
+        assert!(!process_alive(i64::from(queued_run.id())));
+        assert!(!process_alive(i64::from(direct_run.id())));
+        let snap = queue.snapshot(0);
+        assert!(snap.queued.is_empty(), "{:?}", snap.queued);
+        assert_eq!(status::read_status(&path("issue-loop"))["state"], "stopped");
+        assert_eq!(status::read_status(&path("idle-loop"))["state"], "idle");
+        assert_eq!(
+            status::read_topic_status(&topics)["topics"]["rust"]["state"],
+            "stopped"
+        );
     }
 
     #[test]

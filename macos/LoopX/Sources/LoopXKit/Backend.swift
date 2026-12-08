@@ -120,7 +120,7 @@ public protocol BackendStarter: Sendable {
 }
 
 /// Registers the bundled LaunchAgent (Contents/Library/LaunchAgents/<plist>) with `SMAppService`,
-/// so the backend outlives the app and launchd supervises it.
+/// so launchd supervises the backend while the app is open (`AppLifecycle` stops it at quit).
 public struct SMAppServiceStarter: BackendStarter {
     let service: ServiceRegistering
     public init(service: ServiceRegistering) { self.service = service }

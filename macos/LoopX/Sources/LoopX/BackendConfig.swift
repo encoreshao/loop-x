@@ -11,6 +11,8 @@ struct BackendConfig {
     var fallback: BackendStarter?
     /// The `loopx` binary the scheduler poll runs: the bundled helper, or the one found for dev runs.
     var loopxBinary: URL?
+    /// The bundled backend agent, stopped when the app quits; nil for unbundled runs.
+    var backendService: ServiceRegistering?
 
     func makeSupervisor() -> Supervisor { Supervisor(discovery: discovery, starter: starter, fallback: fallback) }
 
@@ -25,10 +27,11 @@ struct BackendConfig {
             let log = lockURL.deletingLastPathComponent().appendingPathComponent("outputs/loopx-serve.log")
             var env = environment
             env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            let service = SMAppServiceAdapter(.agent(plistName: agentPlistName))
             return BackendConfig(discovery: BackendDiscovery(lockURL: lockURL, bundledVersion: version),
-                                 starter: SMAppServiceStarter(service: SMAppServiceAdapter(.agent(plistName: agentPlistName))),
+                                 starter: SMAppServiceStarter(service: service),
                                  fallback: ProcessStarter(binary: helper, arguments: ["serve"], environment: env, logURL: log),
-                                 loopxBinary: helper)
+                                 loopxBinary: helper, backendService: service)
         }
         let binary = findBinary(environment: environment)
         let version = binary.flatMap(binaryVersion) ?? "0.0.0"

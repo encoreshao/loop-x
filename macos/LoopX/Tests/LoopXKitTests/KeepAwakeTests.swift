@@ -83,6 +83,26 @@ final class FakePower: PowerAssertion, @unchecked Sendable {
         #expect(power.begun.first?.contains("issue-loop") == true)
     }
 
+    @Test func alwaysHoldsWithNothingRunningAndKeepsOneHoldWhenALoopStarts() {
+        let power = FakePower(); let k = KeepAwake(power: power)
+        k.update(snapshot: nil, enabled: true, always: true)
+        #expect(k.isHolding)
+        k.update(snapshot: snap(loops: ["a": "running"]), enabled: true, always: true)
+        k.update(snapshot: snap(loops: ["a": "idle"]), enabled: true, always: true)
+        #expect(power.begun.count == 1 && power.ended.isEmpty)
+        k.update(snapshot: snap(loops: ["a": "idle"]), enabled: true, always: false)
+        #expect(power.ended == [1])
+    }
+
+    @Test func stayAwakeOnPowerDefaultsOffAndPersists() {
+        let name = "stay-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        #expect(!SettingsStore(defaults: d).stayAwakeOnPower)
+        SettingsStore(defaults: d).stayAwakeOnPower = true
+        #expect(SettingsStore(defaults: d).stayAwakeOnPower)
+        d.removePersistentDomain(forName: name)
+    }
+
     @Test func keepAwakeSettingDefaultsOnAndPersists() {
         let name = "awake-\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!

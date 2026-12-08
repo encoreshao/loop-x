@@ -1,4 +1,5 @@
 mod accounting_cmds;
+mod app_cmd;
 mod approvals_cmd;
 mod auth_cmd;
 mod chat_tool_cmd;
@@ -207,7 +208,12 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// The Slack agent: `listen [--account ID]` (Socket Mode listener), `status`, `test [--account ID]`, `install [--yes]`, `uninstall`, `restart`, `manifest`
+    /// What the LoopX app runs as it quits (`quit`: stop every run, pause the Slack listener) and starts (`launched`)
+    App {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
+    /// The Slack agent: `listen [--account ID]` (Socket Mode listener), `status`, `test [--account ID]`, `install [--yes]`, `uninstall`, `restart`, `pause`, `resume`, `manifest`
     Slack {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
@@ -440,6 +446,7 @@ fn main() -> ExitCode {
         Command::Doctor { args } => doctor_cmd::run(&args),
         Command::Serve { args } => serve_cmd::run(&args),
         Command::Slack { args } => slack_cmd::run(&args),
+        Command::App { args } => app_cmd::run(&args),
         Command::Entry { args } => run_cmds::entry(&args),
         Command::Status { args } => status_cmd::run(&args),
         Command::Watch { args } => watch_cmd::run(&args),
