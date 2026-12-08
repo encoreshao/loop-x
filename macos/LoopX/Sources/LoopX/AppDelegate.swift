@@ -22,7 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island = IslandModel(app: model)
         notch = NotchController(model: model, island: island)
         status = StatusItemController(model: model)
-        settingsModel = SettingsModel(store: settings, login: LaunchAtLogin(service: SMAppServiceAdapter(.mainApp)))
+        settingsModel = SettingsModel(store: settings, login: LaunchAtLogin(service: SMAppServiceAdapter(.mainApp)),
+                                      awake: LaunchAtLogin(service: SMAppServiceAdapter(.agent(plistName: "com.hermes.loopx.awake.plist"))))
         scheduler = SchedulerRunner(binary: model.backendConfig.loopxBinary, shouldPoll: {
             SchedulerPolicy.shouldPoll(power: .current(), enabled: settings.pauseSchedulerOnLowPower)
         })

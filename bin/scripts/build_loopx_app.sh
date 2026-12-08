@@ -34,6 +34,7 @@ LOOPX_BIN=""
 SIGN_IDENTITY="${LOOPX_SIGN_IDENTITY:--}"
 BUNDLE_ID="com.hermes.loopx"
 AGENT_LABEL="com.hermes.loopx.backend"
+AWAKE_LABEL="com.hermes.loopx.awake"
 
 usage() { sed -n '4,6p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
 
@@ -182,7 +183,30 @@ cat > "$OUT/Contents/Library/LaunchAgents/$AGENT_LABEL.plist" <<PLIST
 </plist>
 PLIST
 
-plutil -lint "$OUT/Contents/Info.plist" "$OUT/Contents/Library/LaunchAgents/$AGENT_LABEL.plist" >/dev/null
+# Registered only when the user turns on "Stay awake on power" in Settings. caffeinate -s holds a
+# PreventSystemSleep assertion, which macOS honors on AC power only, lid closed included.
+cat > "$OUT/Contents/Library/LaunchAgents/$AWAKE_LABEL.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>$AWAKE_LABEL</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-s</string>
+  </array>
+  <key>AssociatedBundleIdentifiers</key>
+  <array><string>$BUNDLE_ID</string></array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+</dict>
+</plist>
+PLIST
+
+plutil -lint "$OUT/Contents/Info.plist" "$OUT/Contents/Library/LaunchAgents/$AGENT_LABEL.plist" \
+  "$OUT/Contents/Library/LaunchAgents/$AWAKE_LABEL.plist" >/dev/null
 
 if [ "$SIGN_IDENTITY" = "-" ]; then
   echo "==> ad-hoc signing (LoopX's Keychain items stay readable by /usr/bin/security)"

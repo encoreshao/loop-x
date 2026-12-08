@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Mac app: an "Always stay awake on power, even with the lid closed" switch under Settings > General > Power. It registers a `caffeinate -s` login item, so the Mac stays reachable over SSH and the network while plugged in, even when LoopX is closed. On battery it sleeps as usual.
 - Loops: each loop's Status card shows a Next run tile beside Last run, with the time the scheduler will start it next and its schedule ("Paused" when the loop is off, "Due now" when it is waiting for the next scheduler tick).
 - MR Review: an Auto-comment switch on the Merge requests tab, off by default. Off, reviews stay as pending drafts (a pending review on GitHub) that you submit yourself, as before. On, the loop publishes its own review comments as soon as it posts them. It never approves, never requests changes, and never publishes drafts you wrote yourself.
 - Todos: a Clear all button on the Issues → Todos view empties the cached list in one step. GitLab is not touched, and only todos newer than the last fetch come back.
