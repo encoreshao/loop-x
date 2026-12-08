@@ -4267,6 +4267,9 @@ fn after_setup_blocked(
     let Some(blocked) = issue.setup_blocked() else {
         return Ok((pass, SetupOutcome::default()));
     };
+    if is_permission_refusal(&blocked) {
+        return retry_after_permission_refusal(issue, invoker, mode, pass, standing);
+    }
     let work_dir = match doctor_work_dir(issue, mode) {
         Ok(dir) => dir,
         Err(why) => {
@@ -4344,6 +4347,56 @@ fn after_setup_blocked(
             .setup_blocked()
             .map(|again| setup_doctor::repeat_block_report(&fixed, &again)),
         fixed: Some(fixed.blockers.iter().filter(|b| b.fixed).count()),
+    };
+    Ok(((merge_passes(first, second), costs, usages), outcome))
+}
+
+/// Claude Code's own permission checker refused the command (`cd X && git`,
+/// `git -C`, `env -C`): the agent's command shape, not the environment.
+fn is_permission_refusal(blocked: &Value) -> bool {
+    let error = blocked["error"].as_str().unwrap_or("");
+    error.contains("requires approval")
+        || error.contains("changes directory before running a version-control command")
+}
+
+/// One more pass told how to run the refused commands; blocked again escalates.
+fn retry_after_permission_refusal(
+    issue: &IssueArgs<'_>,
+    invoker: &Invoker,
+    mode: &InvokeMode,
+    pass: PassOutput,
+    standing: Option<&str>,
+) -> Result<(PassOutput, SetupOutcome), String> {
+    let worktree = doctor_work_dir(issue, mode)
+        .map(|d| format!("`{}`", d.display()))
+        .unwrap_or_else(|_| "this issue's worktree".into());
+    let feedback = format!(
+        "## Your commands were refused by the permission checker, not by the environment\n\nThe setup is fine. Do not run `loopx worktree new` again. Run `cd {worktree}` as its own Bash command, then run each command bare in a separate Bash call: `git add`, `git commit`, and the check command (e.g. `RAILS_ENV=test bundle exec rspec ...`). Never chain `cd ... && git ...`, and never use `git -C` or `env -C`: those are refused. Commit any uncommitted work first, then continue from step 7 (Verify)."
+    );
+    let (first, mut costs, mut usages) = pass;
+    let (second, more_costs, more_usages) = run_pass(
+        issue.ctx,
+        issue.run_id,
+        issue.alias,
+        issue.issue_iid,
+        issue.definition,
+        invoker.clone(),
+        mode.clone(),
+        Some(with_standing(feedback, standing)),
+        false,
+        first.iterations.len() as i64,
+    )
+    .map_err(|e| second_pass_failed(issue, &costs, e))?;
+    costs.extend(more_costs);
+    usages.extend(more_usages);
+    let outcome = SetupOutcome {
+        report: issue.setup_blocked().map(|again| {
+            setup_doctor::report_without_doctor(
+                &again,
+                "the agent's commands were refused by the permission checker again after a retry",
+            )
+        }),
+        fixed: None,
     };
     Ok(((merge_passes(first, second), costs, usages), outcome))
 }
@@ -7560,6 +7613,29 @@ mod tests {
         assert!(notes.contains("half_done.rb"), "{notes}");
         assert!(notes.contains("No module named generated"), "{notes}");
         assert!(!h.event_types().iter().any(|e| e == "setup.doctor_started"));
+    }
+
+    #[test]
+    fn a_permission_refusal_gets_a_second_pass_instead_of_the_doctor() {
+        let h = Doctored::new();
+        let refused = blocked("cd into the worktree and git -C: 'This command requires approval'");
+        let run = h.run(vec![
+            Step::MainLeaving(refused.clone(), vec!["half_done.rb"]),
+            Step::Main(h.fix()),
+        ]);
+        assert_eq!(h.kinds(), "mm", "no doctor, no escalation");
+        let feedback = h.calls.lock().unwrap()[1]
+            .feedback
+            .clone()
+            .unwrap_or_default();
+        assert!(feedback.contains("as its own Bash command"), "{feedback}");
+        assert!(feedback.contains(&h.wt.display().to_string()), "{feedback}");
+        assert_ne!(run.gate_outcome.as_deref(), Some("escalated:setup_blocked"));
+
+        let again = Doctored::new();
+        let run = again.run(vec![Step::Main(refused.clone()), Step::Main(refused)]);
+        assert_eq!(again.kinds(), "mm", "one retry per run");
+        assert_eq!(run.gate_outcome.as_deref(), Some("escalated:setup_blocked"));
     }
 
     #[test]
