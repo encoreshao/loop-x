@@ -283,8 +283,7 @@ fn new_worktree_locked(
     std::fs::create_dir_all(worktree_root)
         .map_err(|e| Failure::new(format!("cannot create {worktree_root}: {e}")))?;
 
-    // Always start from the latest default branch, never stale code.
-    git_ok(repo_path, &["fetch", "origin", default_branch])?;
+    pull_target(repo_path, default_branch)?;
 
     let ref_name = format!("refs/heads/{branch}");
     let origin_ref = format!("origin/{default_branch}");
@@ -324,6 +323,35 @@ fn new_worktree_locked(
 
     prepare_worktree(repo_path, &wt)?;
     Ok(wt)
+}
+
+/// `git pull` of the target branch, so every issue starts from what is on origin
+/// now. The explicit refspec updates `origin/<branch>` even when the remote's
+/// configured refspec does not cover it (a single-branch clone).
+fn pull_target(repo_path: &str, branch: &str) -> Result<(), Failure> {
+    let local = format!("refs/heads/{branch}");
+    let remote = format!("refs/remotes/origin/{branch}");
+    git_ok(
+        repo_path,
+        &["fetch", "origin", &format!("+{local}:{remote}")],
+    )?;
+    let behind = git_succeeds(repo_path, &["show-ref", "--verify", "--quiet", &local])
+        && git_succeeds(repo_path, &["merge-base", "--is-ancestor", &local, &remote]);
+    if !behind {
+        return Ok(());
+    }
+    // The local branch only ever fast-forwards; a checkout with edits is left alone.
+    match worktrees(repo_path)?.into_iter().find(|(_, b)| b == branch) {
+        Some((dir, _)) => {
+            if !is_dirty(&dir)? {
+                git(&dir, &["merge", "--ff-only", "-q", &remote])?;
+            }
+        }
+        None => {
+            git(repo_path, &["update-ref", &local, &remote])?;
+        }
+    }
+    Ok(())
 }
 
 /// What every issue worktree gets after `git worktree add`, on every run:
@@ -503,7 +531,7 @@ pub fn prepare_in_place(
                     "checkout has uncommitted changes, refusing to sync: {repo_path}"
                 )));
             }
-            git_ok(repo_path, &["fetch", "origin", default_branch])?;
+            pull_target(repo_path, default_branch)?;
             sync()?;
             return Ok(repo_path.to_string());
         }
@@ -523,7 +551,7 @@ pub fn prepare_in_place(
         )));
     }
     let original = current_branch(repo_path)?;
-    git_ok(repo_path, &["fetch", "origin", default_branch])?;
+    pull_target(repo_path, default_branch)?;
 
     // Record the way back before leaving the user's branch, and undo both if
     // switching fails part-way.
@@ -1399,6 +1427,82 @@ mod tests {
         .filter(|b| !["main", "feature-x"].contains(b))
         .collect::<Vec<_>>()
         .join("\n")
+    }
+
+    /// Push a commit adding `file` to origin's `main` from a scratch clone and
+    /// return it.
+    fn advance_origin_main(d: &Path, repo: &str, file: &str) -> String {
+        let origin = sh(Path::new(repo), &["remote", "get-url", "origin"]);
+        let other = d.join(format!("other-{file}"));
+        sh(
+            d,
+            &[
+                "clone",
+                "-q",
+                "-b",
+                "main",
+                &origin,
+                &other.display().to_string(),
+            ],
+        );
+        std::fs::write(other.join(file), "new").unwrap();
+        sh(&other, &["add", "."]);
+        sh(&other, &["commit", "-qm", "newer"]);
+        sh(&other, &["push", "-q", "origin", "main"]);
+        sh(&other, &["rev-parse", "HEAD"])
+    }
+
+    #[test]
+    fn a_new_issue_branch_starts_from_origins_latest_target_even_with_a_narrow_refspec() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        sh(
+            Path::new(&repo),
+            &[
+                "config",
+                "remote.origin.fetch",
+                "+refs/heads/feature-x:refs/remotes/origin/feature-x",
+            ],
+        );
+        let tip = advance_origin_main(d.path(), &repo, "b.txt");
+        let root = d.path().join("wt").display().to_string();
+        let wt = new_worktree(&repo, "main", "5", &root, None).unwrap();
+        assert_eq!(sh(Path::new(&wt), &["rev-parse", "HEAD"]), tip);
+    }
+
+    #[test]
+    fn the_local_target_branch_is_fast_forwarded_like_a_pull() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let tip = advance_origin_main(d.path(), &repo, "b.txt");
+        let root = d.path().join("wt").display().to_string();
+        new_worktree(&repo, "main", "5", &root, None).unwrap();
+        assert_eq!(sh(Path::new(&repo), &["rev-parse", "main"]), tip);
+
+        sh(Path::new(&repo), &["checkout", "-q", "main"]);
+        let tip = advance_origin_main(d.path(), &repo, "c.txt");
+        new_worktree(&repo, "main", "6", &root, None).unwrap();
+        assert_eq!(sh(Path::new(&repo), &["rev-parse", "HEAD"]), tip);
+        assert!(Path::new(&repo).join("c.txt").is_file());
+        assert_eq!(sh(Path::new(&repo), &["status", "--porcelain"]), "");
+    }
+
+    #[test]
+    fn a_dirty_checkout_on_the_target_branch_is_left_alone() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        sh(Path::new(&repo), &["checkout", "-q", "main"]);
+        let before = sh(Path::new(&repo), &["rev-parse", "HEAD"]);
+        std::fs::write(Path::new(&repo).join("a.txt"), "mine").unwrap();
+        let tip = advance_origin_main(d.path(), &repo, "b.txt");
+        let root = d.path().join("wt").display().to_string();
+        let wt = new_worktree(&repo, "main", "5", &root, None).unwrap();
+        assert_eq!(sh(Path::new(&wt), &["rev-parse", "HEAD"]), tip);
+        assert_eq!(sh(Path::new(&repo), &["rev-parse", "HEAD"]), before);
+        assert_eq!(
+            std::fs::read_to_string(Path::new(&repo).join("a.txt")).unwrap(),
+            "mine"
+        );
     }
 
     #[test]
