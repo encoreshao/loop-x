@@ -2640,5 +2640,8 @@
   "Each review decides how many findings to raise": "每次评审自行决定提出多少问题",
   "Cleared {n} cached todos. GitLab is unchanged.": "已清除 {n} 条缓存的待办。GitLab 未更改。",
   "Clear every cached todo from this list? GitLab is not changed, and only todos newer than the last fetch will appear again.": "清除此列表中所有缓存的待办？GitLab 不会更改，之后只会显示比上次获取更新的待办。",
-  "Clear all": "全部清除"
+  "Clear all": "全部清除",
+  "Next run": "下次运行",
+  "Due now": "即将运行",
+  "On event": "事件触发"
 }

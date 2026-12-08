@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Loops: each loop's Status card shows a Next run tile beside Last run, with the time the scheduler will start it next and its schedule ("Paused" when the loop is off, "Due now" when it is waiting for the next scheduler tick).
 - MR Review: an Auto-comment switch on the Merge requests tab, off by default. Off, reviews stay as pending drafts (a pending review on GitHub) that you submit yourself, as before. On, the loop publishes its own review comments as soon as it posts them. It never approves, never requests changes, and never publishes drafts you wrote yourself.
 - Todos: a Clear all button on the Issues → Todos view empties the cached list in one step. GitLab is not touched, and only todos newer than the last fetch come back.
 - MR Review: a Findings per review picker on the Merge requests tab. "AI decides" (the default) posts every finding the review thinks is worth fixing; a limit (3 to 20) keeps the most severe.

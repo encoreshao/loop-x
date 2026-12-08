@@ -467,10 +467,12 @@ fn status_card(ctx: &UiCtx, status: &Value, activity: &Option<Activity>, csrf: &
         esc_t(ctx, "Status"),
         status_badge_markup(ctx.lang, status)
     );
+    let next = super::loops::next_run_tile(ctx, "issue-loop").map(|(value, sub)| ("", ctx.t("Next run"), value, sub));
     let Some(activity) = activity else {
         return format!(
-            "<section class='card'>{head}<p class='section-subtitle'>{}</p></section>",
-            esc_t(ctx, "No runs recorded yet.")
+            "<section class='card'>{head}<p class='section-subtitle'>{}</p>{}</section>",
+            esc_t(ctx, "No runs recorded yet."),
+            stat_tiles(next.as_slice())
         );
     };
     let finished = activity.updated_at.as_deref().and_then(super::loops_common::aware);
@@ -486,15 +488,34 @@ fn status_card(ctx: &UiCtx, status: &Value, activity: &Option<Activity>, csrf: &
             .count()
             .to_string()
     };
-    let tiles = [
-        ("", ctx.t("Last run"), when, ago),
+    let mut tiles = vec![("", ctx.t("Last run"), when, ago)];
+    tiles.extend(next);
+    tiles.extend([
         ("done", ctx.t("Done"), count(&["fix", "answered"]), String::new()),
         ("", ctx.t("Waiting"), count(&["waiting"]), String::new()),
         ("failed", ctx.t("Escalated"), count(&["escalated"]), String::new()),
         ("failed", ctx.t("Failed"), count(&["failed"]), String::new()),
-    ];
+    ]);
+    let body = stat_tiles(&tiles);
+    let link = format!(
+        "<p class='status-link'><a href='/runs?view=history'>{}</a></p>",
+        esc_t(ctx, "View run history")
+    );
+    let warning = activity
+        .warning
+        .as_deref()
+        .map(|w| ai_cli::warning_notice(ctx.lang, w))
+        .unwrap_or_default();
+    format!("<section class='card'>{head}{warning}{body}{link}</section>")
+}
+
+/// `(kind, label, value, sub)` tiles; empty when there are none.
+fn stat_tiles(tiles: &[(&str, String, String, String)]) -> String {
+    if tiles.is_empty() {
+        return String::new();
+    }
     let mut body = String::from("<div class='stat-tiles'>");
-    for (kind, label, value, sub) in &tiles {
+    for (kind, label, value, sub) in tiles {
         let kind_class = if kind.is_empty() {
             String::new()
         } else {
@@ -511,16 +532,7 @@ fn status_card(ctx: &UiCtx, status: &Value, activity: &Option<Activity>, csrf: &
         body.push_str("</div>");
     }
     body.push_str("</div>");
-    let link = format!(
-        "<p class='status-link'><a href='/runs?view=history'>{}</a></p>",
-        esc_t(ctx, "View run history")
-    );
-    let warning = activity
-        .warning
-        .as_deref()
-        .map(|w| ai_cli::warning_notice(ctx.lang, w))
-        .unwrap_or_default();
-    format!("<section class='card'>{head}{warning}{body}{link}</section>")
+    body
 }
 
 fn is_http(url: &str) -> bool {
@@ -3510,6 +3522,23 @@ mod tests {
         fn saved(&self) -> Value {
             read_json_or_empty(&projects_path(&self.ctx()))
         }
+    }
+
+    #[test]
+    fn the_status_card_shows_the_next_run_beside_the_last_one() {
+        let sb = Sandbox::new();
+        std::fs::create_dir_all(sb.dir.path().join("loopx")).unwrap();
+        std::fs::write(
+            sb.dir.path().join("loopx/loops.json"),
+            json!([{"name": "issue-loop", "enabled": false, "schedule": {"frequency": "daily", "hour": 9, "minute": 0}}]).to_string(),
+        )
+        .unwrap();
+        let activity = Some(Activity { updated_at: None, issues: Vec::new(), warning: None });
+        let html = status_card(&sb.ctx(), &json!({}), &activity, "");
+        let last = html.find("Last run").expect("last run tile");
+        let next = html.find("Next run").expect("next run tile");
+        assert!(last < next && html.contains("Paused") && html.contains("Daily at 09:00"), "{html}");
+        assert!(status_card(&sb.ctx(), &json!({}), &None, "").contains("Next run"));
     }
 
     #[test]

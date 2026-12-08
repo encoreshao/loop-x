@@ -2640,5 +2640,8 @@
   "Each review decides how many findings to raise": "各レビューが指摘数を判断します",
   "Cleared {n} cached todos. GitLab is unchanged.": "キャッシュされた ToDo を {n} 件消去しました。GitLab は変更されていません。",
   "Clear every cached todo from this list? GitLab is not changed, and only todos newer than the last fetch will appear again.": "この一覧のキャッシュされた ToDo をすべて消去しますか? GitLab は変更されず、前回の取得より新しい ToDo だけが再び表示されます。",
-  "Clear all": "すべて消去"
+  "Clear all": "すべて消去",
+  "Next run": "次回実行",
+  "Due now": "実行待ち",
+  "On event": "イベント時"
 }

@@ -2640,5 +2640,8 @@
   "Each review decides how many findings to raise": "Chaque revue décide du nombre de remarques",
   "Cleared {n} cached todos. GitLab is unchanged.": "{n} tâches en cache effacées. GitLab n’est pas modifié.",
   "Clear every cached todo from this list? GitLab is not changed, and only todos newer than the last fetch will appear again.": "Effacer toutes les tâches en cache de cette liste ? GitLab n’est pas modifié, et seules les tâches plus récentes que la dernière récupération réapparaîtront.",
-  "Clear all": "Tout effacer"
+  "Clear all": "Tout effacer",
+  "Next run": "Prochaine exécution",
+  "Due now": "Imminente",
+  "On event": "Sur événement"
 }

@@ -137,6 +137,28 @@ fn capitalize(s: &str) -> String {
 
 // ---- the Live view -----------------------------------------------------------------------
 
+/// The status card's "Next run" tile as (value, schedule summary); `None` for a loop not in the registry.
+pub(crate) fn next_run_tile(ctx: &UiCtx, name: &str) -> Option<(String, String)> {
+    let loop_ = list_loops(ctx.state)?
+        .into_iter()
+        .find(|l| l.get("name").and_then(Value::as_str) == Some(name))?;
+    let summary = schedule_summary(ctx, &loop_);
+    if !loop_.get("enabled").is_none_or(py_truthy) {
+        return Some((ctx.t("Paused"), summary));
+    }
+    if loopx_core::event_triggers::subscription_for(name, &ctx.state.repo_root).is_some() {
+        return Some((ctx.t("On event"), summary));
+    }
+    let state = loopx_core::loop_scheduler::read_state(&ctx.state.home_dir.join("loop_scheduler_state.json"));
+    let now = ctx.state.now().with_timezone(&Local).naive_local();
+    if loopx_core::loop_scheduler::is_due(&loop_, &state, now) {
+        return Some((ctx.t("Due now"), summary));
+    }
+    let next = loopx_core::scheduler_health::next_due(&loop_, None, &state, now)
+        .map_or_else(|| "\u{2014}".to_string(), |t| t.format("%Y-%m-%d %H:%M").to_string());
+    Some((next, summary))
+}
+
 fn status_card(ctx: &UiCtx, name: &str, status: &Value, last: Option<&Map<String, Value>>) -> String {
     let safe_name = h(name);
     let quoted = pyfmt::quote(name, "/");
@@ -151,8 +173,13 @@ fn status_card(ctx: &UiCtx, name: &str, status: &Value, last: Option<&Map<String
         h(&ctx.t("Status")),
         status_badge_markup(ctx.lang, status)
     );
+    let next = next_run_tile(ctx, name).map(|(value, sub)| (String::new(), ctx.t("Next run"), value, sub));
     let body = match last {
-        None => format!("<p class='section-subtitle'>{}</p>", h(&ctx.t("No runs recorded yet."))),
+        None => format!(
+            "<p class='section-subtitle'>{}</p>{}",
+            h(&ctx.t("No runs recorded yet.")),
+            stat_tiles_html(next.as_slice())
+        ),
         Some(last) => {
             let empty = Map::new();
             let counts = match last.get("counts") {
@@ -171,29 +198,38 @@ fn status_card(ctx: &UiCtx, name: &str, status: &Value, last: Option<&Map<String
                 .unwrap_or_default();
             let mut tiles: Vec<(String, String, String, String)> =
                 vec![(String::new(), ctx.t("Last run"), when, ago)];
+            tiles.extend(next);
             for (key, label) in [("done", "Done"), ("skipped", "Skipped"), ("failed", "Failed")] {
                 let value = counts.get(key).map_or_else(|| "0".to_string(), py_str);
                 tiles.push((key.to_string(), ctx.t(label), value, String::new()));
             }
-            let inner: String = tiles
-                .iter()
-                .map(|(kind, label, value, sub)| {
-                    format!(
-                        "<div class='stat-tile{}'><span class='stat-label'>{}</span><span class='stat-value'>{}</span>{}</div>",
-                        if kind.is_empty() { String::new() } else { format!(" stat-{kind}") },
-                        h(label),
-                        h(value),
-                        if sub.is_empty() { String::new() } else { format!("<span class='stat-sub'>{}</span>", h(sub)) }
-                    )
-                })
-                .collect();
-            format!("<div class='stat-tiles'>{inner}</div>")
+            stat_tiles_html(&tiles)
         }
     };
     format!(
         "<section class='card'>{head}{body}<p class='status-link'><a href='/loops/{quoted}?view=history'>{}</a></p></section>",
         h(&ctx.t("View run history"))
     )
+}
+
+/// `(kind, label, value, sub)` tiles; empty when there are none.
+fn stat_tiles_html(tiles: &[(String, String, String, String)]) -> String {
+    if tiles.is_empty() {
+        return String::new();
+    }
+    let inner: String = tiles
+        .iter()
+        .map(|(kind, label, value, sub)| {
+            format!(
+                "<div class='stat-tile{}'><span class='stat-label'>{}</span><span class='stat-value'>{}</span>{}</div>",
+                if kind.is_empty() { String::new() } else { format!(" stat-{kind}") },
+                h(label),
+                h(value),
+                if sub.is_empty() { String::new() } else { format!("<span class='stat-sub'>{}</span>", h(sub)) }
+            )
+        })
+        .collect();
+    format!("<div class='stat-tiles'>{inner}</div>")
 }
 
 fn latest_results_card(ctx: &UiCtx, last: Option<&Map<String, Value>>) -> String {
@@ -1994,5 +2030,40 @@ mod area_tests {
         let at = html.find("data-loop='rss-watch-loop'").expect("a disabled loop with a status stays listed");
         let row = &html[at..at + html[at..].find("</li>").unwrap()];
         assert!(!row.contains("loop-attention-dot"), "{row}");
+    }
+}
+
+#[cfg(test)]
+mod next_run_tests {
+    use super::*;
+    use crate::ui::routes::UiRequest;
+
+    fn card(loops: Value, last_attempted: &str, now: DateTime<Utc>) -> String {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", Some(now));
+        std::fs::write(d.path().join("loops.json"), loops.to_string()).unwrap();
+        std::fs::write(
+            d.path().join("loop_scheduler_state.json"),
+            json!({"rss-watch-loop": {"last_attempted_at": last_attempted}}).to_string(),
+        )
+        .unwrap();
+        let req = UiRequest::get("/");
+        status_card(&UiCtx::new(&st, &req), "rss-watch-loop", &json!({}), None)
+    }
+
+    #[test]
+    fn the_status_card_shows_the_next_scheduled_run() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 8, 10, 0, 0).unwrap();
+        let local = now.with_timezone(&Local).naive_local();
+        let last = (local - Duration::minutes(30)).format("%Y-%m-%dT%H:%M:%S").to_string();
+        let hourly = json!({"frequency": "hourly", "interval_hours": 2});
+        let html = card(json!([{"name": "rss-watch-loop", "enabled": true, "schedule": hourly}]), &last, now);
+        let next = (local + Duration::minutes(90)).format("%Y-%m-%d %H:%M").to_string();
+        assert!(html.contains("Next run"), "{html}");
+        assert!(html.contains(&next), "{html}");
+        assert!(html.contains("Every 2 hours"), "{html}");
+
+        let html = card(json!([{"name": "rss-watch-loop", "enabled": false, "schedule": hourly}]), &last, now);
+        assert!(html.contains("Next run") && html.contains("Paused"), "{html}");
     }
 }
