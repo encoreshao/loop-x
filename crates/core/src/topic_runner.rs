@@ -257,18 +257,26 @@ fn run_topic_cli(
     argv: &[String],
     timeout_seconds: f64,
 ) -> Result<TopicOutput, TopicError> {
-    let mut command = std::process::Command::new(&argv[0]);
+    let off_path = crate::runner_util::agent_program_off_path(&argv[0]);
+    let mut command = match &off_path {
+        Some(program) => std::process::Command::new(program),
+        None => std::process::Command::new(&argv[0]),
+    };
     command.args(&argv[1..]).current_dir(&ctx.repo_root).env(
         topic_report::PATH_ENV,
         topic_report::default_path(&ctx.repo_root, name),
     );
+    let mut path = std::env::var("PATH").unwrap_or_default();
     if let Some(dir) = Path::new(&ctx.exe)
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
     {
-        let path = std::env::var("PATH").unwrap_or_default();
-        command.env("PATH", format!("{}:{path}", dir.display()));
+        path = format!("{}:{path}", dir.display());
     }
+    if let Some(dir) = off_path.as_deref().and_then(Path::parent) {
+        path = format!("{path}:{}", dir.display());
+    }
+    command.env("PATH", path);
     let out = proc::run(
         &mut command,
         None,

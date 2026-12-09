@@ -129,6 +129,8 @@ impl ProbeSources {
             check: Arc::new(|cli| {
                 let current = std::env::var("PATH").unwrap_or_default();
                 let path = crate::ai_cli_health::login_shell_path("/bin/zsh", &current);
+                let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+                let path = crate::runner_util::with_installer_dirs(&path, home.as_deref());
                 crate::ai_cli_health::check(cli, &path)
             }),
         });

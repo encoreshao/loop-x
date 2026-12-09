@@ -135,6 +135,76 @@ pub fn cli_launch_path() -> String {
     })
 }
 
+/// Where an AI CLI's installer puts it that a `PATH` may not list: the native
+/// installer, the old local install only a shell alias points at, npm and bun
+/// globals, Homebrew. Relative entries are under the user's home.
+const INSTALLER_BIN_DIRS: [&str; 6] = [
+    ".local/bin",
+    ".claude/local",
+    ".npm-global/bin",
+    ".bun/bin",
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+];
+
+fn installer_bin_dirs(home: Option<&Path>) -> Vec<PathBuf> {
+    INSTALLER_BIN_DIRS
+        .iter()
+        .filter_map(|d| match (d.starts_with('/'), home) {
+            (true, _) => Some(PathBuf::from(d)),
+            (false, Some(h)) => Some(h.join(d)),
+            (false, None) => None,
+        })
+        .collect()
+}
+
+/// `path` plus every installer directory that exists and is not listed yet.
+pub fn with_installer_dirs(path: &str, home: Option<&Path>) -> String {
+    let mut parts: Vec<String> = path
+        .split(':')
+        .filter(|d| !d.is_empty())
+        .map(str::to_string)
+        .collect();
+    for d in installer_bin_dirs(home) {
+        let d = d.display().to_string();
+        if Path::new(&d).is_dir() && !parts.contains(&d) {
+            parts.push(d);
+        }
+    }
+    parts.join(":")
+}
+
+/// The absolute path to start a bare `name` by when `ours` lacks it: found on
+/// `login_path()` (asked only then) or in an installer directory. `None` when
+/// `name` is a path, is on `ours`, or is nowhere.
+pub fn locate_off_path(
+    name: &str,
+    ours: &str,
+    login_path: &dyn Fn() -> String,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    if name.contains('/') || crate::doctor::find_on_path(name, ours).is_some() {
+        return None;
+    }
+    crate::doctor::find_on_path(name, &login_path()).or_else(|| {
+        installer_bin_dirs(home)
+            .iter()
+            .find_map(|d| crate::doctor::find_on_path(name, &d.display().to_string()))
+    })
+}
+
+/// [`locate_off_path`] for this process: a scheduler or dashboard started by
+/// launchd has a `PATH` without `~/.local/bin`, where `claude` usually is.
+pub fn agent_program_off_path(name: &str) -> Option<PathBuf> {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    locate_off_path(
+        name,
+        &std::env::var("PATH").unwrap_or_default(),
+        &cli_launch_path,
+        home.as_deref(),
+    )
+}
+
 /// Make [`cli_launch_path`] answer `path` (tests: no login shell runs).
 #[cfg(test)]
 pub(crate) fn seed_cli_launch_path(path: &str) {
@@ -292,6 +362,70 @@ mod tests {
             crate::ai_cli_health::login_shell_path(&shell.display().to_string(), "/usr/bin:/bin")
         });
         assert_eq!(got, "/only/in/login:/usr/bin:/bin");
+    }
+
+    #[cfg(unix)]
+    fn exe(dir: &Path, name: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_off_our_path_is_found_on_the_login_path_or_in_the_installer_dirs() {
+        let home = tempfile::tempdir().unwrap();
+        let login = tempfile::tempdir().unwrap();
+        let in_login = exe(login.path(), "claude");
+        let login_path = || format!("{}:/usr/bin", login.path().display());
+        assert_eq!(
+            locate_off_path("claude", "/usr/bin:/bin", &login_path, Some(home.path())),
+            Some(in_login)
+        );
+        // The native installer's ~/.local/bin, and the old local install that only
+        // a shell alias points at, are found when no PATH lists them.
+        let bare = || "/usr/bin:/bin".to_string();
+        let native = exe(&home.path().join(".local/bin"), "claude");
+        assert_eq!(
+            locate_off_path("claude", "/usr/bin:/bin", &bare, Some(home.path())),
+            Some(native.clone())
+        );
+        std::fs::remove_file(&native).unwrap();
+        let aliased = exe(&home.path().join(".claude/local"), "claude");
+        assert_eq!(
+            locate_off_path("claude", "/usr/bin:/bin", &bare, Some(home.path())),
+            Some(aliased)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cli_on_our_path_or_given_as_a_path_is_left_alone_without_asking_the_login_shell() {
+        let ours = tempfile::tempdir().unwrap();
+        exe(ours.path(), "claude");
+        let never = || -> String { panic!("the login shell must not be asked") };
+        let path = ours.path().display().to_string();
+        assert_eq!(locate_off_path("claude", &path, &never, None), None);
+        assert_eq!(locate_off_path("/abs/claude", "", &never, None), None);
+        let bare = || "/usr/bin".to_string();
+        assert_eq!(locate_off_path("nope-x", "/usr/bin", &bare, None), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_installer_dirs_that_exist_are_appended_to_a_path() {
+        let home = tempfile::tempdir().unwrap();
+        let bin = home.path().join(".local/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let got = with_installer_dirs("/usr/bin:/bin", Some(home.path()));
+        assert!(
+            got.starts_with(&format!("/usr/bin:/bin:{}", bin.display())),
+            "{got}"
+        );
+        assert!(!got.contains(".claude/local"), "{got}");
     }
 
     #[test]

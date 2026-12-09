@@ -1326,7 +1326,11 @@ fn run_cli_with_mcp(
         );
     };
 
-    let mut command = std::process::Command::new(&argv[0]);
+    let off_path = crate::runner_util::agent_program_off_path(&argv[0]);
+    let mut command = match &off_path {
+        Some(program) => std::process::Command::new(program),
+        None => std::process::Command::new(&argv[0]),
+    };
     // Claude reports each tool call through hooks, so the dashboard can say what
     // it is doing and a wedged call is stopped long before its timeout.
     let stall = (ai_cli == "claude").then(|| {
@@ -1375,6 +1379,10 @@ fn run_cli_with_mcp(
         .filter(|d| !d.as_os_str().is_empty())
     {
         path = format!("{}:{path}", dir.display());
+    }
+    // An npm-installed CLI runs `node` from its own directory.
+    if let Some(dir) = off_path.as_deref().and_then(Path::parent) {
+        path = format!("{path}:{}", dir.display());
     }
     command.env("PATH", path);
     let cwd = command

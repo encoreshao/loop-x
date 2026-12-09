@@ -59,53 +59,14 @@ fn job_path(shell: &str, current: &str) -> String {
     crate::ai_cli_health::login_shell_path(shell, current)
 }
 
-/// Where a CLI usually lives that a GUI-launched server's `PATH` (the Mac app,
-/// launchd) does not list, relative to the user's home or absolute.
-const EXTRA_BIN_DIRS: [&str; 6] = [
-    ".local/bin",
-    ".claude/local",
-    ".npm-global/bin",
-    ".bun/bin",
-    "/opt/homebrew/bin",
-    "/usr/local/bin",
-];
-
-fn extra_bin_dirs(home: Option<&Path>) -> Vec<PathBuf> {
-    EXTRA_BIN_DIRS
-        .iter()
-        .filter_map(|d| match (d.starts_with('/'), home) {
-            (true, _) => Some(PathBuf::from(d)),
-            (false, Some(h)) => Some(h.join(d)),
-            (false, None) => None,
-        })
-        .collect()
-}
-
-/// `path` plus every [`EXTRA_BIN_DIRS`] entry that exists and is not listed yet.
 fn launch_path(path: &str, home: Option<&Path>) -> String {
-    let mut parts: Vec<String> = path
-        .split(':')
-        .filter(|d| !d.is_empty())
-        .map(str::to_string)
-        .collect();
-    for d in extra_bin_dirs(home) {
-        let d = d.display().to_string();
-        if Path::new(&d).is_dir() && !parts.contains(&d) {
-            parts.push(d);
-        }
-    }
-    parts.join(":")
+    crate::runner_util::with_installer_dirs(path, home)
 }
 
 /// A bare `name` found only outside `path` becomes its absolute path; anything
 /// else (already on `path`, an explicit path, not found) is returned unchanged.
 fn resolve_program(name: &str, path: &str, home: Option<&Path>) -> String {
-    if name.contains('/') || crate::doctor::find_on_path(name, path).is_some() {
-        return name.to_string();
-    }
-    extra_bin_dirs(home)
-        .into_iter()
-        .find_map(|d| crate::doctor::find_on_path(name, &d.display().to_string()))
+    crate::runner_util::locate_off_path(name, path, &String::new, home)
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| name.to_string())
 }

@@ -32,6 +32,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Issue, review-thread and topic runs find `claude` installed in `~/.local/bin` or `~/.claude/local` (the old local install a shell alias points at) instead of failing with "could not start claude: No such file or directory" when the daemon's PATH lacks it.
 - Issue loop: when the agent reports a setup problem that is really Claude Code refusing its command (`cd <worktree> && git ...`, `git -C`, `env -C`), the loop now retries once by itself and tells the agent the form that runs, instead of labelling the issue `loop:needs-human`.
 - Slack reports: the issue loop's run report is now titled "Issue Loop" instead of "Daily Issue Loop", and the profile sync's message "Profile sync" instead of "Weekly profile sync", since both can run on any schedule or on demand.
 - Issue loop: every new issue now starts from what is on origin's target branch right now. Before, a checkout whose remote only fetched some branches (a single-branch clone) could branch new issues off a stale copy of the target branch. The local target branch is also fast-forwarded, like `git pull`; a checkout with uncommitted changes on it is left as it is.
