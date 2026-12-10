@@ -12,6 +12,8 @@ pub const PRIOR_LIMIT: usize = 1500;
 pub const PRIOR_COUNT: usize = 2;
 pub const REASON_LIMIT: usize = 200;
 pub const SUMMARY_LIMIT: usize = 240;
+pub const TOPIC_LIMIT: usize = 60;
+pub const TODO_LIMIT: usize = 120;
 pub const DRAFT_LIMIT: usize = 4000;
 const ERROR_VALUE_LIMIT: usize = 40;
 
@@ -24,13 +26,19 @@ fn err<T>(m: impl Into<String>) -> Result<T, TriageResponseError> {
 }
 
 /// One validated verdict for one message.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Decision {
     pub id: String,
     pub category: String,
     pub reason: String,
     /// What the email says, for the brief; empty when the AI gave none.
     pub summary: String,
+    /// The project or person this email is about, shared by related emails.
+    pub topic: String,
+    /// Where the whole topic stands now; written on its newest email.
+    pub topic_summary: String,
+    /// The owner's next action, imperative; empty when there is none.
+    pub todo: String,
     pub draft_body: Option<String>,
     /// Set by [`apply_rules`]: urgent, but no draft to hand over.
     pub needs_manual_reply: bool,
@@ -465,11 +473,13 @@ pub fn parse_response(
         if reason.chars().count() > REASON_LIMIT {
             return err(reason_error(id));
         }
-        let summary = entry
-            .get("summary")
-            .and_then(Value::as_str)
-            .map(|t| trim(t.trim(), SUMMARY_LIMIT))
-            .unwrap_or_default();
+        let text = |key: &str, limit: usize| {
+            entry
+                .get(key)
+                .and_then(Value::as_str)
+                .map(|t| trim(t.trim(), limit))
+                .unwrap_or_default()
+        };
         let mut draft = entry.get("draft_body").cloned().filter(|v| !v.is_null());
         if draft
             .as_ref()
@@ -502,7 +512,10 @@ pub fn parse_response(
             id: id.to_string(),
             category: category.to_string(),
             reason,
-            summary,
+            summary: text("summary", SUMMARY_LIMIT),
+            topic: text("topic", TOPIC_LIMIT),
+            topic_summary: text("topic_summary", SUMMARY_LIMIT),
+            todo: text("todo", TODO_LIMIT),
             draft_body,
             needs_manual_reply: false,
         });
@@ -769,6 +782,21 @@ mod tests {
     }
 
     #[test]
+    fn parse_response_keeps_optional_topic_topic_summary_and_todo() {
+        let mut with = entry("m1", "urgent", "deadline", Value::Null);
+        with["topic"] = json!("  PitchHub ingestion #1427 ");
+        with["topic_summary"] = json!("Tiaki fixed paging; MR !34 is ready.");
+        with["todo"] = json!("x".repeat(TODO_LIMIT + 9));
+        let mut odd = entry("m2", "fyi", "r", Value::Null);
+        odd["topic"] = json!(3);
+        let d = parse_response(&resp(vec![with, odd]), &[m(1), m(2)], &cats()).unwrap();
+        assert_eq!(d[0].topic, "PitchHub ingestion #1427");
+        assert_eq!(d[0].topic_summary, "Tiaki fixed paging; MR !34 is ready.");
+        assert_eq!(d[0].todo.chars().count(), TODO_LIMIT);
+        assert_eq!((d[1].topic.as_str(), d[1].todo.as_str()), ("", ""));
+    }
+
+    #[test]
     fn parse_response_ignores_a_non_string_summary() {
         let mut e = entry("m1", "fyi", "r", Value::Null);
         e["summary"] = json!(5);
@@ -874,9 +902,8 @@ mod tests {
             id: id.into(),
             category: cat.into(),
             reason: reason.into(),
-            summary: String::new(),
             draft_body: draft.map(Into::into),
-            needs_manual_reply: false,
+            ..Decision::default()
         }
     }
 

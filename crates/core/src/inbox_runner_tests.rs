@@ -747,6 +747,7 @@ fn outcome_ok() -> Outcome {
         reason: "outage".into(),
         summary: "Database outage since 08:00, customers affected".into(),
         draft_link: Some("https://mail/m1".into()),
+        ..Row::default()
     }];
     o.cost_usd = Some(0.01);
     o
@@ -826,10 +827,10 @@ fn digest_covers_every_status() {
     assert!(text.starts_with("*Inbox Triage* :x: "), "{text}");
     assert!(!text.contains("new emails:"), "no counts line: {text}");
     assert!(!text.contains("By inbox"), "no counts table: {text}");
-    assert!(text.contains("High priority - needs you (1)"), "{text}");
+    assert!(text.contains("Suggested to-dos (1)"), "{text}");
     assert!(
         text.contains(
-            "\u{2022} *Alice (Work)* \u{2014} Prod | down: Database outage since 08:00, customers affected <https://mail/m1|Open draft>"
+            "\u{2022} *Reply to Alice (Work)* \u{2014} Alice: Prod | down: Database outage since 08:00, customers affected <https://mail/m1|Open draft>"
         ),
         "{text}"
     );
@@ -882,7 +883,7 @@ fn brief_row(from: &str, cat: &str, summary: &str, reason: &str) -> Row {
         category: cat.into(),
         reason: reason.into(),
         summary: summary.into(),
-        draft_link: None,
+        ..Row::default()
     }
 }
 
@@ -903,7 +904,7 @@ fn thread_row(
 }
 
 #[test]
-fn the_brief_puts_what_needs_the_owner_first_then_fyi_then_automated_mail() {
+fn the_brief_lists_to_dos_first_then_topics_human_before_automated() {
     let mut o = outcome_ok();
     o.urgent.clear();
     o.rows = vec![
@@ -923,35 +924,48 @@ fn the_brief_puts_what_needs_the_owner_first_then_fyi_then_automated_mail() {
             "r",
         ),
         brief_row("Fay <f@x.com>", "fyi", "Office closed Monday", "r"),
+        brief_row("Gus <g@x.com>", "fyi", "Shares the Q3 numbers", "r"),
     ];
     o.rows[2].draft_link = Some("https://mail/d1".into());
+    o.rows[4].todo = "Sign the contract by Friday".into();
+    o.rows[6].todo = "Review the Q3 numbers".into();
     let text = slack_report::plain_text(&digest_report(&[&o], now()));
     assert!(
-        !text.contains("new email") && !text.contains("Can wait"),
+        text.contains("You have 4 to-dos and 3 topics to catch up on."),
         "{text}"
     );
-    let (high, fyi, auto) = (
-        text.find("High priority - needs you (3)").unwrap(),
-        text.find("FYI (1)").unwrap(),
-        text.find("Notifications &amp; subscriptions (2)").unwrap(),
+    let (todos, topics) = (
+        text.find("*Suggested to-dos (4)*").unwrap(),
+        text.find("*Topics to catch up on (3)*").unwrap(),
     );
-    assert!(high < fyi && fyi < auto, "{text}");
+    assert!(todos < topics, "{text}");
+    let (todo_part, topic_part) = (&text[todos..topics], &text[topics..]);
     assert!(
-        text.contains("*Eve* \u{2014} Quote: Team offsite moved <https://mail/d1|Open draft>"),
-        "a drafted reply needs the owner too: {text}"
-    );
-    assert!(text[high..fyi].contains("*Eve*"), "{text}");
-    assert!(
-        text[auto..].contains("*Bob*") && text[auto..].contains("*CI*"),
-        "{text}"
+        todo_part.contains(
+            "*Reply to Eve* \u{2014} Eve: Quote: Team offsite moved <https://mail/d1|Open draft>"
+        ),
+        "a drafted reply is a to-do: {text}"
     );
     assert!(
-        text.contains("*Dan* \u{2014} Quote: Wants the contract signed by Friday"),
+        todo_part.contains("*Sign the contract by Friday* \u{2014} Dan: Quote: Wants the contract signed by Friday"),
         "{text}"
     );
     assert!(
-        text.contains("*Carol* \u{2014} Quote: asks a question"),
+        todo_part.contains("*Reply to Carol* \u{2014} Carol: Quote: asks a question"),
         "a missing summary falls back to the reason: {text}"
+    );
+    assert!(
+        todo_part.contains("*Review the Q3 numbers*"),
+        "an FYI the AI gave a to-do is one: {text}"
+    );
+    let (fay, bob, ci) = (
+        topic_part.find("*Fay*").unwrap(),
+        topic_part.find("*Bob*").unwrap(),
+        topic_part.find("*CI*").unwrap(),
+    );
+    assert!(
+        fay < bob && fay < ci,
+        "people before automated mail: {text}"
     );
     assert!(
         !text.contains("b@x.com"),
@@ -960,16 +974,16 @@ fn the_brief_puts_what_needs_the_owner_first_then_fyi_then_automated_mail() {
 }
 
 #[test]
-fn urgent_mail_leads_the_high_priority_group() {
+fn urgent_mail_leads_the_to_dos() {
     let mut o = outcome_ok();
     o.rows.insert(
         0,
         brief_row("Dan <d@x.com>", "action", "Wants a quote", "r"),
     );
     let text = slack_report::plain_text(&digest_report(&[&o], now()));
-    let (alice, dan) = (text.find("*Alice*").unwrap(), text.find("*Dan*").unwrap());
+    let (alice, dan) = (text.find("Alice").unwrap(), text.find("Dan").unwrap());
     assert!(alice < dan, "{text}");
-    assert!(text.contains("High priority - needs you (2)"), "{text}");
+    assert!(text.contains("Suggested to-dos (2)"), "{text}");
 }
 
 #[test]
@@ -977,9 +991,10 @@ fn a_thread_is_one_line_with_the_newest_summary() {
     let mut o = outcome_ok();
     o.urgent.clear();
     let subject = "Re: acme.web | Server reboot (#568)";
+    let sam = "'Sam (@sam)' via Ops <g@x.com>";
     o.rows = vec![
         thread_row(
-            "'Sam (@sam)' via Ops <g@x.com>",
+            sam,
             "t9",
             "2026-09-27T08:01:00+00:00",
             "notifications",
@@ -987,7 +1002,7 @@ fn a_thread_is_one_line_with_the_newest_summary() {
             "Rebooted the gateway.",
         ),
         thread_row(
-            "'Sam (@sam)' via Ops <g@x.com>",
+            sam,
             "t9",
             "2026-09-27T08:09:00+00:00",
             "notifications",
@@ -995,7 +1010,7 @@ fn a_thread_is_one_line_with_the_newest_summary() {
             "Rebooted gateway, staging and production; done.",
         ),
         thread_row(
-            "'Sam (@sam)' via Ops <g@x.com>",
+            sam,
             "t9",
             "2026-09-27T08:05:00+00:00",
             "notifications",
@@ -1029,14 +1044,11 @@ fn a_thread_is_one_line_with_the_newest_summary() {
     ];
     let text = slack_report::plain_text(&digest_report(&[&o], now()));
     assert!(
-        text.contains("Notifications &amp; subscriptions (1)"),
+        text.contains("Nothing needs you - 2 topics to catch up on."),
         "{text}"
     );
-    assert!(text.contains("FYI (1)"), "{text}");
     assert!(
-        text.contains(
-            "*Sam* \u{2014} acme.web | Server reboot (#568) (3 emails): Rebooted gateway, staging and production; done."
-        ),
+        text.contains("*Sam* \u{2014} acme.web | Server reboot (#568) (3 emails): Rebooted gateway, staging and production; done."),
         "{text}"
     );
     assert!(
@@ -1046,6 +1058,75 @@ fn a_thread_is_one_line_with_the_newest_summary() {
         "{text}"
     );
     assert!(!text.contains("Ops <"), "{text}");
+}
+
+#[test]
+fn threads_on_one_topic_become_one_summarized_line_with_gitlab_links() {
+    let mut o = outcome_ok();
+    o.urgent.clear();
+    let issue = (
+        "#1427".to_string(),
+        "https://git.example.com/acme/web/-/issues/1427".to_string(),
+    );
+    let mr = (
+        "!34".to_string(),
+        "https://git.example.com/acme/scraper/-/merge_requests/34".to_string(),
+    );
+    let mut rows = vec![
+        thread_row(
+            "tiaki <t@x.com>",
+            "a",
+            "2026-09-27T07:00:00+00:00",
+            "notifications",
+            "web | #1427 Ingest (!1714)",
+            "Marked draft.",
+        ),
+        thread_row(
+            "tiaki <t@x.com>",
+            "b",
+            "2026-09-27T07:30:00+00:00",
+            "notifications",
+            "scraper | #1427 Scraper (!34)",
+            "Marked ready.",
+        ),
+        thread_row(
+            "LoopX <l@x.com>",
+            "b",
+            "2026-09-27T07:40:00+00:00",
+            "notifications",
+            "Re: scraper | #1427 Scraper (!34)",
+            "Pre-review passed.",
+        ),
+        thread_row(
+            "Kathy <k@x.com>",
+            "c",
+            "2026-09-27T06:00:00+00:00",
+            "fyi",
+            "Site rebuild",
+            "Shares the sitemap.",
+        ),
+    ];
+    for r in &mut rows[..3] {
+        r.topic = "PitchHub ingestion #1427".into();
+        r.refs = vec![issue.clone(), mr.clone()];
+    }
+    rows[0].topic = "pitchhub ingestion #1427 ".into();
+    rows[2].topic_summary = "Paging fixed; MR !34 passed pre-review and is ready.".into();
+    o.rows = rows;
+    let text = slack_report::plain_text(&digest_report(&[&o], now()));
+    assert!(text.contains("Topics to catch up on (2)"), "{text}");
+    assert!(
+        text.contains(
+            "\u{2022} *PitchHub ingestion <https://git.example.com/acme/web/-/issues/1427|#1427>* \u{2014} \
+             Paging fixed; MR <https://git.example.com/acme/scraper/-/merge_requests/34|!34> passed pre-review \
+             and is ready. (3 emails from tiaki, LoopX)"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("*Kathy* \u{2014} Site rebuild: Shares the sitemap."),
+        "{text}"
+    );
 }
 
 #[test]
@@ -1072,9 +1153,61 @@ fn a_thread_takes_its_most_pressing_category() {
     ];
     let text = slack_report::plain_text(&digest_report(&[&o], now()));
     assert!(
-        text.contains("High priority - needs you (1)") && !text.contains("FYI"),
+        text.contains("*Reply to Bo* \u{2014} Ann, Bo: Plan (2 emails)")
+            && !text.contains("Topics"),
         "{text}"
     );
+}
+
+#[test]
+fn gitlab_refs_link_exact_urls_on_trusted_hosts_and_only_confirmed_guesses() {
+    let hosts = vec!["git.example.com".to_string()];
+    let body = "See https://git.example.com/acme/scraper/-/merge_requests/34?tab=diffs and \
+                https://git.example.com/acme/scraper/-/issues/9#note_1. Fake: https://evil.com/acme/web/-/issues/1427";
+    let run = RunGitlab::scan(
+        [
+            "https://git.example.com/acme/web/-/merge_requests/1714",
+            "https://git.example.com/acme/scraper/-/merge_requests/34",
+            "https://git.example.com/acme/web/-/merge_requests/5 https://git.example.com/acme/scraper/-/merge_requests/5",
+        ],
+        &hosts,
+    );
+    let mut asked = Vec::new();
+    let mut exists = |u: &str| {
+        asked.push(u.to_string());
+        u == "https://git.example.com/acme/web/-/issues/1427"
+    };
+    let refs = gitlab_refs(
+        &["MR !34 for #9 and #1427 with !1714, not a#5, #12x, #77 or the ambiguous !5"],
+        body,
+        &hosts,
+        &run,
+        &mut exists,
+    );
+    let url = |p: &str| format!("https://git.example.com/acme/{p}");
+    assert_eq!(
+        refs,
+        vec![
+            ("!34".to_string(), url("scraper/-/merge_requests/34")),
+            ("#9".to_string(), url("scraper/-/issues/9")),
+            ("#1427".to_string(), url("web/-/issues/1427")),
+            ("!1714".to_string(), url("web/-/merge_requests/1714")),
+        ],
+        "!1714 is linked by another email; #1427 is confirmed in another project; \
+         #77 and !5 are confirmed nowhere"
+    );
+    assert_eq!(
+        asked[0],
+        url("scraper/-/issues/1427"),
+        "the email's own project is tried first"
+    );
+    assert!(
+        !asked.iter().any(|u| u.contains("1714")),
+        "a URL from the run's mail beats asking GitLab: {asked:?}"
+    );
+    let mut never = |_: &str| -> bool { panic!("no project to try") };
+    let evil = "https://evil.com/a/b/-/issues/1427";
+    assert!(gitlab_refs(&["#1427"], evil, &hosts, &RunGitlab::default(), &mut never).is_empty());
 }
 
 #[test]
@@ -1089,10 +1222,29 @@ fn sender_names_drop_quotes_group_relays_and_handles() {
 }
 
 #[test]
-fn a_quiet_run_says_so_instead_of_showing_an_empty_brief() {
+fn a_quiet_run_says_so_in_one_of_several_ways() {
     let q = Outcome::new(&inbox(), "quiet", None);
-    let text = slack_report::plain_text(&digest_report(&[&q], now()));
-    assert!(text.contains("No new mail."), "{text}");
+    let said = |at| digest_report(&[&q], at).summary.unwrap();
+    let lines: Vec<String> = (0..5)
+        .map(|m| said(now() + chrono::Duration::minutes(m)))
+        .collect();
+    assert!(
+        lines.iter().all(|l| QUIET.contains(&l.as_str())),
+        "{lines:?}"
+    );
+    assert_eq!(
+        lines.iter().collect::<std::collections::HashSet<_>>().len(),
+        5
+    );
+    assert_eq!(said(now()), said(now()), "a run's line is reproducible");
+    let both = digest_report(&[&q, &q], now()).summary.unwrap();
+    assert!(both.ends_with(" (all 2 inboxes)"), "{both}");
+    let failed = Outcome::failed(&inbox(), "boom");
+    assert_eq!(
+        digest_report(&[&failed], now()).summary.as_deref(),
+        Some("No new mail."),
+        "a failed run doesn't claim all is well"
+    );
 }
 
 #[test]
@@ -1130,7 +1282,7 @@ fn digest_escapes_untrusted_text_for_slack() {
     o.rows[0].reason = String::new();
     let text = slack_report::plain_text(&digest_report(&[&o], now()));
     assert!(text.contains("&lt;!channel&gt; &amp; co"), "{text}");
-    assert!(text.contains("\u{2014} a&gt;b"), "{text}");
+    assert!(text.contains(": a&gt;b"), "{text}");
     assert!(!text.contains("<!channel>") && !text.contains("<https://evil"));
     assert_eq!(slack_escape("<&>"), "&lt;&amp;&gt;");
 }

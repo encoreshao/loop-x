@@ -268,7 +268,7 @@ pub struct UrgentItem {
     pub draft_failed: bool,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Row {
     pub date: String,
     pub thread_id: String,
@@ -278,6 +278,11 @@ pub struct Row {
     pub reason: String,
     /// What the email says (the AI's brief line); empty when it gave none.
     pub summary: String,
+    pub topic: String,
+    pub topic_summary: String,
+    pub todo: String,
+    /// `#12` / `!34` in the brief's text, with their GitLab URLs.
+    pub refs: Vec<(String, String)>,
     pub draft_link: Option<String>,
 }
 
@@ -614,6 +619,9 @@ fn triage_inbox_inner(
     record(&labelled);
 
     let (mut rows, mut urgent, mut drafts) = (Vec::new(), Vec::new(), Vec::new());
+    let gitlab_hosts = trusted_gitlab_hosts();
+    let run_gitlab = RunGitlab::scan(messages.iter().map(|m| m.body_text.as_str()), &gitlab_hosts);
+    let mut gitlab_exists = gitlab_url_checker(crate::gitlab::load_config());
     for d in &decisions {
         let message = by_id[d.id.as_str()];
         let (mut link, mut draft_failed) = (None, false);
@@ -651,6 +659,16 @@ fn triage_inbox_inner(
             category: d.category.clone(),
             reason: d.reason.clone(),
             summary: d.summary.clone(),
+            topic: d.topic.clone(),
+            topic_summary: d.topic_summary.clone(),
+            todo: d.todo.clone(),
+            refs: gitlab_refs(
+                &[&message.subject, &d.summary, &d.topic_summary, &d.todo],
+                &format!("{}\n{}", message.subject, message.body_text),
+                &gitlab_hosts,
+                &run_gitlab,
+                &mut gitlab_exists,
+            ),
             draft_link: link.clone(),
         });
         if d.category == "urgent" {
@@ -781,6 +799,206 @@ pub fn write_history(
     Ok(path)
 }
 
+/// The hosts of the GitLab instances in `~/.gitlab/config.json`, plus
+/// gitlab.com: the only hosts a brief links an issue or MR number to.
+fn trusted_gitlab_hosts() -> Vec<String> {
+    let mut hosts = vec!["gitlab.com".to_string()];
+    let config = crate::gitlab::load_config();
+    let instances = config
+        .as_ref()
+        .and_then(|c| c.get("instances"))
+        .and_then(Value::as_object);
+    for inst in instances.into_iter().flat_map(|i| i.values()) {
+        if let Some(host) = inst.get("url").and_then(Value::as_str).and_then(url_host) {
+            hosts.push(host.to_lowercase());
+        }
+    }
+    hosts
+}
+
+fn url_host(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    Some(rest.split(['/', '?', '#']).next().unwrap_or(rest)).filter(|h| !h.is_empty())
+}
+
+/// The GitLab issue / MR URLs in `source` on `hosts` (as `("#12", url)` /
+/// `("!34", url)`), and the projects it links to, first seen first.
+fn gitlab_urls(source: &str, hosts: &[String]) -> (Vec<(String, String)>, Vec<String>) {
+    let (mut exact, mut projects) = (Vec::new(), Vec::<String>::new());
+    for word in source.split(|c: char| c.is_whitespace() || "<>\"'()[]".contains(c)) {
+        let url = word.trim_end_matches(['.', ',', ';', ':']);
+        let url = url.split(['?', '#']).next().unwrap_or(url);
+        let Some(host) = url_host(url) else { continue };
+        if !hosts.contains(&host.to_lowercase()) {
+            continue;
+        }
+        let Some((base, tail)) = url.split_once("/-/") else {
+            continue;
+        };
+        if base.len() <= url.find(host).unwrap_or(0) + host.len() {
+            continue;
+        }
+        if !projects.iter().any(|p| p == base) {
+            projects.push(base.to_string());
+        }
+        let mut parts = tail.split('/');
+        let (sigil, kind) = match parts.next() {
+            Some("issues") => ('#', "issues"),
+            Some("merge_requests") => ('!', "merge_requests"),
+            _ => continue,
+        };
+        if let Some(n) = parts
+            .next()
+            .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        {
+            exact.push((format!("{sigil}{n}"), format!("{base}/-/{kind}/{n}")));
+        }
+    }
+    (exact, projects)
+}
+
+/// The GitLab URLs in all of a run's mail: see [`gitlab_refs`].
+#[derive(Debug, Default)]
+pub struct RunGitlab {
+    pub exact: Vec<(String, String)>,
+    pub projects: Vec<String>,
+}
+
+impl RunGitlab {
+    pub fn scan<'a>(sources: impl IntoIterator<Item = &'a str>, hosts: &[String]) -> Self {
+        let mut run = Self::default();
+        for source in sources {
+            let (exact, projects) = gitlab_urls(source, hosts);
+            for e in exact {
+                if !run.exact.contains(&e) {
+                    run.exact.push(e);
+                }
+            }
+            for p in projects {
+                if !run.projects.contains(&p) {
+                    run.projects.push(p);
+                }
+            }
+        }
+        run
+    }
+
+    /// The one URL the run's mail gives for `token`; none when it gives two.
+    fn only_url(&self, token: &str) -> Option<String> {
+        let mut urls = self.exact.iter().filter(|(t, _)| t == token);
+        match (urls.next(), urls.next()) {
+            (Some((_, u)), None) => Some(u.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Each `#N` (issue) and `!N` (merge request) in `shown`, linked to the URL
+/// `source` gives for it, else the one URL the rest of the run's mail gives,
+/// else the first project - this email's, then the run's - where `exists`
+/// confirms that number. A GitLab number often lives in another project than
+/// the email's, so anything unconfirmed stays plain. Only URLs on `hosts` count.
+pub fn gitlab_refs(
+    shown: &[&str],
+    source: &str,
+    hosts: &[String],
+    run: &RunGitlab,
+    exists: &mut dyn FnMut(&str) -> bool,
+) -> Vec<(String, String)> {
+    let (exact, mut projects) = gitlab_urls(source, hosts);
+    for p in &run.projects {
+        if !projects.contains(p) {
+            projects.push(p.clone());
+        }
+    }
+    let mut refs: Vec<(String, String)> = Vec::new();
+    for token in shown.iter().flat_map(|t| ref_tokens(t)) {
+        if refs.iter().any(|(t, _)| *t == token) {
+            continue;
+        }
+        let kind = if token.starts_with('#') {
+            "issues"
+        } else {
+            "merge_requests"
+        };
+        let url = exact
+            .iter()
+            .find(|(t, _)| *t == token)
+            .map(|(_, u)| u.clone())
+            .or_else(|| run.only_url(&token))
+            .or_else(|| {
+                projects
+                    .iter()
+                    .map(|p| format!("{p}/-/{kind}/{}", &token[1..]))
+                    .find(|u| exists(u))
+            });
+        if let Some(url) = url {
+            refs.push((token, url));
+        }
+    }
+    refs
+}
+
+/// Does this issue / MR URL exist? Asked of the GitLab instance in
+/// `~/.gitlab/config.json` that serves its host, once per URL; any failure
+/// (no instance, no token, offline) is "no", so the number is left unlinked.
+fn gitlab_url_checker(config: Option<Value>) -> impl FnMut(&str) -> bool {
+    let mut seen: HashMap<String, bool> = HashMap::new();
+    move |url: &str| {
+        *seen.entry(url.to_string()).or_insert_with(|| {
+            let check = || -> Option<bool> {
+                let config = config.as_ref()?;
+                let host = url_host(url)?.to_lowercase();
+                let name = config
+                    .get("instances")?
+                    .as_object()?
+                    .iter()
+                    .find(|(_, i)| {
+                        i.get("url")
+                            .and_then(Value::as_str)
+                            .and_then(url_host)
+                            .is_some_and(|h| h.to_lowercase() == host)
+                    })?
+                    .0;
+                let (base, tail) = url.split_once("/-/")?;
+                let path = base
+                    .split_once(&*host)
+                    .map(|(_, p)| p.trim_start_matches('/'))?;
+                let client =
+                    crate::gitlab::Client::from_config(Some(config), Some(name), None).ok()?;
+                Some(
+                    client
+                        .get_json(&format!("projects/{}/{tail}", crate::gitlab::quote(path)))
+                        .is_ok(),
+                )
+            };
+            check().unwrap_or(false)
+        })
+    }
+}
+
+/// `#12` and `!34` standing alone in `text` (not `a#12`, not inside `#123`).
+fn ref_tokens(text: &str) -> Vec<String> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = Vec::new();
+    for (i, c) in chars.iter().enumerate() {
+        if !matches!(c, '#' | '!') || (i > 0 && chars[i - 1].is_alphanumeric()) {
+            continue;
+        }
+        let digits: String = chars[i + 1..]
+            .iter()
+            .take_while(|d| d.is_ascii_digit())
+            .collect();
+        let next = chars.get(i + 1 + digits.len());
+        if !digits.is_empty() && !next.is_some_and(|n| n.is_alphanumeric()) {
+            out.push(format!("{c}{digits}"));
+        }
+    }
+    out
+}
+
 /// The sender's name without the address, a mailing-list relay or a handle:
 /// `'Pawel (@pawel)' via Team <g@x.com>` -> `Pawel`.
 pub fn sender_name(from: &str) -> String {
@@ -841,46 +1059,63 @@ struct Thread<'a> {
     emails: Vec<(&'a Row, Option<&'a UrgentItem>)>,
 }
 
-impl Thread<'_> {
+impl<'a> Thread<'a> {
     fn rank(&self) -> usize {
         self.emails.iter().map(|(r, _)| rank(r)).min().unwrap_or(2)
     }
 
-    fn item(&self, several_inboxes: bool) -> slack_report::Item {
-        use slack_report::{Item, Link};
-        let newest = self
-            .emails
-            .iter()
-            .map(|(r, _)| *r)
-            .max_by(|a, b| a.date.cmp(&b.date))
-            .expect("a thread has an email");
-        let mut senders: Vec<String> = Vec::new();
-        let mut chronological: Vec<&Row> = self.emails.iter().map(|(r, _)| *r).collect();
-        chronological.sort_by(|a, b| a.date.cmp(&b.date));
-        for r in &chronological {
-            let name = sender_name(&r.from);
-            if !senders.contains(&name) {
-                senders.push(name);
-            }
-        }
-        let mut title = senders.join(", ");
-        if several_inboxes {
-            title = format!("{title} ({})", self.label);
-        }
-        let mut text = if self.emails.len() == 1 {
-            brief_text(newest)
-        } else {
-            let subject = without_reply_prefix(&newest.subject);
-            let count = format!("({} emails)", self.emails.len());
-            match brief_text_only(newest).as_str() {
-                "" => format!("{subject} {count}"),
-                w => format!("{subject} {count}: {w}"),
-            }
-        };
-        let draft = chronological
-            .iter()
+    /// Oldest first.
+    fn rows(&self) -> Vec<&'a Row> {
+        let mut rows: Vec<&Row> = self.emails.iter().map(|(r, _)| *r).collect();
+        rows.sort_by(|a, b| a.date.cmp(&b.date));
+        rows
+    }
+
+    fn newest(&self) -> &'a Row {
+        self.rows().last().copied().expect("a thread has an email")
+    }
+
+    /// The newest non-empty value of `field` in the thread.
+    fn latest(&self, field: fn(&Row) -> &str) -> &'a str {
+        self.rows()
+            .into_iter()
             .rev()
-            .find_map(|r| r.draft_link.clone());
+            .map(field)
+            .find(|t| !t.trim().is_empty())
+            .unwrap_or("")
+    }
+
+    fn is_todo(&self) -> bool {
+        self.rank() <= 1 || !self.latest(|r| &r.todo).is_empty()
+    }
+
+    /// "Subject (3 emails): what the newest says".
+    fn gist(&self) -> String {
+        let newest = self.newest();
+        if self.emails.len() == 1 {
+            return brief_text(newest);
+        }
+        let subject = without_reply_prefix(&newest.subject);
+        let count = format!("({} emails)", self.emails.len());
+        match brief_text_only(newest).as_str() {
+            "" => format!("{subject} {count}"),
+            w => format!("{subject} {count}: {w}"),
+        }
+    }
+
+    fn draft(&self) -> Option<String> {
+        self.rows().iter().rev().find_map(|r| r.draft_link.clone())
+    }
+
+    fn todo_line(&self, several_inboxes: bool) -> String {
+        let senders = senders(&[self]);
+        let title = match self.latest(|r| &r.todo) {
+            "" if self.rank() <= 1 => format!("Reply to {}", sender_name(&self.newest().from)),
+            "" => without_reply_prefix(&self.newest().subject).to_string(),
+            todo => todo.to_string(),
+        };
+        let mut text = format!("{}: {}", senders.join(", "), self.gist());
+        let draft = self.draft();
         let flags: Vec<&UrgentItem> = self.emails.iter().filter_map(|(_, f)| *f).collect();
         if draft.is_none() && !flags.is_empty() {
             text.push_str(if flags.iter().any(|f| f.draft_failed) {
@@ -889,21 +1124,138 @@ impl Thread<'_> {
                 " (reply needed)"
             });
         }
-        Item {
-            title,
-            text,
-            url: None,
-            link: draft.map(|url| Link {
-                text: "Open draft".into(),
-                url: Some(url),
-            }),
-        }
+        brief_line(&title, &text, &[self], several_inboxes, draft)
     }
 }
 
-/// The email brief for Slack: one line per conversation, grouped by what it
-/// asks of the owner.
-fn brief_sections(outcomes: &[&Outcome]) -> Vec<slack_report::Section> {
+fn senders(threads: &[&Thread]) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for t in threads {
+        for r in t.rows() {
+            let name = sender_name(&r.from);
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
+/// Several conversations about one project or person as one line: where the
+/// topic stands, then how many emails from whom.
+fn topic_line(topic: &str, threads: &[&Thread], several_inboxes: bool) -> String {
+    let names = senders(threads);
+    let emails: usize = threads.iter().map(|t| t.emails.len()).sum();
+    if topic.is_empty() || (threads.len() == 1 && emails == 1) {
+        let title = if topic.is_empty() {
+            names.join(", ")
+        } else {
+            topic.to_string()
+        };
+        let mut text = threads[0].gist();
+        if !topic.is_empty() {
+            text = format!("{}: {text}", names.join(", "));
+        }
+        return brief_line(&title, &text, threads, several_inboxes, threads[0].draft());
+    }
+    let newest = threads
+        .iter()
+        .max_by(|a, b| a.newest().date.cmp(&b.newest().date))
+        .expect("a topic has a thread");
+    let state = threads
+        .iter()
+        .flat_map(|t| t.rows())
+        .filter(|r| !r.topic_summary.trim().is_empty())
+        .max_by(|a, b| a.date.cmp(&b.date))
+        .map(|r| r.topic_summary.clone())
+        .unwrap_or_else(|| brief_text_only(newest.newest()));
+    let count = if emails == 1 {
+        "1 email".to_string()
+    } else {
+        format!("{emails} emails")
+    };
+    let text = format!("{state} ({count} from {})", names.join(", "));
+    brief_line(topic, &text, threads, several_inboxes, None)
+}
+
+/// One mrkdwn bullet. The title and text are mail- or AI-written, so only the
+/// links added here survive as links; `#12` / `!34` link to GitLab.
+fn brief_line(
+    title: &str,
+    text: &str,
+    threads: &[&Thread],
+    several_inboxes: bool,
+    draft: Option<String>,
+) -> String {
+    let refs: Vec<(String, String)> = threads
+        .iter()
+        .flat_map(|t| t.rows())
+        .flat_map(|r| r.refs.iter().cloned())
+        .collect();
+    let mut title = title.to_string();
+    if several_inboxes {
+        title = format!("{title} ({})", threads[0].label);
+    }
+    let mut line = format!(
+        "\u{2022} *{}* \u{2014} {}",
+        linked(&inert(&title), &refs),
+        linked(&inert(text), &refs)
+    );
+    if let Some(url) = draft.filter(|u| !u.contains(['|', '>', ' '])) {
+        line.push_str(&format!(" <{url}|Open draft>"));
+    }
+    line
+}
+
+/// Untrusted text can't open a `<http...>` link of its own.
+fn inert(text: &str) -> String {
+    text.replace("<http", "\u{2039}http")
+        .replace(['\n', '\r'], " ")
+}
+
+/// `text` with each known `#N` / `!N` turned into a Slack link.
+fn linked(text: &str, refs: &[(String, String)]) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let standalone = matches!(c, '#' | '!') && (i == 0 || !chars[i - 1].is_alphanumeric());
+        let digits = chars[i + 1..]
+            .iter()
+            .take_while(|d| d.is_ascii_digit())
+            .count();
+        let ends = !chars
+            .get(i + 1 + digits)
+            .is_some_and(|n| n.is_alphanumeric());
+        if standalone && digits > 0 && ends {
+            let token: String = chars[i..=i + digits].iter().collect();
+            if let Some((_, url)) = refs.iter().find(|(t, _)| *t == token) {
+                out.push_str(&format!("<{url}|{token}>"));
+                i += digits + 1;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+fn capped_lines(lines: Vec<String>) -> String {
+    const MAX: usize = 15;
+    let extra = lines.len().saturating_sub(MAX);
+    let mut shown: Vec<String> = lines.into_iter().take(MAX).collect();
+    if extra > 0 {
+        shown.push(format!("\u{2022} …and {extra} more in LoopX"));
+    }
+    shown.join("\n")
+}
+
+/// The email brief for Slack: suggested to-dos (mail that needs the owner),
+/// then the rest grouped into topics - one line per project or person.
+/// Returns the headline ("2 to-dos and 3 topics to catch up on.") too.
+fn brief_sections(outcomes: &[&Outcome]) -> (String, Vec<slack_report::Section>) {
     use slack_report::Section;
     let mut threads: Vec<(usize, &str, Thread)> = Vec::new();
     for (inbox, o) in outcomes.iter().enumerate() {
@@ -935,26 +1287,94 @@ fn brief_sections(outcomes: &[&Outcome]) -> Vec<slack_report::Section> {
     let mut threads: Vec<Thread> = threads.into_iter().map(|(_, _, t)| t).collect();
     threads.sort_by_key(Thread::rank);
     let several = outcomes.len() > 1;
-    let (mut high, mut fyi, mut automated) = (Vec::new(), Vec::new(), Vec::new());
-    for t in &threads {
-        match t.rank() {
-            0 | 1 => high.push(t.item(several)),
-            3 => automated.push(t.item(several)),
-            _ => fyi.push(t.item(several)),
+    let (todos, rest): (Vec<&Thread>, Vec<&Thread>) = threads.iter().partition(|t| t.is_todo());
+    // Topics merge across inboxes only when the brief has one inbox, so a
+    // topic line's inbox label stays true.
+    let mut topics: Vec<(String, Vec<&Thread>)> = Vec::new();
+    for t in rest {
+        let topic = t.latest(|r| &r.topic).trim();
+        let key = format!(
+            "{}\u{0}{}",
+            if several { t.label } else { "" },
+            topic.to_lowercase()
+        );
+        match topics
+            .iter_mut()
+            .find(|(k, _)| !topic.is_empty() && *k == key)
+        {
+            Some((_, group)) => group.push(t),
+            None => topics.push((key, vec![t])),
         }
     }
-    [
-        ("High priority - needs you", high),
-        ("FYI", fyi),
-        ("Notifications & subscriptions", automated),
+    topics.sort_by_key(|(_, g)| {
+        let newest = g
+            .iter()
+            .map(|t| t.newest().date.clone())
+            .max()
+            .unwrap_or_default();
+        (g.iter().map(|t| t.rank()).min(), std::cmp::Reverse(newest))
+    });
+    let todo_lines: Vec<String> = todos.iter().map(|t| t.todo_line(several)).collect();
+    let topic_lines: Vec<String> = topics
+        .iter()
+        .map(|(_, g)| {
+            let newest = g
+                .iter()
+                .max_by(|a, b| a.newest().date.cmp(&b.newest().date));
+            let topic = newest.map_or("", |t| t.latest(|r| &r.topic).trim());
+            topic_line(topic, g, several)
+        })
+        .collect();
+    let plural = |n: usize, one: &str, many: &str| {
+        if n == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{n} {many}")
+        }
+    };
+    let headline = match (todo_lines.len(), topic_lines.len()) {
+        (0, 0) => String::new(),
+        (0, k) => format!(
+            "Nothing needs you - {} to catch up on.",
+            plural(k, "topic", "topics")
+        ),
+        (n, 0) => format!("You have {}.", plural(n, "to-do", "to-dos")),
+        (n, k) => format!(
+            "You have {} and {} to catch up on.",
+            plural(n, "to-do", "to-dos"),
+            plural(k, "topic", "topics")
+        ),
+    };
+    let sections = [
+        ("Suggested to-dos", todo_lines),
+        ("Topics to catch up on", topic_lines),
     ]
     .into_iter()
-    .filter(|(_, items)| !items.is_empty())
-    .map(|(heading, items)| Section::List {
-        heading: format!("{heading} ({})", items.len()),
-        items,
+    .filter(|(_, lines)| !lines.is_empty())
+    .map(|(heading, lines)| Section::Text {
+        heading: format!("{heading} ({})", lines.len()),
+        text: capped_lines(lines),
     })
-    .collect()
+    .collect();
+    (headline, sections)
+}
+
+/// What an empty brief says; varied so a quiet day doesn't read the same
+/// every run, picked by the minute so a run is reproducible.
+const QUIET: [&str; 5] = [
+    "No new mail - you're all caught up.",
+    "Inbox zero. Nothing new since the last check.",
+    "All quiet. Nothing needs you right now.",
+    "Nothing new in your inbox. Enjoy the focus time.",
+    "No new mail. Your inbox is clear.",
+];
+
+fn quiet_line(inboxes: usize, now: DateTime<Utc>) -> String {
+    let line = QUIET[(now.timestamp() / 60).rem_euclid(QUIET.len() as i64) as usize];
+    match inboxes {
+        1 => line.to_string(),
+        n => format!("{line} (all {n} inboxes)"),
+    }
 }
 
 /// One bundle's share of the run as a Slack report: totals, an inbox table,
@@ -980,15 +1400,12 @@ pub fn digest_report(outcomes: &[&Outcome], now: DateTime<Utc>) -> slack_report:
             _ => format!("Checked {n} inboxes at {at}"),
         },
     };
-    let any_mail = outcomes.iter().any(|o| !o.rows.is_empty());
-    let summary = if any_mail {
-        None
-    } else if n == 1 {
-        Some("No new mail.".to_string())
-    } else {
-        Some("No new mail in any inbox.".to_string())
-    };
-    let sections_of_mail = brief_sections(outcomes);
+    let (headline, sections_of_mail) = brief_sections(outcomes);
+    let summary = Some(match headline.as_str() {
+        "" if failed || attention => "No new mail.".to_string(),
+        "" => quiet_line(n, now),
+        _ => headline,
+    });
     let mut needs = Vec::new();
     for o in outcomes {
         let mut note = |text: String| {
