@@ -592,12 +592,15 @@ fn gate_prompt_and_env(
     issue_iid: &str,
     repo_root: &Path,
     run_id: Option<&str>,
+    own_handoff: Option<&Path>,
 ) -> Result<(String, Vec<(String, String)>), String> {
     let run_id = run_id
         .map(str::to_owned)
         .or_else(|| std::env::var("LOOP_RUN_ID").ok().filter(|v| !v.is_empty()))
         .ok_or("gate mode needs a run_id (argument or LOOP_RUN_ID) to locate the handoff file")?;
-    let path = handoff_path(&run_id, alias, issue_iid, repo_root);
+    let path = own_handoff
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| handoff_path(&run_id, alias, issue_iid, repo_root));
     // The path is stated literally: the agent's Write tool needs one.
     let override_text = GATE_OVERRIDE.replace("<handoff_path>", &path.display().to_string());
     Ok((
@@ -644,6 +647,27 @@ pub struct PhaseCall {
     pub plan: Value,
     /// The coder's fix handoff, for the tester (`Null` otherwise).
     pub handoff: Value,
+    /// `Some` when the issue spans several projects.
+    pub linked: Option<LinkedCall>,
+}
+
+/// A phase call's part in a linked set.
+#[derive(Debug, Clone)]
+pub struct LinkedCall {
+    pub home: String,
+    /// The linked projects, the home one excluded.
+    pub repos: Vec<LinkedRepo>,
+    /// The project a coder or tester works on (`None` for the planner).
+    pub alias: Option<String>,
+    /// Where this call writes its handoff, in place of the home one.
+    pub handoff: Option<PathBuf>,
+    pub contract: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct LinkedRepo {
+    pub alias: String,
+    pub local_path: String,
 }
 
 /// What the setup doctor session is told about the blocked issue.
@@ -799,6 +823,9 @@ fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput
             &req.issue_iid,
             &ctx.repo_root,
             req.run_id.as_deref(),
+            phase
+                .and_then(|c| c.linked.as_ref())
+                .and_then(|l| l.handoff.as_deref()),
         )
         .map_err(fail)?;
         text = t;
@@ -812,9 +839,25 @@ fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput
                     .find(|(k, _)| k == "LOOP_HANDOFF_PATH")
                     .map(|(_, v)| PathBuf::from(v))
                     .unwrap_or_default();
-                prompt::issue_planner(&ctx.repo_root, &handoff)
+                let planner = prompt::issue_planner(&ctx.repo_root, &handoff);
+                match &call.linked {
+                    Some(l) => format!(
+                        "{planner}\n\n{}",
+                        prompt::issue_planner_linked(&ctx.repo_root, l)
+                    ),
+                    None => planner,
+                }
             }
-            _ => prompt::issue_coder(&ctx.repo_root, &call.plan),
+            _ => {
+                let coder = prompt::issue_coder(&ctx.repo_root, &call.plan);
+                match &call.linked {
+                    Some(l) => format!(
+                        "{coder}\n\n{}",
+                        prompt::issue_coder_linked(&ctx.repo_root, l, &call.plan)
+                    ),
+                    None => coder,
+                }
+            }
         };
         text = with_feedback(format!("{text}\n\n{section}"), req.feedback.as_deref());
     }
@@ -6665,6 +6708,21 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_coder_writes_its_own_handoff() {
+        let own = Path::new("/r/outputs/handoffs/r1/web-7.camp.json");
+        let (text, env) =
+            gate_prompt_and_env("p", "web", "7", Path::new("/r"), Some("r1"), Some(own)).unwrap();
+        assert!(text.contains(&own.display().to_string()), "{text}");
+        assert_eq!(
+            env,
+            vec![("LOOP_HANDOFF_PATH".to_string(), own.display().to_string())]
+        );
+        let (text, _) =
+            gate_prompt_and_env("p", "web", "7", Path::new("/r"), Some("r1"), None).unwrap();
+        assert!(text.contains("/r/outputs/handoffs/r1/web-7.json"), "{text}");
+    }
+
+    #[test]
     fn a_home_branch_with_open_linked_merge_requests_is_not_finished() {
         let d = tempfile::tempdir().unwrap();
         let mut st =
@@ -8386,7 +8444,7 @@ mod tests {
     #[test]
     fn gate_prompt_asks_for_verification_block() {
         let d = tempfile::tempdir().unwrap();
-        let (prompt, _) = gate_prompt_and_env("p", "web", "7", d.path(), Some("r")).unwrap();
+        let (prompt, _) = gate_prompt_and_env("p", "web", "7", d.path(), Some("r"), None).unwrap();
         assert!(prompt.contains("\"verification\""), "{prompt}");
         assert!(prompt.contains("\"cwd\""), "{prompt}");
     }
@@ -8395,7 +8453,7 @@ mod tests {
     fn gate_prompt_points_the_writeup_at_the_per_kind_guide() {
         const WRITEUP_SECTION: &str = "Writing the issue comment and the merge request description";
         let d = tempfile::tempdir().unwrap();
-        let (prompt, _) = gate_prompt_and_env("p", "web", "7", d.path(), Some("r")).unwrap();
+        let (prompt, _) = gate_prompt_and_env("p", "web", "7", d.path(), Some("r"), None).unwrap();
         for part in ["\"description\"", "Closes #<iid>", "{mr}", WRITEUP_SECTION] {
             assert!(prompt.contains(part), "{part}: {prompt}");
         }
@@ -9517,12 +9575,12 @@ mod tests {
     #[test]
     fn gate_prompt_states_the_handoff_path() {
         let (p, env) =
-            gate_prompt_and_env("BASE", "web", "7", Path::new("/r"), Some("run_1")).unwrap();
+            gate_prompt_and_env("BASE", "web", "7", Path::new("/r"), Some("run_1"), None).unwrap();
         assert!(p.starts_with("BASE\n\n## Harness gate is ON"));
         assert!(p.contains("/r/outputs/handoffs/run_1/web-7.json"));
         assert_eq!(env[0].0, "LOOP_HANDOFF_PATH");
         assert!(
-            gate_prompt_and_env("B", "a", "1", Path::new("/r"), None).is_err()
+            gate_prompt_and_env("B", "a", "1", Path::new("/r"), None, None).is_err()
                 || std::env::var("LOOP_RUN_ID").is_ok()
         );
     }

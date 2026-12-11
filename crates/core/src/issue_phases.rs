@@ -88,6 +88,7 @@ pub fn run(p: &Phased<'_>, base: &InvokeRequest) -> Result<AgentOutput, AgentErr
             model,
             plan: plan.clone(),
             handoff: handoff.clone(),
+            linked: None,
         });
         req.feedback = feedback;
         req.max_budget_usd = budget_left;

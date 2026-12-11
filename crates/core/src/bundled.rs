@@ -19,6 +19,14 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../instructions/loopx/issue-coder.md"),
     ),
     (
+        "instructions/loopx/issue-planner-linked.md",
+        include_str!("../../../instructions/loopx/issue-planner-linked.md"),
+    ),
+    (
+        "instructions/loopx/issue-coder-linked.md",
+        include_str!("../../../instructions/loopx/issue-coder-linked.md"),
+    ),
+    (
         "instructions/loopx/issue-tester.md",
         include_str!("../../../instructions/loopx/issue-tester.md"),
     ),
