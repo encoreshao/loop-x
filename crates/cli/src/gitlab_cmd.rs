@@ -121,6 +121,15 @@ fn dispatch(argv: &[String]) -> Out {
             "Refused: the {command} body has a line starting with '/', which GitLab would run as a quick action. Rephrase that line so it does not start with '/'."
         ));
     }
+    if matches!(command.as_str(), "post-issue-comment" | "post-mr-comment")
+        && args
+            .get(3)
+            .is_some_and(|body| loopx_core::linked_projects::declares(body))
+    {
+        return Err(format!(
+            "Refused: the {command} body has a 'LoopX projects:' line, which only a person may write. Put it in a code block or reword it."
+        ));
+    }
     // An alias bound through a connector account (`code_host`, e.g. GitHub)
     // answers the same commands in the same JSON shape.
     if instance_name.is_none() && command != "cache" {
@@ -474,6 +483,28 @@ mod tests {
             let err =
                 dispatch(&s(&["--instance=x", command, "g/p", "7", "ok\n/close"])).unwrap_err();
             assert!(err.contains("quick action"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_comment_with_a_linked_projects_line_is_refused_before_any_call() {
+        for command in ["post-issue-comment", "post-mr-comment"] {
+            let err = dispatch(&s(&[
+                command,
+                "no-such-alias-xyz",
+                "7",
+                "Done.\nLoopX projects: camp",
+            ]))
+            .unwrap_err();
+            assert!(err.contains("only a person may write"), "{command}: {err}");
+            let err = dispatch(&s(&[
+                command,
+                "no-such-alias-xyz",
+                "7",
+                "Add this line:\n```\nLoopX projects: camp\n```",
+            ]))
+            .unwrap_err();
+            assert!(!err.contains("only a person may write"), "{command}: {err}");
         }
     }
 

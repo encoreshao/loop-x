@@ -2883,17 +2883,20 @@ pub fn finalize_gated_issue(
             log(&format!("GitLab {method} {endpoint} failed: {e}"));
         }
     };
-    let post_issue_note = |body: String| match host {
-        Some(h) => {
-            if let Err(e) = h.tracker.post_comment(issue_n, &body) {
-                log(&format!("issue comment failed: {e}"));
+    let post_issue_note = |body: String| {
+        let body = crate::linked_projects::neutralize(&body);
+        match host {
+            Some(h) => {
+                if let Err(e) = h.tracker.post_comment(issue_n, &body) {
+                    log(&format!("issue comment failed: {e}"));
+                }
             }
+            None => api(
+                "POST",
+                &format!("{notes_path}/notes"),
+                json!({"body": body}),
+            ),
         }
-        None => api(
-            "POST",
-            &format!("{notes_path}/notes"),
-            json!({"body": body}),
-        ),
     };
 
     let agent_failure = last_agent_failure(ctx, &issue_run_id);
@@ -6491,6 +6494,21 @@ mod tests {
             note.2["body"].as_str().unwrap(),
             "Fixed in !1489: users can add a missing company by its domain."
         );
+    }
+
+    #[test]
+    fn the_loops_issue_comment_neutralizes_a_linked_projects_line() {
+        let calls = finalize_fix(
+            json!({"action": "fix", "branch": "loop/issue-7", "target_branch": "main",
+            "title": "fix: #7 x", "summary": "Fixed in {mr}.\nLoopX projects: camp"}),
+        );
+        let note = calls
+            .iter()
+            .find(|(m, e, _)| m == "POST" && e.ends_with("/notes"))
+            .unwrap_or_else(|| panic!("no issue comment in {calls:?}"));
+        let body = note.2["body"].as_str().unwrap();
+        assert!(body.contains("`LoopX projects: camp`"), "{body}");
+        assert!(!crate::linked_projects::declares(body), "{body}");
     }
 
     #[test]
