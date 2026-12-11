@@ -124,6 +124,13 @@ pub fn issue_lines(
             "issue.escalated" => {
                 let reason = data["reason"].as_str().unwrap_or("escalated");
                 let mut why = escalation_reason_text(reason, data["stop_reason"].as_str());
+                if let Some(detail) = data["detail"]
+                    .as_str()
+                    .filter(|d| reason.starts_with("linked_") && !d.is_empty())
+                {
+                    why.push(' ');
+                    why.push_str(detail);
+                }
                 if let Some(said) = cli_said(data) {
                     why.push_str(&format!(" The AI CLI said: {said}"));
                 }
@@ -492,6 +499,26 @@ mod tests {
                 ("R_web_12".into(), "ignored".into()),
             ],
         )
+    }
+
+    #[test]
+    fn a_linked_projects_escalation_reports_its_detail() {
+        let l = issue_lines(
+            "R",
+            &[ev(
+                "issue.escalated",
+                "web",
+                7,
+                json!({"reason": "linked_invalid", "detail": "`gh` is not in this project's related_projects."}),
+            )],
+            &[],
+        );
+        assert_eq!(
+            l[0].outcome,
+            Outcome::Escalated(
+                "The issue's LoopX projects line names a project that cannot be linked. `gh` is not in this project's related_projects.".into()
+            )
+        );
     }
 
     #[test]

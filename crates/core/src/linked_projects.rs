@@ -103,18 +103,43 @@ fn declared_entries(line: &str) -> Option<Vec<String>> {
     Some(entries)
 }
 
-/// Each line of `text` with whether it would declare, skipping fenced code and quotes.
-fn declaring_lines(text: &str) -> Vec<(bool, &str)> {
+/// `text` split into lines and their terminators (`\r\n`, `\r` or `\n`), as Markdown splits it.
+fn lines_of(text: &str) -> Vec<(&str, &str)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let end = match bytes[i] {
+            b'\r' if bytes.get(i + 1) == Some(&b'\n') => i + 2,
+            b'\r' | b'\n' => i + 1,
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        out.push((&text[start..i], &text[i..end]));
+        start = end;
+        i = end;
+    }
+    out.push((&text[start..], ""));
+    out
+}
+
+/// Each line of `text` with whether it would declare and its terminator,
+/// skipping fenced code and quotes.
+fn declaring_lines(text: &str) -> Vec<(bool, &str, &str)> {
     let mut fenced = false;
-    text.split('\n')
-        .map(|line| {
+    lines_of(text)
+        .into_iter()
+        .map(|(line, end)| {
             let trimmed = line.trim_start();
             if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
                 fenced = !fenced;
-                return (false, line);
+                return (false, line, end);
             }
             let declares = !fenced && !trimmed.starts_with('>') && declared_entries(line).is_some();
-            (declares, line)
+            (declares, line, end)
         })
         .collect()
 }
@@ -124,8 +149,8 @@ pub fn parse(text: &str) -> Option<(Vec<String>, String)> {
     declaring_lines(text)
         .into_iter()
         .rev()
-        .find(|(d, _)| *d)
-        .and_then(|(_, line)| Some((declared_entries(line)?, line.trim().to_string())))
+        .find(|(d, _, _)| *d)
+        .and_then(|(_, line, _)| Some((declared_entries(line)?, line.trim().to_string())))
 }
 
 pub fn declares(text: &str) -> bool {
@@ -136,16 +161,15 @@ pub fn declares(text: &str) -> bool {
 pub fn neutralize(text: &str) -> String {
     declaring_lines(text)
         .into_iter()
-        .map(|(d, line)| {
+        .map(|(d, line, end)| {
             if d {
                 let indent = &line[..line.len() - line.trim_start().len()];
-                format!("{indent}`{}`", line.trim())
+                format!("{indent}`{}`{end}", line.trim())
             } else {
-                line.to_string()
+                format!("{line}{end}")
             }
         })
-        .collect::<Vec<_>>()
-        .join("\n")
+        .collect()
 }
 
 /// The newest declaration by the issue's author, an assignee or `configured_user`.
@@ -291,6 +315,23 @@ mod tests {
             entries("```\nx\n```\nLoopX projects: camp"),
             Some(vec!["camp".into()])
         );
+    }
+
+    #[test]
+    fn a_lone_carriage_return_ends_a_line() {
+        assert_eq!(
+            entries("Done.\rLoopX projects: camp"),
+            Some(vec!["camp".into()])
+        );
+        assert_eq!(
+            entries("Done.\r\nLoopX projects: camp\r\n"),
+            Some(vec!["camp".into()])
+        );
+        assert_eq!(
+            neutralize("Done.\rLoopX projects: camp\r\nok"),
+            "Done.\r`LoopX projects: camp`\r\nok"
+        );
+        assert!(!declares(&neutralize("Done.\rLoopX projects: camp")));
     }
 
     #[test]

@@ -117,10 +117,10 @@ An issue can name other projects its change needs with a line of its own in the 
 Before any agent runs (after the MR feedback round, before the spec gate), the runner reads the line (`linked_gate`):
 
 - **No line, `none`, or the issue could not be read:** the issue runs as a single-project issue, as before.
-- **A project that is unknown, not in the home project's `related_projects`, or has no `local_path`:** `escalated:project_config_error`, quoting the line and the reason.
+- **A project that is unknown, not in the home project's `related_projects`, or has no `local_path`:** `escalated:linked_invalid`, quoting the line and the reason.
 - **Otherwise:** `escalated:linked_unsupported`. Running one issue across several projects is not available yet, so the agent does not start.
 
-Both are loop-side escalations: an `issue.escalated` event, a log line and the run report's "needs you", never a comment or label on the issue. The loop posts its comments with the user's own token, so they would count as the user's: `loopx gitlab post-issue-comment` / `post-mr-comment` refuse a body with a `LoopX projects:` line outside a code block, and the runner's own issue comments put such a line in inline code.
+Both are loop-side escalations: an `issue.escalated` event (its `detail` quotes the line and the reason, shown in the run report and kept on the Needs you item), a log line and the run report's "needs you", never a comment or label on the issue. The same line escalates once: later runs return `linked_held` with no event (state in `<memory root>/<alias>/linked/<iid>.escalated.json`), until the line changes or is removed. The loop posts its comments with the user's own token, so they would count as the user's: `loopx gitlab post-issue-comment` / `post-mr-comment` refuse a body with a `LoopX projects:` line outside a code block, and the runner's own issue comments put such a line in inline code.
 
 ### MCP servers (Playwright)
 

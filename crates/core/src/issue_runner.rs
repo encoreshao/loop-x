@@ -1907,6 +1907,9 @@ pub(crate) fn escalation_reason_text(reason: &str, stop_reason: Option<&str>) ->
         "linked_unsupported" => {
             "The issue links other projects, which this LoopX cannot run yet.".into()
         }
+        "linked_invalid" => {
+            "The issue's LoopX projects line names a project that cannot be linked.".into()
+        }
         "guard_violation" => "The agent changed git state it must not touch.".into(),
         "needs_clarification" => {
             "The issue needs clarification - the agent asked on the issue.".into()
@@ -1944,6 +1947,7 @@ pub(crate) fn loop_side_escalation(reason: &str) -> bool {
             | "checkout_problem"
             | "project_config_error"
             | "linked_unsupported"
+            | "linked_invalid"
             | "guard_violation"
             | "spec_invalid"
     )
@@ -2495,6 +2499,13 @@ fn read_issue_text(
     }
 }
 
+fn linked_hold_path(ctx: &RunCtx, alias: &str, issue_iid: &str) -> PathBuf {
+    spec_memory_root(ctx)
+        .join(alias)
+        .join("linked")
+        .join(format!("{issue_iid}.escalated.json"))
+}
+
 /// The escalation (reason, detail) for an issue whose `LoopX projects:` line
 /// links other projects; `None` runs it as a single-project issue.
 fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<(String, String)> {
@@ -2517,7 +2528,7 @@ fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<(String, St
     Some(
         match crate::linked_projects::resolve(&cfg, alias, &declaration.entries) {
             Err(e) => (
-                "project_config_error".to_string(),
+                "linked_invalid".to_string(),
                 format!(
                     "The LoopX projects line `{line}` ({source}) names a project that cannot be linked: {e}. Fix the line or add the project to related_projects in projects.json."
                 ),
@@ -3932,8 +3943,48 @@ pub fn run_one_issue(
     };
 
     if resumed.is_none() {
-        if let Some((reason, detail)) = linked_gate(ctx, alias, issue_iid) {
-            ctx.log(&format!("{alias} #{issue_iid}: {detail}"));
+        let hold = linked_hold_path(ctx, alias, issue_iid);
+        let gated = linked_gate(ctx, alias, issue_iid);
+        if gated.is_none() {
+            let _ = std::fs::remove_file(&hold);
+        }
+        if let Some((reason, detail)) = gated {
+            let key = json!({"reason": reason, "detail": detail});
+            let held = std::fs::read_to_string(&hold)
+                .ok()
+                .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                == Some(key.clone());
+            let outcome = if held {
+                ctx.log(&format!(
+                    "{alias} #{issue_iid}: still waiting on its LoopX projects line, already escalated"
+                ));
+                "linked_held".to_string()
+            } else {
+                ctx.log(&format!("{alias} #{issue_iid}: {detail}"));
+                if let Err(e) = crate::settings_store::atomic_write_json(&key, &hold) {
+                    ctx.log(&format!(
+                        "{alias} #{issue_iid}: cannot record the escalation: {e}"
+                    ));
+                }
+                format!("escalated:{reason}")
+            };
+            if held {
+                let mut result = LoopResult::new(
+                    &issue_run_id,
+                    &issue_run_id,
+                    &definition.name,
+                    LoopState::Completed,
+                    Vec::new(),
+                    &outcome,
+                );
+                result.agent_cost_usd = AgentCost::Usd(0.0);
+                return Ok(IssueRun {
+                    result,
+                    usage: None,
+                    gate_outcome: Some(outcome),
+                    setup_fixed: None,
+                });
+            }
             ctx.emit(
                 "issue.escalated",
                 Some(run_id),
@@ -3956,7 +4007,7 @@ pub fn run_one_issue(
             return Ok(IssueRun {
                 result,
                 usage: None,
-                gate_outcome: Some(format!("escalated:{reason}")),
+                gate_outcome: Some(outcome),
                 setup_fixed: None,
             });
         }
@@ -10680,7 +10731,7 @@ mod tests {
         let run = h.run(vec![]);
         assert_eq!(
             run.gate_outcome.as_deref(),
-            Some("escalated:project_config_error")
+            Some("escalated:linked_invalid")
         );
         assert_eq!(h.kinds(), "");
         assert_eq!(h.notes(), "");
@@ -10689,6 +10740,40 @@ mod tests {
             detail.contains("is not in this project's related_projects"),
             "{detail}"
         );
+    }
+
+    #[test]
+    fn the_same_declaration_escalates_once_until_it_changes() {
+        let mut h = Doctored::new();
+        h.configure_linked(&["camp"], false);
+        let escalations = |h: &Doctored| {
+            events::iter_events(h.t.ctx.events_dir.as_deref(), None, None)
+                .into_iter()
+                .filter(|e| e["event_type"] == "issue.escalated")
+                .count()
+        };
+        h.set_issue_text(Some(issue_text("LoopX projects: camp")));
+        h.run(vec![]);
+        let run = h.run(vec![]);
+        assert_eq!(run.gate_outcome.as_deref(), Some("linked_held"));
+        assert_eq!(escalations(&h), 1);
+        assert_eq!(h.kinds(), "");
+
+        h.set_issue_text(Some(issue_text("LoopX projects: camp, nope")));
+        let run = h.run(vec![]);
+        assert_eq!(
+            run.gate_outcome.as_deref(),
+            Some("escalated:linked_invalid")
+        );
+        assert_eq!(escalations(&h), 2);
+
+        h.set_issue_text(Some(issue_text("no line any more")));
+        h.configure_linked(&["camp"], true);
+        h.run(vec![Step::Main(spec_handoff())]);
+        h.set_issue_text(Some(issue_text("LoopX projects: camp, nope")));
+        h.configure_linked(&["camp"], false);
+        h.run(vec![]);
+        assert_eq!(escalations(&h), 3, "a line that comes back escalates again");
     }
 
     #[test]

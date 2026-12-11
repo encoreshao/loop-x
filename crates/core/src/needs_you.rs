@@ -220,6 +220,9 @@ fn escalations(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Valu
             }
             let reason = e["data"]["reason"].as_str().unwrap_or("");
             let mut fields = json!({"project": project, "issue_iid": iid, "reason": reason});
+            if let Some(detail) = e["data"]["detail"].as_str() {
+                fields["detail"] = json!(detail);
+            }
             let session = sessions
                 .get(&(project.clone(), iid.clone()))
                 .and_then(|s| crate::agent_session::AgentSession::from_event_data(&s["data"]));
