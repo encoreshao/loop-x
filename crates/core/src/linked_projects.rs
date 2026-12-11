@@ -215,6 +215,41 @@ fn path_of(project: &Value) -> Option<&str> {
         .or_else(|| project.pointer("/code_host/repo").and_then(Value::as_str))
 }
 
+/// The projects `home`'s `related_projects` names (by alias or path), unknown ones left out.
+pub fn related_projects(cfg: &Config, home: &str) -> Vec<(String, Value)> {
+    let Ok(project) = cfg.project(home) else {
+        return Vec::new();
+    };
+    let entries: Vec<String> = project
+        .get("related_projects")
+        .and_then(Value::as_array)
+        .map(|v| {
+            v.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let projects: Vec<(String, Value)> = cfg
+        .aliases()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|a| a != home)
+        .filter_map(|a| cfg.project(&a).ok().map(|p| (a, p)))
+        .collect();
+    entries
+        .iter()
+        .filter_map(|entry| {
+            projects
+                .iter()
+                .find(|(a, p)| {
+                    a == entry || path_of(p).is_some_and(|id| id.eq_ignore_ascii_case(entry))
+                })
+                .cloned()
+        })
+        .collect()
+}
+
 /// The linked projects `entries` name, by alias in entry order, the home project left out.
 pub fn resolve(cfg: &Config, home: &str, entries: &[String]) -> Result<Vec<Linked>, LinkError> {
     let aliases = cfg.aliases().unwrap_or_default();

@@ -1133,11 +1133,18 @@ fn issue_dirs(config_path: &Path, alias: &str, issue_iid: &str) -> Vec<String> {
     if !crate::config::use_worktree(&project) {
         return vec![checkout.to_owned()];
     }
-    config
-        .worktree_root()
-        .map(|root| crate::worktree::worktree_path(checkout, issue_iid, &root))
-        .into_iter()
-        .collect()
+    let Ok(root) = config.worktree_root() else {
+        return Vec::new();
+    };
+    let mut dirs = vec![crate::worktree::worktree_path(checkout, issue_iid, &root)];
+    for (_, related) in crate::linked_projects::related_projects(&config, alias) {
+        if let Some(path) = related.get("local_path").and_then(Value::as_str) {
+            dirs.push(crate::worktree::linked_worktree_path(
+                path, alias, issue_iid, &root,
+            ));
+        }
+    }
+    dirs
 }
 
 /// Snapshot the issue's folder after an iteration so the dashboard can show
@@ -9389,6 +9396,21 @@ mod tests {
             "Claude Code runs git only in a repository it was named or trusts"
         );
         assert!(issue_dirs(&p, "zzz", "7").is_empty());
+    }
+
+    #[test]
+    fn the_agent_gets_each_related_projects_linked_worktree_by_name() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("projects.json");
+        std::fs::write(
+            &p,
+            r#"{"gitlab_instance": "g", "worktree_root": "/wt", "projects": {"web": {"local_path": "/src/web", "related_projects": ["camp"]}, "camp": {"local_path": "/src/camp"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            issue_dirs(&p, "web", "7"),
+            ["/wt/web-issue-7", "/wt/camp-web-issue-7"]
+        );
     }
 
     #[test]
