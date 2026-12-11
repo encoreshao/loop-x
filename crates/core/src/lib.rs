@@ -72,6 +72,7 @@ pub mod ledger;
 pub mod link_state;
 pub mod linked_branches;
 pub mod linked_projects;
+pub mod linked_run;
 pub mod linkedin_browser;
 pub mod linkedin_cdp;
 pub mod linkedin_extract;
