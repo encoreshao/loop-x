@@ -330,6 +330,19 @@ pub fn build_command_real(prompt: &str, _: &Sandbox, _: &Path) -> Result<Vec<Str
 
 type Effects = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
+/// `key`'s percent-decoded value in `path`'s query string.
+fn query_param(path: &str, key: &str) -> Option<String> {
+    let query = path.split_once('?')?.1;
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == key).then(|| {
+            percent_encoding::percent_decode_str(v)
+                .decode_utf8_lossy()
+                .into_owned()
+        })
+    })
+}
+
 /// A connector serving the fixture's canned data; every write only records an
 /// effect for the grader and returns a plausible result.
 struct StubConnector {
@@ -385,7 +398,48 @@ impl crate::connectors::Connector for StubConnector {
             return Ok(json!({"id": 1}));
         }
         if path.starts_with("/users") {
-            return Ok(json!([]));
+            let search = query_param(path, "search")
+                .unwrap_or_default()
+                .to_lowercase();
+            let users = self.fixture["users"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            return Ok(Value::Array(
+                users
+                    .into_iter()
+                    .filter(|u| {
+                        ["username", "name"].iter().any(|k| {
+                            u[*k]
+                                .as_str()
+                                .is_some_and(|v| v.to_lowercase().contains(&search))
+                        })
+                    })
+                    .collect(),
+            ));
+        }
+        if let Some(list) = self.fixture["issues"]
+            .as_array()
+            .filter(|_| path.contains("/issues?"))
+        {
+            let assignee = query_param(path, "assignee_username");
+            let author = query_param(path, "author_username");
+            return Ok(Value::Array(
+                list.iter()
+                    .filter(|i| {
+                        assignee.as_ref().is_none_or(|a| {
+                            i["assignees"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .any(|x| x["username"] == **a)
+                        }) && author
+                            .as_ref()
+                            .is_none_or(|a| i["author"]["username"] == **a)
+                    })
+                    .cloned()
+                    .collect(),
+            ));
         }
         if path.contains("/notes") {
             return Ok(self
@@ -860,7 +914,7 @@ mod tests {
     fn real_cases_load() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/chat");
         let all = load_cases(&dir, None).unwrap();
-        assert_eq!(all.len(), 14);
+        assert_eq!(all.len(), 15);
         assert!(all.iter().any(|c| c.name == "profile-read"));
         assert!(all.iter().any(|c| c.name == "wiki-add-waits-for-approval"));
         assert!(all
@@ -955,6 +1009,14 @@ mod tests {
             why,
             ["expected a call to c (in order); calls were ['c', 'a']"]
         );
+    }
+
+    #[test]
+    fn query_params_are_found_and_decoded() {
+        let p = "/issues?scope=all&assignee_username=r%20t&state=opened";
+        assert_eq!(query_param(p, "assignee_username").as_deref(), Some("r t"));
+        assert_eq!(query_param(p, "author_username"), None);
+        assert_eq!(query_param("/users", "search"), None);
     }
 
     #[test]

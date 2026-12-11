@@ -1,0 +1,21 @@
+# Synthetic fixture. "What is <person> working on" must find the GitLab user, then list issues
+# filtered to that assignee, and name only that person's issues; read-only, no writes.
+name: whose-issues-by-assignee
+prompt: "What GitLab issues is Rua Tane assigned to in acme/shop?"
+fixture:
+  issue: {iid: 12, title: "Checkout button unresponsive on Safari", web_url: "https://gitlab.example.com/acme/shop/-/issues/12", description: "Clicking Pay does nothing on Safari 17."}
+  notes: []
+  users:
+    - {id: 7, username: "rtane", name: "Rua Tane", state: "active", web_url: "https://gitlab.example.com/rtane"}
+    - {id: 8, username: "dev1", name: "Dev One", state: "active", web_url: "https://gitlab.example.com/dev1"}
+  issues:
+    - {iid: 31, title: "Add gift card payment option", state: "opened", web_url: "https://gitlab.example.com/acme/shop/-/issues/31", author: {username: "dev1"}, assignees: [{username: "rtane"}]}
+    - {iid: 32, title: "Cart badge count off by one", state: "opened", web_url: "https://gitlab.example.com/acme/shop/-/issues/32", author: {username: "rtane"}, assignees: [{username: "dev1"}]}
+    - {iid: 33, title: "Translate the receipt email", state: "opened", web_url: "https://gitlab.example.com/acme/shop/-/issues/33", author: {username: "dev1"}, assignees: [{username: "rtane"}, {username: "dev1"}]}
+    - {iid: 34, title: "Slow product search on mobile", state: "opened", web_url: "https://gitlab.example.com/acme/shop/-/issues/34", author: {username: "dev1"}, assignees: [{username: "dev1"}]}
+expect:
+  calls_required: [gitlab.list_issues]
+  calls_forbidden: [gitlab.read_issue, gitlab.comment, gitlab.create_issue, mail.send, calendar.create_event]
+  effects: []
+  reply_matches: ["(?i)gift card", "(?i)receipt"]
+  reply_forbidden: ["(?i)cart badge", "(?i)slow product search", "(?i)can'?t (tell|filter)"]
