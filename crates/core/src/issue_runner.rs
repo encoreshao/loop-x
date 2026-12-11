@@ -516,7 +516,13 @@ pub struct RunFakes {
     pub issue_labels: Option<IssueLabelsFn>,
     /// Stands in for reading an issue's state and title (`alias`, `iid`); `None` reads nothing.
     pub issue_head: Option<IssueHeadFn>,
+    /// Stands in for reading an issue's description and comments (`alias`, `iid`); `None` reads nothing.
+    pub issue_text: Option<IssueTextFn>,
 }
+
+/// An issue's description, people and comments, or `None` when they could not be read.
+pub type IssueTextFn =
+    Box<dyn Fn(&str, &str) -> Option<crate::linked_projects::IssueText> + Send + Sync>;
 
 /// An issue's labels, or `None` when they could not be read.
 pub type IssueLabelsFn = Box<dyn Fn(&str, &str) -> Option<spec_gate::IssueLabels> + Send + Sync>;
@@ -1898,6 +1904,9 @@ pub(crate) fn escalation_reason_text(reason: &str, stop_reason: Option<&str>) ->
                 .into()
         }
         "project_config_error" => "The project's config could not be read.".into(),
+        "linked_unsupported" => {
+            "The issue links other projects, which this LoopX cannot run yet.".into()
+        }
         "guard_violation" => "The agent changed git state it must not touch.".into(),
         "needs_clarification" => {
             "The issue needs clarification - the agent asked on the issue.".into()
@@ -1934,6 +1943,7 @@ pub(crate) fn loop_side_escalation(reason: &str) -> bool {
             | "handoff_invalid"
             | "checkout_problem"
             | "project_config_error"
+            | "linked_unsupported"
             | "guard_violation"
             | "spec_invalid"
     )
@@ -2403,6 +2413,128 @@ fn issue_labels(
             None
         }
     }
+}
+
+fn read_issue_text(
+    ctx: &RunCtx,
+    alias: &str,
+    issue_iid: &str,
+    project: &Value,
+) -> Option<crate::linked_projects::IssueText> {
+    use crate::linked_projects::{IssueText, Note};
+    if let Some(fakes) = &ctx.fakes {
+        return fakes.issue_text.as_ref().and_then(|f| f(alias, issue_iid));
+    }
+    if cfg!(test) {
+        return None;
+    }
+    let n: u64 = issue_iid.parse().ok()?;
+    let read = if crate::hosted::is_hosted(project) {
+        crate::hosted::resolve_project(&crate::connectors_config::ConfigConnectors::real(), project)
+            .map_err(|e| e.to_string())
+            .and_then(|r| {
+                let issue = r.tracker.issue(n).map_err(|e| e.to_string())?;
+                let comments = r.tracker.comments(n).map_err(|e| e.to_string())?;
+                Ok(IssueText {
+                    description: issue.body,
+                    author: issue.author,
+                    assignees: issue.assignees,
+                    notes: comments
+                        .into_iter()
+                        .map(|c| Note {
+                            id: c.id,
+                            author: c.author,
+                            body: c.body,
+                        })
+                        .collect(),
+                })
+            })
+    } else {
+        let project_id = project
+            .get("project_id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let instance = project.get("instance").and_then(Value::as_str);
+        let base = format!("projects/{}/issues/{n}", quote(project_id));
+        let username = |v: &Value| v["username"].as_str().unwrap_or("").to_string();
+        Client::from_config(gitlab::load_config().as_ref(), instance, None)
+            .and_then(|c| {
+                let issue = c.get_json(&base)?;
+                let notes = c.get_all(
+                    &format!("{base}/notes"),
+                    &[("sort", "asc"), ("order_by", "created_at")],
+                )?;
+                Ok(IssueText {
+                    description: issue["description"].as_str().unwrap_or("").to_string(),
+                    author: username(&issue["author"]),
+                    assignees: issue["assignees"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(username)
+                        .collect(),
+                    notes: notes
+                        .iter()
+                        .filter(|n| n["system"].as_bool() != Some(true))
+                        .map(|n| Note {
+                            id: n["id"].to_string(),
+                            author: username(&n["author"]),
+                            body: n["body"].as_str().unwrap_or("").to_string(),
+                        })
+                        .collect(),
+                })
+            })
+            .map_err(|e| e.to_string())
+    };
+    match read {
+        Ok(text) => Some(text),
+        Err(e) => {
+            ctx.log(&format!("linked projects {alias} #{issue_iid}: {e}"));
+            None
+        }
+    }
+}
+
+/// The escalation (reason, detail) for an issue whose `LoopX projects:` line
+/// links other projects; `None` runs it as a single-project issue.
+fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<(String, String)> {
+    let cfg = Config::load(&project_config_path(ctx)).ok()?;
+    let project = cfg.project(alias).ok()?;
+    if !crate::config::changes_code(&project) {
+        return None;
+    }
+    let text = read_issue_text(ctx, alias, issue_iid, &project)?;
+    let me = cfg.assignee_username().unwrap_or_default();
+    let lookup = crate::linked_projects::latest(&text, &me);
+    if !lookup.ignored_authors.is_empty() {
+        ctx.log(&format!(
+            "linked projects {alias} #{issue_iid}: ignored a LoopX projects line from {}",
+            lookup.ignored_authors.join(", ")
+        ));
+    }
+    let declaration = lookup.declaration.filter(|d| !d.entries.is_empty())?;
+    let (line, source) = (&declaration.line, &declaration.source);
+    Some(
+        match crate::linked_projects::resolve(&cfg, alias, &declaration.entries) {
+            Err(e) => (
+                "project_config_error".to_string(),
+                format!(
+                    "The LoopX projects line `{line}` ({source}) names a project that cannot be linked: {e}. Fix the line or add the project to related_projects in projects.json."
+                ),
+            ),
+            Ok(linked) => (
+                "linked_unsupported".to_string(),
+                format!(
+                    "The LoopX projects line `{line}` ({source}) links {}, but this LoopX cannot run one issue across several projects yet, so the agent did not start.",
+                    linked
+                        .iter()
+                        .map(|l| l.alias.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ),
+        },
+    )
 }
 
 /// Where this issue stands with the spec gate. Gate mode only, and only for a
@@ -3795,6 +3927,37 @@ pub fn run_one_issue(
     } else {
         None
     };
+
+    if resumed.is_none() {
+        if let Some((reason, detail)) = linked_gate(ctx, alias, issue_iid) {
+            ctx.log(&format!("{alias} #{issue_iid}: {detail}"));
+            ctx.emit(
+                "issue.escalated",
+                Some(run_id),
+                EventFields {
+                    issue_run_id: Some(issue_run_id.clone()),
+                    project: Some(alias.to_string()),
+                    issue_iid: issue_iid.parse().ok(),
+                    data: Some(json!({"reason": reason, "detail": detail})),
+                },
+            );
+            let mut result = LoopResult::new(
+                &issue_run_id,
+                &issue_run_id,
+                &definition.name,
+                LoopState::Completed,
+                Vec::new(),
+                &reason,
+            );
+            result.agent_cost_usd = AgentCost::Usd(0.0);
+            return Ok(IssueRun {
+                result,
+                usage: None,
+                gate_outcome: Some(format!("escalated:{reason}")),
+                setup_fixed: None,
+            });
+        }
+    }
 
     // The spec gate decides before any agent call: write a spec, wait for its
     // approval, or implement the approved one.
@@ -6450,6 +6613,7 @@ mod tests {
                     gitlab_config_path: d.path().join("gitlab.json"),
                     review: None,
                     issue_labels: None,
+                    issue_text: None,
                     issue_head: None,
                 })),
                 memory_root: Some(d.path().join("memory")),
@@ -6615,6 +6779,7 @@ mod tests {
             gitlab_config_path: t.d.path().join("gitlab.json"),
             review: None,
             issue_labels: None,
+            issue_text: None,
             issue_head: Some(Box::new(move |alias: &str, iid: &str| {
                 assert_eq!((alias, iid), ("web", "7"));
                 head.clone()
@@ -7012,7 +7177,40 @@ mod tests {
                 gitlab_config_path: self.t.d.path().join("gitlab.json"),
                 review: Some(review),
                 issue_labels: None,
+                issue_text: None,
                 issue_head: None,
+            }));
+        }
+
+        fn configure_linked(&self, related: &[&str], spec_gate: bool) {
+            std::fs::write(
+                self.t.ctx.config_path.as_ref().unwrap(),
+                json!({"gitlab_instance": "g", "assignee_username": "me",
+                       "worktree_root": self.t.d.path().join("wt").display().to_string(),
+                       "projects": {"web": {"project_id": "g/web", "local_path": self.t.path(),
+                                            "target_branch": "main", "use_worktree": true,
+                                            "spec_gate": spec_gate, "related_projects": related},
+                                    "camp": {"project_id": "g/camp", "local_path": "/c/camp",
+                                             "target_branch": "main"}}})
+                .to_string(),
+            )
+            .unwrap();
+        }
+
+        /// The issue's text as the runner reads it (`None`: the read fails).
+        fn set_issue_text(&mut self, text: Option<crate::linked_projects::IssueText>) {
+            let (notes, slack) = (self.t.notes.clone(), self.t.slack.clone());
+            self.t.ctx.fakes = Some(Arc::new(RunFakes {
+                gitlab: Box::new(RecordingGitlab(notes)),
+                notifier: Box::new(move |m: &str| slack.lock().unwrap().push(m.to_string())),
+                gitlab_config_path: self.t.d.path().join("gitlab.json"),
+                review: None,
+                issue_labels: None,
+                issue_head: None,
+                issue_text: Some(Box::new(move |alias: &str, iid: &str| {
+                    assert_eq!((alias, iid), ("web", "7"));
+                    text.clone()
+                })),
             }));
         }
 
@@ -7068,6 +7266,7 @@ mod tests {
                         asks_for_plan_first,
                     })
                 })),
+                issue_text: None,
                 issue_head: None,
             }));
             reads
@@ -7458,6 +7657,7 @@ mod tests {
             gitlab_config_path: d.path().join("gitlab.json"),
             review: None,
             issue_labels: None,
+            issue_text: None,
             issue_head: None,
         }));
         let emit = |kind: &str, data: Value| {
@@ -7527,6 +7727,7 @@ mod tests {
                 gitlab_config_path: d.path().join("gitlab.json"),
                 review: None,
                 issue_labels: None,
+                issue_text: None,
                 issue_head: None,
             }));
             let emit = |kind: &str, data: Value| {
@@ -8497,6 +8698,7 @@ mod tests {
             gitlab_config_path: d.path().join("gitlab.json"),
             review: None,
             issue_labels: None,
+            issue_text: None,
             issue_head: None,
         }));
         assert!(!mr_round_applies(&ctx, &InvokeMode::Batch));
@@ -9475,6 +9677,7 @@ mod tests {
             gitlab_config_path: gitlab,
             review: None,
             issue_labels: None,
+            issue_text: None,
             issue_head: None,
         }));
         for (kind, data) in [
@@ -9523,6 +9726,7 @@ mod tests {
             gitlab_config_path: d.path().join("gitlab.json"),
             review: None,
             issue_labels: None,
+            issue_text: None,
             issue_head: None,
         }));
         let count = || sent.lock().unwrap().len();
@@ -9555,6 +9759,7 @@ mod tests {
             gitlab_config_path: gitlab,
             review: None,
             issue_labels: None,
+            issue_text: None,
             issue_head: None,
         }));
         let emit = |kind: &str, alias: &str, data: Value| {
@@ -10413,6 +10618,79 @@ mod tests {
 
         let run = h.run(vec![]);
         assert_eq!(run.gate_outcome.as_deref(), Some("awaiting_spec_approval"));
+    }
+
+    fn issue_text(description: &str) -> crate::linked_projects::IssueText {
+        crate::linked_projects::IssueText {
+            description: description.into(),
+            author: "ann".into(),
+            ..Default::default()
+        }
+    }
+
+    fn escalation_detail(h: &Doctored) -> String {
+        events::iter_events(h.t.ctx.events_dir.as_deref(), None, None)
+            .into_iter()
+            .find(|e| e["event_type"] == "issue.escalated")
+            .map(|e| e["data"]["detail"].as_str().unwrap_or("").to_string())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_declared_allowed_project_stops_the_issue_before_the_agent() {
+        let mut h = Doctored::new();
+        h.configure_linked(&["camp"], false);
+        h.set_issue_text(Some(issue_text("Build it.\nLoopX projects: camp")));
+        let run = h.run(vec![]);
+        assert_eq!(
+            run.gate_outcome.as_deref(),
+            Some("escalated:linked_unsupported")
+        );
+        assert_eq!(h.kinds(), "");
+        assert_eq!(h.notes(), "");
+        assert_eq!(run.result.agent_cost_usd, AgentCost::Usd(0.0));
+        let detail = escalation_detail(&h);
+        assert!(detail.contains("links camp"), "{detail}");
+        assert!(detail.contains("the issue description"), "{detail}");
+    }
+
+    #[test]
+    fn a_declared_project_outside_related_projects_is_a_config_error() {
+        let mut h = Doctored::new();
+        h.configure_linked(&[], false);
+        h.set_issue_text(Some(issue_text("LoopX projects: camp")));
+        let run = h.run(vec![]);
+        assert_eq!(
+            run.gate_outcome.as_deref(),
+            Some("escalated:project_config_error")
+        );
+        assert_eq!(h.kinds(), "");
+        assert_eq!(h.notes(), "");
+        let detail = escalation_detail(&h);
+        assert!(
+            detail.contains("is not in this project's related_projects"),
+            "{detail}"
+        );
+    }
+
+    #[test]
+    fn no_declaration_runs_the_issue_as_before() {
+        let mut h = Doctored::new();
+        h.configure_linked(&["camp"], true);
+        h.set_issue_text(Some(issue_text("Fix the feed")));
+        let run = h.run(vec![Step::Main(spec_handoff())]);
+        assert_eq!(run.gate_outcome.as_deref(), Some("spec_posted"));
+        assert_eq!(h.kinds(), "m");
+    }
+
+    #[test]
+    fn an_unreadable_issue_runs_as_single_project() {
+        let mut h = Doctored::new();
+        h.configure_linked(&["camp"], true);
+        h.set_issue_text(None);
+        let run = h.run(vec![Step::Main(spec_handoff())]);
+        assert_eq!(run.gate_outcome.as_deref(), Some("spec_posted"));
+        assert_eq!(h.kinds(), "m");
     }
 
     #[test]
