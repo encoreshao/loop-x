@@ -480,7 +480,12 @@ impl Client {
     /// or `bug#<iid>…` branch (whatever slug it was created with), then the
     /// legacy `loop/issue-<iid>`, which is always included because it may only
     /// survive as a merged or closed MR's source branch.
-    pub fn loop_branches(&self, project_id: &str, iid: i64) -> Result<Vec<String>, GitlabError> {
+    pub fn loop_branches(
+        &self,
+        project_id: &str,
+        iid: i64,
+        skip: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<String>, GitlabError> {
         let n = u64::try_from(iid).unwrap_or(0);
         let found = self.get_all(
             &format!("projects/{}/repository/branches", quote(project_id)),
@@ -489,7 +494,7 @@ impl Client {
         let mut out: Vec<String> = found
             .iter()
             .filter_map(|b| b.get("name").and_then(Value::as_str))
-            .filter(|b| crate::providers::branch::is_loop_branch(b, n))
+            .filter(|b| crate::providers::branch::is_loop_branch(b, n) && !skip.contains(*b))
             .map(str::to_string)
             .collect();
         out.push(crate::providers::branch::legacy_branch_name(n));
@@ -502,10 +507,11 @@ impl Client {
         &self,
         project_id: &str,
         iid: i64,
+        skip: &std::collections::BTreeSet<String>,
     ) -> Result<Option<Value>, GitlabError> {
         let base = format!("projects/{}/merge_requests", quote(project_id));
         let mut mr = None;
-        for branch in self.loop_branches(project_id, iid)? {
+        for branch in self.loop_branches(project_id, iid, skip)? {
             let open = self.get_all(&base, &[("source_branch", &branch), ("state", "opened")])?;
             if let Some(found) = open.into_iter().next() {
                 mr = Some(found);
@@ -785,7 +791,10 @@ mod tests {
         ]);
         let cfg = json!({"default": "g", "instances": {"g": {"url": served.url, "token": "t"}}});
         let client = Client::from_config(Some(&cfg), None, None).unwrap();
-        let mr = client.loop_merge_request("g/web", 7).unwrap().unwrap();
+        let mr = client
+            .loop_merge_request("g/web", 7, &Default::default())
+            .unwrap()
+            .unwrap();
         assert_eq!(mr["iid"], 5);
         assert_eq!(mr["web_url"], "https://g.test/mr/5");
         assert_eq!(mr["created_at"], "2026-11-06T09:00:00Z");
@@ -818,11 +827,50 @@ mod tests {
         });
         let client = Client::new(&url, "t".into());
         assert_eq!(
-            client.loop_merge_request("g/web", 7).unwrap().unwrap()["iid"],
+            client
+                .loop_merge_request("g/web", 7, &Default::default())
+                .unwrap()
+                .unwrap()["iid"],
             3
         );
-        assert!(client.loop_merge_request("g/web", 8).unwrap().is_none());
-        assert_eq!(client.loop_branches("g/web", 8).unwrap(), ["loop/issue-8"]);
+        assert!(client
+            .loop_merge_request("g/web", 8, &Default::default())
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            client
+                .loop_branches("g/web", 8, &Default::default())
+                .unwrap(),
+            ["loop/issue-8"]
+        );
+    }
+
+    #[test]
+    fn claimed_branches_are_not_the_issues_own() {
+        let url = stub(|path| {
+            if path.contains("/repository/branches") {
+                r#"[{"name": "feature#7-linked"}, {"name": "feature#7-own"}]"#
+            } else if path.contains("source_branch=feature%237-linked") {
+                r#"[{"iid": 9, "web_url": "u9", "state": "opened"}]"#
+            } else if path.contains("source_branch=feature%237-own") {
+                r#"[{"iid": 4, "web_url": "u4", "state": "opened"}]"#
+            } else {
+                "[]"
+            }
+        });
+        let client = Client::new(&url, "t".into());
+        let skip: std::collections::BTreeSet<String> = ["feature#7-linked".to_string()].into();
+        assert_eq!(
+            client.loop_branches("g/web", 7, &skip).unwrap(),
+            ["feature#7-own", "loop/issue-7"]
+        );
+        assert_eq!(
+            client
+                .loop_merge_request("g/web", 7, &skip)
+                .unwrap()
+                .unwrap()["iid"],
+            4
+        );
     }
 
     #[test]

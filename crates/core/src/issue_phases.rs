@@ -213,6 +213,12 @@ fn check_plan(plan: &Value, issue_iid: &str) -> Result<(), String> {
     if !crate::providers::branch::is_loop_branch(text("branch"), n) {
         return Err(format!("'{}' is not this issue's branch", text("branch")));
     }
+    if crate::linked_branches::claimed(work_dir)?.contains(text("branch")) {
+        return Err(format!(
+            "'{}' is claimed by a linked issue, not this issue's branch",
+            text("branch")
+        ));
+    }
     for key in ["steps", "acceptance_criteria"] {
         if plan
             .get(key)
@@ -481,6 +487,25 @@ mod tests {
         json!({"action": "plan", "work_dir": work.display().to_string(), "branch": "bug#7-x",
                "target_branch": "main", "steps": ["fix app.py"],
                "acceptance_criteria": [{"id": "AC1", "statement": "s", "test": "tests/test_app.py::t"}]})
+    }
+
+    #[test]
+    fn a_plan_on_a_branch_claimed_by_a_linked_issue_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        sh_git(d.path(), &["init", "-q", "-b", "main"]);
+        let work = d.path().display().to_string();
+        assert_eq!(check_plan(&plan(d.path()), "7"), Ok(()));
+        crate::linked_branches::record(
+            &work,
+            &crate::linked_branches::Claim {
+                branch: "bug#7-x".into(),
+                home: "web".into(),
+                iid: "7".into(),
+            },
+        )
+        .unwrap();
+        let why = check_plan(&plan(d.path()), "7").unwrap_err();
+        assert!(why.contains("claimed by a linked issue"), "{why}");
     }
 
     fn fix(work: &Path) -> Value {

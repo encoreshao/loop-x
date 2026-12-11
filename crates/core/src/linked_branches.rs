@@ -104,6 +104,38 @@ pub fn release(repo_path: &str, branch: &str) -> Result<(), String> {
     save(&path, file)
 }
 
+/// The branches claimed in the checkout of every tracked project whose
+/// `project_id` (or `code_host.repo`) is `project_id`, from the projects file at `config_path`.
+pub fn claimed_for_project(
+    config_path: &Path,
+    project_id: &str,
+) -> Result<BTreeSet<String>, String> {
+    let text = match std::fs::read_to_string(config_path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(e) => return Err(format!("cannot read {}: {e}", config_path.display())),
+    };
+    let config: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{} is not valid JSON: {e}", config_path.display()))?;
+    let mut out = BTreeSet::new();
+    for project in config["projects"]
+        .as_object()
+        .into_iter()
+        .flat_map(|m| m.values())
+    {
+        let id = project["project_id"].as_str().or_else(|| {
+            project
+                .pointer("/code_host/repo")
+                .and_then(serde_json::Value::as_str)
+        });
+        let local = project["local_path"].as_str().unwrap_or("").trim();
+        if id.is_some_and(|id| id.eq_ignore_ascii_case(project_id)) && !local.is_empty() {
+            out.extend(claimed(local)?);
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -207,6 +239,36 @@ mod tests {
         release(&r, "feature#123-add-listing-feed").unwrap();
         assert_eq!(claim_of(&r, "kurrant.web", "123").unwrap(), None);
         release(&r, "feature#9").unwrap();
+    }
+
+    #[test]
+    fn claims_are_found_for_a_tracked_project_by_its_path() {
+        let d = tempfile::tempdir().unwrap();
+        let r = repo(d.path());
+        record(&r, &feed()).unwrap();
+        let config = d.path().join("projects.json");
+        std::fs::write(
+            &config,
+            serde_json::json!({"projects": {
+                "camp": {"project_id": "g/camp", "local_path": r},
+                "docs": {"project_id": "g/docs"}}})
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            claimed_for_project(&config, "G/Camp")
+                .unwrap()
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["feature#123-add-listing-feed"]
+        );
+        assert!(claimed_for_project(&config, "g/docs").unwrap().is_empty());
+        assert!(claimed_for_project(&config, "g/other").unwrap().is_empty());
+        assert!(claimed_for_project(&d.path().join("none.json"), "g/camp")
+            .unwrap()
+            .is_empty());
+        std::fs::write(claims_path(&r).unwrap(), "{bad").unwrap();
+        assert!(claimed_for_project(&config, "g/camp").is_err());
     }
 
     #[test]

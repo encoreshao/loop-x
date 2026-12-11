@@ -1980,8 +1980,12 @@ impl MrGitlab for RealMrGitlab {
     fn find_mr(&self, issue_iid: i64) -> Result<Option<i64>, String> {
         let client = self.client()?;
         let mut first = None;
+        let skip = crate::linked_branches::claimed_for_project(
+            &crate::config::default_config_path(),
+            &self.project_id,
+        )?;
         for branch in client
-            .loop_branches(&self.project_id, issue_iid)
+            .loop_branches(&self.project_id, issue_iid, &skip)
             .map_err(|e| e.to_string())?
         {
             let mrs = client

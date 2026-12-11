@@ -272,7 +272,12 @@ fn dispatch(argv: &[String]) -> Out {
             let mut fresh = client.get_issue(project, iid).map_err(api_err)?;
             // The loop's own MR (iid, URL) is cached with the issue; its review
             // notes belong to the MR-feedback round. A failed lookup never fails the sync.
-            match client.loop_merge_request(project, iid) {
+            let skip = loopx_core::linked_branches::claimed_for_project(
+                &loopx_core::config::default_config_path(),
+                project,
+            )
+            .map_err(|e| format!("sync-issue: {e}"))?;
+            match client.loop_merge_request(project, iid, &skip) {
                 Ok(mr) => fresh["loop_mr"] = mr.unwrap_or(Value::Null),
                 Err(e) => eprintln!("sync-issue: merge request lookup failed: {e}"),
             }

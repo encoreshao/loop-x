@@ -1796,6 +1796,18 @@ pub fn read_handoff(path: &Path, issue_iid: &str) -> Option<Value> {
     Some(data)
 }
 
+/// Whether a `fix` handoff names a branch a linked issue claimed in `local_path`.
+fn fix_branch_claimed(local_path: &str, data: &Value) -> Result<bool, String> {
+    if data.get("action").and_then(Value::as_str) != Some("fix") {
+        return Ok(false);
+    }
+    if crate::linked_branches::claims_path(local_path).is_err() {
+        return Ok(false);
+    }
+    let branch = data.get("branch").and_then(Value::as_str).unwrap_or("");
+    Ok(crate::linked_branches::claimed(local_path)?.contains(branch))
+}
+
 fn agent_outcome(action: &str) -> Option<&'static str> {
     match action {
         "answer" => Some("answered"),
@@ -2984,7 +2996,14 @@ pub fn finalize_gated_issue(
     let data = match &deps.resumed {
         Some((parked, _)) => Some(parked.handoff.clone()),
         None => read_handoff(&handoff, issue_iid),
-    };
+    }
+    .filter(|d| match fix_branch_claimed(&local_path, d) {
+        Ok(claimed) => !claimed,
+        Err(e) => {
+            log(&format!("fix handoff refused: {e}"));
+            false
+        }
+    });
     let screens = mr_screenshots::screens_dir(&ctx.repo_root, alias, issue_iid);
     let handoff_dir = handoff.parent().unwrap_or(Path::new(".")).to_path_buf();
     let action = data
@@ -6560,6 +6579,41 @@ mod tests {
         let body = note.2["body"].as_str().unwrap();
         assert!(body.contains("`LoopX projects: camp`"), "{body}");
         assert!(!crate::linked_projects::declares(body), "{body}");
+    }
+
+    #[test]
+    fn a_fix_on_a_branch_claimed_by_a_linked_issue_is_not_this_issues() {
+        let d = tempfile::tempdir().unwrap();
+        let ok = std::process::Command::new("git")
+            .args(["init", "-q", "-b", "main"])
+            .current_dir(d.path())
+            .status()
+            .unwrap();
+        assert!(ok.success());
+        let repo = d.path().display().to_string();
+        let fix = json!({"action": "fix", "branch": "feature#7-linked"});
+        assert_eq!(fix_branch_claimed(&repo, &fix), Ok(false));
+        crate::linked_branches::record(
+            &repo,
+            &crate::linked_branches::Claim {
+                branch: "feature#7-linked".into(),
+                home: "web".into(),
+                iid: "7".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(fix_branch_claimed(&repo, &fix), Ok(true));
+        assert_eq!(
+            fix_branch_claimed(&repo, &json!({"action": "answer"})),
+            Ok(false)
+        );
+        let plain = tempfile::tempdir().unwrap();
+        assert_eq!(
+            fix_branch_claimed(&plain.path().display().to_string(), &fix),
+            Ok(false)
+        );
+        std::fs::write(crate::linked_branches::claims_path(&repo).unwrap(), "{bad").unwrap();
+        assert!(fix_branch_claimed(&repo, &fix).is_err());
     }
 
     #[test]

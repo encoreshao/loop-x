@@ -83,8 +83,12 @@ pub fn check_with(
         let mut fresh = client
             .get_issue(project_id, iid)
             .map_err(|e| e.to_string())?;
+        let skip = crate::linked_branches::claimed_for_project(
+            &crate::config::default_config_path(),
+            project_id,
+        )?;
         fresh["loop_mr"] = client
-            .loop_merge_request(project_id, iid)
+            .loop_merge_request(project_id, iid, &skip)
             .map_err(|e| e.to_string())?
             .unwrap_or(Value::Null);
         let merged = sync(&fresh)?;

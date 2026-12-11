@@ -57,14 +57,16 @@ fn hooks_path(dir: &Path) -> Option<String> {
 }
 
 fn remote_heads(dir: &Path, issue_iid: u64) -> Option<BTreeMap<String, String>> {
+    let claimed = crate::linked_branches::claimed(&dir.to_string_lossy()).ok()?;
     let out = git(dir, &["ls-remote", "--heads", "origin"], LS_REMOTE_TIMEOUT)?;
     Some(
         out.lines()
             .filter_map(|l| {
                 let (sha, name) = l.split_once('\t')?;
                 let name = name.strip_prefix("refs/heads/")?;
-                crate::providers::branch::is_loop_branch(name, issue_iid)
-                    .then(|| (name.to_string(), sha.to_string()))
+                (crate::providers::branch::is_loop_branch(name, issue_iid)
+                    && !claimed.contains(name))
+                .then(|| (name.to_string(), sha.to_string()))
             })
             .collect(),
     )
@@ -217,6 +219,25 @@ mod tests {
         let report = compare(&before, &snapshot(&r.local, 7, true));
         assert_eq!(report.violations.len(), 1, "{report:?}");
         assert!(report.violations[0].contains("feature#7-fix"), "{report:?}");
+    }
+
+    #[test]
+    fn a_branch_claimed_by_a_linked_issue_is_not_this_issues() {
+        let r = repo();
+        crate::linked_branches::record(
+            r.local.to_str().unwrap(),
+            &crate::linked_branches::Claim {
+                branch: "feature#7-linked".into(),
+                home: "web".into(),
+                iid: "7".into(),
+            },
+        )
+        .unwrap();
+        let before = snapshot(&r.local, 7, true);
+        git(&r.local, &["push", "-q", "origin", "main:feature#7-linked"]);
+        assert!(compare(&before, &snapshot(&r.local, 7, true))
+            .violations
+            .is_empty());
     }
 
     #[test]
