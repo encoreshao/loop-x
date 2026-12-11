@@ -888,17 +888,67 @@ pub fn sweep_finished_mr_branches(
 }
 
 fn remove_clean_branches(repo_path: &str, finished: &[String]) -> Result<Sweep, Failure> {
-    let mut sweep = Sweep::default();
     if finished.is_empty() {
-        return Ok(sweep);
+        return Ok(Sweep::default());
     }
     let _lock = checkout_lock(repo_path)?;
     // A link may have claimed a branch since `finished` was listed outside the lock.
     let claimed = claimed_branches(repo_path)?;
+    let unclaimed: Vec<String> = finished
+        .iter()
+        .filter(|b| !claimed.contains(*b))
+        .cloned()
+        .collect();
+    remove_branches_locked(repo_path, &unclaimed)
+}
+
+/// Remove a linked issue's finished branch and its worktree, then release the
+/// claim; a dirty worktree, or a claim now held by another link, keeps both.
+pub fn remove_linked_branch(
+    repo_path: &str,
+    claim: &crate::linked_branches::Claim,
+) -> Result<Sweep, Failure> {
+    let _lock = checkout_lock(repo_path)?;
+    let held = crate::linked_branches::claim_of(repo_path, &claim.home, &claim.iid)
+        .map_err(|e| Failure::new(format!("cannot read linked branch claims: {e}")))?;
+    if held.as_ref().map(|c| &c.branch) != Some(&claim.branch) {
+        return Ok(Sweep {
+            removed: Vec::new(),
+            skipped: vec![(
+                claim.branch.clone(),
+                format!("not claimed by {}#{}", claim.home, claim.iid),
+            )],
+        });
+    }
+    let exists = git(
+        repo_path,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{}", claim.branch),
+        ],
+    )?;
+    let sweep = if exists {
+        remove_branches_locked(repo_path, std::slice::from_ref(&claim.branch))?
+    } else {
+        Sweep {
+            removed: vec![claim.branch.clone()],
+            skipped: Vec::new(),
+        }
+    };
+    if sweep.skipped.is_empty() {
+        crate::linked_branches::release(repo_path, &claim.branch).map_err(Failure::new)?;
+    }
+    Ok(sweep)
+}
+
+fn remove_branches_locked(repo_path: &str, branches: &[String]) -> Result<Sweep, Failure> {
+    let mut sweep = Sweep::default();
     // Forget worktrees whose directory was deleted by hand.
     git(repo_path, &["worktree", "prune"])?;
     let trees = worktrees(repo_path)?;
-    for branch in finished.iter().filter(|b| !claimed.contains(*b)) {
+    for branch in branches {
         let branch = branch.as_str();
         let tree = trees.iter().position(|(_, b)| b == branch);
         if tree == Some(0) {
@@ -2512,6 +2562,54 @@ mod tests {
         sh(Path::new(&repo), &["branch", "-D", &c.branch]);
         let (wt, _) = new_linked_worktree(&repo, "main", "kurrant.web", "123", &root).unwrap();
         assert_eq!(sh(Path::new(&wt), &["rev-parse", "HEAD"]), commit);
+    }
+
+    #[test]
+    fn a_finished_linked_branch_is_removed_and_released_only_when_clean() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        let c = feed_claim();
+        claim_linked_branch(&repo, &c).unwrap();
+        let (wt, _) = new_linked_worktree(&repo, "main", "kurrant.web", "123", &root).unwrap();
+        std::fs::write(Path::new(&wt).join("wip.txt"), "x").unwrap();
+        let kept = remove_linked_branch(&repo, &c).unwrap();
+        assert!(
+            kept.removed.is_empty() && kept.skipped.len() == 1,
+            "{kept:?}"
+        );
+        assert!(Path::new(&wt).is_dir());
+        assert_eq!(
+            crate::linked_branches::claims(&repo).unwrap(),
+            vec![c.clone()]
+        );
+
+        std::fs::remove_file(Path::new(&wt).join("wip.txt")).unwrap();
+        let done = remove_linked_branch(&repo, &c).unwrap();
+        assert_eq!(done.removed, vec![c.branch.clone()]);
+        assert!(!Path::new(&wt).exists());
+        assert!(sh(Path::new(&repo), &["branch", "--list", &c.branch]).is_empty());
+        assert!(crate::linked_branches::claims(&repo).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_branch_claimed_by_another_link_is_not_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let c = feed_claim();
+        claim_linked_branch(&repo, &c).unwrap();
+        sh(Path::new(&repo), &["branch", &c.branch]);
+        let other = crate::linked_branches::Claim {
+            iid: "999".into(),
+            ..c.clone()
+        };
+        let kept = remove_linked_branch(&repo, &other).unwrap();
+        assert!(
+            kept.removed.is_empty() && kept.skipped.len() == 1,
+            "{kept:?}"
+        );
+        assert!(!sh(Path::new(&repo), &["branch", "--list", &c.branch]).is_empty());
+        assert_eq!(crate::linked_branches::claims(&repo).unwrap(), vec![c]);
     }
 
     #[test]

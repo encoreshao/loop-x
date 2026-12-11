@@ -4962,12 +4962,90 @@ type MrFinishedCheck = Box<dyn Fn(&str) -> Result<bool, String>>;
 /// Each GitLab alias's open assigned issues, in alias order.
 type LegacyLister<'a> = dyn Fn(&[String]) -> Result<Vec<(String, Vec<Value>)>, String> + 'a;
 
+/// Whether an issue branch can go: its issue is done (per `check`) and no
+/// linked set of it still has a merge request open.
+fn issue_branch_finished(
+    memory_root: &Path,
+    alias: &str,
+    iid: &str,
+    branch: &str,
+    check: &mut dyn FnMut(&str, &str) -> Result<bool, String>,
+    log: &mut dyn FnMut(&str),
+) -> bool {
+    if crate::linked_run::holds_home_branch(memory_root, alias, iid) {
+        return false;
+    }
+    match check(iid, branch) {
+        Ok(done) => done,
+        Err(e) if e == "not a number" => false,
+        Err(e) => {
+            log(&format!(
+                "branch cleanup: could not check {alias} #{iid}: {e}"
+            ));
+            false
+        }
+    }
+}
+
+fn mr_iid_of(url: &str) -> Option<i64> {
+    let (_, tail) = url.rsplit_once("/merge_requests/")?;
+    tail.trim_end_matches('/').parse().ok()
+}
+
+/// The merge request state of a linked repository, through its GitLab project.
+fn linked_mr_status(
+    cfg: &Config,
+    gitlab_config: Option<&Value>,
+    repo: &crate::link_state::RepoState,
+) -> Result<Option<crate::link_state::RepoStatus>, String> {
+    use crate::link_state::RepoStatus;
+    if cfg
+        .project(&repo.alias)
+        .ok()
+        .filter(crate::hosted::is_hosted)
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let url = repo.mr_url.as_deref().unwrap_or("");
+    let n = mr_iid_of(url).ok_or_else(|| format!("no merge request number in {url}"))?;
+    let (project_id, instance, bundle) =
+        gitlab::resolve_project_alias(gitlab_config, &repo.alias, None);
+    let client = Client::from_config(gitlab_config, instance.as_deref(), bundle.as_deref())
+        .map_err(|e| e.to_string())?;
+    Ok(
+        match client
+            .mr_state(&project_id, n)
+            .map_err(|e| e.to_string())?
+            .as_str()
+        {
+            "merged" => Some(RepoStatus::Merged),
+            "closed" => Some(RepoStatus::Closed),
+            _ => None,
+        },
+    )
+}
+
 /// Deletes each tracked checkout's issue branches and `loop/mr-<iid>` branches
 /// (and their worktrees) once the issue is done or the merge request merged or
 /// closed. Best-effort: anything it cannot check or remove is logged and kept
 /// for the next run.
 fn sweep_finished_branches(ctx: &RunCtx, cfg: &Config, aliases: &[String]) {
     let gitlab_config = gitlab::load_config();
+    let memory_root = spec_memory_root(ctx);
+    crate::linked_run::sweep_linked_sets(
+        cfg,
+        &memory_root,
+        &mut |repo| {
+            linked_mr_status(cfg, gitlab_config.as_ref(), repo).inspect_err(|e| {
+                ctx.log(&format!(
+                    "linked cleanup: could not check {} {e}",
+                    repo.alias
+                ))
+            })
+        },
+        &mut |m| ctx.log(m),
+    );
     for alias in aliases {
         let Some(local_path) = cfg.project(alias).ok().and_then(|p| {
             p.get("local_path")
@@ -5036,15 +5114,15 @@ fn sweep_finished_branches(ctx: &RunCtx, cfg: &Config, aliases: &[String]) {
                 )
             }
         };
-        let mut is_finished = |iid: &str, branch: &str| match check(iid, branch) {
-            Ok(done) => done,
-            Err(e) if e == "not a number" => false,
-            Err(e) => {
-                ctx.log(&format!(
-                    "branch cleanup: could not check {alias} #{iid}: {e}"
-                ));
-                false
-            }
+        let mut is_finished = |iid: &str, branch: &str| {
+            issue_branch_finished(
+                &memory_root,
+                alias,
+                iid,
+                branch,
+                &mut |i: &str, b: &str| check(i, b),
+                &mut |m| ctx.log(m),
+            )
         };
         match worktree::sweep_finished_issue_branches(&local_path, &mut is_finished) {
             Ok(sweep) => {
@@ -6584,6 +6662,80 @@ mod tests {
         let body = note.2["body"].as_str().unwrap();
         assert!(body.contains("`LoopX projects: camp`"), "{body}");
         assert!(!crate::linked_projects::declares(body), "{body}");
+    }
+
+    #[test]
+    fn a_home_branch_with_open_linked_merge_requests_is_not_finished() {
+        let d = tempfile::tempdir().unwrap();
+        let mut st =
+            crate::link_state::LinkState::new("web", "7", "feature#7-feed", &["camp".into()]);
+        for r in &mut st.repos {
+            r.status = crate::link_state::RepoStatus::MrOpened;
+            r.mr_url = Some("u".into());
+        }
+        crate::link_state::save(d.path(), &st).unwrap();
+        let mut asked = Vec::new();
+        let mut log = Vec::new();
+        let mut check = |iid: &str, _: &str| {
+            asked.push(iid.to_string());
+            Ok(true)
+        };
+        assert!(!issue_branch_finished(
+            d.path(),
+            "web",
+            "7",
+            "feature#7-feed",
+            &mut check,
+            &mut |l| log.push(l.to_string())
+        ));
+        assert!(issue_branch_finished(
+            d.path(),
+            "web",
+            "8",
+            "feature#8-x",
+            &mut check,
+            &mut |l| log.push(l.to_string())
+        ));
+        assert_eq!(asked, ["8"], "a held branch does not ask GitLab");
+        let mut failing = |_: &str, _: &str| Err::<bool, String>("timeout".into());
+        assert!(!issue_branch_finished(
+            d.path(),
+            "web",
+            "8",
+            "b",
+            &mut failing,
+            &mut |l| log.push(l.to_string())
+        ));
+        assert!(
+            log.iter()
+                .any(|l| l.contains("could not check web #8: timeout")),
+            "{log:?}"
+        );
+        let mut nan = |_: &str, _: &str| Err::<bool, String>("not a number".into());
+        log.clear();
+        assert!(!issue_branch_finished(
+            d.path(),
+            "web",
+            "x",
+            "b",
+            &mut nan,
+            &mut |l| log.push(l.to_string())
+        ));
+        assert!(log.is_empty());
+    }
+
+    #[test]
+    fn a_merge_request_number_is_read_from_its_url() {
+        assert_eq!(
+            mr_iid_of("https://g.example/a/b/-/merge_requests/12"),
+            Some(12)
+        );
+        assert_eq!(
+            mr_iid_of("https://g.example/a/b/-/merge_requests/12/"),
+            Some(12)
+        );
+        assert_eq!(mr_iid_of("https://github.com/a/b/pull/3"), None);
+        assert_eq!(mr_iid_of("nonsense"), None);
     }
 
     #[test]

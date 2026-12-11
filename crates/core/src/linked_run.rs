@@ -390,6 +390,125 @@ pub fn issue_comment(state: &LinkState, summaries: &BTreeMap<String, String>) ->
     )
 }
 
+/// Records each open merge request that `lookup` now reports merged or closed
+/// (`Ok(None)` while still open, `Err` when unreadable); whether anything changed.
+pub fn sync_mr_states(
+    state: &mut LinkState,
+    lookup: &mut dyn FnMut(&crate::link_state::RepoState) -> Result<Option<RepoStatus>, String>,
+) -> bool {
+    let mut changed = false;
+    for repo in &mut state.repos {
+        if repo.status != RepoStatus::MrOpened || repo.mr_url.is_none() {
+            continue;
+        }
+        if let Ok(Some(done @ (RepoStatus::Merged | RepoStatus::Closed))) = lookup(repo) {
+            repo.status = done;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Whether the home issue's branch must stay: its linked set has a merge
+/// request still open. An unreadable state holds too.
+pub fn holds_home_branch(memory_root: &Path, home: &str, issue_iid: &str) -> bool {
+    match crate::link_state::load(memory_root, home, issue_iid) {
+        Ok(Some(state)) => !state.finished(),
+        Ok(None) => false,
+        Err(_) => true,
+    }
+}
+
+fn link_states(memory_root: &Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Ok(homes) = std::fs::read_dir(memory_root) else {
+        return out;
+    };
+    for home in homes.flatten() {
+        let Ok(files) = std::fs::read_dir(home.path().join("linked")) else {
+            continue;
+        };
+        let alias = home.file_name().to_string_lossy().to_string();
+        for f in files.flatten() {
+            let name = f.file_name().to_string_lossy().to_string();
+            if let Some(iid) = name.strip_suffix(".json").filter(|s| !s.contains('.')) {
+                out.push((alias.clone(), iid.to_string()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// For every linked set: record merged and closed merge requests, and once all
+/// are done remove each linked repository's branch and worktree, release its
+/// claim, and forget the state. The home branch is left to the home sweep.
+pub fn sweep_linked_sets(
+    cfg: &Config,
+    memory_root: &Path,
+    lookup: &mut dyn FnMut(&crate::link_state::RepoState) -> Result<Option<RepoStatus>, String>,
+    log: &mut dyn FnMut(&str),
+) {
+    for (home, iid) in link_states(memory_root) {
+        let mut state = match crate::link_state::load(memory_root, &home, &iid) {
+            Ok(Some(s)) => s,
+            Ok(None) => continue,
+            Err(e) => {
+                log(&format!("linked cleanup: {home} #{iid}: {e}"));
+                continue;
+            }
+        };
+        if sync_mr_states(&mut state, lookup) {
+            if let Err(e) = crate::link_state::save(memory_root, &state) {
+                log(&format!("linked cleanup: {home} #{iid}: {e}"));
+                continue;
+            }
+        }
+        if !state.finished() {
+            continue;
+        }
+        let mut all_removed = true;
+        for (alias, claim) in state.claims() {
+            let local_path = cfg.project(&alias).ok().and_then(|p| {
+                p.get("local_path")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
+            let Some(local_path) = local_path else {
+                log(&format!(
+                    "linked cleanup: kept {} ({alias}): no checkout",
+                    claim.branch
+                ));
+                all_removed = false;
+                continue;
+            };
+            match crate::worktree::remove_linked_branch(&local_path, &claim) {
+                Ok(sweep) => {
+                    for branch in &sweep.removed {
+                        log(&format!(
+                            "linked cleanup: deleted {branch} ({alias}: {home} #{iid} is done)"
+                        ));
+                    }
+                    for (branch, why) in &sweep.skipped {
+                        log(&format!("linked cleanup: kept {branch} ({alias}): {why}"));
+                        all_removed = false;
+                    }
+                }
+                Err(e) => {
+                    log(&format!(
+                        "linked cleanup: kept {} ({alias}): {}",
+                        claim.branch, e.message
+                    ));
+                    all_removed = false;
+                }
+            }
+        }
+        if all_removed {
+            let _ = std::fs::remove_file(crate::link_state::path(memory_root, &home, &iid));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -691,6 +810,153 @@ mod tests {
         assert!(
             c.contains("- **api**: no change needed - already returns the field"),
             "{c}"
+        );
+    }
+
+    #[test]
+    fn merged_and_closed_merge_requests_update_the_state() {
+        let mut st = opened(LinkState::new(
+            "web",
+            "7",
+            "feature#7-feed",
+            &["camp".into(), "api".into()],
+        ));
+        for r in &mut st.repos {
+            r.status = RepoStatus::MrOpened;
+            r.mr_url = Some(format!("https://g/{}/-/merge_requests/3", r.alias));
+        }
+        let changed = sync_mr_states(&mut st, &mut |r| match r.alias.as_str() {
+            "web" => Ok(Some(RepoStatus::Merged)),
+            "camp" => Err("timeout".into()),
+            _ => Ok(None),
+        });
+        assert!(changed);
+        assert_eq!(st.repo("web").unwrap().status, RepoStatus::Merged);
+        assert_eq!(st.repo("camp").unwrap().status, RepoStatus::MrOpened);
+        assert_eq!(st.repo("api").unwrap().status, RepoStatus::MrOpened);
+        assert!(!sync_mr_states(&mut st, &mut |_| Ok(None)));
+    }
+
+    #[test]
+    fn the_home_branch_is_held_until_every_merge_request_is_done() {
+        let d = tempfile::tempdir().unwrap();
+        assert!(!holds_home_branch(d.path(), "web", "7"));
+        let mut st = state();
+        for r in &mut st.repos {
+            r.status = RepoStatus::MrOpened;
+            r.mr_url = Some("u".into());
+        }
+        crate::link_state::save(d.path(), &st).unwrap();
+        assert!(holds_home_branch(d.path(), "web", "7"));
+        assert!(!holds_home_branch(d.path(), "web", "8"));
+        st.repo_mut("web").unwrap().status = RepoStatus::Merged;
+        crate::link_state::save(d.path(), &st).unwrap();
+        assert!(
+            holds_home_branch(d.path(), "web", "7"),
+            "camp is still open"
+        );
+        st.repo_mut("camp").unwrap().status = RepoStatus::Closed;
+        crate::link_state::save(d.path(), &st).unwrap();
+        assert!(!holds_home_branch(d.path(), "web", "7"));
+        std::fs::write(crate::link_state::path(d.path(), "web", "7"), "{bad").unwrap();
+        assert!(
+            holds_home_branch(d.path(), "web", "7"),
+            "an unreadable state holds"
+        );
+    }
+
+    #[test]
+    fn a_finished_set_releases_its_linked_branches_and_forgets_its_state() {
+        let d = tempfile::tempdir().unwrap();
+        let camp = repo(d.path(), "camp", "main");
+        let cfg = config(d.path(), &camp);
+        let memory = d.path().join("memory");
+        let mut st = prepare(
+            &cfg,
+            &memory,
+            "web",
+            "7",
+            "feature#7-feed",
+            &["camp".to_string()],
+        )
+        .unwrap();
+        sh(Path::new(&camp), &["branch", "feature#7-feed"]);
+        for r in &mut st.repos {
+            r.status = RepoStatus::MrOpened;
+            r.mr_url = Some(format!("https://g/{}/-/merge_requests/3", r.alias));
+        }
+        crate::link_state::save(&memory, &st).unwrap();
+
+        let mut log = Vec::new();
+        sweep_linked_sets(
+            &cfg,
+            &memory,
+            &mut |r| Ok((r.alias == "web").then_some(RepoStatus::Merged)),
+            &mut |l| log.push(l.to_string()),
+        );
+        let kept = crate::link_state::load(&memory, "web", "7")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            kept.repo("web").unwrap().status,
+            RepoStatus::Merged,
+            "progress is saved"
+        );
+        assert!(!sh(Path::new(&camp), &["branch", "--list", "feature#7-feed"]).is_empty());
+
+        sweep_linked_sets(
+            &cfg,
+            &memory,
+            &mut |_| Ok(Some(RepoStatus::Closed)),
+            &mut |l| log.push(l.to_string()),
+        );
+        assert!(sh(Path::new(&camp), &["branch", "--list", "feature#7-feed"]).is_empty());
+        assert!(crate::linked_branches::claims(&camp).unwrap().is_empty());
+        assert_eq!(crate::link_state::load(&memory, "web", "7").unwrap(), None);
+        assert!(
+            log.iter()
+                .any(|l| l.contains("deleted feature#7-feed (camp")),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn a_kept_linked_branch_keeps_the_state_for_the_next_sweep() {
+        let d = tempfile::tempdir().unwrap();
+        let camp = repo(d.path(), "camp", "main");
+        let cfg = config(d.path(), &camp);
+        let memory = d.path().join("memory");
+        prepare(
+            &cfg,
+            &memory,
+            "web",
+            "7",
+            "feature#7-feed",
+            &["camp".to_string()],
+        )
+        .unwrap();
+        let root = d.path().join("wt").display().to_string();
+        let (wt, _) =
+            crate::worktree::new_linked_worktree(&camp, "main", "web", "7", &root).unwrap();
+        std::fs::write(Path::new(&wt).join("wip.txt"), "x").unwrap();
+        let mut st = crate::link_state::load(&memory, "web", "7")
+            .unwrap()
+            .unwrap();
+        for r in &mut st.repos {
+            r.status = RepoStatus::Closed;
+        }
+        crate::link_state::save(&memory, &st).unwrap();
+        let mut log = Vec::new();
+        sweep_linked_sets(&cfg, &memory, &mut |_| Ok(None), &mut |l| {
+            log.push(l.to_string())
+        });
+        assert!(Path::new(&wt).is_dir());
+        assert!(crate::link_state::load(&memory, "web", "7")
+            .unwrap()
+            .is_some());
+        assert!(
+            log.iter().any(|l| l.contains("kept feature#7-feed (camp)")),
+            "{log:?}"
         );
     }
 
