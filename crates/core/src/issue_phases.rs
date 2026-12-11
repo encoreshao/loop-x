@@ -4,7 +4,8 @@
 //! that runs afterwards is the reviewer.
 
 use crate::issue_runner::{
-    AgentError, AgentOutput, InvokeRequest, Invoker, PhaseCall, USAGE_LIMIT_PREFIX,
+    AgentError, AgentOutput, InvokeRequest, Invoker, LinkedCall, LinkedRepo, PhaseCall,
+    USAGE_LIMIT_PREFIX,
 };
 use crate::loop_definition::{IssuePhases, IssueRole};
 use serde_json::{json, Value};
@@ -66,49 +67,19 @@ pub fn run(p: &Phased<'_>, base: &InvokeRequest) -> Result<AgentOutput, AgentErr
                 handoff: &Value,
                 feedback: Option<String>|
      -> Result<Option<AgentOutput>, AgentError> {
-        let seconds_left = base.timeout_seconds - started.elapsed().as_secs_f64();
-        let budget_left = base.max_budget_usd.map(|cap| cap - spend.spent());
-        if seconds_left < MIN_CALL_SECONDS || budget_left.is_some_and(|b| b < MIN_CALL_USD) {
-            (p.log)(&format!(
-                "phased fix: no time or budget left for the {role:?} ({seconds_left:.0}s, ${:.2})",
-                budget_left.unwrap_or(f64::INFINITY)
-            ));
-            return Ok(None);
-        }
-        let model = p.phases.model_for(role).map(str::to_owned);
-        (p.log)(&format!(
-            "phased fix {} #{}: {role:?} on {}",
-            base.alias,
-            base.issue_iid,
-            model.as_deref().unwrap_or("the default model")
-        ));
-        let mut req = base.clone();
-        req.phase = Some(PhaseCall {
-            role,
-            model,
-            plan: plan.clone(),
-            handoff: handoff.clone(),
-            linked: None,
-        });
-        req.feedback = feedback;
-        req.max_budget_usd = budget_left;
-        req.timeout_seconds = seconds_left;
-        match (p.invoker)(&req) {
-            Ok(out) => {
-                spend.costs.push(out.cost_usd);
-                spend.usages.push(out.usage.clone());
-                spend.text = out.text.clone();
-                Ok(Some(out))
-            }
-            Err(e) => {
-                spend.costs.push(e.cost_usd);
-                Err(AgentError {
-                    session: None,
-                    message: e.message,
-                    cost_usd: crate::issue_runner::sum_or_none(&spend.costs),
-                })
-            }
-        }
+        call_phase(
+            p,
+            base,
+            started,
+            spend,
+            Call {
+                role,
+                plan,
+                handoff,
+                feedback,
+                linked: None,
+            },
+        )
     };
 
     let plan = match read_json(&plan_path(p.handoff)) {
@@ -194,6 +165,399 @@ pub fn run(p: &Phased<'_>, base: &InvokeRequest) -> Result<AgentOutput, AgentErr
         feedback = Some(tester_feedback(base.feedback.as_deref(), &verdict));
     }
     Ok(spend.output())
+}
+
+struct Call<'a> {
+    role: IssueRole,
+    plan: &'a Value,
+    handoff: &'a Value,
+    feedback: Option<String>,
+    linked: Option<LinkedCall>,
+}
+
+/// One phase session, unless too little time or budget is left (`Ok(None)`).
+fn call_phase(
+    p: &Phased<'_>,
+    base: &InvokeRequest,
+    started: Instant,
+    spend: &mut Spend,
+    c: Call<'_>,
+) -> Result<Option<AgentOutput>, AgentError> {
+    let seconds_left = base.timeout_seconds - started.elapsed().as_secs_f64();
+    let budget_left = base.max_budget_usd.map(|cap| cap - spend.spent());
+    if seconds_left < MIN_CALL_SECONDS || budget_left.is_some_and(|b| b < MIN_CALL_USD) {
+        (p.log)(&format!(
+            "phased fix: no time or budget left for the {:?} ({seconds_left:.0}s, ${:.2})",
+            c.role,
+            budget_left.unwrap_or(f64::INFINITY)
+        ));
+        return Ok(None);
+    }
+    let model = p.phases.model_for(c.role).map(str::to_owned);
+    (p.log)(&format!(
+        "phased fix {} #{}: {:?}{} on {}",
+        base.alias,
+        base.issue_iid,
+        c.role,
+        c.linked
+            .as_ref()
+            .and_then(|l| l.alias.as_deref())
+            .map(|a| format!(" for {a}"))
+            .unwrap_or_default(),
+        model.as_deref().unwrap_or("the default model")
+    ));
+    let mut req = base.clone();
+    req.phase = Some(PhaseCall {
+        role: c.role,
+        model,
+        plan: c.plan.clone(),
+        handoff: c.handoff.clone(),
+        linked: c.linked,
+    });
+    req.feedback = c.feedback;
+    req.max_budget_usd = budget_left;
+    req.timeout_seconds = seconds_left;
+    match (p.invoker)(&req) {
+        Ok(out) => {
+            spend.costs.push(out.cost_usd);
+            spend.usages.push(out.usage.clone());
+            spend.text = out.text.clone();
+            Ok(Some(out))
+        }
+        Err(e) => {
+            spend.costs.push(e.cost_usd);
+            Err(AgentError {
+                session: None,
+                message: e.message,
+                cost_usd: crate::issue_runner::sum_or_none(&spend.costs),
+            })
+        }
+    }
+}
+
+/// What a linked issue's phased run needs beyond a single repository's.
+pub struct LinkedRun<'a> {
+    pub cfg: &'a crate::config::Config,
+    pub memory_root: &'a Path,
+    pub home: &'a str,
+    /// The linked aliases, the home one excluded.
+    pub linked: &'a [String],
+    pub worktree_root: &'a str,
+    pub repo_root: &'a Path,
+    pub run_id: &'a str,
+    /// On a retry, the repositories whose checks failed; `None` codes them all.
+    pub retry: Option<Vec<String>>,
+}
+
+/// Where a linked run records why it stopped before coding: `{"reason", "detail"}`.
+pub fn linked_error_path(handoff: &Path) -> PathBuf {
+    handoff.with_extension("linked-error.json")
+}
+
+fn local_path(cfg: &crate::config::Config, alias: &str) -> Option<String> {
+    cfg.project(alias)
+        .ok()?
+        .get("local_path")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+}
+
+/// Runs one attempt of a linked issue: the planner plans every repository,
+/// the loop creates the linked worktrees, then one coder and tester per
+/// repository in dependency order. A linked repository whose coder hands off
+/// anything but a fix makes that handoff the issue's.
+pub fn run_linked(
+    p: &Phased<'_>,
+    base: &InvokeRequest,
+    l: &LinkedRun<'_>,
+) -> Result<AgentOutput, AgentError> {
+    let started = Instant::now();
+    let mut spend = Spend::default();
+    let repos: Vec<LinkedRepo> = l
+        .linked
+        .iter()
+        .map(|a| LinkedRepo {
+            alias: a.clone(),
+            local_path: local_path(l.cfg, a).unwrap_or_default(),
+        })
+        .collect();
+    let linked_call = |alias: Option<&str>, handoff: Option<PathBuf>, contract: &str| LinkedCall {
+        home: l.home.to_string(),
+        repos: repos.clone(),
+        alias: alias.map(str::to_owned),
+        handoff,
+        contract: contract.to_string(),
+    };
+    let plan = match read_json(&plan_path(p.handoff)).filter(|plan| plan.get("repos").is_some()) {
+        Some(plan) => plan,
+        None => {
+            let _ = std::fs::remove_file(linked_error_path(p.handoff));
+            let planned = call_phase(
+                p,
+                base,
+                started,
+                &mut spend,
+                Call {
+                    role: IssueRole::Planner,
+                    plan: &Value::Null,
+                    handoff: &Value::Null,
+                    feedback: base.feedback.clone(),
+                    linked: Some(linked_call(None, None, "")),
+                },
+            )?;
+            if planned.is_none() {
+                return Ok(spend.output());
+            }
+            let Some(handoff) = read_json(p.handoff).filter(|h| action(h) == "plan") else {
+                return Ok(spend.output());
+            };
+            if let Err(why) = check_plan(&handoff, &base.issue_iid) {
+                (p.log)(&format!("phased fix: unusable plan: {why}"));
+                return Ok(spend.output());
+            }
+            match prepare_linked_plan(handoff, l, &base.issue_iid) {
+                Ok(plan) => {
+                    if let Err(e) = std::fs::write(plan_path(p.handoff), plan.to_string()) {
+                        (p.log)(&format!("phased fix: cannot keep the plan: {e}"));
+                    }
+                    plan
+                }
+                Err((reason, detail)) => {
+                    (p.log)(&format!("linked fix: {reason}: {detail}"));
+                    let _ = std::fs::write(
+                        linked_error_path(p.handoff),
+                        json!({"reason": reason, "detail": detail}).to_string(),
+                    );
+                    return Ok(spend.output());
+                }
+            }
+        }
+    };
+    let contract = plan
+        .get("contract")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    for alias in crate::linked_run::coder_order(&plan, l.home) {
+        if l.retry.as_ref().is_some_and(|r| !r.contains(&alias)) {
+            continue;
+        }
+        let path = if alias == l.home {
+            p.handoff.to_path_buf()
+        } else {
+            crate::linked_run::linked_handoff_path(
+                l.run_id,
+                l.home,
+                &base.issue_iid,
+                &alias,
+                l.repo_root,
+            )
+        };
+        let entry = repo_plan(&plan, &alias);
+        let call = || linked_call(Some(&alias), Some(path.clone()), &contract);
+        let mut feedback = base.feedback.clone();
+        let mut fixed = false;
+        for round in 1..=CODER_ROUNDS {
+            let _ = std::fs::remove_file(&path);
+            let coded = call_phase(
+                p,
+                base,
+                started,
+                &mut spend,
+                Call {
+                    role: IssueRole::Coder,
+                    plan: &entry,
+                    handoff: &Value::Null,
+                    feedback: feedback.clone(),
+                    linked: Some(call()),
+                },
+            )?;
+            if coded.is_none() {
+                return Ok(spend.output());
+            }
+            let Some(fix) = read_json(&path).filter(|h| action(h) == "fix") else {
+                break;
+            };
+            let Some(work_dir) = work_dir(&fix, &entry) else {
+                break;
+            };
+            let before = GitState::read(&work_dir);
+            let tested = call_phase(
+                p,
+                base,
+                started,
+                &mut spend,
+                Call {
+                    role: IssueRole::Tester,
+                    plan: &entry,
+                    handoff: &fix,
+                    feedback: None,
+                    linked: Some(call()),
+                },
+            );
+            let tested = match tested {
+                Ok(Some(out)) => out,
+                Ok(None) => return Ok(spend.output()),
+                Err(e) if e.message.starts_with(USAGE_LIMIT_PREFIX) => return Err(e),
+                Err(e) => {
+                    (p.log)(&format!(
+                        "phased fix: the tester failed for {alias}, the gates decide: {}",
+                        e.message
+                    ));
+                    fixed = true;
+                    break;
+                }
+            };
+            if let Some(before) = &before {
+                if let Err(why) = keep_tests_only(&work_dir, before) {
+                    (p.log)(&format!("phased fix: tester changes discarded: {why}"));
+                    return Ok(spend.output());
+                }
+            }
+            let Some(verdict) = parse_verdict(&tested.text) else {
+                (p.log)("phased fix: the tester's reply has no verdict, the gates decide");
+                fixed = true;
+                break;
+            };
+            let passed = verdict.get("verdict").and_then(Value::as_str) == Some("pass");
+            if passed || round == CODER_ROUNDS {
+                record_verdict(&path, &verdict, passed);
+                fixed = true;
+                break;
+            }
+            feedback = Some(tester_feedback(base.feedback.as_deref(), &verdict));
+        }
+        if !fixed {
+            if alias != l.home {
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        let _ = std::fs::write(p.handoff, bytes);
+                    }
+                    Err(_) => {
+                        let _ = std::fs::remove_file(p.handoff);
+                    }
+                }
+            }
+            return Ok(spend.output());
+        }
+    }
+    Ok(spend.output())
+}
+
+/// One repository's part of the plan, as a coder's plan: its entry with the
+/// shared root cause, approach and contract.
+fn repo_plan(plan: &Value, alias: &str) -> Value {
+    let mut entry = plan
+        .get("repos")
+        .and_then(Value::as_array)
+        .and_then(|r| {
+            r.iter()
+                .find(|e| e.get("alias").and_then(Value::as_str) == Some(alias))
+        })
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    for key in ["root_cause", "approach", "contract", "ui_change"] {
+        if let Some(v) = plan.get(key) {
+            entry[key] = v.clone();
+        }
+    }
+    entry["action"] = json!("plan");
+    entry
+}
+
+/// Claims the shared branch, creates the linked worktrees, fills each plan
+/// entry's `work_dir`, `branch` and `target_branch`, and checks the result.
+fn prepare_linked_plan(
+    mut plan: Value,
+    l: &LinkedRun<'_>,
+    issue_iid: &str,
+) -> Result<Value, (&'static str, String)> {
+    use crate::link_state::RepoStatus;
+    let text = |k: &str| {
+        plan.get(k)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let (home_dir, branch, home_target) = (text("work_dir"), text("branch"), text("target_branch"));
+    let mut state =
+        crate::linked_run::prepare(l.cfg, l.memory_root, l.home, issue_iid, &branch, l.linked)
+            .map_err(|e| match e {
+                crate::linked_run::PrepareError::BranchConflict { alias, message } => {
+                    ("linked_branch_conflict", format!("{alias}: {message}"))
+                }
+                crate::linked_run::PrepareError::Other(m) => ("linked_prepare_failed", m),
+            })?;
+    let Some(entries) = plan.get_mut("repos").and_then(Value::as_array_mut) else {
+        return Err(("linked_plan_invalid", "the plan has no repos".into()));
+    };
+    for entry in entries.iter_mut() {
+        let alias = entry
+            .get("alias")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let has_steps = entry
+            .get("steps")
+            .and_then(Value::as_array)
+            .is_some_and(|s| !s.is_empty());
+        if alias == l.home {
+            entry["work_dir"] = json!(home_dir);
+            entry["branch"] = json!(branch);
+            entry["target_branch"] = json!(home_target);
+            if !has_steps {
+                return Err((
+                    "linked_plan_invalid",
+                    format!("`{alias}` (the issue's own project) has no steps"),
+                ));
+            }
+            continue;
+        }
+        if !l.linked.contains(&alias) {
+            continue;
+        }
+        if !has_steps {
+            if let Some(r) = state.repo_mut(&alias) {
+                r.status = RepoStatus::Skipped;
+                r.reason = entry
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+            }
+            continue;
+        }
+        let project = l
+            .cfg
+            .project(&alias)
+            .map_err(|e| ("linked_worktree_failed", format!("{alias}: {e}")))?;
+        let checkout = project
+            .get("local_path")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        let Some(target) = project.get("target_branch").and_then(Value::as_str) else {
+            return Err((
+                "linked_worktree_failed",
+                format!("{alias}: no target_branch in projects.json"),
+            ));
+        };
+        let (dir, linked_branch) = crate::worktree::new_linked_worktree(
+            checkout,
+            target,
+            l.home,
+            issue_iid,
+            l.worktree_root,
+        )
+        .map_err(|f| ("linked_worktree_failed", format!("{alias}: {}", f.message)))?;
+        entry["work_dir"] = json!(dir);
+        entry["branch"] = json!(linked_branch);
+        entry["target_branch"] = json!(target);
+        if let Some(r) = state.repo_mut(&alias) {
+            r.work_dir = Some(dir);
+        }
+    }
+    crate::link_state::save(l.memory_root, &state).map_err(|e| ("linked_prepare_failed", e))?;
+    crate::linked_run::check_linked_plan(&plan, &state).map_err(|e| ("linked_plan_invalid", e))?;
+    Ok(plan)
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -488,6 +852,342 @@ mod tests {
         json!({"action": "plan", "work_dir": work.display().to_string(), "branch": "bug#7-x",
                "target_branch": "main", "steps": ["fix app.py"],
                "acceptance_criteria": [{"id": "AC1", "statement": "s", "test": "tests/test_app.py::t"}]})
+    }
+
+    struct LinkedFixture {
+        _d: tempfile::TempDir,
+        cfg: crate::config::Config,
+        memory: PathBuf,
+        wt_root: String,
+        repo_root: PathBuf,
+        web: PathBuf,
+        camp: String,
+        handoff: PathBuf,
+    }
+
+    fn with_origin(d: &Path, name: &str) -> String {
+        let origin = d.join(format!("{name}.git"));
+        std::fs::create_dir(&origin).unwrap();
+        sh_git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        let local = d.join(name);
+        std::fs::create_dir(&local).unwrap();
+        sh_git(&local, &["init", "-q", "-b", "main"]);
+        commit(&local, "app.py", "a\n");
+        sh_git(
+            &local,
+            &["remote", "add", "origin", &origin.display().to_string()],
+        );
+        sh_git(&local, &["push", "-q", "origin", "main"]);
+        local.display().to_string()
+    }
+
+    fn linked_fixture() -> LinkedFixture {
+        let d = tempfile::tempdir().unwrap();
+        let web = d.path().join("wt/web-issue-7");
+        std::fs::create_dir_all(&web).unwrap();
+        sh_git(&web, &["init", "-q", "-b", "bug#7-x"]);
+        commit(&web, "app.py", "a\n");
+        let camp = with_origin(d.path(), "camp");
+        let cfg_path = d.path().join("projects.json");
+        std::fs::write(
+            &cfg_path,
+            json!({"gitlab_instance": "g", "assignee_username": "me", "worktree_root": "/wt",
+                   "projects": {"web": {"project_id": "g/web", "local_path": "/c/web", "related_projects": ["camp"]},
+                                "camp": {"project_id": "g/camp", "local_path": camp, "target_branch": "main"}}})
+            .to_string(),
+        )
+        .unwrap();
+        let repo_root = d.path().join("loop");
+        let handoff = repo_root.join("outputs/handoffs/r/web-7.json");
+        std::fs::create_dir_all(handoff.parent().unwrap()).unwrap();
+        LinkedFixture {
+            cfg: crate::config::Config::load(&cfg_path).unwrap(),
+            memory: d.path().join("memory"),
+            wt_root: d.path().join("wt").display().to_string(),
+            repo_root,
+            web,
+            camp,
+            handoff,
+            _d: d,
+        }
+    }
+
+    fn linked_plan(f: &LinkedFixture, camp_steps: Value) -> Value {
+        let mut p = plan(&f.web);
+        p["contract"] = json!("items carry a tag");
+        p["repos"] = json!([
+            {"alias": "camp", "depends_on": ["web"], "steps": camp_steps, "reason": "nothing to read",
+             "acceptance_criteria": [{"id": "AC1", "statement": "s", "test": "t"}]},
+            {"alias": "web", "depends_on": [], "steps": ["add tag"],
+             "acceptance_criteria": [{"id": "AC1", "statement": "s", "test": "t"}]}]);
+        p
+    }
+
+    type LinkedSeen = Arc<Mutex<Vec<(IssueRole, Option<String>)>>>;
+
+    /// A planner that writes `plan`, coders that commit and hand off a fix in
+    /// their own work dir, and testers that pass (or fail `camp` once when `fail_camp`).
+    fn linked_invoker(
+        seen: &LinkedSeen,
+        home_handoff: PathBuf,
+        plan: Value,
+        fail_camp: bool,
+    ) -> Invoker {
+        let seen = seen.clone();
+        Arc::new(move |req: &InvokeRequest| {
+            let call = req.phase.as_ref().unwrap();
+            let linked = call.linked.as_ref().expect("a linked call");
+            seen.lock().unwrap().push((call.role, linked.alias.clone()));
+            let text = match call.role {
+                IssueRole::Planner => {
+                    assert_eq!(linked.repos[0].alias, "camp");
+                    std::fs::write(&home_handoff, plan.to_string()).unwrap();
+                    String::new()
+                }
+                IssueRole::Coder => {
+                    let work = call.plan["work_dir"].as_str().unwrap();
+                    assert_eq!(call.plan["branch"], "bug#7-x");
+                    assert_eq!(linked.contract, "items carry a tag");
+                    let n = seen.lock().unwrap().len();
+                    commit(
+                        Path::new(work),
+                        "fix.py",
+                        &format!("{:?} {n}", req.feedback),
+                    );
+                    let out = linked.handoff.clone().unwrap();
+                    std::fs::write(
+                        &out,
+                        json!({"action": "fix", "branch": "bug#7-x",
+                        "verification": {"cwd": work, "test": "pytest"}})
+                        .to_string(),
+                    )
+                    .unwrap();
+                    String::new()
+                }
+                IssueRole::Tester => {
+                    let n = seen
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .filter(|c| c == &&(IssueRole::Tester, Some("camp".into())))
+                        .count();
+                    if fail_camp && linked.alias.as_deref() == Some("camp") && n == 1 {
+                        r#"{"verdict": "fail", "summary": "no tag", "failures": ["AC1"]}"#.into()
+                    } else {
+                        r#"{"verdict": "pass", "summary": "ok"}"#.into()
+                    }
+                }
+            };
+            Ok(AgentOutput {
+                session: None,
+                cost_usd: Some(0.1),
+                usage: None,
+                text,
+            })
+        })
+    }
+
+    fn run_linked_with(
+        f: &LinkedFixture,
+        invoker: &Invoker,
+        retry: Option<Vec<String>>,
+    ) -> AgentOutput {
+        let linked = vec!["camp".to_string()];
+        run_linked(
+            &Phased {
+                invoker,
+                phases: &phases(),
+                handoff: &f.handoff,
+                log: &|_| {},
+            },
+            &base(),
+            &LinkedRun {
+                cfg: &f.cfg,
+                memory_root: &f.memory,
+                home: "web",
+                linked: &linked,
+                worktree_root: &f.wt_root,
+                repo_root: &f.repo_root,
+                run_id: "r",
+                retry,
+            },
+        )
+        .unwrap()
+    }
+
+    fn camp_handoff(f: &LinkedFixture) -> PathBuf {
+        crate::linked_run::linked_handoff_path("r", "web", "7", "camp", &f.repo_root)
+    }
+
+    #[test]
+    fn a_linked_run_plans_once_and_codes_each_repo_in_order() {
+        let f = linked_fixture();
+        let seen = LinkedSeen::default();
+        let inv = linked_invoker(
+            &seen,
+            f.handoff.clone(),
+            linked_plan(&f, json!(["read tag"])),
+            false,
+        );
+        run_linked_with(&f, &inv, None);
+        let web = Some("web".to_string());
+        let camp = Some("camp".to_string());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                (IssueRole::Planner, None),
+                (IssueRole::Coder, web.clone()),
+                (IssueRole::Tester, web),
+                (IssueRole::Coder, camp.clone()),
+                (IssueRole::Tester, camp),
+            ]
+        );
+        let state = crate::link_state::load(&f.memory, "web", "7")
+            .unwrap()
+            .unwrap();
+        let wt = state.repo("camp").unwrap().work_dir.clone().unwrap();
+        assert!(Path::new(&wt).join("fix.py").exists());
+        assert_eq!(
+            read_json(&camp_handoff(&f)).unwrap()["tester"]["verdict"],
+            "pass"
+        );
+        assert_eq!(read_json(&f.handoff).unwrap()["action"], "fix");
+        let kept = read_json(&plan_path(&f.handoff)).unwrap();
+        assert_eq!(kept["repos"][0]["work_dir"], json!(wt));
+    }
+
+    #[test]
+    fn a_skipped_repo_gets_no_worktree_and_no_coder() {
+        let f = linked_fixture();
+        let seen = LinkedSeen::default();
+        let inv = linked_invoker(&seen, f.handoff.clone(), linked_plan(&f, json!([])), false);
+        run_linked_with(&f, &inv, None);
+        let roles: Vec<_> = seen.lock().unwrap().iter().map(|c| c.1.clone()).collect();
+        assert_eq!(roles, [None, Some("web".into()), Some("web".into())]);
+        let state = crate::link_state::load(&f.memory, "web", "7")
+            .unwrap()
+            .unwrap();
+        let camp = state.repo("camp").unwrap();
+        assert_eq!(camp.status, crate::link_state::RepoStatus::Skipped);
+        assert_eq!(camp.reason.as_deref(), Some("nothing to read"));
+        assert!(!Path::new(&f.wt_root).join("camp-web-issue-7").exists());
+    }
+
+    #[test]
+    fn a_failing_tester_sends_only_that_repo_back_to_its_coder() {
+        let f = linked_fixture();
+        let seen = LinkedSeen::default();
+        let inv = linked_invoker(
+            &seen,
+            f.handoff.clone(),
+            linked_plan(&f, json!(["read tag"])),
+            true,
+        );
+        run_linked_with(&f, &inv, None);
+        let coders: Vec<_> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.0 == IssueRole::Coder)
+            .map(|c| c.1.clone().unwrap())
+            .collect();
+        assert_eq!(coders, ["web", "camp", "camp"]);
+    }
+
+    #[test]
+    fn a_retry_reruns_only_the_named_repos() {
+        let f = linked_fixture();
+        let seen = LinkedSeen::default();
+        let inv = linked_invoker(
+            &seen,
+            f.handoff.clone(),
+            linked_plan(&f, json!(["read tag"])),
+            false,
+        );
+        run_linked_with(&f, &inv, None);
+        seen.lock().unwrap().clear();
+        run_linked_with(&f, &inv, Some(vec!["camp".into()]));
+        let calls: Vec<_> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| (c.0, c.1.clone().unwrap()))
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (IssueRole::Coder, "camp".to_string()),
+                (IssueRole::Tester, "camp".to_string())
+            ]
+        );
+        assert_eq!(
+            read_json(&f.handoff).unwrap()["action"],
+            "fix",
+            "the home fix stays"
+        );
+    }
+
+    #[test]
+    fn a_branch_conflict_stops_after_the_planner() {
+        let f = linked_fixture();
+        sh_git(Path::new(&f.camp), &["branch", "bug#7-x"]);
+        let seen = LinkedSeen::default();
+        let inv = linked_invoker(
+            &seen,
+            f.handoff.clone(),
+            linked_plan(&f, json!(["read tag"])),
+            false,
+        );
+        run_linked_with(&f, &inv, None);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let err = read_json(&linked_error_path(&f.handoff)).unwrap();
+        assert_eq!(err["reason"], "linked_branch_conflict");
+        assert!(err["detail"].as_str().unwrap().contains("camp"), "{err}");
+    }
+
+    #[test]
+    fn an_invalid_multi_repo_plan_stops_before_coding() {
+        let f = linked_fixture();
+        let mut p = linked_plan(&f, json!(["read tag"]));
+        p["contract"] = json!("");
+        let seen = LinkedSeen::default();
+        let inv = linked_invoker(&seen, f.handoff.clone(), p, false);
+        run_linked_with(&f, &inv, None);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        let err = read_json(&linked_error_path(&f.handoff)).unwrap();
+        assert_eq!(err["reason"], "linked_plan_invalid");
+        assert!(
+            err["detail"].as_str().unwrap().contains("contract"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_linked_coder_that_escalates_replaces_the_home_handoff() {
+        let f = linked_fixture();
+        let seen = LinkedSeen::default();
+        let plan = linked_plan(&f, json!(["read tag"]));
+        let inner = linked_invoker(&seen, f.handoff.clone(), plan, false);
+        let inv: Invoker = Arc::new(move |req: &InvokeRequest| {
+            let call = req.phase.as_ref().unwrap();
+            let l = call.linked.as_ref().unwrap();
+            if call.role == IssueRole::Coder && l.alias.as_deref() == Some("camp") {
+                std::fs::write(
+                    l.handoff.as_ref().unwrap(),
+                    json!({"action": "escalate", "question": "which tag?"}).to_string(),
+                )
+                .unwrap();
+                return Ok(AgentOutput {
+                    session: None,
+                    cost_usd: None,
+                    usage: None,
+                    text: String::new(),
+                });
+            }
+            inner(req)
+        });
+        run_linked_with(&f, &inv, None);
+        assert_eq!(read_json(&f.handoff).unwrap()["action"], "escalate");
     }
 
     #[test]
