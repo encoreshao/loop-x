@@ -1593,8 +1593,13 @@ fn failed_commands(evidence: &Value) -> Option<Vec<(String, String, bool)>> {
 /// Failure feedback for the next attempt: each failed check under its own
 /// heading with its output tail (commands keep their `$ <command>` lines), bounded.
 pub fn format_feedback(previous: &IterationResult) -> String {
+    format_results_feedback(&previous.verification_results)
+}
+
+/// [`format_feedback`] for a list of check results.
+pub fn format_results_feedback(results: &[crate::loop_result::VerificationResult]) -> String {
     let mut parts: Vec<String> = Vec::new();
-    for r in previous.verification_results.iter().filter(|r| !r.passed) {
+    for r in results.iter().filter(|r| !r.passed) {
         let gate = r.evidence.get("gate").and_then(Value::as_str);
         let title = match gate {
             Some("review") => "Pre-MR review",

@@ -207,9 +207,193 @@ pub fn prepare(
     Ok(state)
 }
 
+/// Each repository's check results; the set passes only when every repository does.
+pub struct LinkedChecks {
+    repos: Vec<(String, Vec<crate::loop_result::VerificationResult>)>,
+}
+
+impl LinkedChecks {
+    pub fn new(repos: Vec<(String, Vec<crate::loop_result::VerificationResult>)>) -> Self {
+        Self { repos }
+    }
+
+    pub fn all_passed(&self) -> bool {
+        self.failing().is_empty()
+    }
+
+    pub fn failing(&self) -> Vec<String> {
+        self.repos
+            .iter()
+            .filter(|(_, results)| results.iter().any(|r| !r.passed))
+            .map(|(alias, _)| alias.clone())
+            .collect()
+    }
+
+    /// The retry feedback for `alias`'s coder, when its checks failed.
+    pub fn feedback(&self, alias: &str) -> Option<String> {
+        let (_, results) = self.repos.iter().find(|(a, _)| a == alias)?;
+        results
+            .iter()
+            .any(|r| !r.passed)
+            .then(|| crate::issue_runner::format_results_feedback(results))
+    }
+}
+
+const REVIEW_FLOOR_CHARS: usize = 8_000;
+
+/// Every repository's diff under its own heading, within `cap` characters:
+/// each keeps up to 8 000, and the rest goes to the larger diffs by size.
+pub fn review_diffs(diffs: &[(String, String)], cap: usize) -> String {
+    let lens: Vec<usize> = diffs.iter().map(|(_, d)| d.chars().count()).collect();
+    let mut budget: Vec<usize> = lens.iter().map(|l| (*l).min(REVIEW_FLOOR_CHARS)).collect();
+    let given: usize = budget.iter().sum();
+    let rest = cap.saturating_sub(given);
+    let over: usize = lens.iter().zip(&budget).map(|(l, b)| l - b).sum();
+    if over > 0 {
+        for (b, l) in budget.iter_mut().zip(&lens) {
+            let extra = l - *b;
+            *b += (rest as u128 * extra as u128 / over as u128) as usize;
+            *b = (*b).min(*l);
+        }
+    }
+    diffs
+        .iter()
+        .zip(budget)
+        .map(|((alias, diff), keep)| {
+            let kept: String = diff.chars().take(keep).collect();
+            let cut = if keep < diff.chars().count() {
+                "\n[... diff truncated]"
+            } else {
+                ""
+            };
+            format!("## {alias}\n{kept}{cut}\n")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The repositories to open a merge request for: linked ones in `order`, the home one last.
+pub fn mr_open_order(state: &LinkState, order: &[String]) -> Vec<String> {
+    let opens = |alias: &str| {
+        state
+            .repo(alias)
+            .is_some_and(|r| matches!(r.status, RepoStatus::Verified | RepoStatus::MrOpened))
+    };
+    let mut out: Vec<String> = order
+        .iter()
+        .filter(|a| **a != state.home && opens(a))
+        .cloned()
+        .collect();
+    if opens(&state.home) {
+        out.push(state.home.clone());
+    }
+    out
+}
+
+fn related_section(state: &LinkState, alias: &str) -> String {
+    let lines: Vec<String> = state
+        .repos
+        .iter()
+        .filter(|r| r.alias != alias)
+        .filter_map(|r| Some(format!("- {}: {}", r.alias, r.mr_url.as_deref()?)))
+        .collect();
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("\n\n## Related merge requests\n{}", lines.join("\n"))
+    }
+}
+
+/// `alias`'s merge request description: the home one closes the issue, the
+/// others refer to it; both list the set's other merge requests.
+pub fn mr_description(
+    state: &LinkState,
+    alias: &str,
+    home_project_id: &str,
+    description: &str,
+) -> String {
+    let lead = if alias == state.home {
+        format!("Closes #{}", state.iid)
+    } else {
+        format!("Related to {home_project_id}#{}", state.iid)
+    };
+    format!(
+        "{lead}\n\n{}{}",
+        description.trim(),
+        related_section(state, alias)
+    )
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct OpenFailure {
+    pub alias: String,
+    pub detail: String,
+    /// The merge requests opened before it, by URL.
+    pub opened: Vec<String>,
+}
+
+/// Opens each repository's merge request in `order` through `open`, saving the
+/// state after each; stops at the first failure. A repository that already has
+/// its merge request is not opened again.
+pub fn open_merge_requests(
+    state: &mut LinkState,
+    memory_root: &Path,
+    order: &[String],
+    open: &mut dyn FnMut(&crate::link_state::RepoState) -> Result<String, String>,
+) -> Result<(), OpenFailure> {
+    let mut opened = Vec::new();
+    for alias in order {
+        let Some(repo) = state.repo(alias).cloned() else {
+            continue;
+        };
+        if repo.status == RepoStatus::MrOpened && repo.mr_url.is_some() {
+            continue;
+        }
+        let failure = |detail: String, opened: Vec<String>| OpenFailure {
+            alias: alias.clone(),
+            detail,
+            opened,
+        };
+        let url = open(&repo).map_err(|e| failure(e, opened.clone()))?;
+        if let Some(r) = state.repo_mut(alias) {
+            r.mr_url = Some(url.clone());
+            r.status = RepoStatus::MrOpened;
+        }
+        crate::link_state::save(memory_root, state).map_err(|e| failure(e, opened.clone()))?;
+        opened.push(url);
+    }
+    Ok(())
+}
+
+/// The one comment on the home issue: every repository's merge request and
+/// summary, or why it needed no change.
+pub fn issue_comment(state: &LinkState, summaries: &BTreeMap<String, String>) -> String {
+    let lines: Vec<String> = state
+        .repos
+        .iter()
+        .filter_map(|r| match (r.status, r.mr_url.as_deref()) {
+            (RepoStatus::Skipped, _) => Some(format!(
+                "- **{}**: no change needed - {}",
+                r.alias,
+                r.reason.as_deref().unwrap_or("")
+            )),
+            (_, Some(url)) => Some(match summaries.get(&r.alias) {
+                Some(s) => format!("- **{}**: {url} - {}", r.alias, s.trim()),
+                None => format!("- **{}**: {url}", r.alias),
+            }),
+            _ => None,
+        })
+        .collect();
+    format!(
+        "Done: one merge request per project.\n\n{}",
+        lines.join("\n")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::link_state::{LinkState, RepoStatus};
     use serde_json::json;
     use std::process::Command;
 
@@ -343,6 +527,171 @@ mod tests {
             {"alias": "beta", "depends_on": [], "steps": ["s"]},
             {"alias": "skip", "steps": [], "reason": "nothing"}]});
         assert_eq!(coder_order(&p, "web"), ["web", "api", "beta", "zeta"]);
+    }
+
+    fn result(passed: bool, output: &str) -> crate::loop_result::VerificationResult {
+        crate::loop_result::VerificationResult {
+            name: "project_commands".into(),
+            passed,
+            exit_code: Some(if passed { 0 } else { 1 }),
+            duration_ms: 1,
+            output: output.into(),
+            evidence: json!({"commands": [{"kind": "test", "command": "make test", "passed": passed, "output": output}]}),
+        }
+    }
+
+    #[test]
+    fn linked_checks_pass_only_together_and_feed_back_per_repo() {
+        let checks = LinkedChecks::new(vec![
+            ("web".into(), vec![result(true, "ok")]),
+            ("camp".into(), vec![result(false, "boom")]),
+        ]);
+        assert!(!checks.all_passed());
+        assert_eq!(checks.failing(), ["camp"]);
+        assert_eq!(checks.feedback("web"), None);
+        let fb = checks.feedback("camp").unwrap();
+        assert!(
+            fb.contains("### Project checks") && fb.contains("boom"),
+            "{fb}"
+        );
+        let ok = LinkedChecks::new(vec![("web".into(), vec![result(true, "ok")])]);
+        assert!(ok.all_passed() && ok.failing().is_empty());
+    }
+
+    #[test]
+    fn review_diffs_split_the_cap_by_size_with_a_floor() {
+        let big = "+".repeat(100_000);
+        let small = "-".repeat(1_000);
+        let text = review_diffs(
+            &[("web".into(), big), ("camp".into(), small.clone())],
+            60_000,
+        );
+        assert!(
+            text.contains("## web\n") && text.contains("## camp\n"),
+            "headings"
+        );
+        assert!(text.contains(&small), "a small diff is kept whole");
+        assert!(text.len() <= 60_000 + 200, "{}", text.len());
+        let web = text.split("## camp").next().unwrap();
+        assert!(
+            web.matches('+').count() >= 50_000,
+            "the big diff gets the rest"
+        );
+    }
+
+    fn opened(mut st: LinkState) -> LinkState {
+        for r in &mut st.repos {
+            r.status = RepoStatus::Verified;
+        }
+        st
+    }
+
+    #[test]
+    fn merge_requests_open_linked_first_and_home_last() {
+        let mut st = opened(LinkState::new(
+            "web",
+            "7",
+            "feature#7-feed",
+            &["camp".into(), "api".into()],
+        ));
+        st.repo_mut("api").unwrap().status = RepoStatus::Skipped;
+        assert_eq!(
+            mr_open_order(&st, &["web".into(), "camp".into()]),
+            ["camp", "web"]
+        );
+    }
+
+    #[test]
+    fn descriptions_close_the_home_issue_and_relate_the_others() {
+        let mut st = opened(state());
+        st.repo_mut("camp").unwrap().mr_url = Some("https://g/camp/-/merge_requests/4".into());
+        let home = mr_description(&st, "web", "g/web", "Adds the feed.");
+        assert!(home.starts_with("Closes #7\n\nAdds the feed."), "{home}");
+        assert!(
+            home.contains("## Related merge requests\n- camp: https://g/camp/-/merge_requests/4"),
+            "{home}"
+        );
+        let camp = mr_description(&st, "camp", "g/web", "Reads the feed.");
+        assert!(
+            camp.starts_with("Related to g/web#7\n\nReads the feed."),
+            "{camp}"
+        );
+        assert!(!camp.contains("Closes"), "{camp}");
+        assert!(!camp.contains("- camp:"), "{camp}");
+    }
+
+    #[test]
+    fn opening_stops_at_the_first_failure_and_a_rerun_opens_only_the_rest() {
+        let d = tempfile::tempdir().unwrap();
+        let mut st = opened(LinkState::new(
+            "web",
+            "7",
+            "feature#7-feed",
+            &["camp".into(), "api".into()],
+        ));
+        let order = vec!["api".to_string(), "camp".to_string(), "web".to_string()];
+        let mut asked = Vec::new();
+        let failure = open_merge_requests(&mut st, d.path(), &order, &mut |r| {
+            asked.push(r.alias.clone());
+            if r.alias == "camp" {
+                Err("push rejected".into())
+            } else {
+                Ok(format!("https://g/{}/-/merge_requests/1", r.alias))
+            }
+        })
+        .unwrap_err();
+        assert_eq!(asked, ["api", "camp"]);
+        assert_eq!(failure.alias, "camp");
+        assert_eq!(failure.detail, "push rejected");
+        assert_eq!(failure.opened, ["https://g/api/-/merge_requests/1"]);
+        let saved = crate::link_state::load(d.path(), "web", "7")
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.repo("api").unwrap().status, RepoStatus::MrOpened);
+        assert_eq!(saved.repo("camp").unwrap().status, RepoStatus::Verified);
+
+        let mut asked = Vec::new();
+        open_merge_requests(&mut st, d.path(), &order, &mut |r| {
+            asked.push(r.alias.clone());
+            Ok(format!("https://g/{}/-/merge_requests/2", r.alias))
+        })
+        .unwrap();
+        assert_eq!(asked, ["camp", "web"]);
+        assert!(st.repos.iter().all(|r| r.status == RepoStatus::MrOpened));
+    }
+
+    #[test]
+    fn the_issue_comment_lists_every_merge_request() {
+        let mut st = opened(LinkState::new(
+            "web",
+            "7",
+            "feature#7-feed",
+            &["camp".into(), "api".into()],
+        ));
+        st.repo_mut("web").unwrap().mr_url = Some("https://g/web/-/merge_requests/1".into());
+        st.repo_mut("camp").unwrap().mr_url = Some("https://g/camp/-/merge_requests/2".into());
+        let api = st.repo_mut("api").unwrap();
+        api.status = RepoStatus::Skipped;
+        api.reason = Some("already returns the field".into());
+        let summaries: BTreeMap<String, String> = [
+            ("web".to_string(), "Adds GET /feed.".to_string()),
+            ("camp".to_string(), "Scrapes it.".to_string()),
+        ]
+        .into();
+        let c = issue_comment(&st, &summaries);
+        assert!(c.starts_with("Done: one merge request per project."), "{c}");
+        assert!(
+            c.contains("- **web**: https://g/web/-/merge_requests/1 - Adds GET /feed."),
+            "{c}"
+        );
+        assert!(
+            c.contains("- **camp**: https://g/camp/-/merge_requests/2 - Scrapes it."),
+            "{c}"
+        );
+        assert!(
+            c.contains("- **api**: no change needed - already returns the field"),
+            "{c}"
+        );
     }
 
     fn config(d: &Path, camp: &str) -> crate::config::Config {

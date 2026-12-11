@@ -329,6 +329,8 @@ pub struct IssueWork {
     pub config_path: Option<PathBuf>,
     project_fn: Option<ProjectFn>,
     worktree_root_fn: Option<WorktreeRootFn>,
+    /// Overrides the expected work dir (a linked repository's worktree).
+    work_dir: Option<PathBuf>,
 }
 
 pub enum WorkDir {
@@ -349,7 +351,13 @@ impl IssueWork {
             config_path: None,
             project_fn: None,
             worktree_root_fn: None,
+            work_dir: None,
         }
+    }
+
+    pub fn with_work_dir(mut self, dir: PathBuf) -> Self {
+        self.work_dir = Some(dir);
+        self
     }
 
     /// Replace the projects.json lookup (tests, or a caller with its own config).
@@ -387,8 +395,10 @@ impl IssueWork {
         if !crate::config::changes_code(&project) {
             return Ok(WorkDir::Vacuous("issues-only project - no code to verify"));
         }
-        let root = self.worktree_root()?;
-        let dir = expected_work_dir(&project, &root, &self.issue_iid);
+        let dir = match &self.work_dir {
+            Some(dir) => dir.clone(),
+            None => expected_work_dir(&project, &self.worktree_root()?, &self.issue_iid),
+        };
         if use_worktree(&project) && !dir.is_dir() {
             return Ok(WorkDir::Vacuous("no worktree - nothing to verify"));
         }
@@ -467,6 +477,11 @@ impl ProjectCommandsVerifier {
 
     pub fn with_config_path(mut self, path: Option<PathBuf>) -> Self {
         self.work.config_path = path;
+        self
+    }
+
+    pub fn with_work_dir(mut self, dir: PathBuf) -> Self {
+        self.work = self.work.with_work_dir(dir);
         self
     }
 
@@ -1197,6 +1212,31 @@ mod tests {
         assert!(is_allowed_path("src/a", &["src".into()]));
         assert!(!is_allowed_path("srcx/a", &["src".into()]));
         assert!(is_allowed_path("a.txt", &["a.txt".into()]));
+    }
+
+    #[test]
+    fn a_work_dir_override_runs_the_checks_there() {
+        let d = tempfile::tempdir().unwrap();
+        let linked = d.path().join("wt/camp-web-issue-7");
+        fs::create_dir_all(&linked).unwrap();
+        fs::write(linked.join("Makefile"), "test:\n\t@true\n").unwrap();
+        let handoff = d.path().join("web-7.camp.json");
+        fs::write(
+            &handoff,
+            json!({"action": "fix", "verification": {"cwd": linked.display().to_string(), "test": "make test"}})
+                .to_string(),
+        )
+        .unwrap();
+        let project = json!({"local_path": d.path().join("camp").display().to_string()});
+        let root = d.path().join("wt");
+        let v = ProjectCommandsVerifier::new("pc", "camp", 7, 30.0)
+            .with_project_fn(move |_| Ok(project.clone()))
+            .with_worktree_root_fn(move || Ok(root.clone()))
+            .with_handoff_path(Some(handoff))
+            .with_work_dir(linked.clone());
+        let r = v.run().unwrap();
+        assert!(r.passed, "{}", r.output);
+        assert_eq!(r.evidence["commands"][0]["command"], "make test");
     }
 
     fn pc_fixture(test_cmd: &str, lint_cmd: &str) -> (tempfile::TempDir, ProjectCommandsVerifier) {
