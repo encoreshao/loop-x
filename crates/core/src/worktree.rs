@@ -39,7 +39,28 @@ fn issue_number(issue_iid: &str) -> Result<u64, Failure> {
 
 /// Every local loop branch of `repo_path` with its issue number.
 fn local_issue_branches(repo_path: &str) -> Result<Vec<(u64, String)>, Failure> {
-    local_branches(repo_path, crate::providers::branch::issue_of_branch)
+    let claimed = claimed_branches(repo_path)?;
+    Ok(
+        local_branches(repo_path, crate::providers::branch::issue_of_branch)?
+            .into_iter()
+            .filter(|(_, b)| !claimed.contains(b))
+            .collect(),
+    )
+}
+
+fn claimed_branches(repo_path: &str) -> Result<std::collections::BTreeSet<String>, Failure> {
+    crate::linked_branches::claimed(repo_path)
+        .map_err(|e| Failure::new(format!("cannot read linked branch claims: {e}")))
+}
+
+fn unclaimed_name(base: String, claimed: &std::collections::BTreeSet<String>) -> String {
+    if !claimed.contains(&base) {
+        return base;
+    }
+    (2..)
+        .map(|k| format!("{base}-{k}"))
+        .find(|name| !claimed.contains(name))
+        .expect("an unclaimed suffix exists")
 }
 
 fn local_branches(
@@ -68,9 +89,11 @@ pub fn find_issue_branch(repo_path: &str, issue_iid: &str) -> Result<Option<Stri
 /// The branch for issue `issue_iid` on `origin`, if it was pushed.
 pub fn remote_issue_branch(repo_path: &str, issue_iid: &str) -> Result<Option<String>, Failure> {
     let n = issue_number(issue_iid)?;
+    let claimed = claimed_branches(repo_path)?;
     Ok(git_stdout(repo_path, &["ls-remote", "--heads", "origin"])?
         .lines()
         .filter_map(|l| l.split_whitespace().nth(1)?.strip_prefix("refs/heads/"))
+        .filter(|b| !claimed.contains(*b))
         .find(|b| crate::providers::branch::is_loop_branch(b, n))
         .map(str::to_string))
 }
@@ -87,10 +110,9 @@ fn branch_for_issue(
         return Ok(b);
     }
     let seed = seed.cloned().unwrap_or_default();
-    Ok(crate::providers::branch::new_branch_name(
-        n,
-        &seed.title,
-        &seed.labels,
+    Ok(unclaimed_name(
+        crate::providers::branch::new_branch_name(n, &seed.title, &seed.labels),
+        &claimed_branches(repo_path)?,
     ))
 }
 
@@ -802,7 +824,13 @@ fn is_dirty(dir: &str) -> Result<bool, Failure> {
 
 /// Every local issue branch of `repo_path`, by issue number.
 pub fn list_issue_branches(repo_path: &str) -> Result<Vec<LoopBranch>, Failure> {
-    list_branches(repo_path, crate::providers::branch::issue_of_branch)
+    let claimed = claimed_branches(repo_path)?;
+    Ok(
+        list_branches(repo_path, crate::providers::branch::issue_of_branch)?
+            .into_iter()
+            .filter(|b| !claimed.contains(&b.branch))
+            .collect(),
+    )
 }
 
 /// Every local `loop/mr-<iid>` branch of `repo_path`, by merge request number.
@@ -2140,6 +2168,93 @@ mod tests {
         let err = remove_issue_branch(&repo, "7").unwrap_err();
         assert!(err.message.contains("checked out"), "{}", err.message);
         assert_eq!(head(&repo), "feature#7");
+    }
+
+    fn link_claim(branch: &str, home: &str, iid: &str) -> crate::linked_branches::Claim {
+        crate::linked_branches::Claim {
+            branch: branch.into(),
+            home: home.into(),
+            iid: iid.into(),
+        }
+    }
+
+    #[test]
+    fn own_issue_lookups_skip_a_branch_claimed_by_a_link() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        sh(Path::new(&repo), &["branch", "feature#123-other-thing"]);
+        sh(
+            Path::new(&repo),
+            &["branch", "feature#123-add-listing-feed"],
+        );
+        crate::linked_branches::record(
+            &repo,
+            &link_claim("feature#123-add-listing-feed", "kurrant.web", "123"),
+        )
+        .unwrap();
+        assert_eq!(
+            find_issue_branch(&repo, "123").unwrap().as_deref(),
+            Some("feature#123-other-thing")
+        );
+        let listed: Vec<_> = list_issue_branches(&repo)
+            .unwrap()
+            .into_iter()
+            .filter(|b| b.iid == "123")
+            .map(|b| b.branch)
+            .collect();
+        assert_eq!(listed, ["feature#123-other-thing"]);
+        let mut asked = Vec::new();
+        let sweep = sweep_finished_issue_branches(&repo, &mut |iid, branch| {
+            asked.push((iid.to_string(), branch.to_string()));
+            true
+        })
+        .unwrap();
+        assert_eq!(sweep.removed, ["feature#123-other-thing"]);
+        assert_eq!(
+            asked,
+            [("123".to_string(), "feature#123-other-thing".to_string())]
+        );
+        assert!(branches(&repo).contains("feature#123-add-listing-feed"));
+        sh(
+            Path::new(&repo),
+            &["push", "-q", "origin", "feature#123-add-listing-feed"],
+        );
+        assert_eq!(remote_issue_branch(&repo, "123").unwrap(), None);
+    }
+
+    #[test]
+    fn a_new_own_branch_steps_around_a_claimed_name() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        crate::linked_branches::record(
+            &repo,
+            &link_claim("feature#7-add-listing-feed", "kurrant.web", "7"),
+        )
+        .unwrap();
+        let seed = BranchSeed {
+            title: "Add listing feed".into(),
+            labels: vec![],
+        };
+        let wt = new_worktree(&repo, "main", "7", &root, Some(&seed)).unwrap();
+        assert_eq!(head(&wt), "feature#7-add-listing-feed-2");
+        crate::linked_branches::record(&repo, &link_claim("feature#8", "h", "8")).unwrap();
+        let wt8 = new_worktree(&repo, "main", "8", &root, None).unwrap();
+        assert_eq!(head(&wt8), "feature#8-2");
+    }
+
+    #[test]
+    fn a_corrupt_claim_file_stops_own_issue_lookups() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        std::fs::write(
+            crate::linked_branches::claims_path(&repo).unwrap(),
+            "{not json",
+        )
+        .unwrap();
+        let e = find_issue_branch(&repo, "1").unwrap_err();
+        assert!(e.message.contains("linked branch claims"), "{}", e.message);
+        assert!(sweep_finished_issue_branches(&repo, &mut |_, _| true).is_err());
     }
 
     #[test]
