@@ -330,7 +330,7 @@ enum Command {
 enum WorktreeCommand {
     /// Create or sync the worktree for an issue; prints its path
     New {
-        /// `<repo_path> <default_branch> <issue_iid> <worktree_root>`
+        /// `<repo_path> <default_branch> <issue_iid> <worktree_root> [--linked <home_alias>]`
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },

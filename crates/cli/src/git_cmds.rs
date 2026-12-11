@@ -5,14 +5,28 @@ use loopx_core::{mr, worktree};
 use std::process::{Command, ExitCode};
 
 pub fn worktree_new(args: &[String]) -> ExitCode {
-    let [repo_path, default_branch, issue_iid, worktree_root] = args else {
-        eprintln!(
-            "Usage: loopx worktree new <repo_path> <default_branch> <issue_iid> <worktree_root>"
-        );
-        return ExitCode::from(1);
+    let (repo_path, default_branch, issue_iid, worktree_root, linked) = match args {
+        [r, d, i, w] => (r, d, i, w, None),
+        [r, d, i, w, flag, home] if flag == "--linked" => (r, d, i, w, Some(home)),
+        _ => {
+            eprintln!(
+                "Usage: loopx worktree new <repo_path> <default_branch> <issue_iid> <worktree_root> [--linked <home_alias>]"
+            );
+            return ExitCode::from(1);
+        }
     };
     // A project with worktree off is branched in place instead.
     let config = loopx_core::config::default_config_path();
+    if let Some(home) = linked {
+        return linked_worktree_new(
+            repo_path,
+            default_branch,
+            issue_iid,
+            worktree_root,
+            home,
+            &config,
+        );
+    }
     // Only a brand-new branch needs the issue's title and labels for its name.
     let seed = match worktree::find_issue_branch(repo_path, issue_iid) {
         Ok(None) => branch_seed(repo_path, issue_iid, &config),
@@ -43,6 +57,37 @@ pub fn worktree_new(args: &[String]) -> ExitCode {
                 {
                     eprintln!("{line}");
                 }
+            }
+            println!("{path}");
+            ExitCode::SUCCESS
+        }
+        Err(f) => {
+            eprintln!("{}", f.message);
+            ExitCode::from(f.code as u8)
+        }
+    }
+}
+
+fn linked_worktree_new(
+    repo_path: &str,
+    default_branch: &str,
+    issue_iid: &str,
+    worktree_root: &str,
+    home: &str,
+    config: &std::path::Path,
+) -> ExitCode {
+    if !worktree::uses_worktree_for(repo_path, config) {
+        eprintln!("--linked needs a worktree; {repo_path} has use_worktree: false");
+        return ExitCode::from(1);
+    }
+    match worktree::new_linked_worktree(repo_path, default_branch, home, issue_iid, worktree_root) {
+        Ok((path, branch)) => {
+            eprintln!("Branch: {branch}");
+            let wt = std::path::Path::new(&path);
+            if let Some(line) =
+                loopx_core::worktree_setup::setup_for_checkout(repo_path, wt, config)
+            {
+                eprintln!("{line}");
             }
             println!("{path}");
             ExitCode::SUCCESS

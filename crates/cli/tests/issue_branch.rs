@@ -88,6 +88,67 @@ fn worktree_new_reports_the_issue_branch_it_made_or_reused() {
 }
 
 #[test]
+fn worktree_new_linked_uses_the_claimed_branch() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let repo = repo_with_origin(d.path());
+    let root = d.path().join("wt").display().to_string();
+    std::fs::write(
+        Path::new(&repo).join(".git/loopx-linked-branches.json"),
+        r#"{"claims":[{"branch":"feature#5-add-feed","home":"kurrant.web","iid":"5"}]}"#,
+    )
+    .unwrap();
+
+    let out = loopx(
+        &home,
+        &[
+            "worktree",
+            "new",
+            &repo,
+            "main",
+            "5",
+            &root,
+            "--linked",
+            "kurrant.web",
+        ],
+        false,
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        format!("{root}/app-kurrant.web-issue-5")
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("Branch: feature#5-add-feed\n"), "{stderr}");
+
+    let out = loopx(
+        &home,
+        &[
+            "worktree",
+            "new",
+            &repo,
+            "main",
+            "6",
+            &root,
+            "--linked",
+            "kurrant.web",
+        ],
+        false,
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("no claimed branch for kurrant.web#6"));
+
+    let out = loopx(
+        &home,
+        &["worktree", "new", &repo, "main", "5", &root, "--linked"],
+        false,
+    );
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Usage: loopx worktree new"));
+}
+
+#[test]
 fn mr_push_and_open_take_only_issue_branches() {
     let d = tempfile::tempdir().unwrap();
     let home = d.path();
