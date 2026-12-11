@@ -70,6 +70,7 @@ pub mod launchd;
 pub mod learning;
 pub mod ledger;
 pub mod linked_branches;
+pub mod linked_projects;
 pub mod linkedin_browser;
 pub mod linkedin_cdp;
 pub mod linkedin_extract;
