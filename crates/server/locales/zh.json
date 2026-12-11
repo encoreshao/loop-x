@@ -2651,5 +2651,9 @@
   "Save notes": "保存笔记",
   "Notes saved": "笔记已保存",
   "Unknown meeting": "未知的会议",
-  "Couldn't save the notes: {error}": "无法保存笔记：{error}"
+  "Couldn't save the notes: {error}": "无法保存笔记：{error}",
+  "View notes": "查看笔记",
+  "Delete notes": "删除笔记",
+  "Notes deleted": "笔记已删除",
+  "Markdown supported": "支持 Markdown"
 }

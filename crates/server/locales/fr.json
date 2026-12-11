@@ -2651,5 +2651,9 @@
   "Save notes": "Enregistrer les notes",
   "Notes saved": "Notes enregistrées",
   "Unknown meeting": "Réunion inconnue",
-  "Couldn't save the notes: {error}": "Impossible d'enregistrer les notes : {error}"
+  "Couldn't save the notes: {error}": "Impossible d'enregistrer les notes : {error}",
+  "View notes": "Voir les notes",
+  "Delete notes": "Supprimer les notes",
+  "Notes deleted": "Notes supprimées",
+  "Markdown supported": "Markdown pris en charge"
 }

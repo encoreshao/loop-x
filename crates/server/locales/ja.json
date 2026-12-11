@@ -2651,5 +2651,9 @@
   "Save notes": "メモを保存",
   "Notes saved": "メモを保存しました",
   "Unknown meeting": "不明な会議",
-  "Couldn't save the notes: {error}": "メモを保存できませんでした: {error}"
+  "Couldn't save the notes: {error}": "メモを保存できませんでした: {error}",
+  "View notes": "メモを表示",
+  "Delete notes": "メモを削除",
+  "Notes deleted": "メモを削除しました",
+  "Markdown supported": "Markdown 対応"
 }

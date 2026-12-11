@@ -42,40 +42,133 @@ fn meeting_notes_path(state: &UiState) -> PathBuf {
     output_dir(state, MEETING_LOOP).join("meeting-notes.json")
 }
 
-/// The user's own markdown notes for one meeting (keyed like `briefs.json`), shown
-/// rendered with an editor behind a disclosure; `view` is the tab to come back to.
-fn meeting_notes_html(ctx: &UiCtx, notes: &Map<String, Value>, key: &str, view: &str) -> String {
+fn notes_url(view: &str, key: &str, edit: bool) -> String {
+    let tab = if view == "content" { "view=content&" } else { "" };
+    let edit = if edit { "&edit=1" } else { "" };
+    format!("{}?{tab}notes={}{edit}", loop_location(MEETING_LOOP), pyfmt::quote(key, ""))
+}
+
+fn notes_text(notes: &Map<String, Value>, key: &str) -> String {
+    notes.get(key).map(|n| gs(n, "text", "")).filter(|t| !t.trim().is_empty()).unwrap_or_default()
+}
+
+/// The icon button that opens one meeting's notes in the side sheet.
+fn meeting_notes_button(ctx: &UiCtx, notes: &Map<String, Value>, key: &str, view: &str) -> String {
     if key.is_empty() {
         return String::new();
     }
-    let text = notes.get(key).map(|n| gs(n, "text", "")).unwrap_or_default();
-    let shown = if text.trim().is_empty() {
-        String::new()
+    let has = !notes_text(notes, key).is_empty();
+    let (icon, label, class) = if has {
+        ("description", ctx.t("View notes"), " has-notes")
     } else {
-        format!("<div class='markdown meeting-notes-body'>{}</div>", render_markdown(&text, &GitlabPrefixes::new()))
+        ("edit_note", ctx.t("Add notes"), "")
     };
-    let toggle = ctx.t(if shown.is_empty() { "Add notes" } else { "Edit notes" });
     format!(
-        "<div class='meeting-notes'>{shown}<details class='meeting-notes-edit' data-hold-refresh><summary>{}</summary>\
-<form method='post' action='/loops/{MEETING_LOOP}/meeting-notes' class='stack-form meeting-notes-form'>{}\
-<input type='hidden' name='key' value='{}'><input type='hidden' name='view' value='{}'>\
-<textarea name='text' rows='6' aria-label='{}' placeholder='{}'>{}</textarea>\
-<button type='submit' class='btn btn-neutral'>{}</button></form></details></div>",
-        h(&toggle),
-        ctx.csrf_input(),
+        "<a class='meeting-notes-btn{class}' href='{}' title='{label}' aria-label='{label}'>{}</a>",
+        h(&notes_url(view, key, !has)),
+        crate::ui::icons::icon(icon),
+        label = h(&label)
+    )
+}
+
+/// The meeting's title and start, from today's list or the saved briefs.
+fn meeting_heading(state: &UiState, key: &str) -> Option<(String, String)> {
+    let dir = output_dir(state, MEETING_LOOP);
+    let today = read_json_obj(&dir.join("today.json")).unwrap_or_default();
+    let from_today = obj_list(today.get("meetings"))
+        .into_iter()
+        .find(|m| gs(m, "key", "") == key)
+        .map(|m| (gs(m, "title", ""), gs(m, "start", "")));
+    let found = from_today.or_else(|| {
+        loopx_core::content_archive::load(&dir.join("content.json"))
+            .iter()
+            .find(|r| gs(r, "item_key", "") == key)
+            .map(|r| (gs(r, "label", ""), r.pointer("/data/event/start").map(py_str).unwrap_or_default()))
+    })?;
+    let when = aware(&found.1).map(|s| local_fmt(&s, "%Y-%m-%d %H:%M")).unwrap_or_default();
+    Some((found.0, when))
+}
+
+/// The right-hand sheet for `?notes=KEY`: the notes rendered as Markdown, or the
+/// editor with `&edit=1` (or when there are none yet).
+fn meeting_notes_sheet(ctx: &UiCtx, view: &str) -> String {
+    let q = ctx.query();
+    let Some(key) = q.first("notes").filter(|k| !k.is_empty()) else {
+        return String::new();
+    };
+    let notes = read_json_obj(&meeting_notes_path(ctx.state)).unwrap_or_default();
+    let text = notes_text(&notes, key);
+    let Some((title, when)) = meeting_heading(ctx.state, key).or_else(|| (!text.is_empty()).then(Default::default)) else {
+        return String::new();
+    };
+    let title = if title.is_empty() { ctx.t("Meeting notes") } else { title };
+    let close_href = if view == "content" { format!("{}?view=content", loop_location(MEETING_LOOP)) } else { loop_location(MEETING_LOOP) };
+    let editing = q.first("edit") == Some("1") || text.is_empty();
+    let csrf = ctx.csrf_input();
+    let hidden = format!(
+        "<input type='hidden' name='key' value='{}'><input type='hidden' name='view' value='{}'>",
         h(key),
-        h(view),
-        h(&ctx.t("Meeting notes")),
-        h(&ctx.t("Notes, decisions, action items. Markdown works.")),
-        h(&text),
-        h(&ctx.t("Save notes"))
+        h(view)
+    );
+    let icon_link = |href: &str, icon: &str, label: &str| {
+        format!(
+            "<a class='ny-sheet-close' href='{}' title='{label}' aria-label='{label}'>{}</a>",
+            h(href),
+            crate::ui::icons::icon(icon),
+            label = h(label)
+        )
+    };
+    let close = icon_link(&close_href, "close", &ctx.t("Close"));
+    let (actions, body, hold) = if editing {
+        let cancel = if text.is_empty() { close_href.clone() } else { notes_url(view, key, false) };
+        (
+            close,
+            format!(
+                "<form method='post' action='/loops/{MEETING_LOOP}/meeting-notes' class='meeting-notes-form'>{csrf}{hidden}\
+<textarea name='text' aria-label='{}' placeholder='{}' autofocus>{}</textarea>\
+<div class='meeting-notes-foot'><button type='submit' class='btn btn-primary'>{}</button>\
+<a class='btn btn-neutral' href='{}'>{}</a><span class='muted'>{}</span></div></form>",
+                h(&ctx.t("Meeting notes")),
+                h(&ctx.t("Notes, decisions, action items. Markdown works.")),
+                h(&text),
+                h(&ctx.t("Save notes")),
+                h(&cancel),
+                h(&ctx.t("Cancel")),
+                h(&ctx.t("Markdown supported"))
+            ),
+            " data-hold-refresh",
+        )
+    } else {
+        let delete_label = h(&ctx.t("Delete notes"));
+        (
+            format!(
+                "{}<form method='post' action='/loops/{MEETING_LOOP}/meeting-notes' class='meeting-notes-delete'>{csrf}{hidden}\
+<input type='hidden' name='text' value=''><button type='submit' class='ny-sheet-close' title='{delete_label}' aria-label='{delete_label}'>{}</button></form>{close}",
+                icon_link(&notes_url(view, key, true), "edit", &ctx.t("Edit notes")),
+                crate::ui::icons::icon("delete")
+            ),
+            format!("<div class='markdown meeting-notes-body'>{}</div>", render_markdown(&text, &GitlabPrefixes::new())),
+            "",
+        )
+    };
+    format!(
+        "<a class='ny-sheet-backdrop' href='{back}' aria-label='{close_label}' tabindex='-1'></a>\
+<aside class='ny-sheet meeting-notes-sheet' role='dialog' aria-modal='true' aria-labelledby='meeting-notes-title'{hold}>\
+<header class='ny-sheet-head'><div><h2 id='meeting-notes-title'>{}</h2><p class='muted'>{}</p></div>\
+<div class='meeting-notes-actions'>{actions}</div></header>{body}</aside>\
+<script>document.addEventListener('keydown',function(e){{if(e.key==='Escape')location.href='{back}';}});</script>",
+        h(&title),
+        h(&when),
+        back = h(&close_href),
+        close_label = h(&ctx.t("Close"))
     )
 }
 
 fn save_meeting_notes(ctx: &UiCtx) -> UiResponse {
     let form = ctx.form();
+    let view = if form.first("view") == Some("content") { "content" } else { "live" };
     let mut back = loop_location(MEETING_LOOP);
-    if form.first("view") == Some("content") {
+    if view == "content" {
         back.push_str("?view=content");
     }
     let key = form.first("key").unwrap_or_default();
@@ -85,7 +178,8 @@ fn save_meeting_notes(ctx: &UiCtx) -> UiResponse {
     let text: String = form.first("text").unwrap_or_default().replace("\r\n", "\n").chars().take(100_000).collect();
     let path = meeting_notes_path(ctx.state);
     let mut notes = read_json_obj(&path).unwrap_or_default();
-    if text.trim().is_empty() {
+    let deleting = text.trim().is_empty();
+    if deleting {
         notes.remove(key);
     } else {
         notes.insert(key.to_string(), json!({"text": text.trim_end(), "updated_at": ctx.state.now().to_rfc3339()}));
@@ -96,7 +190,8 @@ fn save_meeting_notes(ctx: &UiCtx) -> UiResponse {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|_| loopx_core::file_lock::write_atomic(&path, &bytes));
     match saved {
-        Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Notes saved"), &back),
+        Ok(()) if deleting => UiResponse::flash_redirect(true, &ctx.t("Notes deleted"), &back),
+        Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Notes saved"), &notes_url(view, key, false)),
         Err(e) => UiResponse::flash_redirect(false, &ctx.tf("Couldn't save the notes: {error}", &[("error", &e.to_string())]), &back),
     }
 }
@@ -436,12 +531,12 @@ fn meetings_today_card(ctx: &UiCtx, name: &str) -> String {
             "<li class='meeting-row meeting-{state}'><span class='meeting-time'>{}</span>\
 <span class='meeting-title'>{title}</span><span class='meeting-when'>{}</span>\
 <span class='meeting-pills'><span class='pill meeting-brief meeting-brief-{brief_state}'>{}</span>\
-<span class='pill meeting-pill'>{}</span></span>{summary}{}</li>",
+<span class='pill meeting-pill'>{}</span>{}</span>{summary}</li>",
             h(&span),
             h(&when),
             h(&brief_label),
             h(&label),
-            meeting_notes_html(ctx, &notes, &key, "live")
+            meeting_notes_button(ctx, &notes, &key, "live")
         ));
     }
     let note = match updated {
@@ -586,11 +681,12 @@ fn content_record_html(ctx: &UiCtx, record: &Value, notes: Option<&Map<String, V
     } else if truthy_key(record, "summary") {
         parts.push(text_p(field_str(record, "summary")));
     }
-    if let Some(notes) = notes.filter(|_| brief.is_some()) {
-        parts.push(meeting_notes_html(ctx, notes, &gs(record, "item_key", ""), "content"));
-    }
+    let notes_btn = match notes.filter(|_| brief.is_some()) {
+        Some(notes) => meeting_notes_button(ctx, notes, &gs(record, "item_key", ""), "content"),
+        None => String::new(),
+    };
     format!(
-        "<section class='card'><div class='section-header'><h2>{title}</h2></div>\
+        "<section class='card'><div class='section-header'><h2>{title}</h2>{notes_btn}</div>\
 <p class='section-subtitle'>{}</p>{}</section>",
         h(&when),
         parts.join("")
@@ -1060,7 +1156,7 @@ fn loop_page(ctx: &UiCtx) -> UiResponse {
     let view = q.first("view");
     let current = hub::resolve_view(&page, view).key.clone();
     let f = flash.as_deref();
-    let body = match current.as_str() {
+    let mut body = match current.as_str() {
         "content" => content_body(ctx, name, f, ok),
         "history" => history_body(ctx, name, f, ok),
         "people" => people_body(ctx, name, f, ok),
@@ -1069,6 +1165,9 @@ fn loop_page(ctx: &UiCtx) -> UiResponse {
         "settings" => settings_body(ctx, name, f, ok),
         _ => live_body(ctx, name, f, ok),
     };
+    if name == MEETING_LOOP && matches!(current.as_str(), "live" | "content") {
+        body.push_str(&meeting_notes_sheet(ctx, &current));
+    }
     let badge = status_badge_markup(ctx.lang, &read_status(ctx.state, name));
     UiResponse::html(render_loop_page(ctx, &page, name, view, &body, Some(&badge)))
 }
@@ -2189,24 +2288,34 @@ mod meeting_notes_tests {
     }
 
     #[test]
-    fn notes_are_saved_as_markdown_shown_on_both_tabs_and_editable() {
+    fn rows_link_to_a_notes_sheet_that_reviews_markdown_and_edits_it() {
         let (_d, st) = fixture();
-        assert!(page(&st, "/loops/meeting-prep-loop").contains("Add notes"));
+        let q = pyfmt::quote(KEY, "");
+        let live = page(&st, "/loops/meeting-prep-loop");
+        assert!(live.contains(&format!("href='/loops/meeting-prep-loop?notes={q}&amp;edit=1'")), "{live}");
+        assert!(!live.contains("meeting-notes-sheet"));
+        assert!(page(&st, "/loops/meeting-prep-loop?view=content").contains(&format!("?view=content&amp;notes={q}&amp;edit=1")));
+
+        let editor = page(&st, &format!("/loops/meeting-prep-loop?notes={q}&edit=1"));
+        assert!(editor.contains("aria-labelledby='meeting-notes-title' data-hold-refresh>") && editor.contains("class='meeting-notes-form'"));
+        assert!(editor.contains("<h2 id='meeting-notes-title'>Sync</h2>"), "{editor}");
 
         let r = save(&st, "content", "**Decided** ship it\n- follow up <img src=x onerror=boom>");
-        assert!(r.header("Location").unwrap().starts_with("/loops/meeting-prep-loop?view=content&flash="));
-        for path in ["/loops/meeting-prep-loop", "/loops/meeting-prep-loop?view=content"] {
-            let html = page(&st, path);
-            assert!(html.contains("<strong>Decided</strong> ship it"), "{path}");
-            assert!(html.contains("Edit notes") && !html.contains("<img src=x"), "{path}");
-        }
+        let back = r.header("Location").unwrap();
+        assert!(back.starts_with(&format!("/loops/meeting-prep-loop?view=content&notes={q}&flash=")), "{back}");
+        let review = page(&st, &format!("/loops/meeting-prep-loop?view=content&notes={q}"));
+        assert!(review.contains("<strong>Decided</strong> ship it") && !review.contains("<img src=x"), "{review}");
+        assert!(review.contains("aria-labelledby='meeting-notes-title'>") && !review.contains("class='meeting-notes-form'"));
+        assert!(page(&st, "/loops/meeting-prep-loop").contains("meeting-notes-btn has-notes"));
 
         save(&st, "live", "Rewritten");
-        let html = page(&st, "/loops/meeting-prep-loop");
-        assert!(html.contains("Rewritten") && !html.contains("Decided"));
+        let review = page(&st, &format!("/loops/meeting-prep-loop?notes={q}"));
+        assert!(review.contains("Rewritten") && !review.contains("Decided"));
 
-        save(&st, "live", "  ");
+        let r = save(&st, "live", "");
+        assert!(r.header("Location").unwrap().starts_with("/loops/meeting-prep-loop?flash="));
         assert!(!read_json_obj(&meeting_notes_path(&st)).unwrap().contains_key(KEY));
+        assert!(!page(&st, "/loops/meeting-prep-loop?notes=cal:unknown").contains("meeting-notes-sheet"));
     }
 
     #[test]
