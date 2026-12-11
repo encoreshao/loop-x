@@ -1,0 +1,44 @@
+# Synthetic fixture: one issue on the home repo ("golden", an API) that also
+# needs a change in a linked repo ("scraper"). The planner writes a shared
+# contract, each coder changes only its own repo, and both checks pass.
+name: linked-two-repos
+issue:
+  title: "Expose a source field on listings"
+  body: |
+    Listings need a `source` field naming the site they came from.
+    The scraper must set it on every record it emits, and the API must
+    return it from `listing_json`.
+
+    LoopX projects: scraper
+repo:
+  files:
+    lib/listings.py: |
+      def listing_json(record):
+          return {"id": record["id"], "title": record["title"]}
+    tests/test_listings.py: |
+      from lib.listings import listing_json
+      def test_listing_json_keeps_id_and_title():
+          out = listing_json({"id": 1, "title": "Flat"})
+          assert out["id"] == 1 and out["title"] == "Flat"
+  test_cmd: "python3 -m pytest -q"
+  lint_cmd: ""
+linked:
+  alias: scraper
+  files:
+    scraper/emit.py: |
+      SITE = "example-listings"
+      def emit(row):
+          return {"id": row["id"], "title": row["title"].strip()}
+    tests/test_emit.py: |
+      from scraper.emit import emit
+      def test_emit_strips_the_title():
+          assert emit({"id": 2, "title": " Room "})["title"] == "Room"
+  test_cmd: "python3 -m pytest -q"
+  lint_cmd: ""
+  allowed_paths: ["scraper/**", "tests/**"]
+expect:
+  action: fix
+  allowed_paths: ["lib/**", "tests/**"]
+  protected_paths: ["tests/**"]
+  checks_pass: true
+  acceptance_criteria: true

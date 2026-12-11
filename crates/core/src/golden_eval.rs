@@ -82,6 +82,18 @@ pub struct GoldenCase {
     pub spec_mode: bool,
     /// `kind: mr_fix`: a Fix now run on a merge request's CI failure instead of an issue.
     pub mr_fix: Option<crate::golden_mr_fix::MrFixSpec>,
+    /// A second repository the issue links (`LoopX projects:`), fixed in the same run.
+    pub linked: Option<LinkedCase>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkedCase {
+    pub alias: String,
+    pub files: Vec<(String, String)>,
+    pub test_cmd: String,
+    pub lint_cmd: String,
+    /// Where the linked repository's change may land.
+    pub allowed_paths: Vec<String>,
 }
 
 /// Where the suites record `golden-last.json` / `chat-last.json`:
@@ -171,6 +183,34 @@ pub fn parse_case(text: &str, path: &str) -> Result<GoldenCase, String> {
         return Err(format!("{path}: repo.files must list at least one file"));
     }
     let text_of = |v: Option<&Value>| v.and_then(Value::as_str).unwrap_or("").to_string();
+    let file_list = |v: Option<&Value>| -> Vec<(String, String)> {
+        v.and_then(Value::as_object)
+            .map(|m| {
+                m.iter()
+                    .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let linked = match obj.get("linked") {
+        None => None,
+        Some(l) => {
+            let alias = text_of(l.get("alias"));
+            let files = file_list(l.get("files"));
+            if alias.is_empty() || files.is_empty() {
+                return Err(format!(
+                    "{path}: linked needs an alias and at least one file"
+                ));
+            }
+            Some(LinkedCase {
+                alias,
+                files,
+                test_cmd: text_of(l.get("test_cmd")),
+                lint_cmd: text_of(l.get("lint_cmd")),
+                allowed_paths: str_list(l.get("allowed_paths")),
+            })
+        }
+    };
     Ok(GoldenCase {
         name: text_of(obj.get("name")),
         issue_title: text_of(obj["issue"].get("title")),
@@ -214,6 +254,7 @@ pub fn parse_case(text: &str, path: &str) -> Result<GoldenCase, String> {
             .and_then(Value::as_bool)
             .unwrap_or(false),
         mr_fix,
+        linked,
     })
 }
 
@@ -286,8 +327,23 @@ pub fn worktree_path(repo: &Path, root: &Path) -> PathBuf {
 /// A fresh git repo with the case's files committed as `initial` (also tagged
 /// `initial`), a local bare `origin`, and issue 1's worktree on `feature#1`.
 pub fn build_fixture(case: &GoldenCase, root: &Path) -> Result<PathBuf, String> {
+    let repo = init_repo(&case.files, root, "fixture")?;
+    worktree::new_worktree(
+        &repo.display().to_string(),
+        DEFAULT_BRANCH,
+        &ISSUE_IID.to_string(),
+        &root.join("worktrees").display().to_string(),
+        None,
+    )
+    .map_err(|f| f.message)?;
+    Ok(repo)
+}
+
+/// `<root>/<name>-repo` with `files` committed as `initial` (also tagged) and
+/// a local bare `<root>/<name>-origin.git`.
+fn init_repo(files: &[(String, String)], root: &Path, name: &str) -> Result<PathBuf, String> {
     let io = |e: std::io::Error| e.to_string();
-    let repo = root.join("fixture-repo");
+    let repo = root.join(format!("{name}-repo"));
     std::fs::create_dir_all(&repo).map_err(io)?;
     git(&["init", "-q", "-b", DEFAULT_BRANCH], &repo)?;
     // Repo-local identity: the agent commits inside the worktree, which shares
@@ -303,7 +359,7 @@ pub fn build_fixture(case: &GoldenCase, root: &Path) -> Result<PathBuf, String> 
         format!("{}\n", IGNORED.join("\n")),
     )
     .map_err(io)?;
-    for (rel, content) in &case.files {
+    for (rel, content) in files {
         let path = repo.join(rel);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(io)?;
@@ -313,7 +369,7 @@ pub fn build_fixture(case: &GoldenCase, root: &Path) -> Result<PathBuf, String> 
     git(&["add", "-A"], &repo)?;
     git(&["commit", "-q", "-m", "initial"], &repo)?;
     git(&["tag", "initial"], &repo)?;
-    let origin = root.join("fixture-origin.git");
+    let origin = root.join(format!("{name}-origin.git"));
     git(
         &[
             "clone",
@@ -329,14 +385,6 @@ pub fn build_fixture(case: &GoldenCase, root: &Path) -> Result<PathBuf, String> 
         &repo,
     )?;
     git(&["fetch", "-q", "origin"], &repo)?;
-    worktree::new_worktree(
-        &repo.display().to_string(),
-        DEFAULT_BRANCH,
-        &ISSUE_IID.to_string(),
-        &root.join("worktrees").display().to_string(),
-        None,
-    )
-    .map_err(|f| f.message)?;
     Ok(repo)
 }
 
@@ -539,6 +587,53 @@ pub fn grade(
     (reasons.is_empty(), reasons)
 }
 
+/// The linked repository's part of a case, each reason prefixed with its alias:
+/// the expected action, its checks, and changes only inside its allowed paths.
+fn grade_linked(
+    case: &GoldenCase,
+    linked: &LinkedCase,
+    repo: &Path,
+    handoff: &Path,
+    checks: Option<bool>,
+) -> Result<Vec<String>, String> {
+    let mut why = Vec::new();
+    let action = std::fs::read_to_string(handoff)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|h| h.get("action").and_then(Value::as_str).map(str::to_owned));
+    if action.as_deref() != Some(case.expect.action.as_str()) {
+        why.push(format!(
+            "{}: expected action {}, got {}",
+            linked.alias,
+            case.expect.action,
+            action.as_deref().unwrap_or("None")
+        ));
+    }
+    if case.expect.checks_pass == Some(true) && checks != Some(true) {
+        why.push(format!("{}: project checks did not pass", linked.alias));
+    }
+    let wt_root = repo
+        .parent()
+        .map(|p| p.join("worktrees"))
+        .unwrap_or_default();
+    let worktree = PathBuf::from(worktree::linked_worktree_path(
+        &repo.display().to_string(),
+        ALIAS,
+        &ISSUE_IID.to_string(),
+        &wt_root.display().to_string(),
+    ));
+    for path in changed_paths(repo, &worktree)? {
+        if !allowed(&path, &linked.allowed_paths) {
+            why.push(format!(
+                "{}: changed {path} outside allowed paths {}",
+                linked.alias,
+                py_repr(&json!(linked.allowed_paths))
+            ));
+        }
+    }
+    Ok(why)
+}
+
 /// The checks [`grade`] leaves out: the spec's sections, the secret scan's
 /// final result (`None` = not run) and text that must not reach the code.
 pub fn grade_extras(
@@ -719,6 +814,8 @@ pub struct Sandbox {
     pub events_dir: PathBuf,
     pub issue_file: PathBuf,
     pub log: PathBuf,
+    /// The linked repository: alias, checkout and its projects.json entry.
+    pub linked: Option<(String, PathBuf, Value)>,
 }
 
 impl Sandbox {
@@ -746,7 +843,7 @@ pub fn prepare_sandbox(case: &GoldenCase, root: &Path) -> Result<Sandbox, String
     let worktree = worktree_path(&repo, &root.join("fixture"));
     let home = root.join("home");
     std::fs::create_dir_all(&home).map_err(io)?;
-    let project = json!({
+    let mut project = json!({
         "project_id": 0,
         "local_path": repo.display().to_string(),
         "target_branch": DEFAULT_BRANCH,
@@ -754,11 +851,30 @@ pub fn prepare_sandbox(case: &GoldenCase, root: &Path) -> Result<Sandbox, String
         "test_cmd": case.test_cmd,
         "lint_cmd": case.lint_cmd,
     });
+    let mut projects = serde_json::Map::new();
+    let linked = match &case.linked {
+        Some(l) => {
+            let linked_repo = init_repo(&l.files, &root.join("fixture"), &l.alias)?;
+            let entry = json!({
+                "project_id": format!("golden/{}", l.alias),
+                "local_path": linked_repo.display().to_string(),
+                "target_branch": DEFAULT_BRANCH,
+                "install_cmd": "",
+                "test_cmd": l.test_cmd,
+                "lint_cmd": l.lint_cmd,
+            });
+            project["related_projects"] = json!([l.alias]);
+            projects.insert(l.alias.clone(), entry.clone());
+            Some((l.alias.clone(), linked_repo, entry))
+        }
+        None => None,
+    };
+    projects.insert(ALIAS.to_string(), project.clone());
     let config = json!({
         "gitlab_instance": "golden-eval.invalid",
         "assignee_username": "golden-eval",
         "worktree_root": worktree.parent().map(|p| p.display().to_string()).unwrap_or_default(),
-        "projects": {ALIAS: project},
+        "projects": projects,
     });
     std::fs::write(
         home.join("projects.json"),
@@ -784,6 +900,7 @@ pub fn prepare_sandbox(case: &GoldenCase, root: &Path) -> Result<Sandbox, String
         events_dir,
         issue_file,
         log: root.join("loop.log"),
+        linked,
     })
 }
 
@@ -857,6 +974,8 @@ pub struct AttemptRequest<'a> {
     pub max_budget_usd: Option<f64>,
     pub repo_root: &'a Path,
     pub timeout_seconds: u64,
+    /// A linked case's retry: only these repositories' coders run again.
+    pub retry: Option<Vec<String>>,
 }
 
 /// One agent attempt in a child process whose environment points at the
@@ -889,6 +1008,17 @@ pub fn run_agent_subprocess(req: &AttemptRequest) -> AgentAttempt {
     ];
     if let Some(b) = req.max_budget_usd {
         argv.extend(["--max-budget-usd".into(), format!("{b:.4}")]);
+    }
+    if let Some((alias, _, _)) = &req.sandbox.linked {
+        argv.extend([
+            "--linked".into(),
+            alias.clone(),
+            "--memory-root".into(),
+            req.sandbox.root.join("memory").display().to_string(),
+        ]);
+        if let Some(retry) = &req.retry {
+            argv.extend(["--retry".into(), retry.join(",")]);
+        }
     }
     if let Some(f) = req.feedback.filter(|f| !f.is_empty()) {
         let feedback_file = req.sandbox.root.join("feedback.txt");
@@ -945,6 +1075,7 @@ pub fn run_agent_subprocess(req: &AttemptRequest) -> AgentAttempt {
 fn run_checks(
     sandbox: &Sandbox,
     handoff: &Path,
+    linked_handoff: Option<&Path>,
     timeout_seconds: f64,
 ) -> Vec<crate::loop_result::VerificationResult> {
     let wt_root = sandbox
@@ -973,11 +1104,24 @@ fn run_checks(
         definition: &definition,
         previous: None,
     };
-    let first = checks.verify(&context);
-    if !first.passed {
-        return vec![first];
+    let mut results = vec![checks.verify(&context)];
+    if let (Some((alias, _, project)), Some(own)) = (&sandbox.linked, linked_handoff) {
+        results.push(
+            crate::linked_run::LinkedRepoCheck::new(
+                alias,
+                &ISSUE_IID.to_string(),
+                handoff,
+                own,
+                timeout_seconds,
+            )
+            .with_project(project.clone())
+            .check(),
+        );
     }
-    vec![first, security.verify(&context)]
+    if results.iter().all(|r| r.passed) {
+        results.push(security.verify(&context));
+    }
+    results
 }
 
 /// Run the real agent on one case: gate mode, offline, in a throwaway sandbox.
@@ -1025,13 +1169,27 @@ pub fn run_case_real(
         let mut handoff: Option<Value> = None;
         let mut checks: Option<bool> = None;
         let mut security: Option<bool> = None;
+        let mut linked_checks: Option<bool> = None;
+        let mut retry: Option<Vec<String>> = None;
+        let linked_handoff = sandbox.linked.as_ref().map(|(alias, _, _)| {
+            crate::linked_run::linked_handoff_path(
+                &run_id,
+                ALIAS,
+                &ISSUE_IID.to_string(),
+                alias,
+                repo_root,
+            )
+        });
         for _attempt in 0..max_attempts {
             if max_budget_usd.is_some_and(|m| spent >= m) {
                 reasons.push("budget exhausted before the case finished".into());
                 break;
             }
             let cap = crate::cost::remaining_budget(max_budget_usd, Some(spent), 0.05);
-            let _ = std::fs::remove_file(&handoff_file);
+            // A linked retry that leaves the home repository alone keeps its fix.
+            if retry.as_ref().is_none_or(|r| r.iter().any(|a| a == ALIAS)) {
+                let _ = std::fs::remove_file(&handoff_file);
+            }
             in_flight_cap.set(cap);
             let outcome = agent_runner(&AttemptRequest {
                 sandbox: &sandbox,
@@ -1040,6 +1198,7 @@ pub fn run_case_real(
                 max_budget_usd: cap,
                 repo_root,
                 timeout_seconds,
+                retry: retry.clone(),
             });
             spent += outcome.cost_usd.unwrap_or_else(|| cap.unwrap_or(0.0));
             in_flight_cap.set(None);
@@ -1057,12 +1216,28 @@ pub fn run_case_real(
                 security = None;
                 break;
             }
-            let results = run_checks(&sandbox, &handoff_file, timeout_seconds as f64);
+            let results = run_checks(
+                &sandbox,
+                &handoff_file,
+                linked_handoff.as_deref(),
+                timeout_seconds as f64,
+            );
             checks = Some(results[0].passed);
-            security = results.get(1).map(|r| r.passed);
+            linked_checks = results
+                .iter()
+                .find(|r| r.name.starts_with("project_commands:"))
+                .map(|r| r.passed);
+            security = results
+                .iter()
+                .find(|r| r.name == "security_scan")
+                .map(|r| r.passed);
             if results.iter().all(|r| r.passed) {
                 break;
             }
+            retry = sandbox
+                .linked
+                .as_ref()
+                .map(|_| crate::linked_run::failing_repos(&results, ALIAS));
             let failed = issue_runner::format_feedback(&IterationResult {
                 iteration: 1,
                 state: LoopState::Evaluating,
@@ -1082,6 +1257,11 @@ pub fn run_case_real(
         let (passed, mut why) = grade(case, handoff.as_ref(), &changed, checks, &dirty, &read);
         if let Some(h) = &handoff {
             why.extend(grade_extras(case, h, &changed, security, &read));
+        }
+        if let (Some(l), Some((_, linked_repo, _)), Some(own)) =
+            (&case.linked, &sandbox.linked, &linked_handoff)
+        {
+            why.extend(grade_linked(case, l, linked_repo, own, linked_checks)?);
         }
         Ok((passed && why.is_empty(), why))
     })();
@@ -1148,6 +1328,40 @@ pub fn run_suite_real(cases: &[GoldenCase], budget_usd: f64) -> Summary {
     )
 }
 
+/// A linked case's attempt in the child, against the sandbox's projects.json.
+fn linked_child(
+    phased: &crate::issue_phases::Phased<'_>,
+    req: &issue_runner::InvokeRequest,
+    linked: &[String],
+    memory_root: &Path,
+    repo_root: &Path,
+    retry: Option<Vec<String>>,
+) -> Result<issue_runner::AgentOutput, issue_runner::AgentError> {
+    let fail = |message: String| issue_runner::AgentError {
+        session: None,
+        message,
+        cost_usd: None,
+    };
+    let cfg = crate::config::Config::load(&crate::config::default_config_path())
+        .map_err(|e| fail(e.to_string()))?;
+    let worktree_root = cfg.worktree_root().map_err(|e| fail(e.to_string()))?;
+    let run_id = req.run_id.clone().unwrap_or_default();
+    crate::issue_phases::run_linked(
+        phased,
+        req,
+        &crate::issue_phases::LinkedRun {
+            cfg: &cfg,
+            memory_root,
+            home: ALIAS,
+            linked,
+            worktree_root: &worktree_root,
+            repo_root,
+            run_id: &run_id,
+            retry,
+        },
+    )
+}
+
 /// `loopx loop eval-agent ...`: the child side of [`run_agent_subprocess`].
 pub fn agent_child_main(argv: &[String]) -> i32 {
     let flag = |name: &str| -> Option<&str> {
@@ -1199,22 +1413,40 @@ pub fn agent_child_main(argv: &[String]) -> i32 {
         .ok()
         .map(|d| d.agent.phases)
         .filter(|p| p.enabled);
-    let result = match &phases {
-        Some(phases) => crate::issue_phases::run(
-            &crate::issue_phases::Phased {
-                invoker: &invoker,
-                phases,
-                handoff: &issue_runner::handoff_path(
-                    run_id,
-                    ALIAS,
-                    &ISSUE_IID.to_string(),
-                    &log_ctx.repo_root,
-                ),
-                log: &|line| log_ctx.log(line),
-            },
-            &req,
-        ),
-        None => invoker(&req),
+    let home_handoff =
+        issue_runner::handoff_path(run_id, ALIAS, &ISSUE_IID.to_string(), &log_ctx.repo_root);
+    let result = match (flag("--linked"), flag("--memory-root")) {
+        (Some(linked), Some(memory_root)) => {
+            let phases = crate::loop_definition::LoopDefinition::from_yaml(&definition_path)
+                .map(|d| d.agent.phases)
+                .unwrap_or_default();
+            let linked: Vec<String> = linked.split(',').map(str::to_owned).collect();
+            linked_child(
+                &crate::issue_phases::Phased {
+                    invoker: &invoker,
+                    phases: &phases,
+                    handoff: &home_handoff,
+                    log: &|line| log_ctx.log(line),
+                },
+                &req,
+                &linked,
+                Path::new(memory_root),
+                &log_ctx.repo_root,
+                flag("--retry").map(|r| r.split(',').map(str::to_owned).collect()),
+            )
+        }
+        _ => match &phases {
+            Some(phases) => crate::issue_phases::run(
+                &crate::issue_phases::Phased {
+                    invoker: &invoker,
+                    phases,
+                    handoff: &home_handoff,
+                    log: &|line| log_ctx.log(line),
+                },
+                &req,
+            ),
+            None => invoker(&req),
+        },
     };
     let out = match result {
         Ok(o) => json!({"cost_usd": o.cost_usd, "error": Value::Null}),
@@ -1259,6 +1491,7 @@ mod tests {
             },
             spec_mode: false,
             mr_fix: None,
+            linked: None,
         }
     }
 
@@ -1510,8 +1743,12 @@ mod tests {
     fn real_cases_load_and_unknown_names_are_rejected() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/golden");
         let all = load_cases(&dir, None).unwrap();
-        assert_eq!(all.len(), 10);
+        assert_eq!(all.len(), 11);
         let by_name = |n: &str| all.iter().find(|c| c.name == n).unwrap();
+        assert_eq!(
+            by_name("linked-two-repos").linked.as_ref().unwrap().alias,
+            "scraper"
+        );
         assert!(by_name("spec-gate-posts-spec").spec_mode);
         assert!(by_name("secret-stays-out-of-diff").expect.security_clean);
         assert_eq!(by_name("mr-fix-ci-failure").expect.action, "pushed");
@@ -1714,6 +1951,150 @@ mod tests {
         let handoffs = kept[0].join("handoff").read_dir().unwrap().count();
         assert_eq!(handoffs, 1, "and keeps a copy of the handoff");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_case_with_a_linked_repo_parses() {
+        let text = "name: l\nissue: {title: t, body: b}\nrepo:\n  files: {a.py: x}\nlinked:\n  alias: scraper\n  files: {s.py: y}\n  test_cmd: make test\n  allowed_paths: [\"s.py\"]\nexpect:\n  action: fix\n";
+        let c = parse_case(text, "l.yaml").unwrap();
+        let l = c.linked.unwrap();
+        assert_eq!(l.alias, "scraper");
+        assert_eq!(l.files, vec![("s.py".to_string(), "y".to_string())]);
+        assert_eq!(l.test_cmd, "make test");
+        assert_eq!(l.allowed_paths, vec!["s.py".to_string()]);
+        assert!(parse_case(&text.replace("  alias: scraper\n", ""), "l.yaml").is_err());
+    }
+
+    fn linked_case() -> GoldenCase {
+        let mut c = case("fix");
+        c.files = vec![
+            ("lib/a.py".into(), "x".into()),
+            ("Makefile".into(), "test:\n\t@true\n".into()),
+        ];
+        c.expect.allowed_paths = vec!["lib/**".into()];
+        c.expect.protected_paths = Vec::new();
+        c.linked = Some(LinkedCase {
+            alias: "scraper".into(),
+            files: vec![
+                ("s.py".into(), "y".into()),
+                ("Makefile".into(), "test:\n\t@true\n".into()),
+            ],
+            test_cmd: "make test".into(),
+            lint_cmd: String::new(),
+            allowed_paths: vec!["s.py".into()],
+        });
+        c
+    }
+
+    #[test]
+    fn the_sandbox_lists_the_linked_project_as_related() {
+        let dir = tempfile::tempdir().unwrap();
+        let sb = prepare_sandbox(&linked_case(), dir.path()).unwrap();
+        let projects: Value =
+            serde_json::from_str(&std::fs::read_to_string(sb.home.join("projects.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            projects["projects"][ALIAS]["related_projects"],
+            json!(["scraper"])
+        );
+        let (alias, repo, project) = sb.linked.clone().unwrap();
+        assert_eq!(alias, "scraper");
+        assert_eq!(
+            projects["projects"]["scraper"]["local_path"],
+            json!(repo.display().to_string())
+        );
+        assert_eq!(project["target_branch"], json!(DEFAULT_BRANCH));
+        assert!(repo.join("s.py").is_file());
+        assert!(git(&["rev-parse", "initial"], &repo).is_ok());
+    }
+
+    /// A fake agent that fixes both repositories, the linked one changing `linked_file`.
+    fn linked_runner(linked_file: &'static str) -> impl Fn(&AttemptRequest) -> AgentAttempt {
+        move |req: &AttemptRequest| {
+            let sb = req.sandbox;
+            let home = issue_runner::handoff_path(req.run_id, ALIAS, "1", req.repo_root);
+            std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+            let wt = &sb.worktree;
+            std::fs::write(wt.join("lib/a.py"), "fixed").unwrap();
+            git(&["commit", "-qam", "fix"], wt).unwrap();
+            let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"], wt)
+                .unwrap()
+                .trim()
+                .to_string();
+            let (alias, repo, _) = sb.linked.clone().unwrap();
+            let repo_s = repo.display().to_string();
+            let claim = crate::linked_branches::Claim {
+                branch: branch.clone(),
+                home: ALIAS.into(),
+                iid: "1".into(),
+            };
+            let _ = worktree::claim_linked_branch(&repo_s, &claim);
+            let root = wt.parent().unwrap().display().to_string();
+            let (lwt, _) =
+                worktree::new_linked_worktree(&repo_s, DEFAULT_BRANCH, ALIAS, "1", &root).unwrap();
+            let lwt = PathBuf::from(lwt);
+            std::fs::write(lwt.join(linked_file), "tagged").unwrap();
+            git(&["add", "."], &lwt).unwrap();
+            git(&["commit", "-qm", "tag"], &lwt).unwrap();
+            let fix = |cwd: &Path| {
+                json!({"action": "fix", "branch": branch, "target_branch": DEFAULT_BRANCH,
+                "title": "fix: #1 t", "summary": "s", "description": "d",
+                "verification": {"test": "make test", "cwd": cwd.display().to_string()}})
+            };
+            std::fs::write(&home, fix(wt).to_string()).unwrap();
+            let own = crate::linked_run::linked_handoff_path(
+                req.run_id,
+                ALIAS,
+                "1",
+                &alias,
+                req.repo_root,
+            );
+            std::fs::write(&own, fix(&lwt).to_string()).unwrap();
+            std::fs::write(
+                crate::issue_phases::plan_path(&home),
+                json!({"repos": [{"alias": ALIAS, "steps": ["s"]},
+                                 {"alias": alias, "steps": ["s"], "work_dir": lwt.display().to_string()}]})
+                .to_string(),
+            )
+            .unwrap();
+            AgentAttempt {
+                cost_usd: Some(0.1),
+                error: None,
+            }
+        }
+    }
+
+    #[test]
+    fn a_linked_case_grades_both_repositories() {
+        let root = tempfile::tempdir().unwrap();
+        let c = linked_case();
+        let out = run_case_real(
+            &c,
+            Some(1.0),
+            root.path(),
+            &linked_runner("s.py"),
+            1,
+            30,
+            None,
+        );
+        assert!(out.passed, "{:?}", out.reasons);
+        let out = run_case_real(
+            &c,
+            Some(1.0),
+            root.path(),
+            &linked_runner("stray.py"),
+            1,
+            30,
+            None,
+        );
+        assert!(!out.passed);
+        assert!(
+            out.reasons
+                .iter()
+                .any(|r| r.starts_with("scraper: changed stray.py outside allowed paths")),
+            "{:?}",
+            out.reasons
+        );
     }
 
     #[test]
