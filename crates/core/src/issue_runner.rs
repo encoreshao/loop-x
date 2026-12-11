@@ -1983,7 +1983,7 @@ pub(crate) fn escalation_reason_text(reason: &str, stop_reason: Option<&str>) ->
         }
         "project_config_error" => "The project's config could not be read.".into(),
         "linked_unsupported" => {
-            "The issue links other projects, which LoopX runs only in gate mode with Claude.".into()
+            "The issue links other projects, which LoopX cannot run here yet: the detail says why.".into()
         }
         "linked_invalid" => {
             "The issue's LoopX projects line names a project that cannot be linked.".into()
