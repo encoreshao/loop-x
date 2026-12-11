@@ -1970,7 +1970,7 @@ pub(crate) fn escalation_reason_text(reason: &str, stop_reason: Option<&str>) ->
         }
         "project_config_error" => "The project's config could not be read.".into(),
         "linked_unsupported" => {
-            "The issue links other projects, which this LoopX cannot run yet.".into()
+            "The issue links other projects, which LoopX runs only in gate mode with Claude.".into()
         }
         "linked_invalid" => {
             "The issue's LoopX projects line names a project that cannot be linked.".into()
@@ -2585,7 +2585,23 @@ fn linked_hold_path(ctx: &RunCtx, alias: &str, issue_iid: &str) -> PathBuf {
 
 /// The escalation (reason, detail) for an issue whose `LoopX projects:` line
 /// links other projects; `None` runs it as a single-project issue.
-fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<(String, String)> {
+/// What an issue's `LoopX projects:` line asks of this run.
+enum LinkedDecision {
+    Escalate(String, String),
+    /// Run the linked set: these aliases besides the home one.
+    Run(Vec<String>),
+}
+
+/// The AI CLI this run's agents use (Claude under test fakes).
+fn issue_cli(ctx: &RunCtx) -> String {
+    if ctx.fakes.is_some() {
+        "claude".into()
+    } else {
+        ai_cli_config::selected_cli()
+    }
+}
+
+fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str, gate: bool) -> Option<LinkedDecision> {
     let cfg = Config::load(&project_config_path(ctx)).ok()?;
     let project = cfg.project(alias).ok()?;
     if !crate::config::changes_code(&project) {
@@ -2604,16 +2620,19 @@ fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<(String, St
     let (line, source) = (&declaration.line, &declaration.source);
     Some(
         match crate::linked_projects::resolve(&cfg, alias, &declaration.entries) {
-            Err(e) => (
+            Err(e) => LinkedDecision::Escalate(
                 "linked_invalid".to_string(),
                 format!(
                     "The LoopX projects line `{line}` ({source}) names a project that cannot be linked: {e}. Fix the line or add the project to related_projects in projects.json."
                 ),
             ),
-            Ok(linked) => (
+            Ok(linked) if gate && issue_cli(ctx) == "claude" => {
+                LinkedDecision::Run(linked.into_iter().map(|l| l.alias).collect())
+            }
+            Ok(linked) => LinkedDecision::Escalate(
                 "linked_unsupported".to_string(),
                 format!(
-                    "The LoopX projects line `{line}` ({source}) links {}, but this LoopX cannot run one issue across several projects yet, so the agent did not start.",
+                    "The LoopX projects line `{line}` ({source}) links {}, but LoopX runs one issue across several projects only in gate mode with Claude, so the agent did not start.",
                     linked
                         .iter()
                         .map(|l| l.alias.as_str())
@@ -3717,6 +3736,42 @@ fn review_invoker(
     (invoker, ai_cli_config::selected_cli())
 }
 
+/// One attempt of a linked issue; a retry after failed checks codes only the
+/// repositories whose checks failed.
+fn run_linked_attempt(
+    ctx: &RunCtx,
+    phased: &crate::issue_phases::Phased<'_>,
+    req: &InvokeRequest,
+    linked: &[String],
+    previous: Option<&IterationResult>,
+) -> Result<AgentOutput, AgentError> {
+    let fail = |message: String| AgentError {
+        session: None,
+        message,
+        cost_usd: None,
+    };
+    let cfg = Config::load(&project_config_path(ctx)).map_err(|e| fail(e.to_string()))?;
+    let worktree_root = cfg.worktree_root().map_err(|e| fail(e.to_string()))?;
+    let run_id = req.run_id.clone().unwrap_or_default();
+    let retry = previous
+        .filter(|p| iteration_failed_verification(p))
+        .map(|p| crate::linked_run::failing_repos(&p.verification_results, &req.alias));
+    crate::issue_phases::run_linked(
+        phased,
+        req,
+        &crate::issue_phases::LinkedRun {
+            cfg: &cfg,
+            memory_root: &spec_memory_root(ctx),
+            home: &req.alias,
+            linked,
+            worktree_root: &worktree_root,
+            repo_root: &ctx.repo_root,
+            run_id: &run_id,
+            retry,
+        },
+    )
+}
+
 /// One runtime pass over an issue: the agent under the loop's budget and
 /// verification. `initial_feedback` goes to the first attempt;
 /// later attempts get the failed verification as feedback. `dirty_before`
@@ -3733,6 +3788,7 @@ fn run_pass(
     initial_feedback: Option<String>,
     dirty_before: bool,
     iteration_offset: i64,
+    linked: Option<&[String]>,
 ) -> Result<PassOutput, String> {
     let issue_run_id = format!("{run_id}_{alias}_{issue_iid}");
     let timeout_seconds = definition.stop_conditions.max_runtime_minutes * 60.0;
@@ -3752,8 +3808,10 @@ fn run_pass(
     let (review_invoker, review_cli) = review_invoker(ctx, definition, alias, issue_iid);
     issue.review_invoker = Some(review_invoker);
     // The reviewer runs only on claude, and so do the phases.
-    let phases = (gate && definition.agent.phases.enabled && review_cli == "claude")
-        .then(|| definition.agent.phases.clone());
+    let phases =
+        (gate && review_cli == "claude" && (definition.agent.phases.enabled || linked.is_some()))
+            .then(|| definition.agent.phases.clone());
+    let linked: Option<Vec<String>> = linked.filter(|_| phases.is_some()).map(<[String]>::to_vec);
     issue.cli = review_cli;
     let guard_target = gate.then(|| guard_target(ctx, alias)).flatten();
     let guard_hit: Arc<Mutex<Option<String>>> = Arc::default();
@@ -3769,6 +3827,7 @@ fn run_pass(
         let iid_num_i64: Option<i64> = issue_iid.parse().ok();
         let mcp_servers = definition.mcp_servers.clone();
         let phase_ctx = ctx.clone();
+        let linked = linked.clone();
         Box::new(move |context| {
             if dirty_before {
                 return Err(AgentFailure {
@@ -3813,8 +3872,17 @@ fn run_pass(
             let before = guard_target
                 .as_ref()
                 .map(|(path, wt)| agent_guard::snapshot(path, iid_num, *wt));
-            let outcome = match (&phases, &handoff) {
-                (Some(phases), Some(handoff)) => crate::issue_phases::run(
+            let outcome = match (&phases, &handoff, &linked) {
+                (Some(phases), Some(handoff), Some(linked)) => {
+                    let phased = crate::issue_phases::Phased {
+                        invoker: &invoker,
+                        phases,
+                        handoff,
+                        log: &|line| phase_ctx.log(line),
+                    };
+                    run_linked_attempt(&phase_ctx, &phased, &req, linked, context.previous)
+                }
+                (Some(phases), Some(handoff), None) => crate::issue_phases::run(
                     &crate::issue_phases::Phased {
                         invoker: &invoker,
                         phases,
@@ -3876,13 +3944,34 @@ fn run_pass(
         })
     };
 
-    let verifiers = build_verifiers(
+    let mut verifiers = build_verifiers(
         &definition.verifiers,
         None,
         Some(&issue),
         &verification_mode,
     )
     .map_err(|e| e.to_string())?;
+    if let (Some(linked), Some(home_handoff)) = (&linked, &handoff) {
+        for repo in linked {
+            let own = crate::linked_run::linked_handoff_path(
+                run_id,
+                alias,
+                issue_iid,
+                repo,
+                &ctx.repo_root,
+            );
+            verifiers.push(Box::new(
+                crate::linked_run::LinkedRepoCheck::new(
+                    repo,
+                    issue_iid,
+                    home_handoff,
+                    &own,
+                    timeout_seconds,
+                )
+                .with_config_path(ctx.config_path.clone()),
+            ));
+        }
+    }
     let emitted: Arc<Mutex<Vec<i64>>> = Arc::default();
     let on_iteration = {
         let ctx = ctx.clone();
@@ -4083,9 +4172,26 @@ pub fn run_one_issue(
         None
     };
 
+    let mut linked_set: Option<Vec<String>> = None;
     if resumed.is_none() {
         let hold = linked_hold_path(ctx, alias, issue_iid);
-        let gated = linked_gate(ctx, alias, issue_iid);
+        let gated = match linked_gate(
+            ctx,
+            alias,
+            issue_iid,
+            definition.verification.mode == "gate",
+        ) {
+            Some(LinkedDecision::Run(linked)) => {
+                ctx.log(&format!(
+                    "{alias} #{issue_iid}: linked with {}",
+                    linked.join(", ")
+                ));
+                linked_set = Some(linked);
+                None
+            }
+            Some(LinkedDecision::Escalate(reason, detail)) => Some((reason, detail)),
+            None => None,
+        };
         if gated.is_none() {
             let _ = std::fs::remove_file(&hold);
         }
@@ -4218,6 +4324,7 @@ pub fn run_one_issue(
             standing.clone(),
             dirty_before,
             0,
+            linked_set.as_deref(),
         ),
     };
     // Whatever happened, a checkout branched in place goes back to the
@@ -4261,6 +4368,7 @@ pub fn run_one_issue(
             alias,
             issue_iid,
             definition,
+            linked: linked_set.as_deref(),
         };
         match after_setup_blocked(&issue, &invoker, &mode, pass, standing.as_deref()) {
             Ok(p) => p,
@@ -4321,6 +4429,7 @@ pub fn run_one_issue(
                 alias,
                 issue_iid,
                 definition,
+                linked: linked_set.as_deref(),
             };
             issue.emit("approval.revision_started", json!({"round": revisions}));
             let (next, more_costs, more_usages) = run_pass(
@@ -4334,6 +4443,7 @@ pub fn run_one_issue(
                 Some(with_standing(review_feedback(notes), standing.as_deref())),
                 false,
                 result.iterations.len() as i64,
+                linked_set.as_deref(),
             )?;
             raw_costs.extend(more_costs);
             raw_usages.extend(more_usages);
@@ -4575,6 +4685,7 @@ struct IssueArgs<'a> {
     alias: &'a str,
     issue_iid: &'a str,
     definition: &'a LoopDefinition,
+    linked: Option<&'a [String]>,
 }
 
 impl IssueArgs<'_> {
@@ -4703,6 +4814,7 @@ fn after_setup_blocked(
         )),
         false,
         first.iterations.len() as i64,
+        issue.linked,
     )
     .map_err(|e| second_pass_failed(issue, &costs, e))?;
     costs.extend(more_costs);
@@ -4751,6 +4863,7 @@ fn retry_after_permission_refusal(
         Some(with_standing(feedback, standing)),
         false,
         first.iterations.len() as i64,
+        issue.linked,
     )
     .map_err(|e| second_pass_failed(issue, &costs, e))?;
     costs.extend(more_costs);
@@ -8402,6 +8515,7 @@ mod tests {
             alias: "web",
             issue_iid: "7",
             definition: &gitlab_definition(),
+            linked: None,
         };
         let e = second_pass_failed(&issue, &[Some(0.5), Some(1.0)], "policy denied".into());
         assert_eq!(e, "policy denied");
@@ -11408,12 +11522,18 @@ mod tests {
             .unwrap_or_default()
     }
 
+    fn observe_definition() -> LoopDefinition {
+        let mut def = gitlab_definition();
+        def.verification.mode = "observe".into();
+        def
+    }
+
     #[test]
-    fn a_declared_allowed_project_stops_the_issue_before_the_agent() {
+    fn a_declared_allowed_project_without_the_gate_stops_the_issue_before_the_agent() {
         let mut h = Doctored::new();
         h.configure_linked(&["camp"], false);
         h.set_issue_text(Some(issue_text("Build it.\nLoopX projects: camp")));
-        let run = h.run(vec![]);
+        let run = h.run_with(vec![], observe_definition());
         assert_eq!(
             run.gate_outcome.as_deref(),
             Some("escalated:linked_unsupported")
@@ -11424,6 +11544,163 @@ mod tests {
         let detail = escalation_detail(&h);
         assert!(detail.contains("links camp"), "{detail}");
         assert!(detail.contains("the issue description"), "{detail}");
+    }
+
+    /// A bare origin whose push prints a merge request URL, as GitLab's does.
+    fn origin_announcing(origin: &Path, url: &str) {
+        let hook = origin.join("hooks/post-receive");
+        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+        std::fs::write(
+            &hook,
+            format!("#!/bin/sh\necho \"View merge request: {url}\"\n"),
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&hook).unwrap().permissions();
+        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
+        std::fs::set_permissions(&hook, perms).unwrap();
+        sh(
+            origin,
+            &[
+                "config",
+                "core.hooksPath",
+                &hook.parent().unwrap().display().to_string(),
+            ],
+        );
+    }
+
+    #[test]
+    fn a_linked_issue_in_gate_mode_runs_the_linked_set() {
+        let mut h = Doctored::new();
+        let root = h.t.d.path().to_path_buf();
+        origin_announcing(
+            &root.join("origin.git"),
+            "https://gl.example/g/web/-/merge_requests/1489",
+        );
+        let camp_origin = root.join("camp.git");
+        std::fs::create_dir(&camp_origin).unwrap();
+        sh(&camp_origin, &["init", "-q", "--bare", "-b", "main"]);
+        sh(
+            &camp_origin,
+            &["config", "receive.advertisePushOptions", "true"],
+        );
+        origin_announcing(&camp_origin, "https://gl.example/g/camp/-/merge_requests/5");
+        let camp = root.join("camp");
+        std::fs::create_dir(&camp).unwrap();
+        sh(&camp, &["init", "-q", "-b", "main"]);
+        std::fs::write(camp.join("Makefile"), "test:\n\t@true\n").unwrap();
+        sh(&camp, &["add", "Makefile"]);
+        sh(&camp, &["commit", "-qm", "init"]);
+        sh(
+            &camp,
+            &[
+                "remote",
+                "add",
+                "origin",
+                &camp_origin.display().to_string(),
+            ],
+        );
+        sh(&camp, &["push", "-q", "origin", "main"]);
+        std::fs::write(
+            h.t.ctx.config_path.as_ref().unwrap(),
+            json!({"gitlab_instance": "g", "assignee_username": "me",
+                   "worktree_root": root.join("wt").display().to_string(),
+                   "projects": {"web": {"project_id": "g/web", "local_path": h.t.path(), "instance": "g",
+                                        "target_branch": "main", "use_worktree": true, "related_projects": ["camp"]},
+                                "camp": {"project_id": "g/camp", "local_path": camp.display().to_string(), "instance": "g",
+                                         "target_branch": "main"}}})
+            .to_string(),
+        )
+        .unwrap();
+        h.set_issue_text(Some(issue_text("Feed tags.\nLoopX projects: camp")));
+
+        let home_handoff = handoff_path("r1", "web", "7", &root);
+        let wt = h.wt.clone();
+        let roles: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen = roles.clone();
+        let invoker: Invoker = Arc::new(move |req: &InvokeRequest| {
+            let call = req.phase.as_ref().expect("a phased call");
+            let l = call.linked.as_ref().expect("a linked call");
+            seen.lock().unwrap().push(format!(
+                "{:?}:{}",
+                call.role,
+                l.alias.as_deref().unwrap_or("-")
+            ));
+            std::fs::create_dir_all(home_handoff.parent().unwrap()).unwrap();
+            let text = match call.role {
+                IssueRole::Planner => {
+                    let ac = json!([{"id": "AC1", "statement": "s", "test": "make test"}]);
+                    std::fs::write(&home_handoff, json!({"action": "plan", "work_dir": wt.display().to_string(),
+                        "branch": "loop/issue-7", "target_branch": "main", "steps": ["s"], "acceptance_criteria": ac,
+                        "contract": "items carry a tag",
+                        "repos": [{"alias": "web", "steps": ["add tag"], "acceptance_criteria": ac},
+                                  {"alias": "camp", "depends_on": ["web"], "steps": ["read tag"], "acceptance_criteria": ac}]})
+                        .to_string()).unwrap();
+                    String::new()
+                }
+                IssueRole::Coder => {
+                    let work = PathBuf::from(call.plan["work_dir"].as_str().unwrap());
+                    let alias = l.alias.clone().unwrap();
+                    std::fs::write(work.join(format!("{alias}.txt")), "tag").unwrap();
+                    sh(&work, &["add", "."]);
+                    sh(&work, &["commit", "-qm", "tag"]);
+                    std::fs::write(l.handoff.as_ref().unwrap(), json!({"action": "fix", "branch": "loop/issue-7",
+                        "target_branch": "main", "title": format!("feat: #7 {alias} tags"), "summary": "Tags: {mr}",
+                        "description": "Closes #7\n\nTags.",
+                        "verification": {"test": "make test", "cwd": work.display().to_string()}})
+                        .to_string()).unwrap();
+                    String::new()
+                }
+                IssueRole::Tester => r#"{"verdict": "pass", "summary": "ok"}"#.to_string(),
+            };
+            Ok(AgentOutput {
+                cost_usd: Some(0.1),
+                usage: None,
+                text,
+                ..AgentOutput::default()
+            })
+        });
+        let run = run_one_issue(
+            &h.t.ctx,
+            "r1",
+            "web",
+            "7",
+            &gitlab_definition(),
+            invoker,
+            InvokeMode::Batch,
+        )
+        .unwrap();
+        assert_eq!(
+            run.gate_outcome.as_deref(),
+            Some("mr_opened"),
+            "{}",
+            h.notes()
+        );
+        assert_eq!(
+            *roles.lock().unwrap(),
+            [
+                "Planner:-",
+                "Coder:web",
+                "Tester:web",
+                "Coder:camp",
+                "Tester:camp"
+            ]
+        );
+        assert!(!sh(&camp_origin, &["branch", "--list", "loop/issue-7"]).is_empty());
+        let notes = h.notes();
+        assert!(
+            notes.contains("- **camp**: https://gl.example/g/camp/-/merge_requests/5"),
+            "{notes}"
+        );
+        let state = crate::link_state::load(h.t.ctx.memory_root.as_ref().unwrap(), "web", "7")
+            .unwrap()
+            .unwrap();
+        assert!(
+            state
+                .repos
+                .iter()
+                .all(|r| r.status == crate::link_state::RepoStatus::MrOpened),
+            "{state:?}"
+        );
     }
 
     #[test]
@@ -11456,8 +11733,8 @@ mod tests {
                 .count()
         };
         h.set_issue_text(Some(issue_text("LoopX projects: camp")));
-        h.run(vec![]);
-        let run = h.run(vec![]);
+        h.run_with(vec![], observe_definition());
+        let run = h.run_with(vec![], observe_definition());
         assert_eq!(run.gate_outcome.as_deref(), Some("linked_held"));
         assert_eq!(escalations(&h), 1);
         assert_eq!(h.kinds(), "");
