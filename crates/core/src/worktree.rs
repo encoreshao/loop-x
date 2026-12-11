@@ -893,10 +893,12 @@ fn remove_clean_branches(repo_path: &str, finished: &[String]) -> Result<Sweep, 
         return Ok(sweep);
     }
     let _lock = checkout_lock(repo_path)?;
+    // A link may have claimed a branch since `finished` was listed outside the lock.
+    let claimed = claimed_branches(repo_path)?;
     // Forget worktrees whose directory was deleted by hand.
     git(repo_path, &["worktree", "prune"])?;
     let trees = worktrees(repo_path)?;
-    for branch in finished {
+    for branch in finished.iter().filter(|b| !claimed.contains(*b)) {
         let branch = branch.as_str();
         let tree = trees.iter().position(|(_, b)| b == branch);
         if tree == Some(0) {
@@ -2357,6 +2359,24 @@ mod tests {
             &["push", "-q", "origin", "feature#123-add-listing-feed"],
         );
         assert_eq!(remote_issue_branch(&repo, "123").unwrap(), None);
+    }
+
+    #[test]
+    fn a_branch_claimed_while_the_sweep_asks_about_it_is_kept() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        sh(
+            Path::new(&repo),
+            &["branch", "feature#123-add-listing-feed"],
+        );
+        let sweep = sweep_finished_issue_branches(&repo, &mut |_, branch| {
+            crate::linked_branches::record(&repo, &link_claim(branch, "kurrant.web", "123"))
+                .unwrap();
+            true
+        })
+        .unwrap();
+        assert!(sweep.removed.is_empty(), "{:?}", sweep.removed);
+        assert!(branches(&repo).contains("feature#123-add-listing-feed"));
     }
 
     #[test]
