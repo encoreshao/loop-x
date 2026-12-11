@@ -552,10 +552,73 @@ fn progress_text(tools: &[String]) -> String {
         if is_private_tool(t) {
             "• Reading a private source".to_string()
         } else {
-            format!("• `{}`", escape_mrkdwn(t))
+            format!("• {}", escape_mrkdwn(&tool_label(t)))
         }
     }));
     lines.join("\n")
+}
+
+/// A tool name as a short phrase: `gitlab.list_users` → "Listing GitLab users",
+/// `project-list` → "Listing projects".
+fn tool_label(name: &str) -> String {
+    let (source, action) = name.split_once('.').unwrap_or(("", name));
+    let mut words: Vec<String> = action
+        .split(['_', '-'])
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .collect();
+    let verb_at = match words.first().map(|w| gerund(w)) {
+        Some(Some(_)) => Some(0),
+        _ if words.len() > 1 && gerund(&words[words.len() - 1]).is_some() => Some(words.len() - 1),
+        _ => None,
+    };
+    let Some(verb) = verb_at.map(|i| words.remove(i)) else {
+        return format!("Using {}", name.replace(['_', '-', '.'], " "));
+    };
+    let mut parts = vec![gerund(&verb).unwrap_or_default().to_string()];
+    if !source.is_empty() {
+        parts.push(match source {
+            "gitlab" => "GitLab".into(),
+            "github" => "GitHub".into(),
+            "rss" => "RSS".into(),
+            "web" => "the web".into(),
+            s => s.replace('_', " "),
+        });
+    }
+    parts.extend(
+        words
+            .into_iter()
+            .map(|w| if w == "pr" { "PR".into() } else { w }),
+    );
+    if verb == "list" && parts.len() > 1 {
+        let last = parts.last_mut().expect("len > 1");
+        if !last.ends_with('s') {
+            last.push('s');
+        }
+    }
+    parts.join(" ")
+}
+
+fn gerund(verb: &str) -> Option<&'static str> {
+    Some(match verb {
+        "list" => "Listing",
+        "read" => "Reading",
+        "get" | "fetch" | "webfetch" => "Fetching",
+        "search" | "grep" | "glob" | "websearch" => "Searching",
+        "create" => "Creating",
+        "save" => "Saving",
+        "send" => "Sending",
+        "comment" => "Commenting on",
+        "generate" => "Generating",
+        "cancel" => "Cancelling",
+        "remind" => "Setting a reminder in",
+        "disable" => "Disabling",
+        "add" => "Adding",
+        "start" => "Starting",
+        "update" => "Updating",
+        "bash" => "Running a command",
+        _ => return None,
+    })
 }
 
 /// Turns the agent's Markdown into Slack mrkdwn, escaped: `**bold**` and

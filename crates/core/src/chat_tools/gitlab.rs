@@ -125,33 +125,66 @@ fn read_issue(_e: &Env, c: Option<&dyn Connector>, args: &Map<String, Value>) ->
     }))
 }
 
+/// A project's issues, or with no project every issue the token can see
+/// (`GET /issues?scope=all`); `assignee` and `author` filter by username.
 fn list_issues(_e: &Env, c: Option<&dyn Connector>, args: &Map<String, Value>) -> ToolResult {
     let c = connector_of(c)?;
     let state = args.get("state").filter(|v| truthy(v)).map(py_str);
     let state = state.unwrap_or_else(|| "opened".into());
-    let project = py_str(req(args, "project")?);
-    let issues = c.api(
-        "GET",
-        &format!(
-            "/projects/{}/issues?state={}&per_page=20",
-            quote(&project),
-            quote_keep_slash(&state)
-        ),
-        &ApiOpts::default(),
-    )?;
+    let opt = |k: &str| args.get(k).filter(|v| truthy(v)).map(py_str);
+    let (assignee, author) = (opt("assignee"), opt("author"));
+    let mut path = match opt("project") {
+        Some(project) => format!("/projects/{}/issues?", quote(&project)),
+        None if assignee.is_some() || author.is_some() => "/issues?scope=all&".to_string(),
+        None => {
+            return Err(ToolError::Input(
+                "project, assignee or author is required".into(),
+            ))
+        }
+    };
+    path.push_str(&format!(
+        "state={}&per_page={ISSUE_PAGE}",
+        quote_keep_slash(&state)
+    ));
+    for (key, user) in [
+        ("assignee_username", &assignee),
+        ("author_username", &author),
+    ] {
+        if let Some(u) = user {
+            let u = u.trim().trim_start_matches('@');
+            if !username_re().is_match(u) {
+                return Err(ToolError::Input(format!(
+                    "{key} must be a GitLab username; look it up with gitlab.list_users"
+                )));
+            }
+            path.push_str(&format!("&{key}={}", quote(u)));
+        }
+    }
+    let issues = c.api("GET", &path, &ApiOpts::default())?;
     let Value::Array(issues) = issues else {
         return Err(ToolError::Other("TypeError".into()));
     };
     let mut rows = Vec::new();
     for i in &issues {
-        rows.push(
-            json!({"iid": i.get("iid").ok_or_else(|| ToolError::Other("KeyError".into()))?,
-                          "title": untrusted_value(get(i, "title")), "state": get(i, "state"),
-                          "web_url": get(i, "web_url")}),
-        );
+        let assignees: Vec<Value> = get(i, "assignees")
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| Value::String(untrusted_value(get(a, "username"))))
+            .collect();
+        rows.push(json!({
+            "iid": i.get("iid").ok_or_else(|| ToolError::Other("KeyError".into()))?,
+            "title": untrusted_value(get(i, "title")),
+            "state": get(i, "state"),
+            "author": untrusted_value(get(get(i, "author"), "username")),
+            "assignees": assignees,
+            "web_url": get(i, "web_url"),
+        }));
     }
-    Ok(json!({"issues": rows}))
+    Ok(json!({"truncated": rows.len() >= ISSUE_PAGE, "issues": rows}))
 }
+
+const ISSUE_PAGE: usize = 50;
 
 /// Users the token is allowed to see (`GET /users`); GitLab applies the
 /// token's own visibility rules. Names are third-party text, so untrusted.
@@ -297,7 +330,12 @@ pub(crate) fn checks() -> Vec<(&'static str, super::Check)> {
 }
 
 static READ_ARGS: [Arg; 3] = [Arg::opt("url"), Arg::opt("project"), Arg::opt_int("iid")];
-static LIST_ARGS: [Arg; 2] = [Arg::req("project"), Arg::opt("state")];
+static LIST_ARGS: [Arg; 4] = [
+    Arg::opt("project"),
+    Arg::opt("state"),
+    Arg::opt("assignee"),
+    Arg::opt("author"),
+];
 static USERS_ARGS: [Arg; 1] = [Arg::opt("search")];
 static COMMENT_ARGS: [Arg; 4] = [
     Arg::req("body"),
@@ -327,7 +365,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "gitlab.list_issues",
-            description: "List up to 20 issues of a GitLab project (state: opened, closed or all)",
+            description: "List up to 50 GitLab issues with their author and assignees (project: path like group/repo, or omit it to search every project; assignee, author: GitLab usernames from gitlab.list_users, so to find someone's tasks look them up first, then pass assignee; state: opened, closed or all)",
             args: &LIST_ARGS,
             mode: Mode::Read,
             connector_type: Some("gitlab"),
@@ -526,7 +564,7 @@ mod tests {
     #[test]
     fn list_issues_returns_compact_rows() {
         let f = fake(vec![(
-            "/projects/g%2Fp/issues?state=opened&per_page=20",
+            "/projects/g%2Fp/issues?state=opened&per_page=50",
             json!([issue()]),
         )]);
         let (r, _, _d) = go(&f, "gitlab.list_issues", json!({"project": "g/p"}), "");
@@ -538,7 +576,7 @@ mod tests {
             .starts_with("<untrusted_content>"));
         assert_eq!(row["state"], "opened");
         let f = fake(vec![(
-            "/projects/g%2Fp/issues?state=all&per_page=20",
+            "/projects/g%2Fp/issues?state=all&per_page=50",
             json!([]),
         )]);
         let (r, _, _d) = go(
@@ -547,7 +585,51 @@ mod tests {
             json!({"project": "g/p", "state": "all"}),
             "",
         );
-        assert_eq!(r["result"], json!({"issues": []}));
+        assert_eq!(r["result"], json!({"truncated": false, "issues": []}));
+    }
+
+    #[test]
+    fn list_issues_filters_by_assignee_across_projects_and_shows_who() {
+        let mut i = issue();
+        i["assignees"] = json!([{"username": "tiaki"}]);
+        let f = fake(vec![(
+            "/issues?scope=all&state=opened&per_page=50&assignee_username=tiaki",
+            json!([i]),
+        )]);
+        let (r, _, _d) = go(&f, "gitlab.list_issues", json!({"assignee": "@tiaki"}), "");
+        let row = &r["result"]["issues"][0];
+        assert_eq!(row["assignees"], json!([untrusted("tiaki")]));
+        assert_eq!(row["author"], untrusted("ann"));
+        let f = fake(vec![(
+            "/projects/g%2Fp/issues?state=opened&per_page=50&author_username=ann",
+            json!([]),
+        )]);
+        let (r, _, _d) = go(
+            &f,
+            "gitlab.list_issues",
+            json!({"project": "g/p", "author": "ann"}),
+            "",
+        );
+        assert_eq!(r["result"]["issues"], json!([]));
+    }
+
+    #[test]
+    fn list_issues_needs_a_project_or_a_person_and_a_valid_username() {
+        let (r, _, _d) = go(&default_fake(), "gitlab.list_issues", json!({}), "");
+        assert_eq!(
+            r,
+            json!({"error": "project, assignee or author is required"})
+        );
+        let (r, _, _d) = go(
+            &default_fake(),
+            "gitlab.list_issues",
+            json!({"assignee": "Tiaki Smith"}),
+            "",
+        );
+        assert!(
+            r["error"].as_str().unwrap().contains("gitlab.list_users"),
+            "{r}"
+        );
     }
 
     #[test]

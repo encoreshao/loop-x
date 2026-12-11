@@ -21,6 +21,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The Slack agent's progress message describes each step in words ("Listing GitLab users") instead of showing raw tool names.
+- The chat's GitLab issue list shows each issue's author and assignees, can filter by assignee or author, and with no project searches every project, so "what is X working on" finds that person's issues.
 - Inbox Triage's Slack brief opens with how many to-dos and topics you have, then lists Suggested to-dos (each with its next action, e.g. "Review MR !34", and its draft) and Topics to catch up on, where emails about the same project, issue or person are grouped into one summarized line. GitLab `#issue` and `!MR` numbers link to GitLab when the email links that project on gitlab.com or a host in `~/.gitlab/config.json`. A run with no new mail says so in one of several short messages instead of always "No new mail."
 - Quitting the LoopX app now stops everything it runs: loop runs in progress are stopped and the queue is emptied, the backend exits and is not started again at login, and an installed Slack listener is paused until LoopX opens again. New `loopx app quit|launched` and `loopx slack pause|resume` commands do this.
 - Keeping the Mac awake while a loop runs now applies only on AC power (lid closed included); on battery the Mac sleeps as usual, which can cut a long run short.

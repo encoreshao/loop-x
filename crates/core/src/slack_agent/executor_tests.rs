@@ -414,7 +414,7 @@ fn progress_shows_tool_activity_and_skips_rate_limited_edits() {
     assert!(
         updates[..updates.len() - 1]
             .iter()
-            .any(|u| u.contains("github.read_pr")),
+            .any(|u| u.contains("Reading GitHub PR")),
         "{updates:?}"
     );
     assert_eq!(updates.last().map(String::as_str), Some("final"));
@@ -914,7 +914,27 @@ fn an_error_line_built_from_engine_text_is_escaped() {
 fn the_progress_message_escapes_tool_names() {
     let text = progress_text(&["gitlab.<!here>&x".to_string()]);
     assert!(!text.contains("<!here>"), "{text}");
-    assert!(text.contains("gitlab.&lt;!here&gt;&amp;x"), "{text}");
+    assert!(text.contains("&lt;!here&gt;&amp;x"), "{text}");
+}
+
+#[test]
+fn the_progress_message_describes_tools_in_words() {
+    let names = [
+        "project-list",
+        "gitlab.list_users",
+        "gitlab.comment",
+        "web.search",
+        "Bash",
+        "timer.snooze_all",
+    ];
+    let text = progress_text(&names.map(String::from));
+    assert_eq!(
+        text,
+        format!(
+            "{ON_IT}\n• Listing projects\n• Listing GitLab users\n• Commenting on GitLab\n\
+             • Searching the web\n• Running a command\n• Using timer snooze all"
+        )
+    );
 }
 
 /// Escaping comes first (Slack's limit counts the escaped text), and the
