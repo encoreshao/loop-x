@@ -711,12 +711,18 @@ fn tail_chars(s: &str, n: usize) -> String {
     }
 }
 
-impl Verifier for ProjectCommandsVerifier {
+impl ProjectCommandsVerifier {
     /// Never fails out: a misconfigured project or missing binary must not
     /// crash a batch.
-    fn verify(&self, _context: &LoopContext<'_>) -> VerificationResult {
+    pub fn check(&self) -> VerificationResult {
         self.run()
             .unwrap_or_else(|raised| error_result(&self.name, &raised))
+    }
+}
+
+impl Verifier for ProjectCommandsVerifier {
+    fn verify(&self, _context: &LoopContext<'_>) -> VerificationResult {
+        self.check()
     }
 
     fn name(&self) -> &str {

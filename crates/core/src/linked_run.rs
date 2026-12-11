@@ -509,6 +509,151 @@ pub fn sweep_linked_sets(
     }
 }
 
+/// The checks of one linked repository, read at verify time from the linked
+/// plan kept beside the home handoff: vacuous when the issue has no linked
+/// plan or the repository needs no change, failed when it was planned but has
+/// no fix while the home repository does.
+pub struct LinkedRepoCheck {
+    name: String,
+    alias: String,
+    issue_iid: String,
+    home_handoff: PathBuf,
+    handoff: PathBuf,
+    timeout_seconds: f64,
+    config_path: Option<PathBuf>,
+    project: Option<Value>,
+}
+
+impl LinkedRepoCheck {
+    pub fn new(
+        alias: &str,
+        issue_iid: &str,
+        home_handoff: &Path,
+        handoff: &Path,
+        timeout_seconds: f64,
+    ) -> Self {
+        Self {
+            name: format!("project_commands:{alias}"),
+            alias: alias.into(),
+            issue_iid: issue_iid.into(),
+            home_handoff: home_handoff.into(),
+            handoff: handoff.into(),
+            timeout_seconds,
+            config_path: None,
+            project: None,
+        }
+    }
+
+    pub fn with_config_path(mut self, path: Option<PathBuf>) -> Self {
+        self.config_path = path;
+        self
+    }
+
+    /// Replace the projects.json lookup.
+    pub fn with_project(mut self, project: Value) -> Self {
+        self.project = Some(project);
+        self
+    }
+
+    fn result(
+        &self,
+        passed: bool,
+        output: &str,
+        vacuous: bool,
+    ) -> crate::loop_result::VerificationResult {
+        crate::loop_result::VerificationResult {
+            name: self.name.clone(),
+            passed,
+            exit_code: if vacuous {
+                None
+            } else {
+                Some(if passed { 0 } else { 1 })
+            },
+            duration_ms: 0,
+            output: output.into(),
+            evidence: if vacuous {
+                serde_json::json!({"vacuous": true})
+            } else {
+                serde_json::json!({})
+            },
+        }
+    }
+
+    pub fn check(&self) -> crate::loop_result::VerificationResult {
+        let read = |p: &Path| -> Option<Value> {
+            serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok()
+        };
+        let entry = read(&crate::issue_phases::plan_path(&self.home_handoff)).and_then(|plan| {
+            list(&plan, "repos")
+                .into_iter()
+                .find(|e| text(e, "alias") == self.alias)
+                .cloned()
+        });
+        let Some(entry) = entry.filter(needs_change) else {
+            return self.result(
+                true,
+                "no change planned in this project - nothing to verify",
+                true,
+            );
+        };
+        let is_fix = |v: Option<Value>| v.is_some_and(|h| text(&h, "action") == "fix");
+        if !is_fix(read(&self.handoff)) {
+            return if is_fix(read(&self.home_handoff)) {
+                self.result(
+                    false,
+                    &format!("no fix for {} although the plan changes it", self.alias),
+                    false,
+                )
+            } else {
+                self.result(true, "no fix handoff - nothing to verify", true)
+            };
+        }
+        let mut v = crate::loop_verifiers::ProjectCommandsVerifier::new(
+            &self.name,
+            &self.alias,
+            &self.issue_iid,
+            self.timeout_seconds,
+        )
+        .with_handoff_path(Some(self.handoff.clone()))
+        .with_config_path(self.config_path.clone())
+        .with_work_dir(PathBuf::from(text(&entry, "work_dir")));
+        if let Some(project) = self.project.clone() {
+            v = v.with_project_fn(move |_| Ok(project.clone()));
+        }
+        v.check()
+    }
+}
+
+impl crate::loop_verifiers::Verifier for LinkedRepoCheck {
+    fn verify(
+        &self,
+        _context: &crate::loop_runtime::LoopContext<'_>,
+    ) -> crate::loop_result::VerificationResult {
+        self.check()
+    }
+
+    fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// The repositories to send back to their coders: each linked repository whose
+/// own checks failed, and the home one when any other check failed.
+pub fn failing_repos(
+    results: &[crate::loop_result::VerificationResult],
+    home: &str,
+) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for r in results.iter().filter(|r| !r.passed) {
+        let alias = r.name.strip_prefix("project_commands:").unwrap_or(home);
+        if !out.iter().any(|a| a == alias) {
+            out.push(alias.to_string());
+        }
+    }
+    out.sort_by_key(|a| a != home);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -958,6 +1103,125 @@ mod tests {
             log.iter().any(|l| l.contains("kept feature#7-feed (camp)")),
             "{log:?}"
         );
+    }
+
+    struct CheckFixture {
+        _d: tempfile::TempDir,
+        home: PathBuf,
+        camp: PathBuf,
+        work: PathBuf,
+    }
+
+    fn check_fixture(camp_test: &str) -> CheckFixture {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path().join("handoffs/web-7.json");
+        std::fs::create_dir_all(home.parent().unwrap()).unwrap();
+        let camp = d.path().join("handoffs/web-7.camp.json");
+        let work = d.path().join("wt/camp-web-issue-7");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("Makefile"), format!("test:\n\t@{camp_test}\n")).unwrap();
+        std::fs::write(
+            crate::issue_phases::plan_path(&home),
+            json!({"repos": [{"alias": "camp", "steps": ["s"], "work_dir": work.display().to_string()},
+                             {"alias": "api", "steps": [], "reason": "none"}]})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(&home, json!({"action": "fix"}).to_string()).unwrap();
+        CheckFixture {
+            _d: d,
+            home,
+            camp,
+            work,
+        }
+    }
+
+    fn linked_check(
+        f: &CheckFixture,
+        alias: &str,
+        handoff: &Path,
+    ) -> crate::loop_result::VerificationResult {
+        let project = json!({"local_path": "/c/x"});
+        LinkedRepoCheck::new(alias, "7", &f.home, handoff, 30.0)
+            .with_project(project)
+            .check()
+    }
+
+    fn camp_fix(f: &CheckFixture) {
+        std::fs::write(
+            &f.camp,
+            json!({"action": "fix", "verification": {"cwd": f.work.display().to_string(), "test": "make test"}})
+                .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn linked_checks_run_in_each_worktree_and_fail_the_set() {
+        let f = check_fixture("false");
+        camp_fix(&f);
+        let r = linked_check(&f, "camp", &f.camp);
+        assert_eq!(r.name, "project_commands:camp");
+        assert!(!r.passed, "{}", r.output);
+        std::fs::write(f.work.join("Makefile"), "test:\n\t@true\n").unwrap();
+        assert!(linked_check(&f, "camp", &f.camp).passed);
+    }
+
+    #[test]
+    fn a_planned_repo_without_a_fix_fails_only_when_the_home_has_one() {
+        let f = check_fixture("true");
+        let r = linked_check(&f, "camp", &f.camp);
+        assert!(!r.passed && r.output.contains("no fix"), "{}", r.output);
+        std::fs::write(&f.home, json!({"action": "escalate"}).to_string()).unwrap();
+        assert!(linked_check(&f, "camp", &f.camp).passed);
+    }
+
+    #[test]
+    fn a_skipped_or_unplanned_repo_has_nothing_to_check() {
+        let f = check_fixture("false");
+        let api = f.camp.with_file_name("web-7.api.json");
+        let r = linked_check(&f, "api", &api);
+        assert!(
+            r.passed && r.evidence["vacuous"] == json!(true),
+            "{}",
+            r.output
+        );
+        std::fs::remove_file(crate::issue_phases::plan_path(&f.home)).unwrap();
+        assert!(linked_check(&f, "camp", &f.camp).passed);
+    }
+
+    #[test]
+    fn failing_repos_names_the_linked_repo_and_the_home_for_any_other_check() {
+        let r = |name: &str, passed: bool| crate::loop_result::VerificationResult {
+            name: name.into(),
+            passed,
+            exit_code: None,
+            duration_ms: 0,
+            output: String::new(),
+            evidence: json!({}),
+        };
+        assert_eq!(
+            failing_repos(
+                &[
+                    r("project_commands", true),
+                    r("project_commands:camp", false)
+                ],
+                "web"
+            ),
+            ["camp"]
+        );
+        assert_eq!(
+            failing_repos(
+                &[
+                    r("agent_review", false),
+                    r("project_commands:camp", false),
+                    r("project_commands:api", true)
+                ],
+                "web"
+            ),
+            ["web", "camp"]
+        );
+        assert!(failing_repos(&[r("x", true)], "web").is_empty());
     }
 
     fn config(d: &Path, camp: &str) -> crate::config::Config {

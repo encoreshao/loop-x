@@ -1644,6 +1644,10 @@ pub fn format_results_feedback(results: &[crate::loop_result::VerificationResult
     let mut parts: Vec<String> = Vec::new();
     for r in results.iter().filter(|r| !r.passed) {
         let gate = r.evidence.get("gate").and_then(Value::as_str);
+        let linked_title = r
+            .name
+            .strip_prefix("project_commands:")
+            .map(|alias| format!("Project checks ({alias})"));
         let title = match gate {
             Some("review") => "Pre-MR review",
             Some("security") => "Security scan",
@@ -1661,6 +1665,7 @@ pub fn format_results_feedback(results: &[crate::loop_result::VerificationResult
                 .join("\n\n"),
             None => tail(&r.output, FEEDBACK_PER_RESULT_CHARS),
         };
+        let title = linked_title.as_deref().unwrap_or(title);
         let mut part = format!("### {title}\n{body}");
         if gate == Some("security") {
             part.push_str(&format!("\n\n{SECRET_GUIDANCE}"));
@@ -6705,6 +6710,20 @@ mod tests {
         let body = note.2["body"].as_str().unwrap();
         assert!(body.contains("`LoopX projects: camp`"), "{body}");
         assert!(!crate::linked_projects::declares(body), "{body}");
+    }
+
+    #[test]
+    fn linked_feedback_is_titled_per_repo() {
+        let r = VerificationResult {
+            name: "project_commands:camp".into(),
+            passed: false,
+            exit_code: Some(1),
+            duration_ms: 1,
+            output: "boom".into(),
+            evidence: json!({}),
+        };
+        let fb = format_results_feedback(&[r]);
+        assert!(fb.contains("### Project checks (camp)\nboom"), "{fb}");
     }
 
     #[test]
