@@ -302,6 +302,17 @@ fn new_worktree_locked(
     }
     let branch = branch_for_issue(repo_path, issue_iid, seed)?;
     let wt = worktree_path(repo_path, issue_iid, worktree_root);
+    sync_issue_worktree(repo_path, default_branch, &branch, &wt, worktree_root)?;
+    Ok(wt)
+}
+
+fn sync_issue_worktree(
+    repo_path: &str,
+    default_branch: &str,
+    branch: &str,
+    wt: &str,
+    worktree_root: &str,
+) -> Result<(), Failure> {
     std::fs::create_dir_all(worktree_root)
         .map_err(|e| Failure::new(format!("cannot create {worktree_root}: {e}")))?;
 
@@ -310,18 +321,18 @@ fn new_worktree_locked(
     let ref_name = format!("refs/heads/{branch}");
     let origin_ref = format!("origin/{default_branch}");
     if git(repo_path, &["show-ref", "--verify", "--quiet", &ref_name])? {
-        if !Path::new(&wt).is_dir() {
-            git_ok(repo_path, &["worktree", "add", &wt, &branch])?;
+        if !Path::new(wt).is_dir() {
+            git_ok(repo_path, &["worktree", "add", wt, branch])?;
         }
         // A runner stopped mid browser check can leave the worktree detached
         // at the merge-base; merging there would build on the wrong commit.
-        crate::ui_check::recover_base_checkout(Path::new(&wt)).map_err(|e| {
+        crate::ui_check::recover_base_checkout(Path::new(wt)).map_err(|e| {
             Failure::new(format!(
                 "Worktree was left on the merge-base by a browser check and could not be restored ({e}): {wt}"
             ))
         })?;
         // Merging into a dirty worktree would mix leftover edits into the sync.
-        if !git_stdout(&wt, &["status", "--porcelain"])?
+        if !git_stdout(wt, &["status", "--porcelain"])?
             .trim()
             .is_empty()
         {
@@ -330,8 +341,8 @@ fn new_worktree_locked(
             )));
         }
         // On conflict abort the merge: a dangling MERGE_HEAD would wedge every later run.
-        if !git(&wt, &["merge", "--no-edit", &origin_ref])? {
-            git_ok(&wt, &["merge", "--abort"])?;
+        if !git(wt, &["merge", "--no-edit", &origin_ref])? {
+            git_ok(wt, &["merge", "--abort"])?;
             return Err(Failure::new(format!(
                 "Merge conflict pulling in {default_branch}, aborted: {wt}"
             )));
@@ -339,12 +350,138 @@ fn new_worktree_locked(
     } else {
         git_ok(
             repo_path,
-            &["worktree", "add", "-b", &branch, &wt, &origin_ref],
+            &["worktree", "add", "-b", branch, wt, &origin_ref],
         )?;
     }
 
-    prepare_worktree(repo_path, &wt)?;
-    Ok(wt)
+    prepare_worktree(repo_path, wt)
+}
+
+pub const BRANCH_EXISTS_CODE: i32 = 3;
+
+fn remote_has_branch(repo_path: &str, branch: &str) -> Result<bool, Failure> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args(["ls-remote", "--exit-code", "--heads", "origin"])
+        .arg(format!("refs/heads/{branch}"))
+        .output()
+        .map_err(|e| Failure::new(format!("failed to run git: {e}")))?;
+    match out.status.code() {
+        Some(0) => Ok(true),
+        Some(2) => Ok(false),
+        _ => Err(Failure::new(format!(
+            "cannot list origin's branches of {repo_path}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ))),
+    }
+}
+
+/// Records `claim` in `repo_path` after checking no unclaimed branch of that
+/// name exists locally or on origin.
+pub fn claim_linked_branch(
+    repo_path: &str,
+    claim: &crate::linked_branches::Claim,
+) -> Result<(), Failure> {
+    if crate::providers::branch::issue_of_branch(&claim.branch) != Some(issue_number(&claim.iid)?) {
+        return Err(Failure::new(format!(
+            "not a loop branch for #{}: {}",
+            claim.iid, claim.branch
+        )));
+    }
+    let existing = crate::linked_branches::claim_of(repo_path, &claim.home, &claim.iid)
+        .map_err(|e| Failure::new(format!("cannot read linked branch claims: {e}")))?;
+    if existing.as_ref() == Some(claim) {
+        return Ok(());
+    }
+    let _lock = checkout_lock(repo_path)?;
+    let local = git(
+        repo_path,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{}", claim.branch),
+        ],
+    )?;
+    if local || remote_has_branch(repo_path, &claim.branch)? {
+        return Err(Failure {
+            message: format!(
+                "branch_exists: {} already exists in {repo_path} and was not created for {}#{}",
+                claim.branch, claim.home, claim.iid
+            ),
+            code: BRANCH_EXISTS_CODE,
+        });
+    }
+    crate::linked_branches::record(repo_path, claim).map_err(Failure::new)
+}
+
+pub fn linked_worktree_path(
+    repo_path: &str,
+    home_alias: &str,
+    issue_iid: &str,
+    worktree_root: &str,
+) -> String {
+    let name = Path::new(repo_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let home: String = home_alias
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    format!("{worktree_root}/{name}-{home}-issue-{issue_iid}")
+}
+
+/// Creates or syncs the worktree of the branch claimed for
+/// `home_alias#issue_iid`; returns its path and the branch.
+pub fn new_linked_worktree(
+    repo_path: &str,
+    default_branch: &str,
+    home_alias: &str,
+    issue_iid: &str,
+    worktree_root: &str,
+) -> Result<(String, String), Failure> {
+    if default_branch.trim().is_empty() {
+        return Err(Failure::new(
+            "No target branch configured for this project (set target_branch in projects.json)",
+        ));
+    }
+    usable_checkout(repo_path)?;
+    if !Path::new(worktree_root).is_absolute() {
+        return Err(Failure::new(format!(
+            "worktree_root must be an absolute path: {worktree_root}"
+        )));
+    }
+    let claim = crate::linked_branches::claim_of(repo_path, home_alias, issue_iid)
+        .map_err(|e| Failure::new(format!("cannot read linked branch claims: {e}")))?
+        .ok_or_else(|| {
+            Failure::new(format!(
+                "no claimed branch for {home_alias}#{issue_iid} in {repo_path}"
+            ))
+        })?;
+    let branch = claim.branch;
+    let _lock = checkout_lock(repo_path)?;
+    let ref_name = format!("refs/heads/{branch}");
+    if !git(repo_path, &["show-ref", "--verify", "--quiet", &ref_name])?
+        && remote_has_branch(repo_path, &branch)?
+    {
+        let remote = format!("refs/remotes/origin/{branch}");
+        git_ok(
+            repo_path,
+            &["fetch", "origin", &format!("+{ref_name}:{remote}")],
+        )?;
+        git_ok(repo_path, &["branch", &branch, &remote])?;
+    }
+    let wt = linked_worktree_path(repo_path, home_alias, issue_iid, worktree_root);
+    sync_issue_worktree(repo_path, default_branch, &branch, &wt, worktree_root)?;
+    Ok((wt, branch))
 }
 
 /// `git pull` of the target branch, so every issue starts from what is on origin
@@ -2255,6 +2392,127 @@ mod tests {
         let e = find_issue_branch(&repo, "1").unwrap_err();
         assert!(e.message.contains("linked branch claims"), "{}", e.message);
         assert!(sweep_finished_issue_branches(&repo, &mut |_, _| true).is_err());
+    }
+
+    fn feed_claim() -> crate::linked_branches::Claim {
+        link_claim("feature#123-add-listing-feed", "kurrant.web", "123")
+    }
+
+    #[test]
+    fn a_claimed_branch_gets_its_own_worktree_beside_the_repos_own_issue() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        sh(Path::new(&repo), &["branch", "feature#123-other-thing"]);
+        let c = feed_claim();
+        claim_linked_branch(&repo, &c).unwrap();
+        let (wt, branch) = new_linked_worktree(&repo, "main", "kurrant.web", "123", &root).unwrap();
+        assert_eq!(branch, c.branch);
+        assert_eq!(head(&wt), c.branch);
+        assert_eq!(wt, format!("{root}/local-kurrant.web-issue-123"));
+        let own = new_worktree(&repo, "main", "123", &root, None).unwrap();
+        assert_eq!(own, format!("{root}/local-issue-123"));
+        assert_eq!(head(&own), "feature#123-other-thing");
+    }
+
+    #[test]
+    fn an_unclaimed_local_or_remote_branch_of_the_same_name_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let c = feed_claim();
+        sh(Path::new(&repo), &["branch", &c.branch]);
+        let tip = sh(Path::new(&repo), &["rev-parse", &c.branch]);
+        let e = claim_linked_branch(&repo, &c).unwrap_err();
+        assert_eq!(e.code, BRANCH_EXISTS_CODE);
+        assert!(e.message.starts_with("branch_exists:"), "{}", e.message);
+        assert!(crate::linked_branches::claims(&repo).unwrap().is_empty());
+        assert_eq!(sh(Path::new(&repo), &["rev-parse", &c.branch]), tip);
+
+        let d2 = tempfile::tempdir().unwrap();
+        let repo2 = clone_on_feature(d2.path());
+        let origin = sh(Path::new(&repo2), &["remote", "get-url", "origin"]);
+        let other = d2.path().join("other");
+        sh(
+            d2.path(),
+            &[
+                "clone",
+                "-q",
+                "-b",
+                "main",
+                &origin,
+                &other.display().to_string(),
+            ],
+        );
+        sh(
+            &other,
+            &["push", "-q", "origin", &format!("main:{}", c.branch)],
+        );
+        let e = claim_linked_branch(&repo2, &c).unwrap_err();
+        assert_eq!(e.code, BRANCH_EXISTS_CODE);
+        assert!(crate::linked_branches::claims(&repo2).unwrap().is_empty());
+    }
+
+    #[test]
+    fn re_running_the_same_link_reuses_its_branch() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        let c = feed_claim();
+        claim_linked_branch(&repo, &c).unwrap();
+        let (wt, _) = new_linked_worktree(&repo, "main", "kurrant.web", "123", &root).unwrap();
+        std::fs::write(Path::new(&wt).join("feed.txt"), "x").unwrap();
+        sh(Path::new(&wt), &["add", "feed.txt"]);
+        sh(Path::new(&wt), &["commit", "-qm", "feed"]);
+        let commit = sh(Path::new(&wt), &["rev-parse", "HEAD"]);
+        sh(Path::new(&repo), &["push", "-q", "origin", &c.branch]);
+        claim_linked_branch(&repo, &c).unwrap();
+        let (again, _) = new_linked_worktree(&repo, "main", "kurrant.web", "123", &root).unwrap();
+        assert_eq!(again, wt);
+        assert!(sh(
+            Path::new(&wt),
+            &["merge-base", "--is-ancestor", &commit, "HEAD"]
+        )
+        .is_empty());
+    }
+
+    #[test]
+    fn a_linked_branch_only_on_origin_is_checked_out_from_origin() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        let c = feed_claim();
+        claim_linked_branch(&repo, &c).unwrap();
+        let (wt, _) = new_linked_worktree(&repo, "main", "kurrant.web", "123", &root).unwrap();
+        std::fs::write(Path::new(&wt).join("feed.txt"), "x").unwrap();
+        sh(Path::new(&wt), &["add", "feed.txt"]);
+        sh(Path::new(&wt), &["commit", "-qm", "feed"]);
+        let commit = sh(Path::new(&wt), &["rev-parse", "HEAD"]);
+        sh(Path::new(&repo), &["push", "-q", "origin", &c.branch]);
+        sh(Path::new(&repo), &["worktree", "remove", "--force", &wt]);
+        sh(Path::new(&repo), &["branch", "-D", &c.branch]);
+        let (wt, _) = new_linked_worktree(&repo, "main", "kurrant.web", "123", &root).unwrap();
+        assert_eq!(sh(Path::new(&wt), &["rev-parse", "HEAD"]), commit);
+    }
+
+    #[test]
+    fn linked_worktree_paths_are_one_segment() {
+        assert_eq!(
+            linked_worktree_path("/r/app", "vacuum/http scraper", "5", "/wt"),
+            "/wt/app-vacuum-http-scraper-issue-5"
+        );
+    }
+
+    #[test]
+    fn new_linked_worktree_without_a_claim_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        let e = new_linked_worktree(&repo, "main", "kurrant.web", "9", &root).unwrap_err();
+        assert!(
+            e.message.contains("no claimed branch for kurrant.web#9"),
+            "{}",
+            e.message
+        );
     }
 
     #[test]
