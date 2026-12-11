@@ -2639,20 +2639,31 @@ fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str, gate: bool) -> Option
                     "The LoopX projects line `{line}` ({source}) names a project that cannot be linked: {e}. Fix the line or add the project to related_projects in projects.json."
                 ),
             ),
-            Ok(linked) if gate && issue_cli(ctx) == "claude" => {
-                LinkedDecision::Run(linked.into_iter().map(|l| l.alias).collect())
+            Ok(linked) => {
+                let names = linked
+                    .iter()
+                    .map(|l| l.alias.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let blocker = if !(gate && issue_cli(ctx) == "claude") {
+                    Some("only in gate mode with Claude")
+                } else if !crate::config::use_worktree(&project) {
+                    Some("only for a project that works in a worktree (use_worktree)")
+                } else if approval_required(&project) {
+                    Some("not yet for a project that needs approval before its merge request opens")
+                } else {
+                    None
+                };
+                match blocker {
+                    None => LinkedDecision::Run(linked.into_iter().map(|l| l.alias).collect()),
+                    Some(why) => LinkedDecision::Escalate(
+                        "linked_unsupported".to_string(),
+                        format!(
+                            "The LoopX projects line `{line}` ({source}) links {names}, but LoopX runs one issue across several projects {why}, so the agent did not start."
+                        ),
+                    ),
+                }
             }
-            Ok(linked) => LinkedDecision::Escalate(
-                "linked_unsupported".to_string(),
-                format!(
-                    "The LoopX projects line `{line}` ({source}) links {}, but LoopX runs one issue across several projects only in gate mode with Claude, so the agent did not start.",
-                    linked
-                        .iter()
-                        .map(|l| l.alias.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            ),
         },
     )
 }
@@ -3303,9 +3314,16 @@ pub fn finalize_gated_issue(
         }
     }
     let memory_root = spec_memory_root(ctx);
+    // A link state left by an earlier linked run belongs to this one only when
+    // this run planned several repositories.
+    let linked_run = std::fs::read_to_string(crate::issue_phases::plan_path(&handoff))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|plan| plan.get("repos").is_some());
     let mut linked = match crate::link_state::load(&memory_root, alias, issue_iid) {
-        Ok(state) => state,
-        Err(e) => return escalate("linked_prepare_failed", &e, None),
+        Ok(state) => state.filter(|_| linked_run),
+        Err(e) if linked_run => return escalate("linked_prepare_failed", &e, None),
+        Err(_) => None,
     };
     if let Some(state) = linked.as_mut() {
         if let Err(detail) = open_linked_merge_requests(
@@ -3908,9 +3926,18 @@ fn run_pass(
                     cost_usd: None,
                 });
             }
-            if let Some(h) = &handoff {
+            let home_kept = linked.is_some()
+                && context
+                    .previous
+                    .filter(|p| iteration_failed_verification(p))
+                    .is_some_and(|p| {
+                        !crate::linked_run::failing_repos(&p.verification_results, &alias)
+                            .contains(&alias)
+                    });
+            if let Some(h) = handoff.as_ref().filter(|_| !home_kept) {
                 // Each attempt starts with no handoff, so finalize can never
-                // read an earlier attempt's.
+                // read an earlier attempt's; a linked retry of other repositories
+                // keeps the home one, whose coder does not run again.
                 let _ = std::fs::remove_file(h);
             }
             let feedback = match context.previous {
@@ -4035,6 +4062,15 @@ fn run_pass(
                 )
                 .with_config_path(ctx.config_path.clone()),
             ));
+            if let Some(work) = issue.linked.iter().find(|w| &w.alias == repo) {
+                verifiers.push(Box::new(crate::linked_run::security_check(
+                    repo,
+                    issue_iid,
+                    &own,
+                    &work.work_dir,
+                    ctx.config_path.clone(),
+                )));
+            }
         }
     }
     let emitted: Arc<Mutex<Vec<i64>>> = Arc::default();
@@ -5392,7 +5428,11 @@ fn open_linked_merge_requests(
         if !ok {
             return Err(fail(detail));
         }
-        find_mr_url(&detail).ok_or_else(|| fail("no merge request URL in the push output".into()))
+        match find_mr_url(&detail) {
+            Some(url) => Ok(url),
+            None if repo.mr_url.is_some() => Ok(String::new()),
+            None => Err(fail("no merge request URL in the push output".into())),
+        }
     };
     crate::linked_run::open_merge_requests(state, memory_root, &order, &mut open)
         .map_err(|f| f.detail)
@@ -6905,6 +6945,26 @@ mod tests {
     }
 
     #[test]
+    fn a_leftover_link_state_leaves_a_single_repo_finalize_alone() {
+        let f = linked_finalize_fixture();
+        std::fs::remove_file(crate::issue_phases::plan_path(&f.handoff)).unwrap();
+        let opened = Opened::default();
+        let (outcome, notes) = finalize_linked(&f, &opened, None);
+        assert_eq!(outcome, "mr_opened");
+        let locals: Vec<String> = opened.lock().unwrap().iter().map(|o| o.0.clone()).collect();
+        assert_eq!(locals, ["/x"]);
+        let text = format!("{notes:?}");
+        assert!(!text.contains("one merge request per project"), "{text}");
+        let st = crate::link_state::load(f.ctx.memory_root.as_ref().unwrap(), "web", "7")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            st.repo("camp").unwrap().status,
+            crate::link_state::RepoStatus::Planned
+        );
+    }
+
+    #[test]
     fn a_second_open_failure_keeps_the_first_and_a_rerun_opens_the_rest() {
         let f = linked_finalize_fixture();
         let opened = Opened::default();
@@ -6921,7 +6981,11 @@ mod tests {
         let (outcome, _) = finalize_linked(&f, &opened, None);
         assert_eq!(outcome, "mr_opened");
         let locals: Vec<String> = opened.lock().unwrap().iter().map(|o| o.0.clone()).collect();
-        assert_eq!(locals, ["/x"]);
+        assert_eq!(
+            locals,
+            ["/c/camp", "/x"],
+            "camp is pushed again with its new commits"
+        );
     }
 
     #[test]
@@ -11648,8 +11712,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_linked_issue_in_gate_mode_runs_the_linked_set() {
+    /// A web+camp linked issue run end to end. Camp's checks pass only once
+    /// its coder has run `camp_fixed_on` times.
+    fn run_linked_e2e(
+        camp_fixed_on: usize,
+        camp_secret: bool,
+    ) -> (Doctored, IssueRun, Vec<String>, PathBuf) {
         let mut h = Doctored::new();
         let root = h.t.d.path().to_path_buf();
         origin_announcing(
@@ -11667,7 +11735,7 @@ mod tests {
         let camp = root.join("camp");
         std::fs::create_dir(&camp).unwrap();
         sh(&camp, &["init", "-q", "-b", "main"]);
-        std::fs::write(camp.join("Makefile"), "test:\n\t@true\n").unwrap();
+        std::fs::write(camp.join("Makefile"), "test:\n\t@test -f fixed.txt\n").unwrap();
         sh(&camp, &["add", "Makefile"]);
         sh(&camp, &["commit", "-qm", "init"]);
         sh(
@@ -11697,6 +11765,7 @@ mod tests {
         let wt = h.wt.clone();
         let roles: Arc<Mutex<Vec<String>>> = Arc::default();
         let seen = roles.clone();
+        let camp_calls = Arc::new(Mutex::new(0usize));
         let invoker: Invoker = Arc::new(move |req: &InvokeRequest| {
             let call = req.phase.as_ref().expect("a phased call");
             let l = call.linked.as_ref().expect("a linked call");
@@ -11720,7 +11789,26 @@ mod tests {
                 IssueRole::Coder => {
                     let work = PathBuf::from(call.plan["work_dir"].as_str().unwrap());
                     let alias = l.alias.clone().unwrap();
-                    std::fs::write(work.join(format!("{alias}.txt")), "tag").unwrap();
+                    let round = if alias == "camp" {
+                        let mut n = camp_calls.lock().unwrap();
+                        *n += 1;
+                        *n
+                    } else {
+                        0
+                    };
+                    let secret = if alias == "camp" && camp_secret {
+                        format!("\nkey = '{}{}'", "AKIA", "QWERTYUIOPASDFGH")
+                    } else {
+                        String::new()
+                    };
+                    std::fs::write(
+                        work.join(format!("{alias}.txt")),
+                        format!("tag {round}{secret}"),
+                    )
+                    .unwrap();
+                    if alias != "camp" || round >= camp_fixed_on {
+                        std::fs::write(work.join("fixed.txt"), "").unwrap();
+                    }
                     sh(&work, &["add", "."]);
                     sh(&work, &["commit", "-qm", "tag"]);
                     std::fs::write(l.handoff.as_ref().unwrap(), json!({"action": "fix", "branch": "loop/issue-7",
@@ -11749,6 +11837,13 @@ mod tests {
             InvokeMode::Batch,
         )
         .unwrap();
+        let roles = roles.lock().unwrap().clone();
+        (h, run, roles, camp_origin)
+    }
+
+    #[test]
+    fn a_linked_issue_in_gate_mode_runs_the_linked_set() {
+        let (h, run, roles, camp_origin) = run_linked_e2e(1, false);
         assert_eq!(
             run.gate_outcome.as_deref(),
             Some("mr_opened"),
@@ -11756,7 +11851,7 @@ mod tests {
             h.notes()
         );
         assert_eq!(
-            *roles.lock().unwrap(),
+            roles,
             [
                 "Planner:-",
                 "Coder:web",
@@ -11780,6 +11875,95 @@ mod tests {
                 .iter()
                 .all(|r| r.status == crate::link_state::RepoStatus::MrOpened),
             "{state:?}"
+        );
+    }
+
+    #[test]
+    fn a_retry_after_a_failing_linked_repo_keeps_the_home_fix() {
+        let (h, run, roles, camp_origin) = run_linked_e2e(2, false);
+        assert_eq!(
+            run.gate_outcome.as_deref(),
+            Some("mr_opened"),
+            "{}",
+            h.notes()
+        );
+        assert_eq!(
+            roles,
+            [
+                "Planner:-",
+                "Coder:web",
+                "Tester:web",
+                "Coder:camp",
+                "Tester:camp",
+                "Coder:camp",
+                "Tester:camp"
+            ]
+        );
+        assert!(!sh(&camp_origin, &["branch", "--list", "loop/issue-7"]).is_empty());
+    }
+
+    #[test]
+    fn a_secret_committed_in_a_linked_repo_is_never_pushed() {
+        let (h, run, _, camp_origin) = run_linked_e2e(1, true);
+        assert_ne!(
+            run.gate_outcome.as_deref(),
+            Some("mr_opened"),
+            "{}",
+            h.notes()
+        );
+        assert!(sh(&camp_origin, &["branch", "--list", "loop/issue-7"]).is_empty());
+    }
+
+    fn linked_config_with(h: &Doctored, extra: Value) {
+        let mut web = json!({"project_id": "g/web", "local_path": h.t.path(), "target_branch": "main",
+                             "use_worktree": true, "related_projects": ["camp"]});
+        for (k, v) in extra.as_object().unwrap() {
+            web[k] = v.clone();
+        }
+        std::fs::write(
+            h.t.ctx.config_path.as_ref().unwrap(),
+            json!({"gitlab_instance": "g", "assignee_username": "me",
+                   "worktree_root": h.t.d.path().join("wt").display().to_string(),
+                   "projects": {"web": web,
+                                "camp": {"project_id": "g/camp", "local_path": "/c/camp", "target_branch": "main"}}})
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_linked_issue_on_a_project_needing_approval_stops_before_the_agent() {
+        let mut h = Doctored::new();
+        linked_config_with(&h, json!({"require_approval": true}));
+        h.set_issue_text(Some(issue_text("LoopX projects: camp")));
+        let run = h.run(vec![]);
+        assert_eq!(
+            run.gate_outcome.as_deref(),
+            Some("escalated:linked_unsupported")
+        );
+        assert_eq!(h.kinds(), "");
+        assert!(
+            escalation_detail(&h).contains("approval"),
+            "{}",
+            escalation_detail(&h)
+        );
+    }
+
+    #[test]
+    fn a_linked_issue_on_a_project_working_in_place_stops_before_the_agent() {
+        let mut h = Doctored::new();
+        linked_config_with(&h, json!({"use_worktree": false}));
+        h.set_issue_text(Some(issue_text("LoopX projects: camp")));
+        let run = h.run(vec![]);
+        assert_eq!(
+            run.gate_outcome.as_deref(),
+            Some("escalated:linked_unsupported")
+        );
+        assert_eq!(h.kinds(), "");
+        assert!(
+            escalation_detail(&h).contains("worktree"),
+            "{}",
+            escalation_detail(&h)
         );
     }
 

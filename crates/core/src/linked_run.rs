@@ -352,15 +352,20 @@ pub fn open_merge_requests(
         let Some(repo) = state.repo(alias).cloned() else {
             continue;
         };
-        if repo.status == RepoStatus::MrOpened && repo.mr_url.is_some() {
-            continue;
-        }
         let failure = |detail: String, opened: Vec<String>| OpenFailure {
             alias: alias.clone(),
             detail,
             opened,
         };
-        let url = open(&repo).map_err(|e| failure(e, opened.clone()))?;
+        let pushed = open(&repo).map_err(|e| failure(e, opened.clone()))?;
+        let url = match repo
+            .mr_url
+            .as_deref()
+            .filter(|_| repo.status == RepoStatus::MrOpened)
+        {
+            Some(existing) => existing.to_string(),
+            None => pushed,
+        };
         if let Some(r) = state.repo_mut(alias) {
             r.mr_url = Some(url.clone());
             r.status = RepoStatus::MrOpened;
@@ -513,6 +518,21 @@ pub fn sweep_linked_sets(
             let _ = std::fs::remove_file(crate::link_state::path(memory_root, &home, &iid));
         }
     }
+}
+
+/// The secret scan of one linked repository's worktree, named `security_scan:<alias>`.
+pub fn security_check(
+    alias: &str,
+    issue_iid: &str,
+    handoff: &Path,
+    work_dir: &Path,
+    config_path: Option<PathBuf>,
+) -> crate::security_scan::SecurityScanVerifier {
+    let mut work = crate::loop_verifiers::IssueWork::new(alias, issue_iid)
+        .with_work_dir(work_dir.to_path_buf());
+    work.handoff_path = Some(handoff.to_path_buf());
+    work.config_path = config_path;
+    crate::security_scan::SecurityScanVerifier::new(&format!("security_scan:{alias}"), work)
 }
 
 /// The checks of one linked repository, read at verify time from the linked
@@ -926,8 +946,13 @@ mod tests {
             Ok(format!("https://g/{}/-/merge_requests/2", r.alias))
         })
         .unwrap();
-        assert_eq!(asked, ["camp", "web"]);
+        assert_eq!(asked, ["api", "camp", "web"], "an open one is pushed again");
         assert!(st.repos.iter().all(|r| r.status == RepoStatus::MrOpened));
+        assert_eq!(
+            st.repo("api").unwrap().mr_url.as_deref(),
+            Some("https://g/api/-/merge_requests/1"),
+            "and keeps its merge request"
+        );
     }
 
     #[test]
@@ -1293,5 +1318,44 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn an_open_merge_request_is_pushed_again_and_keeps_its_url() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut state = LinkState::new(
+            "web",
+            "7",
+            "feature#7-x",
+            &["web".to_string(), "camp".to_string()],
+        );
+        state.repo_mut("camp").unwrap().status = RepoStatus::MrOpened;
+        state.repo_mut("camp").unwrap().mr_url = Some("https://gl/camp/1".into());
+        let mut pushed = Vec::new();
+        open_merge_requests(&mut state, dir.path(), &["camp".to_string()], &mut |r| {
+            pushed.push(r.alias.clone());
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(pushed, ["camp"]);
+        assert_eq!(
+            state.repo("camp").unwrap().mr_url.as_deref(),
+            Some("https://gl/camp/1")
+        );
+    }
+
+    #[test]
+    fn a_linked_security_check_scans_the_linked_worktree() {
+        let check = security_check(
+            "camp",
+            "7",
+            Path::new("/h/camp.json"),
+            Path::new("/wt/camp"),
+            None,
+        );
+        assert_eq!(
+            crate::loop_verifiers::Verifier::name(&check),
+            "security_scan:camp"
+        );
     }
 }
