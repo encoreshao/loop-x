@@ -783,6 +783,17 @@ pub struct IssueContext {
     pub perf_runner: Option<crate::perf_check::Runner>,
     /// The loop directory (`outputs/screens` lives under it).
     pub repo_root: Option<PathBuf>,
+    /// Every repository of a linked issue, the home one included; empty otherwise.
+    pub linked: Vec<LinkedWork>,
+}
+
+/// Where one repository of a linked issue is worked on.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LinkedWork {
+    pub alias: String,
+    pub work_dir: PathBuf,
+    pub handoff: PathBuf,
+    pub target: String,
 }
 
 impl std::fmt::Debug for IssueContext {
@@ -819,6 +830,7 @@ impl IssueContext {
             ui_runner: None,
             perf_runner: None,
             repo_root: None,
+            linked: Vec::new(),
         }
     }
 
@@ -1018,7 +1030,32 @@ pub fn build_verifiers(
                     review =
                         review.with_tools(std::sync::Arc::new(crate::review::local::tool_report));
                 }
-                verifiers.push(Box::new(review));
+                let others = |alias: &str| -> Vec<(String, PathBuf, String)> {
+                    issue
+                        .linked
+                        .iter()
+                        .filter(|w| w.alias != alias)
+                        .map(|w| (w.alias.clone(), w.work_dir.clone(), w.target.clone()))
+                        .collect()
+                };
+                let linked_reviews: Vec<_> = issue
+                    .linked
+                    .iter()
+                    .filter(|w| w.alias != issue.alias)
+                    .map(|w| {
+                        let mut work = IssueWork::new(&w.alias, &issue.issue_iid)
+                            .with_work_dir(w.work_dir.clone());
+                        work.handoff_path = Some(w.handoff.clone());
+                        work.config_path = issue.config_path.clone();
+                        review
+                            .for_repo(&format!("{name}:{}", w.alias), work)
+                            .with_related(others(&w.alias))
+                    })
+                    .collect();
+                verifiers.push(Box::new(review.with_related(others(&issue.alias))));
+                for r in linked_reviews {
+                    verifiers.push(Box::new(r));
+                }
             }
             _ => {
                 let shown = spec_type.map_or("None".to_string(), py_repr);
@@ -1243,6 +1280,35 @@ mod tests {
         let r = v.run().unwrap();
         assert!(r.passed, "{}", r.output);
         assert_eq!(r.evidence["commands"][0]["command"], "make test");
+    }
+
+    #[test]
+    fn each_linked_repository_gets_its_own_review() {
+        let mut issue = IssueContext::new("web", "7", 30.0);
+        issue.review_invoker = Some(std::sync::Arc::new(
+            |_: &str, _: Option<&str>, _: Option<f64>| Err(("unused".to_string(), None)),
+        ));
+        issue.linked = vec![
+            LinkedWork {
+                alias: "web".into(),
+                work_dir: "/wt/web".into(),
+                handoff: "/h/web-7.json".into(),
+                target: "main".into(),
+            },
+            LinkedWork {
+                alias: "camp".into(),
+                work_dir: "/wt/camp".into(),
+                handoff: "/h/web-7.camp.json".into(),
+                target: "main".into(),
+            },
+        ];
+        let specs = vec![json!({"name": "agent_review", "type": "agent_review"})];
+        let names: Vec<String> = build_verifiers(&specs, None, Some(&issue), "gate")
+            .unwrap()
+            .iter()
+            .map(|v| v.name().to_string())
+            .collect();
+        assert_eq!(names, ["agent_review", "agent_review:camp"]);
     }
 
     fn pc_fixture(test_cmd: &str, lint_cmd: &str) -> (tempfile::TempDir, ProjectCommandsVerifier) {

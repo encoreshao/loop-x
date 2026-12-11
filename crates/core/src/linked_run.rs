@@ -651,7 +651,7 @@ pub fn failing_repos(
 ) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for r in results.iter().filter(|r| !r.passed) {
-        let alias = r.name.strip_prefix("project_commands:").unwrap_or(home);
+        let alias = r.name.split_once(':').map_or(home, |(_, alias)| alias);
         if !out.iter().any(|a| a == alias) {
             out.push(alias.to_string());
         }
@@ -1226,6 +1226,10 @@ mod tests {
                 "web"
             ),
             ["web", "camp"]
+        );
+        assert_eq!(
+            failing_repos(&[r("agent_review:camp", false)], "web"),
+            ["camp"]
         );
         assert!(failing_repos(&[r("x", true)], "web").is_empty());
     }

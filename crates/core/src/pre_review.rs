@@ -528,6 +528,9 @@ pub fn acceptance_section(handoff: &Value) -> Option<String> {
     Some(format!("## Acceptance criteria\n\n{}", lines.join("\n")))
 }
 
+/// The cap on the other repositories' diffs a linked issue's review sees.
+const RELATED_DIFF_CHARS: usize = 30_000;
+
 pub struct AgentReviewVerifier {
     pub name: String,
     pub work: IssueWork,
@@ -543,6 +546,9 @@ pub struct AgentReviewVerifier {
     tools: Option<ToolsFn>,
     invoker: ReviewInvoker,
     costs: CostLedger,
+    /// The other repositories of a linked issue (alias, work dir, target),
+    /// whose diffs the review gets as context.
+    related: Vec<(String, std::path::PathBuf, String)>,
 }
 
 impl AgentReviewVerifier {
@@ -559,6 +565,30 @@ impl AgentReviewVerifier {
             tools: None,
             invoker,
             costs,
+            related: Vec::new(),
+        }
+    }
+
+    pub fn with_related(mut self, related: Vec<(String, std::path::PathBuf, String)>) -> Self {
+        self.related = related;
+        self
+    }
+
+    /// The same review, named `name`, of another repository's work.
+    pub fn for_repo(&self, name: &str, work: IssueWork) -> Self {
+        Self {
+            name: name.into(),
+            work,
+            model: self.model.clone(),
+            max_cost_usd: self.max_cost_usd,
+            issue_budget_usd: self.issue_budget_usd,
+            cli: self.cli.clone(),
+            errors_advisory: self.errors_advisory,
+            verify_model: self.verify_model.clone(),
+            tools: self.tools.clone(),
+            invoker: self.invoker.clone(),
+            costs: self.costs.clone(),
+            related: Vec::new(),
         }
     }
 
@@ -835,6 +865,24 @@ impl Verifier for AgentReviewVerifier {
         if !criteria.is_empty() {
             extras.insert("acceptance_criteria".into(), json!(criteria));
         }
+        let related: Vec<(String, String)> = self
+            .related
+            .iter()
+            .filter(|(_, dir, _)| dir.is_dir())
+            .filter_map(|(alias, dir, target)| {
+                let diff = branch_diff(dir, target).ok()?;
+                (!diff.trim().is_empty()).then(|| (alias.clone(), diff))
+            })
+            .collect();
+        if !related.is_empty() {
+            extras.insert(
+                "other_repositories_diff".into(),
+                json!(crate::linked_run::review_diffs(
+                    &related,
+                    RELATED_DIFF_CHARS
+                )),
+            );
+        }
         if let Some(failures) = handoff
             .pointer("/tester/failures")
             .and_then(Value::as_array)
@@ -1027,6 +1075,25 @@ mod tests {
         AgentReviewVerifier::new("agent_review", work(f), inv, costs.clone())
             .with_cli(cli)
             .with_budget(0.5, 3.0)
+    }
+
+    #[test]
+    fn a_review_sees_the_other_repositories_diffs() {
+        let f = fixture("new\n");
+        let camp = fixture("scraped tag\n");
+        let calls = Calls::default();
+        let text = reply(vec![], "approve");
+        let v = verifier(
+            &f,
+            invoker(Ok(&text), Some(0.1), &calls),
+            &CostLedger::default(),
+            "claude",
+        )
+        .with_related(vec![("camp".into(), camp.repo.clone(), "main".into())]);
+        assert!(run(&v).passed);
+        let prompt = calls.lock().unwrap()[0].0.clone();
+        assert!(prompt.contains("## camp"), "{prompt}");
+        assert!(prompt.contains("+scraped tag"), "{prompt}");
     }
 
     fn run(v: &dyn Verifier) -> crate::loop_result::VerificationResult {

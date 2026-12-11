@@ -1644,10 +1644,16 @@ pub fn format_results_feedback(results: &[crate::loop_result::VerificationResult
     let mut parts: Vec<String> = Vec::new();
     for r in results.iter().filter(|r| !r.passed) {
         let gate = r.evidence.get("gate").and_then(Value::as_str);
-        let linked_title = r
-            .name
-            .strip_prefix("project_commands:")
-            .map(|alias| format!("Project checks ({alias})"));
+        let linked_title = r.name.split_once(':').map(|(_, alias)| {
+            format!(
+                "{} ({alias})",
+                if gate == Some("review") {
+                    "Pre-MR review"
+                } else {
+                    "Project checks"
+                }
+            )
+        });
         let title = match gate {
             Some("review") => "Pre-MR review",
             Some("security") => "Security scan",
@@ -3736,6 +3742,55 @@ fn review_invoker(
     (invoker, ai_cli_config::selected_cli())
 }
 
+/// Where each repository of a linked issue is worked on, the home one first.
+fn linked_work(
+    ctx: &RunCtx,
+    run_id: &str,
+    home: &str,
+    issue_iid: &str,
+    home_handoff: &Path,
+    linked: &[String],
+) -> Vec<crate::loop_verifiers::LinkedWork> {
+    let Ok(cfg) = Config::load(&project_config_path(ctx)) else {
+        return Vec::new();
+    };
+    let root = cfg.worktree_root().unwrap_or_default();
+    let text = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut out = Vec::new();
+    if let Ok(p) = cfg.project(home) {
+        out.push(crate::loop_verifiers::LinkedWork {
+            alias: home.into(),
+            work_dir: crate::loop_verifiers::expected_work_dir(&p, Path::new(&root), issue_iid),
+            handoff: home_handoff.to_path_buf(),
+            target: text(&p, "target_branch"),
+        });
+    }
+    for alias in linked {
+        let Ok(p) = cfg.project(alias) else {
+            continue;
+        };
+        out.push(crate::loop_verifiers::LinkedWork {
+            alias: alias.clone(),
+            work_dir: worktree::linked_worktree_path(
+                &text(&p, "local_path"),
+                home,
+                issue_iid,
+                &root,
+            )
+            .into(),
+            handoff: crate::linked_run::linked_handoff_path(
+                run_id,
+                home,
+                issue_iid,
+                alias,
+                &ctx.repo_root,
+            ),
+            target: text(&p, "target_branch"),
+        });
+    }
+    out
+}
+
 /// One attempt of a linked issue; a retry after failed checks codes only the
 /// repositories whose checks failed.
 fn run_linked_attempt(
@@ -3812,6 +3867,9 @@ fn run_pass(
         (gate && review_cli == "claude" && (definition.agent.phases.enabled || linked.is_some()))
             .then(|| definition.agent.phases.clone());
     let linked: Option<Vec<String>> = linked.filter(|_| phases.is_some()).map(<[String]>::to_vec);
+    if let (Some(linked), Some(home_handoff)) = (&linked, &handoff) {
+        issue.linked = linked_work(ctx, run_id, alias, issue_iid, home_handoff, linked);
+    }
     issue.cli = review_cli;
     let guard_target = gate.then(|| guard_target(ctx, alias)).flatten();
     let guard_hit: Arc<Mutex<Option<String>>> = Arc::default();
