@@ -34,6 +34,8 @@ final class AppModel: ObservableObject {
     @Published var takeoverOffer: TakeoverOffer?
     @Published var actionError: String?
     @Published private(set) var busyApprovals: Set<String> = []
+    /// The floating reminder card shown right now (a meeting, a chat reminder, an expiring approval).
+    @Published private(set) var reminder: ReminderCard?
     /// Loops a Run button was just clicked for, while the request is in flight.
     @Published private(set) var startingLoops: Set<String> = []
 
@@ -41,6 +43,7 @@ final class AppModel: ObservableObject {
     let backendConfig: BackendConfig
     private let keepAwake = KeepAwake()
     private var dismissed = Set<String>()
+    private var reminders = ReminderBoard()
     private var sse: SSEClient?
     private var streamTask: Task<Void, Never>?
     private var recoveryTask: Task<Void, Never>?
@@ -162,6 +165,8 @@ final class AppModel: ObservableObject {
     }
 
     func recompute(now: Date = Date()) {
+        let card = reminders.current(snapshot, now: now)
+        if card != reminder { reminder = card }
         let old = notch
         let new = NotchState.make(from: snapshot, now: now, dismissed: dismissed)
         guard new != old else { return }
@@ -181,6 +186,23 @@ final class AppModel: ObservableObject {
         case .dismiss(let key): dismissed.insert(key); recompute()
         case .continueInTerminal(let id): continueInTerminal(id)
         }
+    }
+
+    /// A reminder card's button; any button but Snooze also closes the card.
+    func perform(_ action: ReminderCard.Action, on card: ReminderCard) {
+        switch action {
+        case .open(let url): NSWorkspace.shared.open(url)
+        case .approve(let id): decide(id, .approve)
+        case .openDashboard: openDashboard()
+        case .done: break
+        case .snooze: reminders.snooze(card.id, now: Date()); recompute(); return
+        }
+        closeReminder(card)
+    }
+
+    func closeReminder(_ card: ReminderCard) {
+        reminders.close(card.id)
+        recompute()
     }
 
     /// The backend writes the session's resume command and opens it in Terminal.

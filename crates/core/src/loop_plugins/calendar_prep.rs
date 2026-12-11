@@ -1020,7 +1020,21 @@ fn today_row(aid: &str, ev: &Value) -> Option<Value> {
         "start": raw(ev, "start"), "end": raw(ev, "end"),
         "join_url": loopkit::chat_url(&field_text(ev, "join_url")),
         "html_link": loopkit::chat_url(&field_text(ev, "html_link")),
+        "location": loopkit::chat_text(&field_text(ev, "location"), MAX_ENTRY),
+        "invited": ev.get("attendees").and_then(Value::as_array).map_or(0, Vec::len),
     }))
+}
+
+/// Saved meetings not over yet, soonest first, for the Mac app's meeting card.
+pub fn upcoming_meetings(today: &Path, now: DateTime<Utc>) -> Vec<Value> {
+    read_json(today)
+        .get("meetings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| parse_time(m.get("end")).is_some_and(|end| end > now))
+        .cloned()
+        .collect()
 }
 
 fn wanted(ev: &Value, now: DateTime<Utc>, window_end: DateTime<Utc>, include_solo: bool) -> bool {

@@ -331,9 +331,13 @@ public struct Snapshot: Codable, Equatable, Sendable {
     public var enabledLoops: [LoopRef] = []
     /// The loops the sidebar lists (pinned, then any needing attention); nil from an older backend.
     public var sidebarLoops: [LoopRef]?
+    /// Today's meetings not over yet while Meeting Prep is on, for the reminder card.
+    public var meetings: [Meeting] = []
+    /// Chat reminders due within a day, for the reminder card.
+    public var reminders: [NoteReminder] = []
 
     enum CodingKeys: String, CodingKey {
-        case version, loops, topics, approvals, attention, queue
+        case version, loops, topics, approvals, attention, queue, meetings, reminders
         case disabledLoops = "disabled_loops", enabledLoops = "enabled_loops", sidebarLoops = "sidebar_loops"
         case appState = "app_state", recentEvents = "recent_events", needsYou = "needs_you"
     }
@@ -368,6 +372,8 @@ public struct Snapshot: Codable, Equatable, Sendable {
             guard let name = $0.name, let label = $0.label else { return nil }
             return LoopRef(name: name, label: label)
         }
+        meetings = ((try? c.decodeIfPresent([Lenient<Meeting>].self, forKey: .meetings)) ?? []).compactMap(\.value)
+        reminders = ((try? c.decodeIfPresent([Lenient<NoteReminder>].self, forKey: .reminders)) ?? []).compactMap(\.value)
     }
 
     public static func decode(_ data: Data) throws -> Snapshot { try JSONDecoder().decode(Snapshot.self, from: data) }
@@ -377,6 +383,12 @@ public struct Snapshot: Codable, Equatable, Sendable {
         loops.filter { $0.value.state == "running" }.sorted { $0.key < $1.key }
             .first.map { ($0.key, $0.value) }
     }
+}
+
+/// One list element that is dropped, not fatal, when it does not decode.
+private struct Lenient<T: Decodable>: Decodable {
+    var value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }
 
 public enum Timestamps {

@@ -3,6 +3,7 @@
 //! plus one derived `app_state` for a glanceable indicator.
 
 use chrono::{DateTime, Duration, Utc};
+use loopx_core::loop_plugins::calendar_prep;
 use loopx_core::{approvals, events, status};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -339,6 +340,20 @@ pub fn without_page_texts(list: Vec<Value>) -> Vec<Value> {
         .collect()
 }
 
+/// Chat reminders (`timer.remind`) due within the next day or already due, for
+/// the Mac app's reminder card; it keeps a card up after the scheduler fires
+/// the timer and removes its file.
+fn due_reminders(dir: &Path, now: DateTime<Utc>) -> Vec<Value> {
+    use loopx_core::timers::{self, Action};
+    timers::list(dir)
+        .into_iter()
+        .filter(|t| {
+            matches!(t.action, Action::Remind { .. }) && t.due_at <= now + Duration::days(1)
+        })
+        .map(|t| json!({"id": t.id, "note": t.note, "due_at": t.due_at.to_rfc3339()}))
+        .collect()
+}
+
 pub fn build_snapshot(paths: &Paths, now: DateTime<Utc>) -> Value {
     let mut loops = loop_statuses(&paths.outputs);
     // Only enabled loops reach the Mac island; a disabled one that is running
@@ -413,13 +428,22 @@ pub fn build_snapshot(paths: &Paths, now: DateTime<Utc>) -> Value {
         loops.insert(job.snapshot_key(), job.island_status());
     }
     let state = app_state(&loops, pending.len());
+    let enabled = enabled_loops(&paths.loops_config);
+    let meetings = if enabled.iter().any(|l| l["name"] == "meeting-prep-loop") {
+        let root = paths.outputs.parent().unwrap_or(&paths.outputs);
+        calendar_prep::upcoming_meetings(&calendar_prep::today_path(root), now)
+    } else {
+        Vec::new()
+    };
 
     json!({
         "version": 1,
         "app_state": state,
         "loops": loops,
         "disabled_loops": disabled,
-        "enabled_loops": enabled_loops(&paths.loops_config),
+        "enabled_loops": enabled,
+        "meetings": meetings,
+        "reminders": due_reminders(&paths.outputs.join("timers"), now),
         "sidebar_loops": sidebar_loops(&paths.loops_config, &waiting),
         "topics": topics["topics"],
         "approvals": {"pending": pending},
@@ -610,6 +634,85 @@ mod tests {
             .any(|(n, _)| *n == "topic-loop" || *n == "rss-watch-loop"));
         std::fs::remove_file(&p.loops_config).unwrap();
         assert_eq!(build_snapshot(&p, now())["enabled_loops"], json!([]));
+    }
+
+    #[test]
+    fn upcoming_meetings_are_in_the_snapshot_while_meeting_prep_is_enabled() {
+        let d = tempfile::tempdir().unwrap();
+        let p = paths(d.path());
+        let today = calendar_prep::today_path(d.path());
+        std::fs::create_dir_all(today.parent().unwrap()).unwrap();
+        let meet = |key: &str, start: &str, end: &str, url: &str| json!({"key": key, "title": key, "start": start, "end": end, "join_url": url, "invited": 3});
+        std::fs::write(
+            &today,
+            json!({"meetings": [
+                meet("over", "2026-10-22T10:00:00+00:00", "2026-10-22T11:00:00+00:00", "https://meet.google.com/a"),
+                meet("no-link", "2026-10-22T12:30:00+00:00", "2026-10-22T13:00:00+00:00", ""),
+                meet("next", "2026-10-22T12:30:00+00:00", "2026-10-22T13:00:00+00:00", "https://meet.google.com/b"),
+            ]})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(&p.loops_config, r#"[{"name": "meeting-prep-loop"}]"#).unwrap();
+        let s = build_snapshot(&p, now());
+        let keys: Vec<&str> = s["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["key"].as_str().unwrap())
+            .collect();
+        assert_eq!(keys, ["no-link", "next"], "{s}");
+        std::fs::write(
+            &p.loops_config,
+            r#"[{"name": "meeting-prep-loop", "enabled": false}]"#,
+        )
+        .unwrap();
+        assert_eq!(build_snapshot(&p, now())["meetings"], json!([]));
+    }
+
+    #[test]
+    fn chat_reminders_due_within_a_day_are_in_the_snapshot() {
+        use loopx_core::timers::{self, Action};
+        let d = tempfile::tempdir().unwrap();
+        let p = paths(d.path());
+        let dir = p.outputs.join("timers");
+        let remind = Action::Remind { urgent: false };
+        let soon = timers::add(
+            &dir,
+            now() + Duration::minutes(5),
+            "Call Ann",
+            remind.clone(),
+            "chat",
+            now(),
+        )
+        .unwrap();
+        timers::add(
+            &dir,
+            now() + Duration::days(3),
+            "Later",
+            remind,
+            "chat",
+            now(),
+        )
+        .unwrap();
+        let run = Action::Run {
+            loop_name: "issue-loop".into(),
+            args: vec![],
+        };
+        timers::add(
+            &dir,
+            now() + Duration::minutes(5),
+            "wake",
+            run,
+            "issue-loop",
+            now(),
+        )
+        .unwrap();
+        let s = build_snapshot(&p, now());
+        assert_eq!(
+            s["reminders"],
+            json!([{"id": soon.id, "note": "Call Ann", "due_at": soon.due_at.to_rfc3339()}])
+        );
     }
 
     #[test]

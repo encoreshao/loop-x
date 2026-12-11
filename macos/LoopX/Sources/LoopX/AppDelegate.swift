@@ -14,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let updater = Updater()
     let scheduler: SchedulerRunner
     let settingsModel: SettingsModel
+    let reminderPanel: ReminderPanelController
     private lazy var lifecycle: AppLifecycle? = model.backendConfig.loopxBinary.map {
         AppLifecycle(runLoopx: AppLifecycle.process($0), backend: model.backendConfig.backendService)
     }
@@ -25,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island = IslandModel(app: model)
         notch = NotchController(model: model, island: island)
         status = StatusItemController(model: model)
+        reminderPanel = ReminderPanelController(model: model)
         settingsModel = SettingsModel(store: settings, login: LaunchAtLogin(service: SMAppServiceAdapter(.mainApp)))
         scheduler = SchedulerRunner(binary: model.backendConfig.loopxBinary, shouldPoll: {
             SchedulerPolicy.shouldPoll(power: .current(), enabled: settings.pauseSchedulerOnLowPower)
