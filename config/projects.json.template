@@ -8,6 +8,7 @@
       "local_path": "/absolute/path/to/your/brightleaf.web/checkout",
       "target_branch": "staging",
       "use_worktree": true,
+      "related_projects": [],
       "install_cmd": "bundle check || bundle install",
       "lint_cmd": "bundle exec rubocop . --cache false",
       "test_cmd": "RAILS_ENV=test bundle exec rspec"

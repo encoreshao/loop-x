@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- GitLab issue loop: an issue can name other projects it needs with a `LoopX projects: camp, group/scraper` line in its description or a comment (from its author, an assignee or you); each must be listed in the project's new `related_projects` setting in projects.json. Until multi-project runs ship, such an issue stops before the agent starts and is listed under "needs you" in the run report with the reason.
 - Meeting Prep: add your own Markdown notes to any meeting, upcoming or past. A notes icon on each meeting in Today's meetings and on each saved brief opens a side panel that shows the notes rendered as Markdown, with icons to edit, delete or close; the page pauses its auto-refresh while you edit.
 - The Mac app shows a reminder card in the top-right corner, one at a time: a meeting about to start while Meeting Prep is on (from a minute before until ten minutes in, with a one-click Join for Google Meet, Zoom, Teams or any link, or the location and Open event when there is no link), a reminder set from chat when it comes due (Done or Snooze 10 min), and an approval in its last 15 minutes (Approve or Open).
 - Mac app: an "Always stay awake on power, even with the lid closed" switch under Settings > General > Power, so the Mac stays reachable over SSH and the network while it is plugged in and LoopX is open. On battery it sleeps as usual.

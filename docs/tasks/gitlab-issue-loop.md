@@ -110,6 +110,18 @@ An issue in a project with `"spec_gate": true` in `projects.json`, one labelled 
 
 Request changes on Needs you (notes required) sends the next run back to spec mode with the notes. Approval is never read from comments or the agent's handoff, and the loop adds or removes no labels. What keeps the agent from approving its own spec: `loopx gitlab post-issue-comment` and `post-mr-comment` refuse a body with a line starting with `/` followed by a letter (a GitLab quick action such as `/label`), and on Claude the agent's `--disallowedTools` deny Edit and Write under `<memory root>/*/spec/`. Neither stops a Bash command the agent is allowed to run (a project's test command, say) from writing that file, and other CLIs (Codex and the experimental ones) have no tool lists at all. A waiting spec on an issue that is no longer opted in (no flag, no `loop:spec-first` label, no plan-first request in the description, with the labels actually read) is ignored and the issue runs as usual, with one log line. Labels are read only in gate mode for a project with a checkout; when the read fails the gate falls back to the flag and the stored state, with one line in the loop's log. In observe mode the gate is off (logged once per issue when the flag is on). The runner only writes `awaiting` for a new spec and never over an approval, so a decision made on the dashboard during a run is kept.
 
+### Linked projects (declaration only)
+
+An issue can name other projects its change needs with a line of its own in the description or in a comment: `LoopX projects: camp, vacuum/http_scraper` (`crates/core/src/linked_projects.rs`). Each entry is an alias from `projects.json` or a project's path (`project_id`, or `code_host.repo`), and `LoopX projects: none` clears an earlier line. The key is case-insensitive and may be bold or in a list item; lines in code blocks, inline code and `>` quotes never count. Only a comment by the issue's author, an assignee or `assignee_username` counts, and the newest such line wins (comments newest first, then the description).
+
+Before any agent runs (after the MR feedback round, before the spec gate), the runner reads the line (`linked_gate`):
+
+- **No line, `none`, or the issue could not be read:** the issue runs as a single-project issue, as before.
+- **A project that is unknown, not in the home project's `related_projects`, or has no `local_path`:** `escalated:project_config_error`, quoting the line and the reason.
+- **Otherwise:** `escalated:linked_unsupported`. Running one issue across several projects is not available yet, so the agent does not start.
+
+Both are loop-side escalations: an `issue.escalated` event, a log line and the run report's "needs you", never a comment or label on the issue. The loop posts its comments with the user's own token, so they would count as the user's: `loopx gitlab post-issue-comment` / `post-mr-comment` refuse a body with a `LoopX projects:` line outside a code block, and the runner's own issue comments put such a line in inline code.
+
 ### MCP servers (Playwright)
 
 A loop opts in to MCP servers with `mcp_servers: [name]` in its `loop.yaml`; `loops/gitlab-issue/loop.yaml` ships with `mcp_servers: [playwright]`. A name refers to an entry in the per-machine registry `~/.loopx/mcp.json` (never in the repo; see `docs/contract/json-files.md`), managed in Settings -> Connectors -> MCP servers or with `loopx mcp`.
