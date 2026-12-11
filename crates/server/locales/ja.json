@@ -2643,5 +2643,13 @@
   "Clear all": "すべて消去",
   "Next run": "次回実行",
   "Due now": "実行待ち",
-  "On event": "イベント時"
+  "On event": "イベント時",
+  "Add notes": "メモを追加",
+  "Edit notes": "メモを編集",
+  "Meeting notes": "会議メモ",
+  "Notes, decisions, action items. Markdown works.": "メモ、決定事項、アクション項目。Markdown が使えます。",
+  "Save notes": "メモを保存",
+  "Notes saved": "メモを保存しました",
+  "Unknown meeting": "不明な会議",
+  "Couldn't save the notes: {error}": "メモを保存できませんでした: {error}"
 }

@@ -33,6 +33,72 @@ pub fn register(r: &mut Registry) {
     r.post("/loops/:name/settings", settings);
     r.post("/loops/:name/notify", notify);
     r.post("/loops/:name/pin", pin);
+    r.post("/loops/:name/meeting-notes", save_meeting_notes);
+}
+
+const MEETING_LOOP: &str = "meeting-prep-loop";
+
+fn meeting_notes_path(state: &UiState) -> PathBuf {
+    output_dir(state, MEETING_LOOP).join("meeting-notes.json")
+}
+
+/// The user's own markdown notes for one meeting (keyed like `briefs.json`), shown
+/// rendered with an editor behind a disclosure; `view` is the tab to come back to.
+fn meeting_notes_html(ctx: &UiCtx, notes: &Map<String, Value>, key: &str, view: &str) -> String {
+    if key.is_empty() {
+        return String::new();
+    }
+    let text = notes.get(key).map(|n| gs(n, "text", "")).unwrap_or_default();
+    let shown = if text.trim().is_empty() {
+        String::new()
+    } else {
+        format!("<div class='markdown meeting-notes-body'>{}</div>", render_markdown(&text, &GitlabPrefixes::new()))
+    };
+    let toggle = ctx.t(if shown.is_empty() { "Add notes" } else { "Edit notes" });
+    format!(
+        "<div class='meeting-notes'>{shown}<details class='meeting-notes-edit' data-hold-refresh><summary>{}</summary>\
+<form method='post' action='/loops/{MEETING_LOOP}/meeting-notes' class='stack-form meeting-notes-form'>{}\
+<input type='hidden' name='key' value='{}'><input type='hidden' name='view' value='{}'>\
+<textarea name='text' rows='6' aria-label='{}' placeholder='{}'>{}</textarea>\
+<button type='submit' class='btn btn-neutral'>{}</button></form></details></div>",
+        h(&toggle),
+        ctx.csrf_input(),
+        h(key),
+        h(view),
+        h(&ctx.t("Meeting notes")),
+        h(&ctx.t("Notes, decisions, action items. Markdown works.")),
+        h(&text),
+        h(&ctx.t("Save notes"))
+    )
+}
+
+fn save_meeting_notes(ctx: &UiCtx) -> UiResponse {
+    let form = ctx.form();
+    let mut back = loop_location(MEETING_LOOP);
+    if form.first("view") == Some("content") {
+        back.push_str("?view=content");
+    }
+    let key = form.first("key").unwrap_or_default();
+    if ctx.param("name") != MEETING_LOOP || key.is_empty() || key.len() > 512 {
+        return UiResponse::flash_redirect(false, &ctx.t("Unknown meeting"), &back);
+    }
+    let text: String = form.first("text").unwrap_or_default().replace("\r\n", "\n").chars().take(100_000).collect();
+    let path = meeting_notes_path(ctx.state);
+    let mut notes = read_json_obj(&path).unwrap_or_default();
+    if text.trim().is_empty() {
+        notes.remove(key);
+    } else {
+        notes.insert(key.to_string(), json!({"text": text.trim_end(), "updated_at": ctx.state.now().to_rfc3339()}));
+    }
+    let bytes = serde_json::to_vec_pretty(&Value::Object(notes)).unwrap_or_default();
+    let saved = path
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|_| loopx_core::file_lock::write_atomic(&path, &bytes));
+    match saved {
+        Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Notes saved"), &back),
+        Err(e) => UiResponse::flash_redirect(false, &ctx.tf("Couldn't save the notes: {error}", &[("error", &e.to_string())]), &back),
+    }
 }
 
 pub(crate) const BUILTIN: [&str; 3] = ["issue-loop", "topic-loop", "inbox-triage-loop"];
@@ -308,6 +374,7 @@ fn meetings_today_card(ctx: &UiCtx, name: &str) -> String {
         );
     }
     let briefs = read_json_obj(&dir.join("briefs.json")).unwrap_or_default();
+    let notes = read_json_obj(&meeting_notes_path(ctx.state)).unwrap_or_default();
     let mut rows = String::new();
     for (m, start) in &meetings {
         let end = m.get("end").and_then(|e| aware(&py_str(e)));
@@ -369,11 +436,12 @@ fn meetings_today_card(ctx: &UiCtx, name: &str) -> String {
             "<li class='meeting-row meeting-{state}'><span class='meeting-time'>{}</span>\
 <span class='meeting-title'>{title}</span><span class='meeting-when'>{}</span>\
 <span class='meeting-pills'><span class='pill meeting-brief meeting-brief-{brief_state}'>{}</span>\
-<span class='pill meeting-pill'>{}</span></span>{summary}</li>",
+<span class='pill meeting-pill'>{}</span></span>{summary}{}</li>",
             h(&span),
             h(&when),
             h(&brief_label),
-            h(&label)
+            h(&label),
+            meeting_notes_html(ctx, &notes, &key, "live")
         ));
     }
     let note = match updated {
@@ -434,7 +502,7 @@ fn linked(items: Option<&Value>, text_key: &str, url_key: &str) -> Vec<Entry> {
         .collect()
 }
 
-fn content_record_html(ctx: &UiCtx, record: &Value) -> String {
+fn content_record_html(ctx: &UiCtx, record: &Value, notes: Option<&Map<String, Value>>) -> String {
     let empty = Value::Object(Map::new());
     let data = match record.get("data") {
         Some(d) if d.is_object() => d,
@@ -518,6 +586,9 @@ fn content_record_html(ctx: &UiCtx, record: &Value) -> String {
     } else if truthy_key(record, "summary") {
         parts.push(text_p(field_str(record, "summary")));
     }
+    if let Some(notes) = notes.filter(|_| brief.is_some()) {
+        parts.push(meeting_notes_html(ctx, notes, &gs(record, "item_key", ""), "content"));
+    }
     format!(
         "<section class='card'><div class='section-header'><h2>{title}</h2></div>\
 <p class='section-subtitle'>{}</p>{}</section>",
@@ -536,7 +607,8 @@ fn content_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> Strin
             h(&ctx.t("Nothing saved yet. Results appear here after the next run."))
         )
     } else {
-        records.iter().map(|r| content_record_html(ctx, r)).collect()
+        let notes = (name == MEETING_LOOP).then(|| read_json_obj(&meeting_notes_path(ctx.state)).unwrap_or_default());
+        records.iter().map(|r| content_record_html(ctx, r, notes.as_ref())).collect()
     };
     format!("{}{inner}", flash_html(flash, ok))
 }
@@ -2065,5 +2137,84 @@ mod next_run_tests {
 
         let html = card(json!([{"name": "rss-watch-loop", "enabled": false, "schedule": hourly}]), &last, now);
         assert!(html.contains("Next run") && html.contains("Paused"), "{html}");
+    }
+}
+
+#[cfg(test)]
+mod meeting_notes_tests {
+    use super::*;
+    use crate::ui::routes::UiRequest;
+    use axum::http::Method;
+
+    const KEY: &str = "cal:a:ev1:2026-01-01T10:00:00+00:00";
+
+    fn fixture() -> (tempfile::TempDir, UiState) {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        std::fs::write(d.path().join("loops.json"), r#"[{"name": "meeting-prep-loop", "enabled": true}]"#).unwrap();
+        let out = output_dir(&st, MEETING_LOOP);
+        std::fs::create_dir_all(&out).unwrap();
+        let start = st.now().with_timezone(&Local).fixed_offset();
+        let today = local_today(&st).format("%Y-%m-%d").to_string();
+        std::fs::write(
+            out.join("today.json"),
+            json!({"date": today, "meetings": [{"key": KEY, "title": "Sync", "start": start.to_rfc3339()}]}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            out.join("content.json"),
+            json!([{"item_key": KEY, "label": "Sync", "data": {"brief": {"summary": "Past brief"}}}]).to_string(),
+        )
+        .unwrap();
+        (d, st)
+    }
+
+    fn send(st: &UiState, method: Method, path: &str, body: &str) -> UiResponse {
+        st.registry
+            .dispatch(st, &UiRequest::new(method, path).with_body(body.to_string()))
+            .unwrap()
+    }
+
+    fn page(st: &UiState, path: &str) -> String {
+        String::from_utf8(send(st, Method::GET, path, "").body).unwrap()
+    }
+
+    fn save(st: &UiState, view: &str, text: &str) -> UiResponse {
+        let body = format!(
+            "csrf_token=tok&key={}&view={view}&text={}",
+            pyfmt::quote(KEY, ""),
+            pyfmt::quote(text, "")
+        );
+        send(st, Method::POST, "/loops/meeting-prep-loop/meeting-notes", &body)
+    }
+
+    #[test]
+    fn notes_are_saved_as_markdown_shown_on_both_tabs_and_editable() {
+        let (_d, st) = fixture();
+        assert!(page(&st, "/loops/meeting-prep-loop").contains("Add notes"));
+
+        let r = save(&st, "content", "**Decided** ship it\n- follow up <img src=x onerror=boom>");
+        assert!(r.header("Location").unwrap().starts_with("/loops/meeting-prep-loop?view=content&flash="));
+        for path in ["/loops/meeting-prep-loop", "/loops/meeting-prep-loop?view=content"] {
+            let html = page(&st, path);
+            assert!(html.contains("<strong>Decided</strong> ship it"), "{path}");
+            assert!(html.contains("Edit notes") && !html.contains("<img src=x"), "{path}");
+        }
+
+        save(&st, "live", "Rewritten");
+        let html = page(&st, "/loops/meeting-prep-loop");
+        assert!(html.contains("Rewritten") && !html.contains("Decided"));
+
+        save(&st, "live", "  ");
+        assert!(!read_json_obj(&meeting_notes_path(&st)).unwrap().contains_key(KEY));
+    }
+
+    #[test]
+    fn saving_needs_csrf_and_the_meeting_prep_loop() {
+        let (_d, st) = fixture();
+        let body = format!("key={}&text=x", pyfmt::quote(KEY, ""));
+        assert_eq!(send(&st, Method::POST, "/loops/meeting-prep-loop/meeting-notes", &body).status, 403);
+        send(&st, Method::POST, "/loops/rss-watch-loop/meeting-notes", &format!("csrf_token=tok&{body}"));
+        assert!(!meeting_notes_path(&st).exists());
     }
 }

@@ -2643,5 +2643,13 @@
   "Clear all": "Tout effacer",
   "Next run": "Prochaine exécution",
   "Due now": "Imminente",
-  "On event": "Sur événement"
+  "On event": "Sur événement",
+  "Add notes": "Ajouter des notes",
+  "Edit notes": "Modifier les notes",
+  "Meeting notes": "Notes de réunion",
+  "Notes, decisions, action items. Markdown works.": "Notes, décisions, actions à mener. Markdown accepté.",
+  "Save notes": "Enregistrer les notes",
+  "Notes saved": "Notes enregistrées",
+  "Unknown meeting": "Réunion inconnue",
+  "Couldn't save the notes: {error}": "Impossible d'enregistrer les notes : {error}"
 }

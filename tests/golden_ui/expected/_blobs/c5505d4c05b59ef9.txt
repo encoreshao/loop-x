@@ -1963,6 +1963,13 @@ ul.plain li { font-size: 0.9rem; }
 .meeting-title .icon { font-size: 18px; }
 .meeting-when { font-size: 0.85rem; color: var(--md-on-surface-variant); }
 .meeting-pills { display: inline-flex; gap: 0.35rem; justify-self: end; }
+.meeting-notes { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.25rem; min-width: 0; }
+.meeting-notes-body { padding: 0.6rem 0.85rem; border-radius: 10px; background: var(--md-surface); font-size: 0.9rem; overflow-wrap: anywhere; }
+.meeting-notes-body > :last-child { margin-bottom: 0; }
+.meeting-notes-edit > summary { cursor: pointer; width: max-content; font-size: 0.85rem; color: var(--md-primary); }
+.meeting-notes-form { max-width: 48rem; margin-top: 0.5rem; }
+.meeting-notes-form textarea { min-height: 8rem; line-height: 1.5; }
+.meeting-notes-form button { align-self: flex-start; height: 2.25rem; }
 .draft-body, .content-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; margin: 0.5rem 0 0; }
 .content-list { margin: 0.25rem 0 0.75rem; padding-left: 1.25rem; }
 .people-list { list-style: none; margin: 0.75rem 0 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fill, minmax(min(18rem, 100%), 1fr)); }
@@ -1982,7 +1989,7 @@ ul.plain li { font-size: 0.9rem; }
 .meeting-brief-pending, .meeting-brief-none { background: var(--md-surface-container-high); color: var(--md-on-surface-variant); }
 .meeting-ongoing .meeting-brief-ready { background: var(--md-surface); color: var(--md-on-surface); }
 .meeting-pill { background: var(--md-surface-container-high); color: var(--md-on-surface-variant); }
-.meeting-past { opacity: 0.55; }
+.meeting-past > :not(.meeting-notes) { opacity: 0.55; }
 .meeting-past .meeting-title { text-decoration: line-through; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
 .meeting-ongoing { background: var(--md-primary-container); color: var(--md-on-primary-container); border-left-color: var(--md-primary); }
 .meeting-ongoing .meeting-when { color: inherit; }

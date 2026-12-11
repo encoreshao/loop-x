@@ -2643,5 +2643,13 @@
   "Clear all": "全部清除",
   "Next run": "下次运行",
   "Due now": "即将运行",
-  "On event": "事件触发"
+  "On event": "事件触发",
+  "Add notes": "添加笔记",
+  "Edit notes": "编辑笔记",
+  "Meeting notes": "会议笔记",
+  "Notes, decisions, action items. Markdown works.": "笔记、决定、待办事项。支持 Markdown。",
+  "Save notes": "保存笔记",
+  "Notes saved": "笔记已保存",
+  "Unknown meeting": "未知的会议",
+  "Couldn't save the notes: {error}": "无法保存笔记：{error}"
 }
