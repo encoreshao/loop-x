@@ -290,7 +290,8 @@ pub fn mr_open_order(state: &LinkState, order: &[String]) -> Vec<String> {
     out
 }
 
-fn related_section(state: &LinkState, alias: &str) -> String {
+/// The other merge requests of the set, as a description section (empty when none).
+pub fn related_section(state: &LinkState, alias: &str) -> String {
     let lines: Vec<String> = state
         .repos
         .iter()
@@ -317,9 +318,14 @@ pub fn mr_description(
     } else {
         format!("Related to {home_project_id}#{}", state.iid)
     };
+    let own_lead = |l: &str| {
+        let l = l.trim().to_lowercase();
+        l.is_empty() || l.starts_with("closes #") || l.starts_with("fixes #")
+    };
+    let body: Vec<&str> = description.lines().skip_while(|l| own_lead(l)).collect();
     format!(
         "{lead}\n\n{}{}",
-        description.trim(),
+        body.join("\n").trim(),
         related_section(state, alias)
     )
 }

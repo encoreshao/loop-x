@@ -1975,6 +1975,14 @@ pub(crate) fn escalation_reason_text(reason: &str, stop_reason: Option<&str>) ->
         "linked_invalid" => {
             "The issue's LoopX projects line names a project that cannot be linked.".into()
         }
+        "linked_branch_conflict" => {
+            "A linked project already has a branch with this issue's branch name that the loop did not create.".into()
+        }
+        "linked_plan_invalid" => "The plan for the linked projects was incomplete.".into(),
+        "linked_prepare_failed" => "The loop could not record the issue's linked projects.".into(),
+        "linked_worktree_failed" => {
+            "A worktree for a linked project could not be created.".into()
+        }
         "guard_violation" => "The agent changed git state it must not touch.".into(),
         "needs_clarification" => {
             "The issue needs clarification - the agent asked on the issue.".into()
@@ -2013,6 +2021,10 @@ pub(crate) fn loop_side_escalation(reason: &str) -> bool {
             | "project_config_error"
             | "linked_unsupported"
             | "linked_invalid"
+            | "linked_branch_conflict"
+            | "linked_plan_invalid"
+            | "linked_prepare_failed"
+            | "linked_worktree_failed"
             | "guard_violation"
             | "spec_invalid"
     )
@@ -3046,6 +3058,16 @@ pub fn finalize_gated_issue(
     if let Some(violation) = &deps.guard_violation {
         return escalate("guard_violation", violation, None);
     }
+    if deps.resumed.is_none() {
+        let linked_error =
+            std::fs::read_to_string(crate::issue_phases::linked_error_path(&handoff))
+                .ok()
+                .and_then(|t| serde_json::from_str::<Value>(&t).ok());
+        if let Some(err) = linked_error {
+            let reason = err["reason"].as_str().unwrap_or("linked_plan_invalid");
+            return escalate(reason, err["detail"].as_str().unwrap_or(""), None);
+        }
+    }
     let data = match &deps.resumed {
         Some((parked, _)) => Some(parked.handoff.clone()),
         None => read_handoff(&handoff, issue_iid),
@@ -3248,6 +3270,25 @@ pub fn finalize_gated_issue(
             }
         }
     }
+    let memory_root = spec_memory_root(ctx);
+    let mut linked = match crate::link_state::load(&memory_root, alias, issue_iid) {
+        Ok(state) => state,
+        Err(e) => return escalate("linked_prepare_failed", &e, None),
+    };
+    if let Some(state) = linked.as_mut() {
+        if let Err(detail) = open_linked_merge_requests(
+            ctx,
+            state,
+            &memory_root,
+            &handoff,
+            (run_id, alias, issue_iid, &project_id),
+            &title,
+            deps.opener,
+        ) {
+            log(&format!("linked merge request failed: {detail}"));
+            return escalate("mr_open_failed", &tail(&detail, FAILURE_TAIL_CHARS), None);
+        }
+    }
     // GitLab opens the MR from push options; any other host only gets the
     // branch pushed here, and the pull request opened through its API below.
     let (ok, detail) = match deps.opener {
@@ -3292,7 +3333,34 @@ pub fn finalize_gated_issue(
         }
         None => find_mr_url(&detail),
     };
-    post_issue_note(issue_comment(mr_url.as_deref(), &branch, &target, summary));
+    let related = match linked.as_mut() {
+        Some(state) => {
+            if let Some(home) = state.repo_mut(alias) {
+                home.mr_url = mr_url.clone();
+                home.status = crate::link_state::RepoStatus::MrOpened;
+            }
+            if let Err(e) = crate::link_state::save(&memory_root, state) {
+                log(&format!(
+                    "could not record the merge request in the link state: {e}"
+                ));
+            }
+            for (endpoint, description) in
+                linked_descriptions(ctx, state, (run_id, issue_iid, &project_id))
+            {
+                api("PUT", &endpoint, json!({"description": description}));
+            }
+            crate::linked_run::related_section(state, alias)
+        }
+        None => String::new(),
+    };
+    let mut comment = issue_comment(mr_url.as_deref(), &branch, &target, summary);
+    if let Some(state) = &linked {
+        comment = format!(
+            "{comment}\n\n{}",
+            crate::linked_run::issue_comment(state, &Default::default())
+        );
+    }
+    post_issue_note(comment);
     // A push option can't carry a multi-line description, so set it once the MR exists.
     match mr_url.as_deref().and_then(mr_iid) {
         _ if host.is_some() => {}
@@ -3312,6 +3380,7 @@ pub fn finalize_gated_issue(
             if let Some(section) = &pre_review {
                 description = format!("{description}\n\n{section}");
             }
+            description.push_str(&related);
             api(
                 "PUT",
                 &format!("projects/{}/merge_requests/{mr}", quote(&project_id)),
@@ -5074,6 +5143,114 @@ fn linked_mr_status(
     )
 }
 
+/// The linked handoff of `repo` in this run, if it is valid JSON.
+fn linked_handoff(ctx: &RunCtx, run_id: &str, home: &str, issue_iid: &str, repo: &str) -> Value {
+    let path =
+        crate::linked_run::linked_handoff_path(run_id, home, issue_iid, repo, &ctx.repo_root);
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// Pushes and opens each linked repository's merge request that is not open
+/// yet, in the coders' order, recording each as it opens. `Err` names the
+/// repository that failed.
+fn open_linked_merge_requests(
+    ctx: &RunCtx,
+    state: &mut crate::link_state::LinkState,
+    memory_root: &Path,
+    handoff: &Path,
+    (run_id, home, issue_iid, home_project_id): (&str, &str, &str, &str),
+    home_title: &str,
+    opener: Option<&Opener<'_>>,
+) -> Result<(), String> {
+    use crate::link_state::RepoStatus;
+    for r in &mut state.repos {
+        if matches!(r.status, RepoStatus::Planned | RepoStatus::Coded) {
+            r.status = RepoStatus::Verified;
+        }
+    }
+    let plan = std::fs::read_to_string(crate::issue_phases::plan_path(handoff))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .unwrap_or(Value::Null);
+    let order: Vec<String> =
+        crate::linked_run::mr_open_order(state, &crate::linked_run::coder_order(&plan, home))
+            .into_iter()
+            .filter(|a| a != home)
+            .collect();
+    let cfg = Config::load(&project_config_path(ctx)).map_err(|e| e.to_string());
+    let mut open = |repo: &crate::link_state::RepoState| -> Result<String, String> {
+        let fail = |m: String| format!("{}: {m}", repo.alias);
+        let project = cfg
+            .as_ref()
+            .map_err(|e| fail(e.clone()))?
+            .project(&repo.alias)
+            .map_err(|e| fail(e.to_string()))?;
+        if crate::hosted::is_hosted(&project) {
+            return Err(fail(
+                "a linked project on another code host is not supported yet".into(),
+            ));
+        }
+        let text = |k: &str| {
+            project
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let (local, target) = (text("local_path"), text("target_branch"));
+        let own = linked_handoff(ctx, run_id, home, issue_iid, &repo.alias);
+        let title = own["title"].as_str().unwrap_or(home_title).replacen(
+            &format!("#{issue_iid}"),
+            &format!("{home_project_id}#{issue_iid}"),
+            1,
+        );
+        let (ok, detail) = match opener {
+            Some(open) => open(&local, &repo.branch, &target, &title),
+            None => real_opener(&local, &repo.branch, &target, &title),
+        };
+        if !ok {
+            return Err(fail(detail));
+        }
+        find_mr_url(&detail).ok_or_else(|| fail("no merge request URL in the push output".into()))
+    };
+    crate::linked_run::open_merge_requests(state, memory_root, &order, &mut open)
+        .map_err(|f| f.detail)
+}
+
+/// Each open linked merge request's description endpoint and text, now that
+/// every merge request of the set is known.
+fn linked_descriptions(
+    ctx: &RunCtx,
+    state: &crate::link_state::LinkState,
+    (run_id, issue_iid, home_project_id): (&str, &str, &str),
+) -> Vec<(String, String)> {
+    let cfg = Config::load(&project_config_path(ctx)).ok();
+    state
+        .repos
+        .iter()
+        .filter(|r| r.alias != state.home)
+        .filter_map(|r| {
+            let n = mr_iid_of(r.mr_url.as_deref()?)?;
+            let project = cfg.as_ref()?.project(&r.alias).ok()?;
+            let pid = project.get("project_id").and_then(Value::as_str)?;
+            let own = linked_handoff(ctx, run_id, &state.home, issue_iid, &r.alias);
+            let description = crate::linked_run::mr_description(
+                state,
+                &r.alias,
+                home_project_id,
+                own["description"].as_str().unwrap_or(""),
+            );
+            Some((
+                format!("projects/{}/merge_requests/{n}", quote(pid)),
+                description,
+            ))
+        })
+        .collect()
+}
+
 /// Deletes each tracked checkout's issue branches and `loop/mr-<iid>` branches
 /// (and their worktrees) once the issue is done or the merge request merged or
 /// closed. Best-effort: anything it cannot check or remove is logged and kept
@@ -6360,6 +6537,244 @@ mod tests {
             .find(|(m, e, _)| m == "PUT" && e == "projects/g%2Fp/merge_requests/1489")
             .unwrap_or_else(|| panic!("no description update in {calls:?}"));
         put.2["description"].as_str().unwrap().to_string()
+    }
+
+    struct LinkedFinalize {
+        d: tempfile::TempDir,
+        ctx: RunCtx,
+        handoff: PathBuf,
+    }
+
+    fn linked_finalize_fixture() -> LinkedFinalize {
+        let d = tempfile::tempdir().unwrap();
+        let config = d.path().join("projects.json");
+        std::fs::write(
+            &config,
+            json!({"gitlab_instance": "g", "assignee_username": "me", "worktree_root": "/wt",
+                   "projects": {"web": {"project_id": "g/web", "local_path": "/x", "instance": "g", "related_projects": ["camp", "api"]},
+                                "camp": {"project_id": "g/camp", "local_path": "/c/camp", "instance": "g", "target_branch": "main"},
+                                "api": {"project_id": "g/api", "local_path": "/c/api", "instance": "g", "target_branch": "main"}}})
+            .to_string(),
+        )
+        .unwrap();
+        let handoff = d.path().join("outputs/handoffs/r/web-7.json");
+        std::fs::create_dir_all(handoff.parent().unwrap()).unwrap();
+        std::fs::write(
+            &handoff,
+            json!({"action": "fix", "branch": "loop/issue-7", "target_branch": "main",
+                   "title": "feat: #7 Feed carries tags", "summary": "Tags are in the feed: {mr}",
+                   "description": "Closes #7\n\nAdds tags."})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            crate::issue_phases::plan_path(&handoff),
+            json!({"repos": [{"alias": "web", "steps": ["s"]}, {"alias": "camp", "steps": ["s"], "depends_on": ["web"]},
+                             {"alias": "api", "steps": [], "reason": "already has tags"}]})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            crate::linked_run::linked_handoff_path("r", "web", "7", "camp", d.path()),
+            json!({"action": "fix", "branch": "loop/issue-7", "target_branch": "main",
+                   "title": "feat: #7 Scrape tags", "description": "Closes #7\n\nReads tags."})
+            .to_string(),
+        )
+        .unwrap();
+        let memory = d.path().join("memory");
+        let mut st = crate::link_state::LinkState::new(
+            "web",
+            "7",
+            "loop/issue-7",
+            &["camp".into(), "api".into()],
+        );
+        let api = st.repo_mut("api").unwrap();
+        api.status = crate::link_state::RepoStatus::Skipped;
+        api.reason = Some("already has tags".into());
+        crate::link_state::save(&memory, &st).unwrap();
+        let ctx = RunCtx {
+            repo_root: d.path().into(),
+            events_dir: Some(d.path().join("events")),
+            results_dir: None,
+            unified_log: d.path().join("log"),
+            exe: "loopx".into(),
+            config_path: Some(config),
+            fakes: None,
+            memory_root: Some(memory),
+            activity_file: d.path().join("agent-activity.json"),
+            stall_after: crate::agent_activity::STALL_AFTER,
+            mcp_env: None,
+        };
+        LinkedFinalize { d, ctx, handoff }
+    }
+
+    type Opened = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn finalize_linked(
+        f: &LinkedFinalize,
+        opened: &Opened,
+        fail: Option<&'static str>,
+    ) -> (String, Vec<(String, String, Value)>) {
+        let result = LoopResult::new("l", "r", "gitlab-issue", LoopState::Completed, vec![], "");
+        let notes = Notes(Default::default());
+        let seen = opened.clone();
+        let opener = move |local: &str, _: &str, _: &str, title: &str| {
+            seen.lock()
+                .unwrap()
+                .push((local.to_string(), title.to_string()));
+            if Some(local) == fail {
+                return (false, "push rejected".to_string());
+            }
+            let n = if local == "/x" { 1489 } else { 5 };
+            let project = if local == "/x" { "web" } else { "camp" };
+            (
+                true,
+                format!("remote:   https://gl.example/g/{project}/-/merge_requests/{n}\n"),
+            )
+        };
+        let notifier = |_: &str| {};
+        let outcome = finalize_gated_issue(
+            &result,
+            "web",
+            "7",
+            "r",
+            &f.ctx,
+            FinalizeDeps {
+                opener: Some(&opener),
+                gitlab: Some(&notes),
+                notifier: Some(&notifier),
+                handoff: Some(f.handoff.clone()),
+                project: Some(json!({"project_id": "g/web", "local_path": "/x", "instance": "g"})),
+                gitlab_config_path: Some(f.d.path().join("none.json")),
+                require_approval: Some(false),
+                ..Default::default()
+            },
+        );
+        (outcome, notes.0.into_inner().unwrap())
+    }
+
+    #[test]
+    fn a_linked_fix_opens_linked_first_then_home_and_comments_once() {
+        let f = linked_finalize_fixture();
+        let opened = Opened::default();
+        let (outcome, calls) = finalize_linked(&f, &opened, None);
+        assert_eq!(outcome, "mr_opened");
+        assert_eq!(
+            *opened.lock().unwrap(),
+            vec![
+                (
+                    "/c/camp".to_string(),
+                    "feat: g/web#7 Scrape tags".to_string()
+                ),
+                ("/x".to_string(), "feat: #7 Feed carries tags".to_string()),
+            ]
+        );
+        let put = |endpoint: &str| {
+            calls
+                .iter()
+                .find(|(m, e, _)| m == "PUT" && e == endpoint)
+                .unwrap_or_else(|| panic!("no PUT {endpoint} in {calls:?}"))
+                .2["description"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+        let camp = put("projects/g%2Fcamp/merge_requests/5");
+        assert!(
+            camp.starts_with("Related to g/web#7\n\nReads tags."),
+            "{camp}"
+        );
+        assert!(!camp.contains("Closes"), "{camp}");
+        let home = put("projects/g%2Fweb/merge_requests/1489");
+        assert!(
+            home.contains(
+                "## Related merge requests\n- camp: https://gl.example/g/camp/-/merge_requests/5"
+            ),
+            "{home}"
+        );
+        let comments: Vec<&str> = calls
+            .iter()
+            .filter(|(m, e, _)| m == "POST" && e.ends_with("/notes"))
+            .map(|c| c.2["body"].as_str().unwrap())
+            .collect();
+        assert_eq!(comments.len(), 1, "{comments:?}");
+        assert!(
+            comments[0].contains("Tags are in the feed: !1489"),
+            "{}",
+            comments[0]
+        );
+        assert!(
+            comments[0].contains("- **camp**: https://gl.example/g/camp/-/merge_requests/5"),
+            "{}",
+            comments[0]
+        );
+        assert!(
+            comments[0].contains("- **api**: no change needed - already has tags"),
+            "{}",
+            comments[0]
+        );
+        let st = crate::link_state::load(f.ctx.memory_root.as_ref().unwrap(), "web", "7")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            st.repo("web").unwrap().mr_url.as_deref(),
+            Some("https://gl.example/g/web/-/merge_requests/1489")
+        );
+        assert_eq!(
+            st.repo("camp").unwrap().status,
+            crate::link_state::RepoStatus::MrOpened
+        );
+    }
+
+    #[test]
+    fn a_second_open_failure_keeps_the_first_and_a_rerun_opens_the_rest() {
+        let f = linked_finalize_fixture();
+        let opened = Opened::default();
+        let (outcome, _) = finalize_linked(&f, &opened, Some("/x"));
+        assert_eq!(outcome, "escalated:mr_open_failed");
+        let st = crate::link_state::load(f.ctx.memory_root.as_ref().unwrap(), "web", "7")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            st.repo("camp").unwrap().status,
+            crate::link_state::RepoStatus::MrOpened
+        );
+        opened.lock().unwrap().clear();
+        let (outcome, _) = finalize_linked(&f, &opened, None);
+        assert_eq!(outcome, "mr_opened");
+        let locals: Vec<String> = opened.lock().unwrap().iter().map(|o| o.0.clone()).collect();
+        assert_eq!(locals, ["/x"]);
+    }
+
+    #[test]
+    fn a_failing_linked_open_escalates_naming_the_repo_before_the_home_push() {
+        let f = linked_finalize_fixture();
+        let opened = Opened::default();
+        let (outcome, _) = finalize_linked(&f, &opened, Some("/c/camp"));
+        assert_eq!(outcome, "escalated:mr_open_failed");
+        assert_eq!(opened.lock().unwrap().len(), 1);
+        let log = std::fs::read_to_string(&f.ctx.unified_log).unwrap_or_default();
+        assert!(log.contains("camp: push rejected"), "{log}");
+    }
+
+    #[test]
+    fn a_linked_error_escalates_without_pushing() {
+        let f = linked_finalize_fixture();
+        std::fs::write(
+            crate::issue_phases::linked_error_path(&f.handoff),
+            json!({"reason": "linked_branch_conflict", "detail": "camp: branch_exists: loop/issue-7"}).to_string(),
+        )
+        .unwrap();
+        let opened = Opened::default();
+        let (outcome, calls) = finalize_linked(&f, &opened, None);
+        assert_eq!(outcome, "escalated:linked_branch_conflict");
+        assert!(opened.lock().unwrap().is_empty());
+        assert!(
+            !calls
+                .iter()
+                .any(|(m, e, _)| m == "POST" && e.ends_with("/notes")),
+            "loop-side: {calls:?}"
+        );
     }
 
     #[test]
