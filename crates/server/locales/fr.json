@@ -2656,5 +2656,6 @@
   "View notes": "Voir les notes",
   "Delete notes": "Supprimer les notes",
   "Notes deleted": "Notes supprimées",
-  "Markdown supported": "Markdown pris en charge"
+  "Markdown supported": "Markdown pris en charge",
+  "{repo} is no longer linked to this issue; dismiss the thread instead.": "{repo} n’est plus lié à ce ticket ; ignorez plutôt le fil."
 }

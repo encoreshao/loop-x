@@ -1008,6 +1008,19 @@ fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
         Ok(d) => d,
         Err(e) => return fail(&e.to_string()),
     };
+    let acts_on_gitlab = matches!(choice, UserChoice::Approve | UserChoice::EditReply(_));
+    if let Some(repo) = repo.as_deref().filter(|_| acts_on_gitlab) {
+        let linked = loopx_core::link_state::load(&memory_root(state), &alias, &iid.to_string())
+            .ok()
+            .flatten()
+            .is_some_and(|s| s.repo(repo).is_some());
+        if !linked {
+            return fail(&ctx.tf(
+                "{repo} is no longer linked to this issue; dismiss the thread instead.",
+                &[("repo", repo)],
+            ));
+        }
+    }
     if choice == UserChoice::Approve {
         let lock = loopx_core::file_lock::issue_lock_path(&run.repo_root, &alias, &iid.to_string());
         if loopx_core::file_lock::is_held(&lock) {
@@ -1019,8 +1032,12 @@ fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
             .spawn(move || {
                 let deps = round_deps(factory.as_ref(), &run, &definition, &alias, iid, repo.as_deref());
                 // decide_thread logs why a decision was not carried out.
-                if let Ok(Some(deps)) = deps {
-                    let _ = decide_thread(&run, &definition, &alias, iid, &discussion, UserChoice::Approve, &deps);
+                match deps {
+                    Ok(Some(deps)) => {
+                        let _ = decide_thread(&run, &definition, &alias, iid, &discussion, UserChoice::Approve, &deps);
+                    }
+                    Ok(None) => run.log(&format!("approve {alias} #{iid}: no merge request to act on")),
+                    Err(e) => run.log(&format!("approve {alias} #{iid}: not carried out: {e}")),
                 }
             });
         return match spawned {
@@ -1679,6 +1696,21 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(100));
         assert!(replies.lock().unwrap().is_empty());
         assert_eq!(thread(d.path()).status, ThreadStatus::NeedsYou);
+    }
+
+    #[test]
+    fn approving_a_linked_thread_whose_link_is_gone_says_why_at_once() {
+        let d = tempfile::tempdir().unwrap();
+        let (st, replies) = thread_state(d.path());
+        save_thread(d.path(), "reply_only");
+        let memory = d.path().join("memory");
+        std::fs::rename(memory.join("web/mr-threads/7.json"), memory.join("web/mr-threads/7.camp.json")).unwrap();
+        let r = post(&st, "/needs-you/mr-thread", "csrf_token=tok&id=mr_thread%3Aweb%3A7.camp%3Ad1&decision=approve");
+        let location = r.header("location").unwrap_or_default();
+        assert!(location.contains("ok=0"), "{location}");
+        assert!(location.contains("camp"), "{location}");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(replies.lock().unwrap().is_empty());
     }
 
     #[test]

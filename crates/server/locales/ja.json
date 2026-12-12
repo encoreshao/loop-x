@@ -2656,5 +2656,6 @@
   "View notes": "メモを表示",
   "Delete notes": "メモを削除",
   "Notes deleted": "メモを削除しました",
-  "Markdown supported": "Markdown 対応"
+  "Markdown supported": "Markdown 対応",
+  "{repo} is no longer linked to this issue; dismiss the thread instead.": "{repo} はこの課題にリンクされていません。スレッドを却下してください。"
 }

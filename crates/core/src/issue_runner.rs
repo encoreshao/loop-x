@@ -565,7 +565,7 @@ impl RunCtx {
         }
     }
 
-    pub(crate) fn log(&self, text: &str) {
+    pub fn log(&self, text: &str) {
         append_unified_log(text, &self.unified_log);
     }
 
