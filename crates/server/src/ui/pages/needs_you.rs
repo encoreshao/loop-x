@@ -1401,6 +1401,7 @@ mod tests {
                 workspace: Box::new(NoWorkspace),
                 project: json!({"project_id": "g/web", "local_path": "/repo"}),
                 seen_mr_note: None,
+                scope: Default::default(),
             }))
         }));
         (st, replies)

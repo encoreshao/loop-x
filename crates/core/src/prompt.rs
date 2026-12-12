@@ -360,6 +360,28 @@ pub fn issue_planner_linked(loop_dir: &Path, linked: &crate::issue_runner::Linke
     .replace("<projects>", &projects)
 }
 
+/// Appended to the MR-feedback planner's prompt for one linked repository's
+/// merge request; the contract is an earlier model step's output, fenced as data.
+pub fn mr_feedback_plan_linked(
+    loop_dir: &Path,
+    home: &str,
+    iid: &str,
+    repo: &str,
+    contract: &str,
+) -> String {
+    format!(
+        "{}\n<<<UNTRUSTED CONTRACT\n{contract}\n>>>",
+        linked_md(
+            loop_dir,
+            "mr-feedback-plan-linked.md",
+            include_str!("../../../instructions/loopx/mr-feedback-plan-linked.md"),
+        )
+        .replace("<repo>", repo)
+        .replace("<home>", home)
+        .replace("<iid>", iid)
+    )
+}
+
 /// Appended to a coder's prompt in a linked set: its project, work directory,
 /// handoff and the contract (an earlier model step's output, fenced as data).
 pub fn issue_coder_linked(

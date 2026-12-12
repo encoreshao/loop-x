@@ -153,6 +153,28 @@ pub struct RoundDeps {
     /// issue (`_notes.loop_last_seen_mr_note_id` in its cache), if any: a
     /// thread with no state of its own starts there instead of at 0.
     pub seen_mr_note: Option<i64>,
+    /// Which merge request of the issue this round serves.
+    pub scope: RoundScope,
+}
+
+/// The home project's merge request, or one linked repository's in a linked issue.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum RoundScope {
+    #[default]
+    Home,
+    Linked {
+        repo: String,
+        contract: String,
+    },
+}
+
+impl RoundScope {
+    pub fn repo(&self) -> Option<&str> {
+        match self {
+            RoundScope::Home => None,
+            RoundScope::Linked { repo, .. } => Some(repo),
+        }
+    }
 }
 
 /// The old MR-note path's watermark in an issue's cache.
@@ -622,8 +644,14 @@ fn is_loop_note(n: &Value, state: &IssueThreads) -> bool {
 
 impl Round<'_> {
     fn log(&self, text: &str) {
+        let repo = self
+            .deps
+            .scope
+            .repo()
+            .map(|r| format!(" ({r})"))
+            .unwrap_or_default();
         self.ctx.log(&format!(
-            "mr feedback {} #{}: {text}",
+            "mr feedback {} #{}{repo}: {text}",
             self.alias, self.issue_iid
         ));
     }
@@ -642,7 +670,12 @@ impl Round<'_> {
     }
 
     fn save(&self, state: &IssueThreads) {
-        if let Err(e) = state.save(self.alias, self.iid, self.ctx.memory_root.as_deref()) {
+        if let Err(e) = state.save_for(
+            self.alias,
+            self.iid,
+            self.deps.scope.repo(),
+            self.ctx.memory_root.as_deref(),
+        ) {
             self.log(&format!("saving thread state failed: {e}"));
         }
     }
@@ -668,7 +701,12 @@ impl Round<'_> {
             return Ok(RoundOutcome::Skipped);
         };
         let discussions = gitlab.discussions(mr)?;
-        let mut state = IssueThreads::load(self.alias, self.iid, self.ctx.memory_root.as_deref());
+        let mut state = IssueThreads::load_for(
+            self.alias,
+            self.iid,
+            self.deps.scope.repo(),
+            self.ctx.memory_root.as_deref(),
+        );
         // An MR from before this round existed: its old notes were already
         // handled by the old path, so new threads start at its watermark.
         if let Some(seen) = self.deps.seen_mr_note {
@@ -786,7 +824,12 @@ impl Round<'_> {
     }
 
     fn decide(&self, id: &str, choice: UserChoice) -> Result<(), String> {
-        let mut state = IssueThreads::load(self.alias, self.iid, self.ctx.memory_root.as_deref());
+        let mut state = IssueThreads::load_for(
+            self.alias,
+            self.iid,
+            self.deps.scope.repo(),
+            self.ctx.memory_root.as_deref(),
+        );
         let Some(t) = state.threads.get(id).cloned() else {
             return Err(format!("there is no review thread {id} for this issue"));
         };
@@ -1309,8 +1352,21 @@ impl Round<'_> {
             ))
         });
         let input = mr_plan::build_plan_input(a, prev, hunk.as_deref());
+        let linked = match &self.deps.scope {
+            RoundScope::Home => String::new(),
+            RoundScope::Linked { repo, contract } => format!(
+                "\n\n{}",
+                prompt::mr_feedback_plan_linked(
+                    &self.ctx.repo_root,
+                    self.alias,
+                    self.issue_iid,
+                    repo,
+                    contract
+                )
+            ),
+        };
         let prompt = format!(
-            "{}\n\n## The thread\n\n{input}",
+            "{}{linked}\n\n## The thread\n\n{input}",
             prompt::mr_feedback(&self.ctx.repo_root, Phase::Plan)
         );
         match self.call(Phase::Plan, &prompt) {
@@ -2156,6 +2212,7 @@ impl RoundDeps {
             }),
             project,
             seen_mr_note,
+            scope: RoundScope::Home,
         }))
     }
 }
@@ -2520,6 +2577,7 @@ mod tests {
                 project: json!({"project_id": "g/p", "local_path": "/repo", "instance": "g",
                                 "target_branch": "main", "use_worktree": self.use_worktree}),
                 seen_mr_note: self.seen_mr_note,
+                scope: RoundScope::Home,
             }
         }
 
@@ -2601,6 +2659,45 @@ mod tests {
         assert_eq!(h.run(), RoundOutcome::Skipped);
         let log = h.log.borrow();
         assert!(log.calls.is_empty() && log.ensured == 0 && log.synced == 0);
+    }
+
+    #[test]
+    fn a_linked_round_keeps_its_own_thread_state() {
+        let h = H::new();
+        h.plans.borrow_mut().push_back(plan("reply_only", 95));
+        h.verdicts.borrow_mut().push_back(approve());
+        let mut deps = h.deps();
+        deps.scope = RoundScope::Linked {
+            repo: "camp".into(),
+            contract: "items carry a <tag>".into(),
+        };
+        let out = run_round(&h.ctx, "r1", "web", "7", &h.definition, &deps);
+        assert_eq!(out.counts(), Some((1, 0, 0)));
+        let root = h.ctx.memory_root.as_deref();
+        assert!(IssueThreads::load_for("web", 7, Some("camp"), root)
+            .threads
+            .contains_key("d1"));
+        assert!(IssueThreads::load("web", 7, root).threads.is_empty());
+        let log = h.log.borrow();
+        let plan_prompt = &log.prompts[0];
+        assert!(
+            plan_prompt.contains("`camp` part of web #7"),
+            "{plan_prompt}"
+        );
+        assert!(plan_prompt.contains("items carry a <tag>"), "{plan_prompt}");
+        assert!(
+            plan_prompt.contains("`out_of_scope` to `true`"),
+            "{plan_prompt}"
+        );
+    }
+
+    #[test]
+    fn a_home_rounds_plan_prompt_has_no_linked_section() {
+        let h = H::new();
+        h.plans.borrow_mut().push_back(plan("reply_only", 95));
+        h.verdicts.borrow_mut().push_back(approve());
+        h.run();
+        assert!(!h.log.borrow().prompts[0].contains("shared contract"));
     }
 
     #[test]
