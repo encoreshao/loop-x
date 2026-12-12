@@ -4694,6 +4694,9 @@ fn linked_feedback_rounds(
         .map(|repo| {
             let label = format!("mr feedback {home} #{issue_iid} ({})", repo.alias);
             let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if linked_watch_holds_round(ctx, run_id, home, issue_iid, &repo, definition) {
+                    return Ok(RoundOutcome::Skipped);
+                }
                 let deps = RoundDeps::real_linked(
                     ctx,
                     home,
@@ -4754,6 +4757,35 @@ fn watch_holds_round(
         Ok(None) => false,
         Err(e) => {
             ctx.log(&format!("mr watch {alias} #{issue_iid}: not run: {e}"));
+            false
+        }
+    }
+}
+
+/// [`watch_holds_round`] for one linked repository's merge request.
+fn linked_watch_holds_round(
+    ctx: &RunCtx,
+    run_id: &str,
+    home: &str,
+    issue_iid: &str,
+    repo: &crate::link_state::RepoState,
+    definition: &LoopDefinition,
+) -> bool {
+    use crate::mr_watch::{check_for, Gate, Limits, WatchDeps};
+    let Ok(iid) = issue_iid.parse() else {
+        return false;
+    };
+    match WatchDeps::real_linked(ctx, home, issue_iid, repo, definition) {
+        Ok(Some(deps)) => {
+            let limits = Limits::of(definition);
+            check_for(ctx, run_id, home, iid, Some(&repo.alias), &deps, limits) == Gate::Hold
+        }
+        Ok(None) => false,
+        Err(e) => {
+            ctx.log(&format!(
+                "mr watch {home} #{issue_iid} ({}): not run: {e}",
+                repo.alias
+            ));
             false
         }
     }

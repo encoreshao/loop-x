@@ -451,6 +451,55 @@ fn link_states(memory_root: &Path) -> Vec<(String, String)> {
     out
 }
 
+/// Ends the watch and resolves the waiting threads of each linked merge
+/// request that was merged or closed, so none stays in Needs you.
+fn settle_finished_merge_requests(
+    state: &LinkState,
+    memory_root: &Path,
+    log: &mut dyn FnMut(&str),
+) {
+    use crate::mr_threads::{IssueThreads, ThreadStatus};
+    let Ok(iid) = state.iid.parse::<i64>() else {
+        return;
+    };
+    let root = Some(memory_root);
+    for r in state.repos.iter().filter(|r| r.alias != state.home) {
+        let ended = match r.status {
+            RepoStatus::Merged => "merged",
+            RepoStatus::Closed => "closed",
+            _ => continue,
+        };
+        let repo = Some(r.alias.as_str());
+        let mut w = crate::mr_watch::Watch::load_for(&state.home, iid, repo, root);
+        if w.finished.as_deref() != Some(ended) {
+            w.finished = Some(ended.to_string());
+            w.needs_you = None;
+            if let Err(e) = w.save_for(&state.home, iid, repo, root) {
+                log(&format!(
+                    "linked cleanup: {} #{iid} ({}): {e}",
+                    state.home, r.alias
+                ));
+            }
+        }
+        let mut threads = IssueThreads::load_for(&state.home, iid, repo, root);
+        let mut changed = false;
+        for t in threads.threads.values_mut() {
+            if t.status == ThreadStatus::NeedsYou {
+                t.status = ThreadStatus::Resolved;
+                changed = true;
+            }
+        }
+        if changed {
+            if let Err(e) = threads.save_for(&state.home, iid, repo, root) {
+                log(&format!(
+                    "linked cleanup: {} #{iid} ({}): {e}",
+                    state.home, r.alias
+                ));
+            }
+        }
+    }
+}
+
 /// For every linked set: record merged and closed merge requests, and once all
 /// are done remove each linked repository's branch and worktree, release its
 /// claim, and forget the state. The home branch is left to the home sweep.
@@ -475,6 +524,7 @@ pub fn sweep_linked_sets(
                 continue;
             }
         }
+        settle_finished_merge_requests(&state, memory_root, log);
         if !state.finished() {
             continue;
         }
@@ -1055,6 +1105,59 @@ mod tests {
         assert!(
             holds_home_branch(d.path(), "web", "7"),
             "an unreadable state holds"
+        );
+    }
+
+    #[test]
+    fn a_merged_linked_merge_request_leaves_needs_you() {
+        let d = tempfile::tempdir().unwrap();
+        let camp = repo(d.path(), "camp", "main");
+        let cfg = config(d.path(), &camp);
+        let memory = d.path().join("memory");
+        let mut st = prepare(
+            &cfg,
+            &memory,
+            "web",
+            "7",
+            "feature#7-feed",
+            &["camp".to_string()],
+        )
+        .unwrap();
+        for r in &mut st.repos {
+            r.status = RepoStatus::MrOpened;
+            r.mr_url = Some(format!("https://g/{}/-/merge_requests/3", r.alias));
+        }
+        crate::link_state::save(&memory, &st).unwrap();
+        let root = Some(memory.as_path());
+        crate::mr_watch::Watch {
+            stopped: Some("review_limit".into()),
+            needs_you: Some(json!({"reason": "review_limit"})),
+            ..Default::default()
+        }
+        .save_for("web", 7, Some("camp"), root)
+        .unwrap();
+        let mut threads = crate::mr_threads::IssueThreads::default();
+        let t: crate::mr_threads::ThreadState = serde_json::from_value(json!({
+            "discussion_id": "d1", "last_note_id": 4, "status": "needs_you", "plan_summary": "",
+            "confidence": null, "attempts": 1, "updated_at": ""
+        }))
+        .unwrap();
+        threads.threads.insert("d1".into(), t);
+        threads.save_for("web", 7, Some("camp"), root).unwrap();
+
+        sweep_linked_sets(
+            &cfg,
+            &memory,
+            &mut |r| Ok((r.alias == "camp").then_some(RepoStatus::Merged)),
+            &mut |_| {},
+        );
+        let w = crate::mr_watch::Watch::load_for("web", 7, Some("camp"), root);
+        assert_eq!(w.finished.as_deref(), Some("merged"));
+        assert!(w.needs_you.is_none());
+        let threads = crate::mr_threads::IssueThreads::load_for("web", 7, Some("camp"), root);
+        assert_eq!(
+            threads.threads["d1"].status,
+            crate::mr_threads::ThreadStatus::Resolved
         );
     }
 

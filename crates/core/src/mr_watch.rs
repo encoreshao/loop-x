@@ -256,14 +256,27 @@ pub fn check(
     deps: &WatchDeps,
     limits: Limits,
 ) -> Gate {
+    check_for(ctx, run_id, alias, issue_iid, None, deps, limits)
+}
+
+/// [`check`] for one linked repository's merge request (`repo`), or the home one.
+pub fn check_for(
+    ctx: &RunCtx,
+    run_id: &str,
+    alias: &str,
+    issue_iid: i64,
+    repo: Option<&str>,
+    deps: &WatchDeps,
+    limits: Limits,
+) -> Gate {
     let s = Scope {
         ctx,
         run_id,
         alias,
         iid: issue_iid,
-        repo: None,
+        repo,
     };
-    let mut w = Watch::load(alias, issue_iid, ctx.memory_root.as_deref());
+    let mut w = Watch::load_for(alias, issue_iid, repo, ctx.memory_root.as_deref());
     if let Some(why) = &w.stopped {
         s.log(&format!("stopped ({why}); resume it from Needs you"));
         return Gate::Hold;
@@ -659,6 +672,82 @@ impl WatchDeps {
             }),
         }))
     }
+
+    /// The watch's dependencies for one linked repository's merge request of
+    /// `home`'s issue: that project's GitLab and merge request, and a rebase
+    /// in its worktree on the claimed branch, checked with its own commands.
+    pub fn real_linked(
+        ctx: &RunCtx,
+        home: &str,
+        issue_iid: &str,
+        repo: &crate::link_state::RepoState,
+        definition: &crate::loop_definition::LoopDefinition,
+    ) -> Result<Option<WatchDeps>, String> {
+        let Some(mr) = repo
+            .mr_url
+            .as_deref()
+            .and_then(crate::mr_feedback::mr_iid_of)
+        else {
+            return Ok(None);
+        };
+        let config_path = crate::issue_runner::project_config_path(ctx);
+        let config = crate::config::Config::load(&config_path).map_err(|e| e.to_string())?;
+        let project = config.project(&repo.alias).map_err(|e| e.to_string())?;
+        if crate::hosted::is_hosted(&project) {
+            return Ok(None);
+        }
+        let text = |k: &str| {
+            project
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let local_path = text("local_path");
+        let worktree_root = config.worktree_root().map_err(|e| e.to_string())?;
+        let work_dir = std::path::PathBuf::from(crate::worktree::linked_worktree_path(
+            &local_path,
+            home,
+            issue_iid,
+            &worktree_root,
+        ));
+        let verify = {
+            let (alias, iid) = (repo.alias.clone(), issue_iid.to_string());
+            let (config_path, definition) = (ctx.config_path.clone(), definition.clone());
+            let timeout = definition.stop_conditions.max_runtime_minutes * 60.0;
+            Box::new(move |_: &Path| {
+                use crate::loop_verifiers::{ProjectCommandsVerifier, Verifier};
+                ProjectCommandsVerifier::new("mr_watch_checks", &alias, &iid, timeout)
+                    .with_config_path(config_path.clone())
+                    .with_work_dir(work_dir.clone())
+                    .verify(&crate::loop_runtime::LoopContext {
+                        iteration: 1,
+                        definition: &definition,
+                        previous: None,
+                    })
+            })
+        };
+        Ok(Some(WatchDeps {
+            gitlab: Box::new(crate::mr_feedback::RealMrGitlab {
+                mr: Some(mr),
+                project_id: text("project_id"),
+                instance: project
+                    .get("instance")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            }),
+            rebaser: Box::new(GitRebaser {
+                workspace: GitWorkspace {
+                    local_path,
+                    target_branch: text("target_branch"),
+                    issue_iid: issue_iid.to_string(),
+                    worktree_root,
+                    linked: Some((home.to_string(), repo.branch.clone())),
+                },
+                verify,
+            }),
+        }))
+    }
 }
 
 #[cfg(test)]
@@ -764,6 +853,19 @@ mod tests {
             check(&self.ctx, "r1", "p", 7, &deps, LIMITS)
         }
 
+        fn check_for(&self, repo: Option<&str>) -> Gate {
+            let deps = WatchDeps {
+                gitlab: Box::new(FakeGitlab {
+                    mr: self.mr.clone(),
+                }),
+                rebaser: Box::new(FakeRebaser {
+                    next: self.next.clone(),
+                    calls: self.calls.clone(),
+                }),
+            };
+            check_for(&self.ctx, "r1", "p", 7, repo, &deps, LIMITS)
+        }
+
         fn watch(&self) -> Watch {
             Watch::load("p", 7, self.ctx.memory_root.as_deref())
         }
@@ -785,6 +887,33 @@ mod tests {
                 result,
             });
         }
+    }
+
+    #[test]
+    fn a_linked_merge_requests_conflict_and_merge_live_in_its_own_watch() {
+        let h = H::new();
+        let root = h.ctx.memory_root.clone();
+        let camp = || Watch::load_for("p", 7, Some("camp"), root.as_deref());
+        *h.mr.borrow_mut() = Ok(Some(open(true)));
+        h.done("aaa111", Rebased::Conflicted(vec!["a.rs".into()]));
+        assert_eq!(h.check_for(Some("camp")), Gate::Proceed);
+        assert_eq!(camp().conflict_tried.as_deref(), Some("aaa111"));
+        let raised = h.of_type(EVENT_NEEDS_YOU);
+        assert_eq!(raised.len(), 1);
+        assert_eq!(raised[0]["data"]["repo"], "camp");
+        assert!(camp().needs_you.is_some());
+        assert_eq!(h.watch(), Watch::default(), "the home watch is untouched");
+
+        *h.mr.borrow_mut() = Ok(Some(MrView {
+            state: "merged".into(),
+            ..open(false)
+        }));
+        assert_eq!(h.check_for(Some("camp")), Gate::Hold);
+        assert_eq!(camp().finished.as_deref(), Some("merged"));
+        assert!(
+            camp().needs_you.is_none(),
+            "a merged merge request needs nothing"
+        );
     }
 
     #[test]
