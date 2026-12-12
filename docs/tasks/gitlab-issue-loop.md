@@ -132,7 +132,9 @@ A linked run (`issue_phases::run_linked`, `linked_run.rs`) is always phased:
 - **Merge requests.** The linked repositories' merge requests open first and the home one last; each description lists the others, only the home one says `Closes #<iid>` (the others `Related to <home>#<iid>`), and one comment on the home issue lists them all, with the reason for each project that needed no change. If one fails to open, the next run pushes every repository again and opens only the missing ones.
 - **Cleanup.** The home branch and worktree stay while any merge request of the set is open; once all are merged or closed, the branch sweep removes the linked worktrees, releases their claims and deletes the set's state.
 
-Not yet: merge-request feedback rounds and MR watch on the linked merge requests, approval parking of the whole set, and running the coders in parallel.
+- **Review feedback.** After the home merge request's feedback round, each open linked merge request gets its own round (`linked_feedback_rounds`), in its own worktree on the shared branch, with its own records: `<memory root>/<home>/mr-threads/<iid>.<alias>.json` and `mr-watch/<iid>.<alias>.json`. The watch counts each merge request's review rounds separately and stops at the same limit. The linked planner gets the shared contract (`instructions/loopx/mr-feedback-plan-linked.md`, kept in the link state's `contract`): a comment that would change it is marked out of scope and goes to Needs you, never fixed in one repository alone. Needs you lists such threads and watches as `<home> #<iid> (<alias>)`, with ids `mr_thread:<home>:<iid>.<alias>:<discussion>` and `mr_watch:<home>#<iid>.<alias>:<key>`, and every action works on them.
+
+Not yet: rebasing a conflicting linked merge request (it waits for you), approval parking of the whole set, and running the coders in parallel.
 
 ### MCP servers (Playwright)
 
