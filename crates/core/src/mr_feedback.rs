@@ -1937,14 +1937,13 @@ impl Workspace for GitWorkspace {
 
     fn ensure(&self) -> Result<PathBuf, String> {
         let wt = match &self.linked {
-            Some((home, _)) => crate::worktree::new_linked_worktree(
+            Some((home, _)) => crate::worktree::reuse_linked_worktree(
                 &self.local_path,
-                &self.target_branch,
                 home,
                 &self.issue_iid,
                 &self.worktree_root,
             )
-            .map(|(path, _)| PathBuf::from(path)),
+            .map(PathBuf::from),
             None => crate::worktree::reuse_worktree(
                 &self.local_path,
                 &self.issue_iid,
@@ -3705,12 +3704,25 @@ mod tests {
             linked: Some(("web".into(), "feature#7-feed".into())),
         };
         assert_eq!(ws.branch(), "feature#7-feed");
-        assert_eq!(ws.sync(), Ok(Branch::InSync(fix)));
+        assert_eq!(ws.sync(), Ok(Branch::InSync(fix.clone())));
         assert_eq!(ws.ensure().unwrap(), PathBuf::from(&made));
         assert_eq!(
             ws.snapshot().unwrap().worktree.unwrap().0,
             PathBuf::from(&made)
         );
+
+        // camp's main moves on: the round still works on the branch's own tip.
+        sh(&repo, &["checkout", "-q", "main"]);
+        commit(&repo, "c.txt", "someone else's change");
+        sh(&repo, &["push", "-q", "origin", "main"]);
+        assert_eq!(ws.sync(), Ok(Branch::InSync(fix.clone())));
+        let wt = ws.ensure().unwrap();
+        let head = git_ok(&wt.display().to_string(), &["rev-parse", "HEAD"]).unwrap();
+        assert_eq!(
+            head, fix,
+            "no merge of the target branch into the linked worktree"
+        );
+        assert_eq!(ws.sync(), Ok(Branch::InSync(fix)));
     }
 
     #[test]

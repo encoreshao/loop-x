@@ -601,6 +601,51 @@ pub fn reuse_worktree(
     Ok(wt)
 }
 
+/// [`reuse_worktree`] for a linked issue's branch claimed in this repository:
+/// the worktree on the branch as it is, never synced with the target branch.
+pub fn reuse_linked_worktree(
+    repo_path: &str,
+    home_alias: &str,
+    issue_iid: &str,
+    worktree_root: &str,
+) -> Result<String, Failure> {
+    usable_checkout(repo_path)?;
+    if !Path::new(worktree_root).is_absolute() {
+        return Err(Failure::new(format!(
+            "worktree_root must be an absolute path: {worktree_root}"
+        )));
+    }
+    let claim = crate::linked_branches::claim_of(repo_path, home_alias, issue_iid)
+        .map_err(|e| Failure::new(format!("cannot read linked branch claims: {e}")))?
+        .ok_or_else(|| {
+            Failure::new(format!(
+                "no claimed branch for {home_alias}#{issue_iid} in {repo_path}"
+            ))
+        })?;
+    let _lock = checkout_lock(repo_path)?;
+    let ref_name = format!("refs/heads/{}", claim.branch);
+    if !git(repo_path, &["show-ref", "--verify", "--quiet", &ref_name])? {
+        return Err(Failure::new(format!(
+            "no local branch {} to reuse",
+            claim.branch
+        )));
+    }
+    let wt = linked_worktree_path(repo_path, home_alias, issue_iid, worktree_root);
+    if !Path::new(&wt).is_dir() {
+        std::fs::create_dir_all(worktree_root)
+            .map_err(|e| Failure::new(format!("cannot create {worktree_root}: {e}")))?;
+        git_ok(repo_path, &["worktree", "prune"])?;
+        git_ok(repo_path, &["worktree", "add", &wt, &claim.branch])?;
+    }
+    crate::ui_check::recover_base_checkout(Path::new(&wt)).map_err(|e| {
+        Failure::new(format!(
+            "Worktree was left on the merge-base by a browser check and could not be restored ({e}): {wt}"
+        ))
+    })?;
+    prepare_worktree(repo_path, &wt)?;
+    Ok(wt)
+}
+
 /// Init every submodule of `wt` and fail if any is left empty. An interrupted
 /// `submodule update` can leave a checkout that git status still reports as
 /// clean, so the status (`-` prefix = not initialised) is checked afterwards.

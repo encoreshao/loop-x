@@ -358,9 +358,15 @@ fn mr_thread_details(ctx: &UiCtx, item: &Value, prefixes: &crate::ui::markdown::
             pyfmt::escape(&ctx.tf("Issue #{iid}", &[("iid", &f("issue_iid"))])),
             iid = pyfmt::escape(&f("issue_iid")),
         ));
-        if !f("mr_iid").is_empty() {
+        let repo = f("repo");
+        let mr_base = if repo.is_empty() {
+            Some(base.clone())
+        } else {
+            prefixes.get(&repo).map(|b| pyfmt::escape(b))
+        };
+        if let (Some(mr_base), false) = (mr_base, f("mr_iid").is_empty()) {
             links.push_str(&format!(
-                " · <a href='{base}/-/merge_requests/{mr}#note_{note}' target='_blank' rel='noopener'>{}</a>",
+                " · <a href='{mr_base}/-/merge_requests/{mr}#note_{note}' target='_blank' rel='noopener'>{}</a>",
                 pyfmt::escape(&ctx.tf("Thread on merge request !{mr}", &[("mr", &f("mr_iid"))])),
                 mr = pyfmt::escape(&f("mr_iid")),
                 note = pyfmt::escape(&f("last_note_id")),
@@ -1544,7 +1550,26 @@ mod tests {
         save_thread(d.path(), "change_code");
         let memory = d.path().join("memory");
         std::fs::rename(memory.join("web/mr-threads/7.json"), memory.join("web/mr-threads/7.camp.json")).unwrap();
-        assert!(get(&st, "/needs-you").contains("value='mr_thread:web:7.camp:d1'"));
+        std::fs::write(
+            d.path().join("projects.json"),
+            json!({"projects": {
+                "web": {"project_id": "g/web", "instance": "main"},
+                "camp": {"project_id": "g/camp", "instance": "main"},
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(d.path().join(".gitlab")).unwrap();
+        std::fs::write(
+            d.path().join(".gitlab/config.json"),
+            json!({"instances": {"main": {"url": "https://gl.example"}}}).to_string(),
+        )
+        .unwrap();
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("value='mr_thread:web:7.camp:d1'"), "{html}");
+        assert!(html.contains("href='https://gl.example/g/web/-/issues/7'"), "{html}");
+        assert!(html.contains("href='https://gl.example/g/camp/-/merge_requests/31#note_4'"), "{html}");
+        assert!(!html.contains("g/web/-/merge_requests"), "{html}");
         let body = "csrf_token=tok&id=mr_thread%3Aweb%3A7.camp%3Ad1&decision=dismiss";
         let r = post(&st, "/needs-you/mr-thread", body);
         assert!(r.header("location").unwrap_or_default().contains("ok=1"), "{:?}", r.header("location"));
