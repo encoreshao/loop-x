@@ -260,6 +260,8 @@ struct IssueRow {
     /// The agent's last steps before it failed.
     steps: Vec<String>,
     mr_url: String,
+    /// The other projects' merge requests of a linked issue: (project, URL).
+    linked_mrs: Vec<(String, String)>,
     timestamp: String,
     title: String,
     web_url: String,
@@ -325,6 +327,7 @@ fn last_run_activity(ctx: &UiCtx) -> Option<Activity> {
                     cli_message: None,
                     steps: Vec::new(),
                     mr_url: String::new(),
+                    linked_mrs: Vec::new(),
                     timestamp: String::new(),
                     title: String::new(),
                     web_url: String::new(),
@@ -364,6 +367,14 @@ fn last_run_activity(ctx: &UiCtx) -> Option<Activity> {
                     _ => "waiting",
                 };
                 row.mr_url = str_or_empty(data.get("mr_url"));
+                row.linked_mrs = data
+                    .get("linked_mrs")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .map(|m| (str_or_empty(m.get("project")), str_or_empty(m.get("mr_url"))))
+                    .filter(|(_, url)| is_http(url))
+                    .collect();
             }
             "issue.escalated" | "issue.deferred" => {
                 row.outcome = if etype == "issue.escalated" { "escalated" } else { "deferred" };
@@ -620,6 +631,20 @@ fn last_run_card(ctx: &UiCtx, activity: &Option<Activity>) -> String {
         } else {
             String::new()
         };
+        let mr = issue.linked_mrs.iter().fold(mr, |mut out, (project, url)| {
+            let label = match mr_number(url) {
+                Some(n) => ctx.tf("{project} !{number}", &[("project", project), ("number", n)]),
+                None => project.clone(),
+            };
+            out.push_str(&format!(
+                "<a class='result-mr' href='{}' target='_blank' rel='noopener'>{}{}{}</a>",
+                pyfmt::escape(url),
+                icon("merge"),
+                pyfmt::escape(&label),
+                icon("open_in_new")
+            ));
+            out
+        });
         let mut detail = if issue.detail.is_empty() {
             String::new()
         } else {
@@ -4036,6 +4061,25 @@ mod tests {
         assert!(row.contains("class='result-mr'"), "{row}");
         assert!(row.contains("Merge request !1489"), "{row}");
         assert!(row.contains("#i-merge"), "{row}");
+    }
+
+    #[test]
+    fn last_run_row_links_each_linked_projects_merge_request() {
+        let sb = Sandbox::new();
+        let dir = Some(sb.state.events_dir.as_path());
+        let fields = |data: Value| events::EventFields { project: Some("app".into()), issue_iid: Some(7), data: Some(data), ..Default::default() };
+        events::emit(
+            "issue.completed",
+            "run_1",
+            fields(json!({"action": "fix", "mr_url": "https://g.example/g/app/-/merge_requests/1489",
+                          "linked_mrs": [{"project": "camp<b>", "mr_url": "https://g.example/g/camp/-/merge_requests/5"}]})),
+            dir,
+        )
+        .unwrap();
+        let html = live_body(&sb.ctx(), None, false);
+        let row = &html[html.find("<li class='result-row result-done'>").expect("a result row")..];
+        assert!(row.contains("href='https://g.example/g/camp/-/merge_requests/5'"), "{row}");
+        assert!(row.contains("camp&lt;b&gt; !5"), "{row}");
     }
 
     fn github_account(sb: &Sandbox) {

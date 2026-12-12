@@ -3454,10 +3454,19 @@ pub fn finalize_gated_issue(
             mr_url: mr_url.clone(),
         }),
     );
-    emit(
-        "issue.completed",
-        json!({"outcome": "mr_opened", "gated": true, "action": "fix", "mr_url": mr_url, "mr_title": title}),
-    );
+    let mut completed = json!({"outcome": "mr_opened", "gated": true, "action": "fix", "mr_url": mr_url, "mr_title": title});
+    if let Some(state) = &linked {
+        completed["linked_mrs"] = state
+            .repos
+            .iter()
+            .filter(|r| r.alias != alias)
+            .filter_map(|r| {
+                let url = r.mr_url.as_deref()?;
+                Some(json!({"project": r.alias, "mr_url": url}))
+            })
+            .collect();
+    }
+    emit("issue.completed", completed);
     // Step 10's "Finished" message, which the gate override tells the agent not to send.
     let link = match &mr_url {
         Some(u) => mr_slack_link(u, &title),
@@ -6941,6 +6950,21 @@ mod tests {
         assert_eq!(
             st.repo("camp").unwrap().status,
             crate::link_state::RepoStatus::MrOpened
+        );
+    }
+
+    #[test]
+    fn a_linked_completion_event_lists_the_other_merge_requests() {
+        let f = linked_finalize_fixture();
+        let (outcome, _) = finalize_linked(&f, &Opened::default(), None);
+        assert_eq!(outcome, "mr_opened");
+        let done = events::iter_events(f.ctx.events_dir.as_deref(), None, None)
+            .into_iter()
+            .find(|e| e["event_type"] == "issue.completed")
+            .unwrap();
+        assert_eq!(
+            done["data"]["linked_mrs"],
+            json!([{"project": "camp", "mr_url": "https://gl.example/g/camp/-/merge_requests/5"}])
         );
     }
 

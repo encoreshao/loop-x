@@ -987,6 +987,7 @@
   "Last run results": "前回の実行結果",
   "Merge request": "マージリクエスト",
   "Merge request !{number}": "マージリクエスト !{number}",
+  "{project} !{number}": "{project} !{number}",
   "Needs you": "要対応",
   "Waiting on others": "他の人待ち",
   "What LoopX did": "LoopX の実績",

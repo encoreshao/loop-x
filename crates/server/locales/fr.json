@@ -987,6 +987,7 @@
   "Last run results": "Résultats de la dernière exécution",
   "Merge request": "Merge request",
   "Merge request !{number}": "Merge request !{number}",
+  "{project} !{number}": "{project} !{number}",
   "Needs you": "À traiter par vous",
   "Waiting on others": "En attente des autres",
   "What LoopX did": "Ce qu'a fait LoopX",

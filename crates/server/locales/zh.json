@@ -987,6 +987,7 @@
   "Last run results": "上次运行结果",
   "Merge request": "合并请求",
   "Merge request !{number}": "合并请求 !{number}",
+  "{project} !{number}": "{project} !{number}",
   "Needs you": "需要你处理",
   "Waiting on others": "等待他人",
   "What LoopX did": "LoopX 完成的工作",
