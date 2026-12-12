@@ -783,6 +783,7 @@ fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput
             (&req.alias, &req.issue_iid),
             req.max_budget_usd,
             req.timeout_seconds,
+            None,
         );
     }
     let base = match &req.mode {
@@ -1031,6 +1032,30 @@ pub(crate) fn invoke_phase_with(
     issue: (&str, &str),
     max_budget_usd: Option<f64>,
 ) -> Result<AgentOutput, AgentError> {
+    invoke_phase_in(
+        ctx,
+        phase,
+        model,
+        definition,
+        prompt,
+        issue,
+        max_budget_usd,
+        None,
+    )
+}
+
+/// [`invoke_phase_with`] writing only in `dirs` instead of all the issue's folders.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn invoke_phase_in(
+    ctx: &RunCtx,
+    phase: Phase,
+    model: Option<&str>,
+    definition: &LoopDefinition,
+    prompt: &str,
+    issue: (&str, &str),
+    max_budget_usd: Option<f64>,
+    dirs: Option<Vec<String>>,
+) -> Result<AgentOutput, AgentError> {
     invoke_phase_cli(
         ctx,
         phase,
@@ -1039,9 +1064,11 @@ pub(crate) fn invoke_phase_with(
         issue,
         max_budget_usd,
         definition.stop_conditions.max_runtime_minutes * 60.0,
+        dirs,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn invoke_phase_cli(
     ctx: &RunCtx,
     phase: Phase,
@@ -1050,6 +1077,7 @@ fn invoke_phase_cli(
     issue: (&str, &str),
     max_budget_usd: Option<f64>,
     timeout_seconds: f64,
+    dirs: Option<Vec<String>>,
 ) -> Result<AgentOutput, AgentError> {
     let worktree_root = worktree_root()?;
     let ai_cli = ai_cli_config::selected_cli();
@@ -1057,7 +1085,8 @@ fn invoke_phase_cli(
     let run_id = std::env::var("LOOP_RUN_ID").ok();
     let prompt =
         prompt::with_env_handoff(prompt::with_run_id(prompt.to_string(), run_id.as_deref()));
-    let extra_dirs = issue_dirs(&project_config_path(ctx), issue.0, issue.1);
+    let extra_dirs =
+        dirs.unwrap_or_else(|| issue_dirs(&project_config_path(ctx), issue.0, issue.1));
     let argv = phase_cli_command(
         &ai_cli,
         &prompt,
@@ -1145,6 +1174,31 @@ fn issue_dirs(config_path: &Path, alias: &str, issue_iid: &str) -> Vec<String> {
         }
     }
     dirs
+}
+
+/// The folder a feedback round's agents may write: the home merge request's
+/// worktree, or one linked repository's (`repo`), never the rest of the set.
+pub(crate) fn round_dirs(
+    config_path: &Path,
+    home: &str,
+    issue_iid: &str,
+    repo: Option<&str>,
+) -> Vec<String> {
+    let all = issue_dirs(config_path, home, issue_iid);
+    let Some(repo) = repo else {
+        return all.into_iter().take(1).collect();
+    };
+    let Ok(config) = Config::load(config_path) else {
+        return Vec::new();
+    };
+    let (Ok(project), Ok(root)) = (config.project(repo), config.worktree_root()) else {
+        return Vec::new();
+    };
+    let Some(path) = project.get("local_path").and_then(Value::as_str) else {
+        return Vec::new();
+    };
+    let dir = crate::worktree::linked_worktree_path(path, home, issue_iid, &root);
+    all.into_iter().filter(|d| *d == dir).collect()
 }
 
 /// Snapshot the issue's folder after an iteration so the dashboard can show
@@ -9624,6 +9678,23 @@ mod tests {
             issue_dirs(&p, "web", "7"),
             ["/wt/web-issue-7", "/wt/camp-web-issue-7"]
         );
+    }
+
+    #[test]
+    fn a_feedback_rounds_agent_gets_only_its_own_merge_requests_worktree() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("projects.json");
+        std::fs::write(
+            &p,
+            r#"{"gitlab_instance": "g", "worktree_root": "/wt", "projects": {"web": {"local_path": "/src/web", "related_projects": ["camp"]}, "camp": {"local_path": "/src/camp"}}}"#,
+        )
+        .unwrap();
+        assert_eq!(round_dirs(&p, "web", "7", None), ["/wt/web-issue-7"]);
+        assert_eq!(
+            round_dirs(&p, "web", "7", Some("camp")),
+            ["/wt/camp-web-issue-7"]
+        );
+        assert!(round_dirs(&p, "web", "7", Some("nope")).is_empty());
     }
 
     #[test]

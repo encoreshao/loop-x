@@ -177,6 +177,37 @@ impl RoundScope {
     }
 }
 
+/// The round's agent calls, each phase with its own narrow tool lists (no
+/// push, no MR, no loopx), writing only in the round's merge request's worktree.
+fn round_invoker(
+    ctx: &RunCtx,
+    definition: &LoopDefinition,
+    alias: &str,
+    issue_iid: &str,
+    repo: Option<&str>,
+) -> PhaseInvoker {
+    let (ctx, definition) = (ctx.clone(), definition.clone());
+    let (alias, iid) = (alias.to_string(), issue_iid.to_string());
+    let dirs = crate::issue_runner::round_dirs(
+        &crate::issue_runner::project_config_path(&ctx),
+        &alias,
+        &iid,
+        repo,
+    );
+    Box::new(move |call: &PhaseCall<'_>| {
+        crate::issue_runner::invoke_phase_in(
+            &ctx,
+            call.phase,
+            call.model,
+            &definition,
+            call.prompt,
+            (&alias, &iid),
+            call.max_budget_usd,
+            Some(dirs.clone()),
+        )
+    })
+}
+
 /// The number of a merge request from its URL (`.../-/merge_requests/<n>`).
 pub fn mr_iid_of(url: &str) -> Option<i64> {
     url.split("/merge_requests/")
@@ -2188,22 +2219,7 @@ impl RoundDeps {
         let worktree_root = config.worktree_root().map_err(|e| e.to_string())?;
         let (bundle, _) = crate::issue_runner::project_slack_target(alias, &project, None);
 
-        let invoke: PhaseInvoker = {
-            let (ctx, definition) = (ctx.clone(), definition.clone());
-            let (alias, iid) = (alias.to_string(), issue_iid.to_string());
-            Box::new(move |call: &PhaseCall<'_>| {
-                // Each phase has its own narrow tool lists (no push, no MR, no loopx).
-                crate::issue_runner::invoke_phase_with(
-                    &ctx,
-                    call.phase,
-                    call.model,
-                    &definition,
-                    call.prompt,
-                    (&alias, &iid),
-                    call.max_budget_usd,
-                )
-            })
-        };
+        let invoke = round_invoker(ctx, definition, alias, issue_iid, None);
         let verify = {
             let (alias, iid) = (alias.to_string(), issue_iid.to_string());
             let (config_path, definition) = (ctx.config_path.clone(), definition.clone());
@@ -2334,6 +2350,7 @@ impl RoundDeps {
                     })
             })
         };
+        deps.invoke = round_invoker(ctx, definition, home, issue_iid, Some(&repo.alias));
         deps.project = project;
         deps.seen_mr_note = None;
         deps.scope = RoundScope::Linked {
