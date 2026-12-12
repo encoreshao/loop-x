@@ -27,6 +27,7 @@ mod screenshot_cmd;
 mod screenshot_serve;
 mod secrets_cmd;
 mod serve_cmd;
+mod shared_cmd;
 mod slack_cmd;
 mod status_cmd;
 mod timer_cmd;
@@ -251,6 +252,11 @@ enum Command {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// One home for every AI tool's instructions, skills, sessions and memory: `status`, `link`, `unlink`, `here`
+    Shared {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// The dashboard chat inbox: `read` (unseen user messages, marked seen) or `add <user|loop> <text>`
     Messages {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -426,6 +432,7 @@ fn main() -> ExitCode {
         Command::Ledger { args } => events_cmd::ledger(&args),
         Command::Config { args } => config_cmd::run(&args),
         Command::Memory { args } => memory_cmd::run(&args),
+        Command::Shared { args } => shared_cmd::run(&args),
         Command::Messages { args } => messages_cmd::run(&args),
         Command::ChatTool { args } => chat_tool_cmd::run(&args),
         Command::ChatEvalStub { args } => chat_tool_cmd::eval_stub(&args),

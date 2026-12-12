@@ -81,6 +81,27 @@ impl AgentSession {
         )
     }
 
+    /// Claude's transcript of this session in `config_dir` (`None`: `~/.claude`).
+    pub fn claude_transcript(&self, config_dir: Option<&Path>, home: &Path) -> PathBuf {
+        config_dir
+            .map_or_else(|| home.join(".claude"), Path::to_path_buf)
+            .join("projects")
+            .join(crate::shared_context::claude_slug(&self.cwd))
+            .join(format!("{}.jsonl", self.session_id))
+    }
+
+    /// Copies the transcript into another account's folder, so `claude --resume`
+    /// finds the whole conversation there. Accounts sharing one folder need no copy.
+    pub fn carry_claude_transcript(&self, to: Option<&Path>, home: &Path) -> std::io::Result<()> {
+        let from = self.claude_transcript(self.config_dir.as_deref(), home);
+        let dest = self.claude_transcript(to, home);
+        if std::fs::canonicalize(&dest).ok() == Some(std::fs::canonicalize(&from)?) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(dest.parent().unwrap_or(Path::new("/")))?;
+        std::fs::copy(&from, &dest).map(|_| ())
+    }
+
     pub fn write_command_file(&self, dir: &Path, name: &str) -> std::io::Result<PathBuf> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(dir)?;
@@ -108,6 +129,27 @@ mod tests {
 
     fn claude() -> AgentSession {
         AgentSession::new("claude", ID, Path::new("/Users/a/loopx"), None).unwrap()
+    }
+
+    #[test]
+    fn a_transcript_is_carried_to_another_account_and_not_onto_itself() {
+        let d = tempfile::tempdir().unwrap();
+        let home = d.path();
+        let work = home.join(".claude-work");
+        let s = AgentSession::new("claude", ID, Path::new("/w/my.repo"), None).unwrap();
+        let from = s.claude_transcript(None, home);
+        assert!(from.ends_with(format!(".claude/projects/-w-my-repo/{ID}.jsonl")));
+        std::fs::create_dir_all(from.parent().unwrap()).unwrap();
+        std::fs::write(&from, "{}\n").unwrap();
+        s.carry_claude_transcript(Some(&work), home).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(s.claude_transcript(Some(&work), home)).unwrap(),
+            "{}\n"
+        );
+        s.carry_claude_transcript(None, home).unwrap();
+        assert_eq!(std::fs::read_to_string(&from).unwrap(), "{}\n");
+        let gone = AgentSession::new("claude", "deadbeef-1", Path::new("/w"), None).unwrap();
+        assert!(gone.carry_claude_transcript(Some(&work), home).is_err());
     }
 
     #[test]

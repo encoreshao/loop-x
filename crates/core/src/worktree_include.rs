@@ -248,7 +248,7 @@ fn measure(root: &Path, src: &Path) -> Result<Budget, String> {
 }
 
 /// Copies a directory tree; a symlink inside it is recreated as a symlink.
-fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+pub(crate) fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
         let entry = entry?;

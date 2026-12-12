@@ -7,6 +7,7 @@
 //! ([`CliInvoker`]): the dashboard's on-demand single issue, one issue inside the
 //! scheduled batch, and the batch's single end-of-run wrap-up.
 
+use crate::account_switch;
 use crate::agent_guard;
 use crate::agent_session::AgentSession;
 use crate::agents::{extract_new_cli_reply, new_cli_args, RunOptions};
@@ -497,6 +498,42 @@ pub struct RunCtx {
     /// The linked repository a call works on, so calls coded at the same
     /// time for one issue keep separate activity records.
     pub repo_scope: Option<String>,
+    /// The Claude account this run moved to after a usage limit, and how it
+    /// picks the next one.
+    pub claude_accounts: ClaudeAccounts,
+}
+
+pub type NextAccountFn =
+    Arc<dyn Fn(&[account_switch::Account]) -> Option<account_switch::Account> + Send + Sync>;
+
+#[derive(Clone, Default)]
+pub struct ClaudeAccounts {
+    /// Later calls of the run start on it, so they don't hit the same limit.
+    pub switched: Arc<Mutex<Option<account_switch::Account>>>,
+    /// Tests: stands in for reading `ai_cli.json` and each account's usage.
+    pub next: Option<NextAccountFn>,
+}
+
+impl std::fmt::Debug for ClaudeAccounts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClaudeAccounts")
+            .field("switched", &self.switched)
+            .finish()
+    }
+}
+
+impl ClaudeAccounts {
+    fn next_after(&self, tried: &[account_switch::Account]) -> Option<account_switch::Account> {
+        match &self.next {
+            Some(next) => next(tried),
+            None if cfg!(test) => None,
+            None => account_switch::next_account(
+                &ai_cli_config::load_config(&ai_cli_config::default_config_path()),
+                tried,
+                &account_switch::live_usage,
+            ),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -565,6 +602,7 @@ impl RunCtx {
             activity_file,
             repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
+            claude_accounts: Default::default(),
             mcp_env: None,
         }
     }
@@ -1391,8 +1429,14 @@ fn command_config_dir(
     }
 }
 
+/// What a Claude session cut off by its account's usage limit is told when it
+/// resumes on another account.
+pub const RESUME_ON_ANOTHER_ACCOUNT: &str = "Your previous Claude account reached its usage limit and stopped you in the middle of this task. This is the same session, now on another account. Check where you stopped (the worktree, the branch, files you changed, anything already posted or written) and continue the task from there exactly as the instructions above say, through to the end, including any handoff file. Do not redo finished steps and do not repeat a comment or merge request that already exists.";
+
 /// [`run_cli`] for a call with MCP servers attached: the claude process gets
 /// `MCP_TIMEOUT`, and every resolved secret is redacted from what is logged.
+/// A Claude session stopped by its account's usage limit resumes on the next
+/// account with room (auto switching on), with its whole conversation.
 #[allow(clippy::too_many_arguments)]
 fn run_cli_with_mcp(
     ctx: &RunCtx,
@@ -1403,6 +1447,89 @@ fn run_cli_with_mcp(
     env: &[(String, String)],
     max_budget_usd: Option<f64>,
     mcp: Option<&McpAttach>,
+) -> Result<AgentOutput, AgentError> {
+    let accounts = &ctx.claude_accounts;
+    let mut argv = argv.to_vec();
+    let mut tried: Vec<account_switch::Account> = Vec::new();
+    loop {
+        let account = accounts.switched.lock().unwrap().clone();
+        let result = run_cli_once(
+            ctx,
+            ai_cli,
+            &argv,
+            timeout_seconds,
+            issue,
+            env,
+            max_budget_usd,
+            mcp,
+            account.as_ref(),
+        );
+        let session = match &result {
+            Err(e) if ai_cli == "claude" && e.message.starts_with(USAGE_LIMIT_PREFIX) => {
+                e.session.as_deref()
+            }
+            _ => return result,
+        };
+        let Some(session) = session.filter(|s| s.cli == "claude") else {
+            return result;
+        };
+        let config = ai_cli_config::load_config(&ai_cli_config::default_config_path());
+        tried.push(account_switch::account_for_dir(
+            &config,
+            session.config_dir.as_deref(),
+        ));
+        let Some(next) = accounts.next_after(&tried) else {
+            return result;
+        };
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        if let Err(e) = session.carry_claude_transcript(next.config_dir.as_deref(), &home) {
+            ctx.log(&format!(
+                "cannot move Claude session {} to account `{}`: {e}",
+                session.session_id, next.name
+            ));
+            return result;
+        }
+        ctx.log(&format!(
+            "Claude account `{}` hit its usage limit; resuming session {} on `{}`",
+            tried.last().map_or("", |a| a.name.as_str()),
+            session.session_id,
+            next.name
+        ));
+        argv = resume_argv(&argv, &session.session_id);
+        *accounts.switched.lock().unwrap() = Some(next);
+    }
+}
+
+/// `claude -p ... <prompt>` as `claude -p ... --resume <id> <continue>`.
+fn resume_argv(argv: &[String], session_id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut args = argv[..argv.len().saturating_sub(1)].iter();
+    while let Some(a) = args.next() {
+        if a == "--resume" {
+            args.next();
+        } else {
+            out.push(a.clone());
+        }
+    }
+    out.extend([
+        "--resume".into(),
+        session_id.into(),
+        RESUME_ON_ANOTHER_ACCOUNT.into(),
+    ]);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_cli_once(
+    ctx: &RunCtx,
+    ai_cli: &str,
+    argv: &[String],
+    timeout_seconds: f64,
+    issue: Option<(&str, &str)>,
+    env: &[(String, String)],
+    max_budget_usd: Option<f64>,
+    mcp: Option<&McpAttach>,
+    account: Option<&account_switch::Account>,
 ) -> Result<AgentOutput, AgentError> {
     let redact = |text: &str| match mcp {
         Some(m) => m.redact(text),
@@ -1501,6 +1628,13 @@ fn run_cli_with_mcp(
     }
     for (k, v) in env {
         command.env(k, v);
+    }
+    if let Some(account) = account.filter(|_| ai_cli == "claude") {
+        match &account.config_dir {
+            Some(dir) => command.env("CLAUDE_CONFIG_DIR", dir),
+            None => command.env_remove("CLAUDE_CONFIG_DIR"),
+        };
+        command.env(account_switch::ACCOUNT_FIXED_ENV, "1");
     }
     if mcp.is_some() {
         command.env(
@@ -6484,6 +6618,11 @@ pub fn main(ctx: &RunCtx, argv: &[String], invoker: Invoker) -> i32 {
         }
     };
     emit_run_completed(ctx, run_id, &runs);
+    // An issue put off by the usage limit tells `run_loop`, which continues the
+    // run on the fallback CLI when there is one.
+    if runs.iter().any(|r| r.result.stop_reason == USAGE_LIMIT) {
+        return crate::run_loop::QUOTA_PAUSED_EXIT;
+    }
     // Still 0 when issues failed: each failure is contained, recorded in its
     // own LoopResult, and said in the run's Slack report. A non-zero exit would report the
     // whole run as failed, which it wasn't.
@@ -6582,6 +6721,7 @@ mod tests {
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
+            claude_accounts: Default::default(),
             mcp_env: None,
         };
         let notifier = |_: &str| {};
@@ -6676,6 +6816,7 @@ mod tests {
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
+            claude_accounts: Default::default(),
             mcp_env: None,
         };
         let seen: Arc<Mutex<Vec<String>>> = Default::default();
@@ -6752,6 +6893,7 @@ mod tests {
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
+            claude_accounts: Default::default(),
             mcp_env: None,
         };
         let notifier = |_: &str| {};
@@ -6826,6 +6968,7 @@ mod tests {
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
+            claude_accounts: Default::default(),
             mcp_env: None,
         };
         let slack = std::sync::Mutex::new(Vec::new());
@@ -7039,6 +7182,7 @@ mod tests {
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
+            claude_accounts: Default::default(),
             mcp_env: None,
         };
         LinkedFinalize { d, ctx, handoff }
@@ -7358,6 +7502,7 @@ mod tests {
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
+            claude_accounts: Default::default(),
             mcp_env: None,
         };
         let notifier = |_: &str| {};
@@ -7880,6 +8025,7 @@ mod tests {
                 activity_file: d.path().join("agent-activity.json"),
                 repo_scope: None,
                 stall_after: crate::agent_activity::STALL_AFTER,
+                claude_accounts: Default::default(),
                 mcp_env: None,
             };
             let me = Self {
@@ -10343,6 +10489,107 @@ mod tests {
         assert!(
             log.contains("agent steps: Read: /i/gitlab-issue.md"),
             "{log}"
+        );
+    }
+
+    #[test]
+    fn a_session_cut_off_by_the_usage_limit_resumes_on_the_next_account() {
+        let d = tempfile::tempdir().unwrap();
+        let (a, b) = (d.path().join("acct-a"), d.path().join("acct-b"));
+        let id = "5e55a0b1-0000-4000-8000-00000000c0de";
+        let slug = crate::shared_context::claude_slug(&std::env::current_dir().unwrap());
+        let transcript = a.join("projects").join(&slug).join(format!("{id}.jsonl"));
+        std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        std::fs::write(&transcript, "{\"turn\":1}\n").unwrap();
+        let calls = d.path().join("calls.txt");
+        let limit = format!(
+            r#"{{"type":"result","is_error":true,"result":"You have hit your 5-hour limit","session_id":"{id}"}}"#
+        );
+        let body = format!(
+            "printf '%s|%s\\n' \"$CLAUDE_CONFIG_DIR\" \"$*\" >> '{}'\nif [ \"$CLAUDE_CONFIG_DIR\" = '{}' ]; then printf '%s' '{limit}'; exit 1; fi\necho '{{\"result\":\"done\",\"session_id\":\"{id}\"}}'",
+            calls.display(),
+            a.display(),
+        );
+        let mut ctx = claude_ctx(d.path());
+        let seen: Arc<Mutex<Vec<Vec<account_switch::Account>>>> = Arc::default();
+        let (seen2, b2) = (seen.clone(), b.clone());
+        ctx.claude_accounts.next = Some(Arc::new(move |tried| {
+            seen2.lock().unwrap().push(tried.to_vec());
+            (tried.len() == 1).then(|| account_switch::Account {
+                name: "work".into(),
+                config_dir: Some(b2.clone()),
+            })
+        }));
+        let argv = vec![script_cli(d.path(), &body), "-p".into(), "TASK".into()];
+        let env = [("CLAUDE_CONFIG_DIR".to_string(), a.display().to_string())];
+        let out = run_cli(&ctx, "claude", &argv, 30.0, Some(("web", "3")), &env, None).unwrap();
+        assert_eq!(out.text, "done");
+        assert_eq!(
+            seen.lock().unwrap()[0][0].config_dir.as_deref(),
+            Some(a.as_path())
+        );
+        let lines: Vec<String> = std::fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .map(String::from)
+            .collect();
+        assert!(
+            lines[0].starts_with(&format!("{}|", a.display())),
+            "{lines:?}"
+        );
+        assert!(lines[0].ends_with("TASK"), "{lines:?}");
+        assert!(
+            lines[1].starts_with(&format!("{}|", b.display())),
+            "{lines:?}"
+        );
+        assert!(
+            lines[1].ends_with(&format!("--resume {id} {RESUME_ON_ANOTHER_ACCOUNT}")),
+            "{lines:?}"
+        );
+        assert!(!lines[1].contains("TASK"), "{lines:?}");
+        let carried = b.join("projects").join(&slug).join(format!("{id}.jsonl"));
+        assert_eq!(std::fs::read_to_string(carried).unwrap(), "{\"turn\":1}\n");
+        let log = std::fs::read_to_string(&ctx.unified_log).unwrap();
+        assert!(
+            log.contains(&format!("resuming session {id} on `work`")),
+            "{log}"
+        );
+
+        run_cli(&ctx, "claude", &argv, 30.0, Some(("web", "4")), &env, None).unwrap();
+        let third = std::fs::read_to_string(&calls).unwrap();
+        let third = third.lines().nth(2).unwrap();
+        assert!(third.starts_with(&format!("{}|", b.display())), "{third}");
+        assert!(third.ends_with("TASK"), "{third}");
+    }
+
+    #[test]
+    fn with_no_account_left_the_usage_limit_is_reported_as_before() {
+        let d = tempfile::tempdir().unwrap();
+        let mut ctx = claude_ctx(d.path());
+        ctx.claude_accounts.next = Some(Arc::new(|_| None));
+        let argv = failing_claude(d.path(), &ctx, LIMIT_ENVELOPE, "");
+        let e = run_cli(&ctx, "claude", &argv, 30.0, Some(("web", "3")), &[], None).unwrap_err();
+        assert!(e.message.starts_with(USAGE_LIMIT_PREFIX), "{}", e.message);
+    }
+
+    #[test]
+    fn resume_argv_replaces_the_prompt_and_any_earlier_resume() {
+        let argv: Vec<String> = ["claude", "-p", "--resume", "old", "--model", "m", "TASK"]
+            .map(String::from)
+            .into();
+        assert_eq!(
+            resume_argv(&argv, "new"),
+            [
+                "claude",
+                "-p",
+                "--model",
+                "m",
+                "--resume",
+                "new",
+                RESUME_ON_ANOTHER_ACCOUNT
+            ]
+            .map(String::from)
+            .to_vec()
         );
     }
 

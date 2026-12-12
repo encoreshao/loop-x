@@ -108,7 +108,7 @@ pub fn is_default_dir(dir: &str) -> bool {
 }
 
 /// `~/x` under `$HOME`; anything else as is.
-fn expand_home(dir: &str) -> PathBuf {
+pub(crate) fn expand_home(dir: &str) -> PathBuf {
     match (dir.strip_prefix("~/"), std::env::var_os("HOME")) {
         (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
         _ => PathBuf::from(dir),
@@ -132,6 +132,43 @@ pub fn pick_next(
         best = Some((account, fullest));
     }
     best.map(|(a, _)| a)
+}
+
+/// The account to continue on after `tried` hit their limit: auto switching
+/// is on and an untried account has room under the pause threshold (90% when
+/// none is set).
+pub fn next_account(
+    ai_cli_config: &serde_json::Map<String, Value>,
+    tried: &[Account],
+    probe: &dyn Fn(&Account) -> Result<Vec<Window>, String>,
+) -> Option<Account> {
+    if ai_cli_config.get("auto_switch_accounts") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let threshold = crate::quota::pause_threshold(ai_cli_config).unwrap_or(90.0);
+    let candidates: Vec<_> = accounts(ai_cli_config)
+        .into_iter()
+        .filter(|a| !tried.contains(a))
+        .map(|a| {
+            let usage = probe(&a);
+            (a, usage)
+        })
+        .collect();
+    pick_next(&candidates, threshold).cloned()
+}
+
+/// The registered account whose folder is `config_dir` (`None`: the default).
+pub fn account_for_dir(
+    ai_cli_config: &serde_json::Map<String, Value>,
+    config_dir: Option<&std::path::Path>,
+) -> Account {
+    accounts(ai_cli_config)
+        .into_iter()
+        .find(|a| a.config_dir.as_deref() == config_dir)
+        .unwrap_or(Account {
+            name: config_dir.map_or("Default".into(), |d| d.display().to_string()),
+            config_dir: config_dir.map(std::path::Path::to_path_buf),
+        })
 }
 
 /// The live usage probe for one account: the default account through Claude

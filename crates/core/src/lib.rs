@@ -165,6 +165,7 @@ pub mod seen_store;
 pub mod settings_store;
 pub mod setup_doctor;
 pub mod sha256;
+pub mod shared_context;
 pub mod sidebar_pins;
 pub mod skill_catalog;
 pub mod slack;

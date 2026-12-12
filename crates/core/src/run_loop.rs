@@ -502,11 +502,12 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
             break exit;
         }
         let output = run_output(&log_path, log_start.get());
+        let limited = exit == QUOTA_PAUSED_EXIT || quota::limit_hit(&output);
         let next = (cli == "claude" && fallback.is_none())
-            .then(|| switch_target(opts, &output, &tried))
+            .then(|| switch_target(opts, limited, &tried))
             .flatten();
         let Some(next) = next else {
-            let to = match (&fallback, quota::limit_hit(&output)) {
+            let to = match (&fallback, limited) {
                 (None, true) => usable_fallback(opts, &ran_on.borrow()),
                 _ => None,
             };
@@ -613,6 +614,18 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
         switched.push(fixed.clone());
         tried.push(next);
     };
+    if exit == QUOTA_PAUSED_EXIT {
+        // The runner already put its work off and said so; no account or CLI was left.
+        let _ = status::write_status(&status_path, "idle", &[("last_exit_code", json!(exit))]);
+        append_unified_log(
+            &format!(
+                "[{}] ---- {loop_name} ---- run ended: the AI CLI usage limit put work off until the next run ----",
+                stamp()
+            ),
+            &unified,
+        );
+        return QUOTA_PAUSED_EXIT;
+    }
     if exit == PRECHECK_SKIPPED_EXIT
         && !ends_with_skip_marker(&run_output(&log_path, log_start.get()))
     {
@@ -647,32 +660,19 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     0
 }
 
-/// The account a run that just ended on `output` should continue on, when auto
-/// switching is on, the output says its account hit the limit, and another
+/// The account a run that just ended should continue on, when auto switching
+/// is on, it was `limited` by its account's usage limit, and another
 /// untried account has room under the pause threshold (90% when none is set).
 fn switch_target(
     opts: &RunLoopOpts,
-    output: &str,
+    limited: bool,
     tried: &[account_switch::Account],
 ) -> Option<account_switch::Account> {
-    if !quota::limit_hit(output) {
+    if !limited {
         return None;
     }
     let config = ai_cli_config::load_config(&ai_cli_config::default_config_path());
-    if config.get("auto_switch_accounts") != Some(&Value::Bool(true)) {
-        return None;
-    }
-    let probe = opts.account_usage?;
-    let threshold = quota::pause_threshold(&config).unwrap_or(90.0);
-    let candidates: Vec<_> = account_switch::accounts(&config)
-        .into_iter()
-        .filter(|a| !tried.contains(a))
-        .map(|a| {
-            let usage = probe(&a);
-            (a, usage)
-        })
-        .collect();
-    account_switch::pick_next(&candidates, threshold).cloned()
+    account_switch::next_account(&config, tried, &opts.account_usage?)
 }
 
 /// "14:30" (local) for a pause's end.
@@ -1812,6 +1812,59 @@ mod tests {
             with_reason("scheduled", || run_loop_now(&o, "issue-loop", &[]))
         });
         assert_eq!(code, QUOTA_PAUSED_EXIT);
+    }
+
+    #[test]
+    fn a_runner_that_put_an_issue_off_for_the_limit_continues_on_the_fallback_cli() {
+        let d = tempfile::tempdir().unwrap();
+        setup(d.path(), true, 30);
+        std::fs::write(
+            d.path().join("ai_cli.json"),
+            r#"{"cli": "claude", "fallback_cli": "codex"}"#,
+        )
+        .unwrap();
+        let seen = d.path().join("seen");
+        let o = opts(
+            d.path(),
+            fake_exe(
+                d.path(),
+                &format!(
+                    "if [ -z \"$LOOPX_AI_CLI\" ]; then echo 'deferred'; exit {QUOTA_PAUSED_EXIT}; fi\n\
+                     echo \"$LOOPX_AI_CLI|$LOOPX_HANDOFF_NOTE\" > {}",
+                    seen.display()
+                ),
+            ),
+        );
+        let code = with_env(d.path(), || {
+            std::env::remove_var("LOOPX_AI_CLI");
+            with_reason("manual", || run_loop_now(&o, "issue-loop", &[]))
+        });
+        assert_eq!(code, 0);
+        let seen = std::fs::read_to_string(&seen).unwrap();
+        let (cli, note) = seen.trim().split_once('|').unwrap();
+        assert_eq!(cli, "codex");
+        assert!(std::fs::read_to_string(note)
+            .unwrap()
+            .contains("AI CLI fallback handoff"));
+    }
+
+    #[test]
+    fn a_runner_that_put_work_off_with_nowhere_to_go_is_paused_not_failed() {
+        let d = tempfile::tempdir().unwrap();
+        setup(d.path(), true, 30);
+        let o = opts(
+            d.path(),
+            fake_exe(
+                d.path(),
+                &format!("echo deferred; exit {QUOTA_PAUSED_EXIT}"),
+            ),
+        );
+        let code = with_env(d.path(), || {
+            with_reason("manual", || run_loop_now(&o, "issue-loop", &[]))
+        });
+        assert_eq!(code, QUOTA_PAUSED_EXIT);
+        let unified = std::fs::read_to_string(unified_log_path(d.path())).unwrap();
+        assert!(!unified.contains("run FAILED"), "{unified}");
     }
 
     #[test]
