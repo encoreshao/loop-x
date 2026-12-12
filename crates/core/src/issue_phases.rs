@@ -30,7 +30,7 @@ pub struct Phased<'a> {
     pub invoker: &'a Invoker,
     pub phases: &'a IssuePhases,
     pub handoff: &'a Path,
-    pub log: &'a dyn Fn(&str),
+    pub log: &'a (dyn Fn(&str) + Sync),
 }
 
 #[derive(Default)]
@@ -43,6 +43,14 @@ struct Spend {
 impl Spend {
     fn spent(&self) -> f64 {
         self.costs.iter().flatten().sum()
+    }
+
+    fn absorb(&mut self, other: Spend) {
+        self.costs.extend(other.costs);
+        self.usages.extend(other.usages);
+        if !other.text.is_empty() {
+            self.text = other.text;
+        }
     }
 
     fn output(self) -> AgentOutput {
@@ -247,6 +255,8 @@ pub struct LinkedRun<'a> {
     pub run_id: &'a str,
     /// On a retry, the repositories whose checks failed; `None` codes them all.
     pub retry: Option<Vec<String>>,
+    /// How many repositories may be coded at once with `parallel_repos`.
+    pub max_parallel: usize,
 }
 
 /// Where a linked run records why it stopped before coding: `{"reason", "detail"}`.
@@ -338,10 +348,23 @@ pub fn run_linked(
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    for alias in crate::linked_run::coder_order(&plan, l.home) {
-        if l.retry.as_ref().is_some_and(|r| !r.contains(&alias)) {
-            continue;
-        }
+    let todo: Vec<String> = crate::linked_run::coder_order(&plan, l.home)
+        .into_iter()
+        .filter(|a| l.retry.as_ref().is_none_or(|r| r.contains(a)))
+        .collect();
+    let batches: Vec<Vec<String>> = if p.phases.parallel_repos && l.max_parallel > 1 {
+        crate::linked_run::waves(&plan, &todo)
+            .into_iter()
+            .flat_map(|wave| {
+                wave.chunks(l.max_parallel)
+                    .map(<[String]>::to_vec)
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    } else {
+        todo.into_iter().map(|a| vec![a]).collect()
+    };
+    let repo = |alias: &str, spend: &mut Spend, base: &InvokeRequest| {
         let path = if alias == l.home {
             p.handoff.to_path_buf()
         } else {
@@ -349,99 +372,166 @@ pub fn run_linked(
                 l.run_id,
                 l.home,
                 &base.issue_iid,
-                &alias,
+                alias,
                 l.repo_root,
             )
         };
-        let entry = repo_plan(&plan, &alias);
-        let call = || linked_call(Some(&alias), Some(path.clone()), &contract);
-        let mut feedback = base.feedback.clone();
-        let mut fixed = false;
-        for round in 1..=CODER_ROUNDS {
-            let _ = std::fs::remove_file(&path);
-            let coded = call_phase(
-                p,
-                base,
-                started,
-                &mut spend,
-                Call {
-                    role: IssueRole::Coder,
-                    plan: &entry,
-                    handoff: &Value::Null,
-                    feedback: feedback.clone(),
-                    linked: Some(call()),
-                },
-            )?;
-            if coded.is_none() {
-                return Ok(spend.output());
-            }
-            let Some(fix) = read_json(&path).filter(|h| action(h) == "fix") else {
-                break;
-            };
-            let Some(work_dir) = work_dir(&fix, &entry) else {
-                break;
-            };
-            let before = GitState::read(&work_dir);
-            let tested = call_phase(
-                p,
-                base,
-                started,
-                &mut spend,
-                Call {
-                    role: IssueRole::Tester,
-                    plan: &entry,
-                    handoff: &fix,
-                    feedback: None,
-                    linked: Some(call()),
-                },
-            );
-            let tested = match tested {
-                Ok(Some(out)) => out,
-                Ok(None) => return Ok(spend.output()),
-                Err(e) if e.message.starts_with(USAGE_LIMIT_PREFIX) => return Err(e),
-                Err(e) => {
-                    (p.log)(&format!(
-                        "phased fix: the tester failed for {alias}, the gates decide: {}",
-                        e.message
-                    ));
-                    fixed = true;
-                    break;
-                }
-            };
-            if let Some(before) = &before {
-                if let Err(why) = keep_tests_only(&work_dir, before) {
-                    (p.log)(&format!("phased fix: tester changes discarded: {why}"));
+        let call = linked_call(Some(alias), Some(path.clone()), &contract);
+        code_repo(p, base, started, spend, &plan, alias, &path, &call)
+    };
+    for batch in batches {
+        let ends: Vec<(String, Result<RepoEnd, AgentError>)> = if batch.len() == 1 {
+            let end = repo(&batch[0], &mut spend, base);
+            vec![(batch[0].clone(), end)]
+        } else {
+            // Each session gets an even share of what is left of the budget.
+            let mut share = base.clone();
+            share.max_budget_usd = base
+                .max_budget_usd
+                .map(|cap| (cap - spend.spent()) / batch.len() as f64);
+            let results: Vec<(String, Spend, Result<RepoEnd, AgentError>)> =
+                std::thread::scope(|s| {
+                    let handles: Vec<_> = batch
+                        .iter()
+                        .map(|alias| {
+                            let share = &share;
+                            let repo = &repo;
+                            s.spawn(move || {
+                                let mut own = Spend::default();
+                                let end = repo(alias, &mut own, share);
+                                (alias.clone(), own, end)
+                            })
+                        })
+                        .collect();
+                    handles
+                        .into_iter()
+                        .map(|h| h.join().expect("a linked coder thread panicked"))
+                        .collect()
+                });
+            results
+                .into_iter()
+                .map(|(alias, own, end)| {
+                    spend.absorb(own);
+                    (alias, end)
+                })
+                .collect()
+        };
+        for (alias, end) in ends {
+            match end? {
+                RepoEnd::Fixed => {}
+                RepoEnd::Stopped => return Ok(spend.output()),
+                RepoEnd::Unfixed(path) => {
+                    if alias != l.home {
+                        match std::fs::read(&path) {
+                            Ok(bytes) => {
+                                let _ = std::fs::write(p.handoff, bytes);
+                            }
+                            Err(_) => {
+                                let _ = std::fs::remove_file(p.handoff);
+                            }
+                        }
+                    }
                     return Ok(spend.output());
                 }
             }
-            let Some(verdict) = parse_verdict(&tested.text) else {
-                (p.log)("phased fix: the tester's reply has no verdict, the gates decide");
-                fixed = true;
-                break;
-            };
-            let passed = verdict.get("verdict").and_then(Value::as_str) == Some("pass");
-            if passed || round == CODER_ROUNDS {
-                record_verdict(&path, &verdict, passed);
-                fixed = true;
-                break;
-            }
-            feedback = Some(tester_feedback(base.feedback.as_deref(), &verdict));
-        }
-        if !fixed {
-            if alias != l.home {
-                match std::fs::read(&path) {
-                    Ok(bytes) => {
-                        let _ = std::fs::write(p.handoff, bytes);
-                    }
-                    Err(_) => {
-                        let _ = std::fs::remove_file(p.handoff);
-                    }
-                }
-            }
-            return Ok(spend.output());
         }
     }
     Ok(spend.output())
+}
+
+/// How one repository's coding ended.
+enum RepoEnd {
+    /// Its tester passed, or the gates decide.
+    Fixed,
+    /// No fix handed off at `path`: the run ends with that handoff.
+    Unfixed(PathBuf),
+    /// Out of time or budget, or an unusable tester change: the run ends.
+    Stopped,
+}
+
+/// The coder and tester rounds for one repository of a linked plan.
+#[allow(clippy::too_many_arguments)]
+fn code_repo(
+    p: &Phased<'_>,
+    base: &InvokeRequest,
+    started: Instant,
+    spend: &mut Spend,
+    plan: &Value,
+    alias: &str,
+    path: &Path,
+    call: &LinkedCall,
+) -> Result<RepoEnd, AgentError> {
+    let entry = repo_plan(plan, alias);
+    let call = || call.clone();
+    let mut feedback = base.feedback.clone();
+    for round in 1..=CODER_ROUNDS {
+        let _ = std::fs::remove_file(path);
+        let coded = call_phase(
+            p,
+            base,
+            started,
+            spend,
+            Call {
+                role: IssueRole::Coder,
+                plan: &entry,
+                handoff: &Value::Null,
+                feedback: feedback.clone(),
+                linked: Some(call()),
+            },
+        )?;
+        if coded.is_none() {
+            return Ok(RepoEnd::Stopped);
+        }
+        let Some(fix) = read_json(path).filter(|h| action(h) == "fix") else {
+            break;
+        };
+        let Some(work_dir) = work_dir(&fix, &entry) else {
+            break;
+        };
+        let before = GitState::read(&work_dir);
+        let tested = call_phase(
+            p,
+            base,
+            started,
+            spend,
+            Call {
+                role: IssueRole::Tester,
+                plan: &entry,
+                handoff: &fix,
+                feedback: None,
+                linked: Some(call()),
+            },
+        );
+        let tested = match tested {
+            Ok(Some(out)) => out,
+            Ok(None) => return Ok(RepoEnd::Stopped),
+            Err(e) if e.message.starts_with(USAGE_LIMIT_PREFIX) => return Err(e),
+            Err(e) => {
+                (p.log)(&format!(
+                    "phased fix: the tester failed for {alias}, the gates decide: {}",
+                    e.message
+                ));
+                return Ok(RepoEnd::Fixed);
+            }
+        };
+        if let Some(before) = &before {
+            if let Err(why) = keep_tests_only(&work_dir, before) {
+                (p.log)(&format!("phased fix: tester changes discarded: {why}"));
+                return Ok(RepoEnd::Stopped);
+            }
+        }
+        let Some(verdict) = parse_verdict(&tested.text) else {
+            (p.log)("phased fix: the tester's reply has no verdict, the gates decide");
+            return Ok(RepoEnd::Fixed);
+        };
+        let passed = verdict.get("verdict").and_then(Value::as_str) == Some("pass");
+        if passed || round == CODER_ROUNDS {
+            record_verdict(path, &verdict, passed);
+            return Ok(RepoEnd::Fixed);
+        }
+        feedback = Some(tester_feedback(base.feedback.as_deref(), &verdict));
+    }
+    Ok(RepoEnd::Unfixed(path.to_path_buf()))
 }
 
 /// One repository's part of the plan, as a coder's plan: its entry with the
@@ -840,6 +930,7 @@ mod tests {
             planner: Some("opus".into()),
             coder: Some("sonnet".into()),
             tester: Some("sonnet".into()),
+            parallel_repos: false,
         }
     }
 
@@ -1035,9 +1126,106 @@ mod tests {
                 repo_root: &f.repo_root,
                 run_id: "r",
                 retry,
+                max_parallel: 1,
             },
         )
         .unwrap()
+    }
+
+    fn run_linked_parallel(f: &LinkedFixture, invoker: &Invoker, max: usize) -> AgentOutput {
+        let linked = vec!["camp".to_string()];
+        let mut phases = phases();
+        phases.parallel_repos = true;
+        run_linked(
+            &Phased {
+                invoker,
+                phases: &phases,
+                handoff: &f.handoff,
+                log: &|_| {},
+            },
+            &base(),
+            &LinkedRun {
+                cfg: &f.cfg,
+                memory_root: &f.memory,
+                home: "web",
+                linked: &linked,
+                worktree_root: &f.wt_root,
+                repo_root: &f.repo_root,
+                run_id: "r",
+                retry: None,
+                max_parallel: max,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn parallel_repos_codes_independent_repos_at_once_on_split_budgets() {
+        let f = linked_fixture();
+        let mut plan = linked_plan(&f, json!(["read tag"]));
+        plan["repos"][0]["depends_on"] = json!([]);
+        let seen = LinkedSeen::default();
+        let inner = linked_invoker(&seen, f.handoff.clone(), plan, false);
+        let running = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let budgets = Arc::new(Mutex::new(Vec::new()));
+        let (r, pk, b) = (running.clone(), peak.clone(), budgets.clone());
+        let inv: Invoker = Arc::new(move |req: &InvokeRequest| {
+            use std::sync::atomic::Ordering::SeqCst;
+            let coder = req.phase.as_ref().unwrap().role == IssueRole::Coder;
+            if coder {
+                b.lock().unwrap().push(req.max_budget_usd.unwrap());
+                let now = r.fetch_add(1, SeqCst) + 1;
+                pk.fetch_max(now, SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+            }
+            let out = inner(req);
+            if coder {
+                r.fetch_sub(1, SeqCst);
+            }
+            out
+        });
+        let out = run_linked_parallel(&f, &inv, 4);
+        use std::sync::atomic::Ordering::SeqCst;
+        assert_eq!(
+            peak.load(SeqCst),
+            2,
+            "web and camp were coded at the same time"
+        );
+        let budgets = budgets.lock().unwrap().clone();
+        assert!(
+            budgets.iter().all(|b| (b - 1.45).abs() < 1e-9),
+            "{budgets:?}"
+        );
+        assert!(
+            (out.cost_usd.unwrap() - 0.5).abs() < 1e-9,
+            "planner, 2 coders, 2 testers"
+        );
+        assert_eq!(
+            read_json(&camp_handoff(&f)).unwrap()["tester"]["verdict"],
+            "pass"
+        );
+        assert_eq!(read_json(&f.handoff).unwrap()["action"], "fix");
+
+        // A limit of one codes them one after another.
+        let f = linked_fixture();
+        let mut plan = linked_plan(&f, json!(["read tag"]));
+        plan["repos"][0]["depends_on"] = json!([]);
+        let seen = LinkedSeen::default();
+        let inner = linked_invoker(&seen, f.handoff.clone(), plan, false);
+        let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let running = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (r, pk) = (running.clone(), peak.clone());
+        let inv: Invoker = Arc::new(move |req: &InvokeRequest| {
+            use std::sync::atomic::Ordering::SeqCst;
+            let now = r.fetch_add(1, SeqCst) + 1;
+            pk.fetch_max(now, SeqCst);
+            let out = inner(req);
+            r.fetch_sub(1, SeqCst);
+            out
+        });
+        run_linked_parallel(&f, &inv, 1);
+        assert_eq!(peak.load(SeqCst), 1);
     }
 
     fn camp_handoff(f: &LinkedFixture) -> PathBuf {

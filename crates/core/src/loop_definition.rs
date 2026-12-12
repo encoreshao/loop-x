@@ -106,6 +106,10 @@ pub struct IssuePhases {
     pub planner: Option<String>,
     pub coder: Option<String>,
     pub tester: Option<String>,
+    /// A linked issue's repositories are coded at the same time when none
+    /// waits on another, up to the parallel-issue limit.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub parallel_repos: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -402,9 +406,9 @@ fn parse_issue_phases(agent: Option<&Value>) -> Result<IssuePhases, DefinitionEr
         return invalid("LoopDefinition: 'agent.phases' must be a mapping");
     };
     for key in map.keys() {
-        if !["enabled", "planner", "coder", "tester"].contains(&key.as_str()) {
+        if !["enabled", "planner", "coder", "tester", "parallel_repos"].contains(&key.as_str()) {
             return invalid(format!(
-                "LoopDefinition: unknown key 'agent.phases.{key}' (expected enabled, planner, coder, tester)"
+                "LoopDefinition: unknown key 'agent.phases.{key}' (expected enabled, planner, coder, tester, parallel_repos)"
             ));
         }
     }
@@ -413,6 +417,12 @@ fn parse_issue_phases(agent: Option<&Value>) -> Result<IssuePhases, DefinitionEr
         planner: opt_string(Some(v), "planner", "agent.phases.planner")?,
         coder: opt_string(Some(v), "coder", "agent.phases.coder")?,
         tester: opt_string(Some(v), "tester", "agent.phases.tester")?,
+        parallel_repos: bool_or(
+            Some(v),
+            "parallel_repos",
+            "agent.phases.parallel_repos",
+            false,
+        )?,
     })
 }
 
@@ -733,6 +743,27 @@ mod tests {
             .contains("agent.phases.reviewer"));
         assert!(err(&with_agent(json!({"phases": {"enabled": "yes"}})))
             .contains("agent.phases.enabled"));
+    }
+
+    #[test]
+    fn parallel_repos_is_opt_in_and_unserialized_when_off() {
+        let d =
+            LoopDefinition::from_value(&with_agent(json!({"phases": {"enabled": true}}))).unwrap();
+        assert!(!d.agent.phases.parallel_repos);
+        let out = serde_json::to_value(&d).unwrap();
+        assert!(
+            out["agent"]["phases"].get("parallel_repos").is_none(),
+            "{out}"
+        );
+        let d = LoopDefinition::from_value(&with_agent(json!({
+            "phases": {"enabled": true, "parallel_repos": true}
+        })))
+        .unwrap();
+        assert!(d.agent.phases.parallel_repos);
+        assert!(
+            err(&with_agent(json!({"phases": {"parallel_repos": "yes"}})))
+                .contains("agent.phases.parallel_repos")
+        );
     }
 
     #[test]

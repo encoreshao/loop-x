@@ -116,6 +116,35 @@ pub fn check_linked_plan(plan: &Value, state: &LinkState) -> Result<(), String> 
 
 /// The repositories to code, each after the ones it depends on; ties go to
 /// `home` first, then by name. Repositories in a cycle are left out.
+/// `todo` (in coder order) grouped into waves that can run at the same time:
+/// a repo joins the first wave after every repo it depends on in `todo`.
+pub fn waves(plan: &Value, todo: &[String]) -> Vec<Vec<String>> {
+    let deps: BTreeMap<&str, Vec<&str>> = list(plan, "repos")
+        .into_iter()
+        .map(|e| (text(e, "alias"), depends_on(e)))
+        .collect();
+    let mut wave_of: BTreeMap<&str, usize> = BTreeMap::new();
+    for alias in todo {
+        let wave = deps
+            .get(alias.as_str())
+            .into_iter()
+            .flatten()
+            .filter_map(|d| wave_of.get(d).map(|w| w + 1))
+            .max()
+            .unwrap_or(0);
+        wave_of.insert(alias, wave);
+    }
+    let mut out: Vec<Vec<String>> = Vec::new();
+    for alias in todo {
+        let w = wave_of[alias.as_str()];
+        if out.len() <= w {
+            out.resize(w + 1, Vec::new());
+        }
+        out[w].push(alias.clone());
+    }
+    out
+}
+
 pub fn coder_order(plan: &Value, home: &str) -> Vec<String> {
     let entries: Vec<&Value> = list(plan, "repos")
         .into_iter()
@@ -1526,5 +1555,23 @@ mod tests {
             .map(|r| r.alias)
             .collect();
         assert_eq!(targets, ["camp"]);
+    }
+
+    #[test]
+    fn waves_run_a_repo_only_after_the_repos_it_depends_on() {
+        let plan = json!({"repos": [
+            {"alias": "web", "steps": ["s"]},
+            {"alias": "camp", "steps": ["s"], "depends_on": ["web"]},
+            {"alias": "api", "steps": ["s"]},
+            {"alias": "ops", "steps": ["s"], "depends_on": ["camp", "api"]},
+        ]});
+        let all: Vec<String> = coder_order(&plan, "web");
+        assert_eq!(
+            waves(&plan, &all),
+            [vec!["web", "api"], vec!["camp"], vec!["ops"]]
+        );
+        // A dependency outside the repos left to code (a retry) is already done.
+        let retry = vec!["camp".to_string(), "ops".to_string()];
+        assert_eq!(waves(&plan, &retry), [vec!["camp"], vec!["ops"]]);
     }
 }

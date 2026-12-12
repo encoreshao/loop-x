@@ -3912,6 +3912,7 @@ fn run_linked_attempt(
             repo_root: &ctx.repo_root,
             run_id: &run_id,
             retry,
+            max_parallel: crate::concurrency_config::current().issues,
         },
     )
 }

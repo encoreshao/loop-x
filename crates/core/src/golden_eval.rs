@@ -1358,6 +1358,7 @@ fn linked_child(
             repo_root,
             run_id: &run_id,
             retry,
+            max_parallel: 1,
         },
     )
 }
