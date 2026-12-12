@@ -84,25 +84,63 @@ pub struct IssueThreads {
     pub ledger: BTreeSet<i64>,
 }
 
-fn path_for(alias: &str, issue_iid: i64, root: Option<&Path>) -> PathBuf {
+fn path_for(alias: &str, issue_iid: i64, repo: Option<&str>, root: Option<&Path>) -> PathBuf {
     root.map(Path::to_path_buf)
         .unwrap_or_else(default_memory_root)
         .join(alias)
         .join("mr-threads")
-        .join(format!("{issue_iid}.json"))
+        .join(record_file(issue_iid, repo))
+}
+
+/// `<iid>.json`, or `<iid>.<repo>.json` for a linked repository's merge request.
+pub fn record_file(issue_iid: i64, repo: Option<&str>) -> String {
+    match repo {
+        Some(repo) => format!("{issue_iid}.{repo}.json"),
+        None => format!("{issue_iid}.json"),
+    }
+}
+
+/// The issue and linked repository a record file name names (see [`record_file`]).
+pub fn parse_record_file(name: &str) -> Option<(i64, Option<String>)> {
+    let stem = name.strip_suffix(".json")?;
+    match stem.split_once('.') {
+        Some((iid, repo)) if !repo.is_empty() => Some((iid.parse().ok()?, Some(repo.to_string()))),
+        Some(_) => None,
+        None => Some((stem.parse().ok()?, None)),
+    }
 }
 
 impl IssueThreads {
     /// A missing or corrupt file yields an empty state.
     pub fn load(alias: &str, issue_iid: i64, root: Option<&Path>) -> IssueThreads {
-        std::fs::read_to_string(path_for(alias, issue_iid, root))
+        Self::load_for(alias, issue_iid, None, root)
+    }
+
+    /// The state of one linked repository's merge request (`repo`), or the home one.
+    pub fn load_for(
+        alias: &str,
+        issue_iid: i64,
+        repo: Option<&str>,
+        root: Option<&Path>,
+    ) -> IssueThreads {
+        std::fs::read_to_string(path_for(alias, issue_iid, repo, root))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
     }
 
     pub fn save(&self, alias: &str, issue_iid: i64, root: Option<&Path>) -> io::Result<()> {
-        let path = path_for(alias, issue_iid, root);
+        self.save_for(alias, issue_iid, None, root)
+    }
+
+    pub fn save_for(
+        &self,
+        alias: &str,
+        issue_iid: i64,
+        repo: Option<&str>,
+        root: Option<&Path>,
+    ) -> io::Result<()> {
+        let path = path_for(alias, issue_iid, repo, root);
         let json = serde_json::to_string_pretty(self).map_err(io::Error::other)?;
         crate::file_lock::write_atomic(&path, json.as_bytes())
     }
@@ -121,6 +159,18 @@ mod tests {
             "> Fixed.\n> <sub>— posted by loopx</sub>\n\nNo."
         ));
         assert!(!is_signed("Fixed."));
+    }
+
+    #[test]
+    fn a_linked_thread_state_lives_beside_the_home_one() {
+        let root = tempfile::tempdir().unwrap();
+        let r = Some(root.path());
+        let mut t = IssueThreads::default();
+        t.ledger.insert(5);
+        t.save_for("web", 7, Some("camp"), r).unwrap();
+        assert!(root.path().join("web/mr-threads/7.camp.json").exists());
+        assert_eq!(IssueThreads::load("web", 7, r), IssueThreads::default());
+        assert_eq!(IssueThreads::load_for("web", 7, Some("camp"), r), t);
     }
 
     #[test]

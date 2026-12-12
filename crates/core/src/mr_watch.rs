@@ -47,26 +47,41 @@ pub struct Watch {
     pub needs_you: Option<Value>,
 }
 
-fn path_for(alias: &str, issue_iid: i64, root: Option<&Path>) -> PathBuf {
+fn path_for(alias: &str, issue_iid: i64, repo: Option<&str>, root: Option<&Path>) -> PathBuf {
     root.map(Path::to_path_buf)
         .unwrap_or_else(crate::memory_store::default_memory_root)
         .join(alias)
         .join("mr-watch")
-        .join(format!("{issue_iid}.json"))
+        .join(crate::mr_threads::record_file(issue_iid, repo))
 }
 
 impl Watch {
     /// A missing or corrupt file is a fresh watch.
     pub fn load(alias: &str, issue_iid: i64, root: Option<&Path>) -> Watch {
-        std::fs::read_to_string(path_for(alias, issue_iid, root))
+        Self::load_for(alias, issue_iid, None, root)
+    }
+
+    /// The watch of one linked repository's merge request (`repo`), or the home one.
+    pub fn load_for(alias: &str, issue_iid: i64, repo: Option<&str>, root: Option<&Path>) -> Watch {
+        std::fs::read_to_string(path_for(alias, issue_iid, repo, root))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default()
     }
 
     pub fn save(&self, alias: &str, issue_iid: i64, root: Option<&Path>) -> std::io::Result<()> {
+        self.save_for(alias, issue_iid, None, root)
+    }
+
+    pub fn save_for(
+        &self,
+        alias: &str,
+        issue_iid: i64,
+        repo: Option<&str>,
+        root: Option<&Path>,
+    ) -> std::io::Result<()> {
         let json = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        crate::file_lock::write_atomic(&path_for(alias, issue_iid, root), json.as_bytes())
+        crate::file_lock::write_atomic(&path_for(alias, issue_iid, repo, root), json.as_bytes())
     }
 }
 
@@ -597,6 +612,20 @@ impl WatchDeps {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_linked_watch_lives_beside_the_home_one() {
+        let root = tempfile::tempdir().unwrap();
+        let r = Some(root.path());
+        let w = Watch {
+            review_wakes: 3,
+            ..Watch::default()
+        };
+        w.save_for("web", 7, Some("camp"), r).unwrap();
+        assert!(root.path().join("web/mr-watch/7.camp.json").exists());
+        assert_eq!(Watch::load("web", 7, r), Watch::default());
+        assert_eq!(Watch::load_for("web", 7, Some("camp"), r), w);
+    }
     use std::cell::RefCell;
     use std::rc::Rc;
 

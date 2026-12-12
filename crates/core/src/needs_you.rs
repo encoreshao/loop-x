@@ -392,13 +392,14 @@ fn profile_sync_failures(src: &Sources, dismissed: &Value) -> Vec<Value> {
 fn mr_threads(src: &Sources, dismissed: &Value) -> Vec<Value> {
     use crate::mr_threads::{IssueThreads, ThreadStatus};
     let mut out = Vec::new();
-    for (alias, iid) in issue_files(src.memory_root, "mr-threads") {
-        let state = IssueThreads::load(&alias, iid, Some(src.memory_root));
+    for (alias, iid, repo) in issue_files(src.memory_root, "mr-threads") {
+        let state = IssueThreads::load_for(&alias, iid, repo.as_deref(), Some(src.memory_root));
+        let (key, who) = scoped(iid, repo.as_deref());
         for (discussion, t) in &state.threads {
             if t.status != ThreadStatus::NeedsYou {
                 continue;
             }
-            let id = format!("mr_thread:{alias}:{iid}:{discussion}");
+            let id = format!("mr_thread:{alias}:{key}:{discussion}");
             if dismissed_since(dismissed, &id, Some(&t.updated_at)) {
                 continue;
             }
@@ -410,12 +411,13 @@ fn mr_threads(src: &Sources, dismissed: &Value) -> Vec<Value> {
                 id,
                 "mr_thread",
                 format!(
-                    "{alias} #{iid}: a review thread on the merge request needs you ({reason})"
+                    "{alias} #{iid}{who}: a review thread on the merge request needs you ({reason})"
                 ),
                 Some(&t.updated_at),
                 json!({
                     "project": alias,
                     "issue_iid": iid,
+                    "repo": repo,
                     "discussion_id": discussion,
                     "mr_iid": t.mr_iid,
                     "reason": reason,
@@ -437,11 +439,13 @@ fn mr_threads(src: &Sources, dismissed: &Value) -> Vec<Value> {
 /// rebase, or a watch that stopped (`<memory root>/<alias>/mr-watch/<iid>.json`).
 fn mr_watches(src: &Sources, dismissed: &Value) -> Vec<Value> {
     let mut out = Vec::new();
-    for (alias, iid) in issue_files(src.memory_root, "mr-watch") {
-        let w = crate::mr_watch::Watch::load(&alias, iid, Some(src.memory_root));
+    for (alias, iid, repo) in issue_files(src.memory_root, "mr-watch") {
+        let w =
+            crate::mr_watch::Watch::load_for(&alias, iid, repo.as_deref(), Some(src.memory_root));
         let Some(open) = w.needs_you else { continue };
+        let (scope, who) = scoped(iid, repo.as_deref());
         let key = open["key"].as_str().unwrap_or_default();
-        let id = format!("{}:{alias}#{iid}:{key}", crate::mr_watch::KIND);
+        let id = format!("{}:{alias}#{scope}:{key}", crate::mr_watch::KIND);
         let at = open["at"].as_str();
         if dismissed_since(dismissed, &id, at) {
             continue;
@@ -450,11 +454,12 @@ fn mr_watches(src: &Sources, dismissed: &Value) -> Vec<Value> {
         out.push(item(
             id,
             crate::mr_watch::KIND,
-            format!("{alias} #{iid}: the merge request needs you ({reason})"),
+            format!("{alias} #{iid}{who}: the merge request needs you ({reason})"),
             at,
             json!({
                 "project": alias,
                 "issue_iid": iid,
+                "repo": repo,
                 "mr_iid": w.mr_iid,
                 "mr_web_url": w.mr_web_url,
                 "reason": reason,
@@ -469,11 +474,19 @@ fn mr_watches(src: &Sources, dismissed: &Value) -> Vec<Value> {
 }
 
 /// `(alias, iid)` for every `<root>/<alias>/<dir>/<iid>.json`, sorted.
-fn issue_files(root: &Path, dir: &str) -> Vec<(String, i64)> {
+/// An item id's `<iid>` or `<iid>.<repo>`, and the title's ` (<repo>)`.
+fn scoped(iid: i64, repo: Option<&str>) -> (String, String) {
+    match repo {
+        Some(repo) => (format!("{iid}.{repo}"), format!(" ({repo})")),
+        None => (iid.to_string(), String::new()),
+    }
+}
+
+fn issue_files(root: &Path, dir: &str) -> Vec<(String, i64, Option<String>)> {
     let Ok(projects) = std::fs::read_dir(root) else {
         return Vec::new();
     };
-    let mut files: Vec<(String, i64)> = projects
+    let mut files: Vec<(String, i64, Option<String>)> = projects
         .flatten()
         .filter_map(|p| {
             let alias = p.file_name().to_str()?.to_string();
@@ -483,8 +496,8 @@ fn issue_files(root: &Path, dir: &str) -> Vec<(String, i64)> {
                     .flatten()
                     .filter_map(|f| {
                         let name = f.file_name();
-                        let iid = name.to_str()?.strip_suffix(".json")?.parse().ok()?;
-                        Some((alias.clone(), iid))
+                        let (iid, repo) = crate::mr_threads::parse_record_file(name.to_str()?)?;
+                        Some((alias.clone(), iid, repo))
                     })
                     .collect::<Vec<_>>(),
             )
@@ -881,6 +894,45 @@ mod tests {
         assert_eq!(i["comment_author"], "rev");
         assert_eq!(i["comment_body"], "please <b>rename</b> x");
         assert_eq!(i["last_note_id"], 4);
+    }
+
+    #[test]
+    fn a_linked_merge_requests_thread_is_listed_with_its_repo() {
+        use crate::mr_threads::ThreadStatus;
+        let f = Fx::new();
+        let mut t = crate::mr_threads::IssueThreads::default();
+        let mut s = thread(ThreadStatus::NeedsYou, "2026-10-31T09:00:00Z");
+        s.discussion_id = "d1".into();
+        t.threads.insert("d1".into(), s);
+        t.save_for("web", 7, Some("camp"), Some(&f.p("memory")))
+            .unwrap();
+        let items = f.collect();
+        assert_eq!(items.len(), 1, "{items:?}");
+        let i = &items[0];
+        assert_eq!(i["id"], "mr_thread:web:7.camp:d1");
+        assert_eq!(i["repo"], "camp");
+        assert_eq!(i["issue_iid"], 7);
+        assert!(
+            i["title"].as_str().unwrap().starts_with("web #7 (camp): "),
+            "{i}"
+        );
+    }
+
+    #[test]
+    fn a_linked_merge_requests_watch_is_listed_with_its_repo() {
+        let f = Fx::new();
+        let w = crate::mr_watch::Watch {
+            needs_you: Some(
+                json!({"reason": "review_limit", "key": "review_limit", "at": "2026-10-31T09:00:00Z"}),
+            ),
+            ..Default::default()
+        };
+        w.save_for("web", 7, Some("camp"), Some(&f.p("memory")))
+            .unwrap();
+        let items = f.collect();
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0]["id"], "mr_watch:web#7.camp:review_limit");
+        assert_eq!(items[0]["repo"], "camp");
     }
 
     #[test]
