@@ -118,7 +118,8 @@ Before any agent runs (after the MR feedback round, before the spec gate), the r
 
 - **No line, `none`, or the issue could not be read:** the issue runs as a single-project issue, as before.
 - **A project that is unknown, not in the home project's `related_projects`, or has no `local_path`:** `escalated:linked_invalid`, quoting the line and the reason.
-- **The run is not gate mode with Claude, the home project has `use_worktree: false`, or it needs approval before its merge request opens (`require_approval`):** `escalated:linked_unsupported`, naming which; the agent does not start.
+- **The run is not gate mode with Claude, or the home project has `use_worktree: false`:** `escalated:linked_unsupported`, naming which; the agent does not start.
+- **The home project has `require_approval`:** a linked set is not parked for approval. Its merge requests open once every project's checks pass, and the review happens on them.
 - **Otherwise:** the issue runs across the linked set (below).
 
 These escalations are loop-side: an `issue.escalated` event (its `detail` quotes the line and the reason, shown in the run report and kept on the Needs you item), a log line and the run report's "needs you", never a comment or label on the issue. The same line escalates once: later runs return `linked_held` with no event (state in `<memory root>/<alias>/linked/<iid>.escalated.json`), until the line changes or is removed. The loop posts its comments with the user's own token, so they would count as the user's: `loopx gitlab post-issue-comment` / `post-mr-comment` refuse a body with a `LoopX projects:` line outside a code block, and the runner's own issue comments put such a line in inline code.
@@ -134,7 +135,7 @@ A linked run (`issue_phases::run_linked`, `linked_run.rs`) is always phased:
 
 - **Review feedback.** After the home merge request's feedback round, each open linked merge request gets its own round (`linked_feedback_rounds`), in its own worktree on the shared branch, with its own records: `<memory root>/<home>/mr-threads/<iid>.<alias>.json` and `mr-watch/<iid>.<alias>.json`. The watch counts each merge request's review rounds separately and stops at the same limit. The linked planner gets the shared contract (`instructions/loopx/mr-feedback-plan-linked.md`, kept in the link state's `contract`): a comment that would change it is marked out of scope and goes to Needs you, never fixed in one repository alone. Needs you lists such threads and watches as `<home> #<iid> (<alias>)`, with ids `mr_thread:<home>:<iid>.<alias>:<discussion>` and `mr_watch:<home>#<iid>.<alias>:<key>`, and every action works on them.
 
-Not yet: rebasing a conflicting linked merge request (it waits for you), approval parking of the whole set, and running the coders in parallel.
+Not yet: rebasing a conflicting linked merge request (it waits for you), and running the coders in parallel.
 
 ### MCP servers (Playwright)
 

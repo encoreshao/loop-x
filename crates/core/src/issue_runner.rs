@@ -2649,8 +2649,6 @@ fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str, gate: bool) -> Option
                     Some("only in gate mode with Claude")
                 } else if !crate::config::use_worktree(&project) {
                     Some("only for a project that works in a worktree (use_worktree)")
-                } else if approval_required(&project) {
-                    Some("not yet for a project that needs approval before its merge request opens")
                 } else {
                     None
                 };
@@ -3218,7 +3216,15 @@ pub fn finalize_gated_issue(
     let summary = data.get("summary").and_then(Value::as_str).unwrap_or("");
     let checks: Vec<String> = ran.iter().map(|c| format!("- `{c}` \u{2705}")).collect();
 
-    // A human's OK before the merge request, when this project asks for one.
+    // A link state left by an earlier linked run belongs to this one only when
+    // this run planned several repositories.
+    let linked_run = std::fs::read_to_string(crate::issue_phases::plan_path(&handoff))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|plan| plan.get("repos").is_some());
+
+    // A human's OK before the merge request, when this project asks for one;
+    // a linked set opens unparked and is reviewed on its merge requests.
     // The checks have already passed: the fix is parked and the run ends; the
     // run after the decision comes back here with `resumed`.
     let approvals_dir = deps
@@ -3226,9 +3232,10 @@ pub fn finalize_gated_issue(
         .clone()
         .unwrap_or_else(|| ctx.repo_root.join("outputs").join("approvals"));
     match deps.resumed {
-        None if deps
-            .require_approval
-            .unwrap_or_else(|| approval_required(&project)) =>
+        None if !linked_run
+            && deps
+                .require_approval
+                .unwrap_or_else(|| approval_required(&project)) =>
         {
             let request = approvals::NewApproval {
                 kind: "open_mr".into(),
@@ -3314,12 +3321,6 @@ pub fn finalize_gated_issue(
         }
     }
     let memory_root = spec_memory_root(ctx);
-    // A link state left by an earlier linked run belongs to this one only when
-    // this run planned several repositories.
-    let linked_run = std::fs::read_to_string(crate::issue_phases::plan_path(&handoff))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .is_some_and(|plan| plan.get("repos").is_some());
     let mut linked = match crate::link_state::load(&memory_root, alias, issue_iid) {
         Ok(state) => state.filter(|_| linked_run),
         Err(e) if linked_run => return escalate("linked_prepare_failed", &e, None),
@@ -11826,6 +11827,14 @@ mod tests {
         camp_fixed_on: usize,
         camp_secret: bool,
     ) -> (Doctored, IssueRun, Vec<String>, PathBuf) {
+        run_linked_e2e_with(camp_fixed_on, camp_secret, false)
+    }
+
+    fn run_linked_e2e_with(
+        camp_fixed_on: usize,
+        camp_secret: bool,
+        require_approval: bool,
+    ) -> (Doctored, IssueRun, Vec<String>, PathBuf) {
         let mut h = Doctored::new();
         let root = h.t.d.path().to_path_buf();
         origin_announcing(
@@ -11861,7 +11870,8 @@ mod tests {
             json!({"gitlab_instance": "g", "assignee_username": "me",
                    "worktree_root": root.join("wt").display().to_string(),
                    "projects": {"web": {"project_id": "g/web", "local_path": h.t.path(), "instance": "g",
-                                        "target_branch": "main", "use_worktree": true, "related_projects": ["camp"]},
+                                        "target_branch": "main", "use_worktree": true, "related_projects": ["camp"],
+                                        "require_approval": require_approval},
                                 "camp": {"project_id": "g/camp", "local_path": camp.display().to_string(), "instance": "g",
                                          "target_branch": "main"}}})
             .to_string(),
@@ -12040,20 +12050,22 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_issue_on_a_project_needing_approval_stops_before_the_agent() {
-        let mut h = Doctored::new();
-        linked_config_with(&h, json!({"require_approval": true}));
-        h.set_issue_text(Some(issue_text("LoopX projects: camp")));
-        let run = h.run(vec![]);
+    fn a_linked_issue_on_a_project_needing_approval_opens_its_merge_requests_unparked() {
+        let (h, run, _, _) = run_linked_e2e_with(1, false, true);
         assert_eq!(
             run.gate_outcome.as_deref(),
-            Some("escalated:linked_unsupported")
-        );
-        assert_eq!(h.kinds(), "");
-        assert!(
-            escalation_detail(&h).contains("approval"),
+            Some("mr_opened"),
             "{}",
-            escalation_detail(&h)
+            h.notes()
+        );
+        let notes = h.notes();
+        assert!(
+            notes.contains("- **camp**: https://gl.example/g/camp/-/merge_requests/5"),
+            "{notes}"
+        );
+        assert!(
+            h.parked().is_none(),
+            "a linked set is reviewed on its merge requests"
         );
     }
 
