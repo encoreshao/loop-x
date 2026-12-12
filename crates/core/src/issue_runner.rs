@@ -494,6 +494,9 @@ pub struct RunCtx {
     pub stall_after: std::time::Duration,
     /// Where MCP servers resolve from; `None` is the per-machine registry and Keychain.
     pub mcp_env: Option<McpEnvHook>,
+    /// The linked repository a call works on, so calls coded at the same
+    /// time for one issue keep separate activity records.
+    pub repo_scope: Option<String>,
 }
 
 #[derive(Clone)]
@@ -560,6 +563,7 @@ impl RunCtx {
             fakes: None,
             memory_root: None,
             activity_file,
+            repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             mcp_env: None,
         }
@@ -571,6 +575,13 @@ impl RunCtx {
 
     pub(crate) fn emit(&self, event_type: &str, run_id: Option<&str>, fields: EventFields) {
         emit_best_effort(event_type, run_id, fields, self.events_dir.as_deref());
+    }
+
+    /// This context for calls on one linked repository (`None`: the issue itself).
+    pub fn with_repo_scope(&self, repo: Option<&str>) -> RunCtx {
+        let mut ctx = self.clone();
+        ctx.repo_scope = repo.map(str::to_owned);
+        ctx
     }
 
     pub fn definition_path(&self) -> PathBuf {
@@ -764,6 +775,20 @@ fn record_session(ctx: &RunCtx, req: &InvokeRequest, result: &Result<AgentOutput
 }
 
 fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput, AgentError> {
+    let scoped;
+    let ctx = match req
+        .phase
+        .as_ref()
+        .and_then(|p| p.linked.as_ref())
+        .and_then(|l| l.alias.as_deref())
+        .filter(|a| *a != req.alias)
+    {
+        Some(repo) => {
+            scoped = ctx.with_repo_scope(Some(repo));
+            &scoped
+        }
+        None => ctx,
+    };
     let fail = |m: String| AgentError {
         session: None,
         message: m,
@@ -1385,9 +1410,12 @@ fn run_cli_with_mcp(
     };
     // Issues run in parallel: each one's hooks write its own file, so agents
     // never overwrite each other's record or mask each other's stall.
-    let activity_file = match issue {
-        Some((a, i)) => crate::agent_activity::for_task(&ctx.activity_file, a, i),
-        None => ctx.activity_file.clone(),
+    let activity_file = match (issue, ctx.repo_scope.as_deref()) {
+        (Some((a, i)), Some(r)) => {
+            crate::agent_activity::for_task(&ctx.activity_file, &format!("{a}.{r}"), i)
+        }
+        (Some((a, i)), None) => crate::agent_activity::for_task(&ctx.activity_file, a, i),
+        (None, _) => ctx.activity_file.clone(),
     };
     let report_failure = |reason: &str, detail: &str, said: &str, event_reason: Option<&str>| {
         let detail = &redact(detail);
@@ -1444,7 +1472,15 @@ fn run_cli_with_mcp(
     // Claude reports each tool call through hooks, so the dashboard can say what
     // it is doing and a wedged call is stopped long before its timeout.
     let stall = (ai_cli == "claude").then(|| {
-        let label = issue.map_or_else(|| "end of run".to_string(), |(a, i)| format!("{a} #{i}"));
+        let scope = ctx
+            .repo_scope
+            .as_deref()
+            .map(|r| format!(" ({r})"))
+            .unwrap_or_default();
+        let label = issue.map_or_else(
+            || "end of run".to_string(),
+            |(a, i)| format!("{a} #{i}{scope}"),
+        );
         let settings = crate::agent_activity::hook_settings(&ctx.exe, &activity_file, &label);
         if let Err(e) =
             crate::agent_activity::start(&activity_file, &label, &crate::agent_activity::now_iso())
@@ -6544,6 +6580,7 @@ mod tests {
             fakes: None,
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
+            repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             mcp_env: None,
         };
@@ -6637,6 +6674,7 @@ mod tests {
             fakes: None,
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
+            repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             mcp_env: None,
         };
@@ -6712,6 +6750,7 @@ mod tests {
             fakes: None,
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
+            repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             mcp_env: None,
         };
@@ -6785,6 +6824,7 @@ mod tests {
             fakes: None,
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
+            repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             mcp_env: None,
         };
@@ -6997,6 +7037,7 @@ mod tests {
             fakes: None,
             memory_root: Some(memory),
             activity_file: d.path().join("agent-activity.json"),
+            repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             mcp_env: None,
         };
@@ -7315,6 +7356,7 @@ mod tests {
             fakes: None,
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
+            repo_scope: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             mcp_env: None,
         };
@@ -7836,6 +7878,7 @@ mod tests {
                 })),
                 memory_root: Some(d.path().join("memory")),
                 activity_file: d.path().join("agent-activity.json"),
+                repo_scope: None,
                 stall_after: crate::agent_activity::STALL_AFTER,
                 mcp_env: None,
             };
@@ -10166,6 +10209,36 @@ mod tests {
             let seen = crate::agent_activity::read(&d.path().join(format!("seen-{iid}.json")))
                 .unwrap_or_else(|| panic!("no activity record for #{iid}"));
             assert_eq!(seen["label"], format!("web #{iid}"));
+        }
+    }
+
+    #[test]
+    fn a_linked_repos_calls_report_to_their_own_activity_file() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = claude_ctx(d.path());
+        let cli = script_cli(
+            d.path(),
+            &format!(
+                "f=$(printf '%s' \"$3\" | sed -E \"s/.*_agent-hook '([^']+)'.*/\\1/\")\necho \"$f\" > '{}'/file-$4\ncp \"$f\" '{}'/seen-$4.json\necho '{{\"result\":\"ok\"}}'",
+                d.path().display(),
+                d.path().display()
+            ),
+        );
+        std::thread::scope(|s| {
+            for repo in ["camp", "api"] {
+                let (cli, ctx) = (&cli, ctx.with_repo_scope(Some(repo)));
+                s.spawn(move || {
+                    let argv = vec![cli.clone(), "-p".into(), repo.to_string()];
+                    run_cli(&ctx, "claude", &argv, 30.0, Some(("web", "7")), &[], None).unwrap();
+                });
+            }
+        });
+        let file = |r: &str| std::fs::read_to_string(d.path().join(format!("file-{r}"))).unwrap();
+        assert_ne!(file("camp"), file("api"));
+        for repo in ["camp", "api"] {
+            let seen =
+                crate::agent_activity::read(&d.path().join(format!("seen-{repo}.json"))).unwrap();
+            assert_eq!(seen["label"], format!("web #7 ({repo})"));
         }
     }
 

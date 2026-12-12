@@ -416,6 +416,19 @@ pub fn run_linked(
                 })
                 .collect()
         };
+        let mut ends = ends;
+        let failed = ends
+            .iter()
+            .position(|(_, e)| matches!(e, Err(x) if x.message.starts_with(USAGE_LIMIT_PREFIX)))
+            .or_else(|| ends.iter().position(|(_, e)| e.is_err()));
+        if let Some(i) = failed {
+            if let (_, Err(e)) = ends.swap_remove(i) {
+                return Err(AgentError {
+                    cost_usd: crate::issue_runner::sum_or_none(&spend.costs),
+                    ..e
+                });
+            }
+        }
         for (alias, end) in ends {
             match end? {
                 RepoEnd::Fixed => {}
@@ -1133,6 +1146,14 @@ mod tests {
     }
 
     fn run_linked_parallel(f: &LinkedFixture, invoker: &Invoker, max: usize) -> AgentOutput {
+        try_linked_parallel(f, invoker, max).unwrap()
+    }
+
+    fn try_linked_parallel(
+        f: &LinkedFixture,
+        invoker: &Invoker,
+        max: usize,
+    ) -> Result<AgentOutput, AgentError> {
         let linked = vec!["camp".to_string()];
         let mut phases = phases();
         phases.parallel_repos = true;
@@ -1156,7 +1177,44 @@ mod tests {
                 max_parallel: max,
             },
         )
-        .unwrap()
+    }
+
+    #[test]
+    fn a_usage_limit_in_a_parallel_batch_wins_and_reports_the_whole_spend() {
+        let f = linked_fixture();
+        let mut plan = linked_plan(&f, json!(["read tag"]));
+        plan["repos"][0]["depends_on"] = json!([]);
+        let seen = LinkedSeen::default();
+        let inner = linked_invoker(&seen, f.handoff.clone(), plan, false);
+        let inv: Invoker = Arc::new(move |req: &InvokeRequest| {
+            let call = req.phase.as_ref().unwrap();
+            let alias = call.linked.as_ref().and_then(|l| l.alias.clone());
+            match (call.role, alias.as_deref()) {
+                // web's coder hands off nothing: that alone would end the run quietly.
+                (IssueRole::Coder, Some("web")) => Ok(AgentOutput {
+                    session: None,
+                    cost_usd: Some(0.2),
+                    usage: None,
+                    text: String::new(),
+                }),
+                (IssueRole::Coder, Some("camp")) => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    Err(AgentError {
+                        session: None,
+                        message: format!("{USAGE_LIMIT_PREFIX} resets at noon"),
+                        cost_usd: Some(0.3),
+                    })
+                }
+                _ => inner(req),
+            }
+        });
+        let e = try_linked_parallel(&f, &inv, 4).unwrap_err();
+        assert!(e.message.starts_with(USAGE_LIMIT_PREFIX), "{}", e.message);
+        assert!(
+            (e.cost_usd.unwrap() - 0.6).abs() < 1e-9,
+            "planner 0.1 + web 0.2 + camp 0.3: {:?}",
+            e.cost_usd
+        );
     }
 
     #[test]
