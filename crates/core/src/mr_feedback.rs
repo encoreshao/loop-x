@@ -666,7 +666,10 @@ impl Round<'_> {
         ));
     }
 
-    fn emit(&self, event_type: &str, data: Value) {
+    fn emit(&self, event_type: &str, mut data: Value) {
+        if let (Some(repo), Some(d)) = (self.deps.scope.repo(), data.as_object_mut()) {
+            d.insert("repo".into(), json!(repo));
+        }
         self.ctx.emit(
             event_type,
             Some(self.run_id),
@@ -1102,8 +1105,12 @@ impl Round<'_> {
             .and_then(|iid| self.deps.gitlab.mr_title(iid))
             .map(|t| format!(" \u{201c}{}\u{201d}", crate::issue_runner::slack_text(&t)))
             .unwrap_or_default();
+        let whose = self.deps.scope.repo().map_or_else(
+            || "the merge request".to_string(),
+            |r| format!("{r}'s merge request"),
+        );
         (self.deps.notifier)(&format!(
-            "{link}: a review thread on the merge request{mr} needs you ({reason}). Nothing was posted; decide in LoopX under Needs you."
+            "{link}: a review thread on {whose}{mr} needs you ({reason}). Nothing was posted; decide in LoopX under Needs you."
         ));
         ThreadEnd::NeedsYou
     }
@@ -2808,6 +2815,30 @@ mod tests {
         assert!(
             plan_prompt.contains("`out_of_scope` to `true`"),
             "{plan_prompt}"
+        );
+    }
+
+    #[test]
+    fn a_linked_rounds_events_and_slack_message_name_the_repository() {
+        let h = H::new();
+        h.plans.borrow_mut().push_back(plan("change_code", 60));
+        let mut deps = h.deps();
+        deps.scope = RoundScope::Linked {
+            repo: "camp".into(),
+            contract: String::new(),
+        };
+        run_round(&h.ctx, "r1", "web", "7", &h.definition, &deps);
+        let planned = h.events("mr_feedback.planned");
+        assert!(!planned.is_empty());
+        assert!(
+            planned.iter().all(|e| e["data"]["repo"] == "camp"),
+            "{planned:?}"
+        );
+        let log = h.log.borrow();
+        assert!(
+            log.notified[0].contains("camp's merge request"),
+            "{}",
+            log.notified[0]
         );
     }
 

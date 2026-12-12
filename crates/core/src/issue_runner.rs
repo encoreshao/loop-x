@@ -4647,7 +4647,7 @@ fn run_mr_feedback_round(
         outcome
     }));
     let home = match ran {
-        Ok(Ok(outcome)) => report_round(ctx, run_id, alias, issue_iid, &outcome),
+        Ok(Ok(outcome)) => report_round(ctx, run_id, alias, issue_iid, None, &outcome),
         Ok(Err(e)) => {
             ctx.log(&format!("{label}: not run: {e}"));
             None
@@ -4721,7 +4721,9 @@ fn linked_feedback_rounds(
                 Ok::<_, String>(outcome)
             }));
             match ran {
-                Ok(Ok(outcome)) => report_round(ctx, run_id, home, issue_iid, &outcome),
+                Ok(Ok(outcome)) => {
+                    report_round(ctx, run_id, home, issue_iid, Some(&repo.alias), &outcome)
+                }
                 Ok(Err(e)) => {
                     ctx.log(&format!("{label}: not run: {e}"));
                     None
@@ -4847,6 +4849,7 @@ fn report_round(
     run_id: &str,
     alias: &str,
     issue_iid: &str,
+    repo: Option<&str>,
     outcome: &crate::mr_feedback::RoundOutcome,
 ) -> Option<Option<f64>> {
     let crate::mr_feedback::RoundOutcome::Processed {
@@ -4859,9 +4862,19 @@ fn report_round(
         return None;
     };
     let cost = cost_usd.map_or_else(|| "unknown".to_string(), |c| format!("${c:.2}"));
+    let scope = repo.map(|r| format!(" ({r})")).unwrap_or_default();
     ctx.log(&format!(
-        "mr feedback {alias} #{issue_iid}: {answered} answered, {changed} changed, {needs_you} need you (cost {cost})"
+        "mr feedback {alias} #{issue_iid}{scope}: {answered} answered, {changed} changed, {needs_you} need you (cost {cost})"
     ));
+    let mut data = json!({
+        "answered": answered,
+        "changed": changed,
+        "needs_you": needs_you,
+        "cost_usd": cost_usd,
+    });
+    if let Some(repo) = repo {
+        data["repo"] = json!(repo);
+    }
     ctx.emit(
         "mr_feedback.round_completed",
         Some(run_id),
@@ -4869,12 +4882,7 @@ fn report_round(
             issue_run_id: Some(format!("{run_id}_{alias}_{issue_iid}")),
             project: Some(alias.to_string()),
             issue_iid: issue_iid.parse().ok(),
-            data: Some(json!({
-                "answered": answered,
-                "changed": changed,
-                "needs_you": needs_you,
-                "cost_usd": cost_usd,
-            })),
+            data: Some(data),
         },
     );
     Some(cost_usd)
@@ -9889,15 +9897,15 @@ mod tests {
             cost_usd,
         };
         assert_eq!(
-            report_round(&ctx, "r1", "web", "7", &processed(Some(0.25))),
+            report_round(&ctx, "r1", "web", "7", None, &processed(Some(0.25))),
             Some(Some(0.25))
         );
         assert_eq!(
-            report_round(&ctx, "r1", "web", "7", &processed(None)),
+            report_round(&ctx, "r1", "web", "7", None, &processed(None)),
             Some(None)
         );
         assert_eq!(
-            report_round(&ctx, "r1", "web", "7", &RoundOutcome::Skipped),
+            report_round(&ctx, "r1", "web", "7", None, &RoundOutcome::Skipped),
             None
         );
         let events: Vec<Value> = std::fs::read_dir(d.path().join("events"))
@@ -9910,6 +9918,13 @@ mod tests {
         assert_eq!(events[0]["data"]["cost_usd"], json!(0.25));
         assert_eq!(events[0]["data"]["answered"], json!(1));
         assert_eq!(events[1]["data"]["cost_usd"], Value::Null);
+        assert!(
+            events[0]["data"].get("repo").is_none(),
+            "the home round names no repo"
+        );
+        report_round(&ctx, "r1", "web", "7", Some("camp"), &processed(None));
+        let log = std::fs::read_to_string(d.path().join("log")).unwrap();
+        assert!(log.contains("mr feedback web #7 (camp):"), "{log}");
     }
 
     #[test]
