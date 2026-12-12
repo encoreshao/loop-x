@@ -177,6 +177,16 @@ impl RoundScope {
     }
 }
 
+/// The number of a merge request from its URL (`.../-/merge_requests/<n>`).
+pub fn mr_iid_of(url: &str) -> Option<i64> {
+    url.split("/merge_requests/")
+        .nth(1)?
+        .split(['/', '?', '#'])
+        .next()?
+        .parse()
+        .ok()
+}
+
 /// The old MR-note path's watermark in an issue's cache.
 pub fn mr_watermark(cache: &Value) -> Option<i64> {
     let v = cache.pointer("/_notes/loop_last_seen_mr_note_id")?;
@@ -1827,10 +1837,15 @@ pub struct GitWorkspace {
     pub target_branch: String,
     pub issue_iid: String,
     pub worktree_root: String,
+    /// A linked repository of another project's issue: (home alias, claimed branch).
+    pub linked: Option<(String, String)>,
 }
 
 impl GitWorkspace {
     fn find_branch(&self) -> String {
+        if let Some((_, branch)) = &self.linked {
+            return branch.clone();
+        }
         let found = crate::worktree::find_issue_branch(&self.local_path, &self.issue_iid)
             .ok()
             .flatten()
@@ -1845,6 +1860,14 @@ impl GitWorkspace {
     }
 
     fn worktree(&self) -> PathBuf {
+        if let Some((home, _)) = &self.linked {
+            return PathBuf::from(crate::worktree::linked_worktree_path(
+                &self.local_path,
+                home,
+                &self.issue_iid,
+                &self.worktree_root,
+            ));
+        }
         PathBuf::from(crate::worktree::worktree_path(
             &self.local_path,
             &self.issue_iid,
@@ -1913,10 +1936,23 @@ impl Workspace for GitWorkspace {
     }
 
     fn ensure(&self) -> Result<PathBuf, String> {
-        let wt =
-            crate::worktree::reuse_worktree(&self.local_path, &self.issue_iid, &self.worktree_root)
-                .map(PathBuf::from)
-                .map_err(|f| f.message)?;
+        let wt = match &self.linked {
+            Some((home, _)) => crate::worktree::new_linked_worktree(
+                &self.local_path,
+                &self.target_branch,
+                home,
+                &self.issue_iid,
+                &self.worktree_root,
+            )
+            .map(|(path, _)| PathBuf::from(path)),
+            None => crate::worktree::reuse_worktree(
+                &self.local_path,
+                &self.issue_iid,
+                &self.worktree_root,
+            )
+            .map(PathBuf::from),
+        }
+        .map_err(|f| f.message)?;
         let (on, branch) = (
             git_ok(
                 &wt.display().to_string(),
@@ -2012,6 +2048,8 @@ impl Workspace for GitWorkspace {
 pub struct RealMrGitlab {
     pub project_id: String,
     pub instance: Option<String>,
+    /// The merge request, when it is known (a linked repository's, from the link state).
+    pub mr: Option<i64>,
 }
 
 impl RealMrGitlab {
@@ -2034,6 +2072,9 @@ impl RealMrGitlab {
 
 impl MrGitlab for RealMrGitlab {
     fn find_mr(&self, issue_iid: i64) -> Result<Option<i64>, String> {
+        if self.mr.is_some() {
+            return Ok(self.mr);
+        }
         let client = self.client()?;
         let mut first = None;
         let skip = crate::linked_branches::claimed_for_project(
@@ -2191,6 +2232,7 @@ impl RoundDeps {
             gitlab: Box::new(RealMrGitlab {
                 project_id,
                 instance,
+                mr: None,
             }),
             invoke,
             pusher: Box::new(crate::issue_runner::real_pusher),
@@ -2209,11 +2251,90 @@ impl RoundDeps {
                 target_branch: text("target_branch"),
                 issue_iid: issue_iid.to_string(),
                 worktree_root,
+                linked: None,
             }),
             project,
             seen_mr_note,
             scope: RoundScope::Home,
         }))
+    }
+
+    /// The round's dependencies for one linked repository's merge request of
+    /// `home`'s issue: that project's GitLab, merge request, worktree on the
+    /// claimed branch and checks; the agent calls and Slack stay the home issue's.
+    pub fn real_linked(
+        ctx: &RunCtx,
+        home: &str,
+        issue_iid: &str,
+        repo: &crate::link_state::RepoState,
+        contract: &str,
+        definition: &LoopDefinition,
+    ) -> Result<Option<RoundDeps>, String> {
+        let Some(mr) = repo.mr_url.as_deref().and_then(mr_iid_of) else {
+            return Ok(None);
+        };
+        let Some(mut deps) = Self::real(ctx, home, issue_iid, definition)? else {
+            return Ok(None);
+        };
+        let config = crate::config::Config::load(&crate::issue_runner::project_config_path(ctx))
+            .map_err(|e| e.to_string())?;
+        let project = config.project(&repo.alias).map_err(|e| e.to_string())?;
+        if crate::hosted::is_hosted(&project) {
+            return Ok(None);
+        }
+        let text = |k: &str| {
+            project
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        };
+        let worktree_root = config.worktree_root().map_err(|e| e.to_string())?;
+        let work_dir = PathBuf::from(crate::worktree::linked_worktree_path(
+            &text("local_path"),
+            home,
+            issue_iid,
+            &worktree_root,
+        ));
+        deps.gitlab = Box::new(RealMrGitlab {
+            project_id: text("project_id"),
+            instance: project
+                .get("instance")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            mr: Some(mr),
+        });
+        deps.workspace = Box::new(GitWorkspace {
+            local_path: text("local_path"),
+            target_branch: text("target_branch"),
+            issue_iid: issue_iid.to_string(),
+            worktree_root,
+            linked: Some((home.to_string(), repo.branch.clone())),
+        });
+        deps.verify = {
+            let (alias, iid) = (repo.alias.clone(), issue_iid.to_string());
+            let (config_path, definition) = (ctx.config_path.clone(), definition.clone());
+            let timeout = definition.stop_conditions.max_runtime_minutes * 60.0;
+            Box::new(move |handoff: &Path| {
+                use crate::loop_verifiers::{ProjectCommandsVerifier, Verifier};
+                ProjectCommandsVerifier::new("project_commands", &alias, &iid, timeout)
+                    .with_handoff_path(Some(handoff.to_path_buf()))
+                    .with_config_path(config_path.clone())
+                    .with_work_dir(work_dir.clone())
+                    .verify(&crate::loop_runtime::LoopContext {
+                        iteration: 1,
+                        definition: &definition,
+                        previous: None,
+                    })
+            })
+        };
+        deps.project = project;
+        deps.seen_mr_note = None;
+        deps.scope = RoundScope::Linked {
+            repo: repo.alias.clone(),
+            contract: contract.to_string(),
+        };
+        Ok(Some(deps))
     }
 }
 
@@ -3542,6 +3663,57 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_git_workspace_uses_the_claimed_branch_and_the_linked_worktree() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        let origin = p.join("origin.git");
+        sh(
+            p,
+            &[
+                "init",
+                "-q",
+                "--bare",
+                "-b",
+                "main",
+                &origin.display().to_string(),
+            ],
+        );
+        sh(p, &["clone", "-q", &origin.display().to_string(), "camp"]);
+        let repo = p.join("camp");
+        sh(&repo, &["checkout", "-q", "-b", "main"]);
+        commit(&repo, "a.txt", "1");
+        sh(&repo, &["push", "-q", "origin", "main"]);
+        // camp's own issue #7 has a branch the linked round must never use.
+        sh(&repo, &["branch", "feature#7-own"]);
+        let repo_s = repo.display().to_string();
+        let claim = crate::linked_branches::Claim {
+            branch: "feature#7-feed".into(),
+            home: "web".into(),
+            iid: "7".into(),
+        };
+        crate::worktree::claim_linked_branch(&repo_s, &claim).unwrap();
+        let root = p.join("wt").display().to_string();
+        let (made, _) =
+            crate::worktree::new_linked_worktree(&repo_s, "main", "web", "7", &root).unwrap();
+        let fix = commit(Path::new(&made), "b.txt", "linked fix");
+        sh(&repo, &["push", "-q", "origin", "feature#7-feed"]);
+        let ws = GitWorkspace {
+            local_path: repo_s,
+            target_branch: "main".into(),
+            issue_iid: "7".into(),
+            worktree_root: root,
+            linked: Some(("web".into(), "feature#7-feed".into())),
+        };
+        assert_eq!(ws.branch(), "feature#7-feed");
+        assert_eq!(ws.sync(), Ok(Branch::InSync(fix)));
+        assert_eq!(ws.ensure().unwrap(), PathBuf::from(&made));
+        assert_eq!(
+            ws.snapshot().unwrap().worktree.unwrap().0,
+            PathBuf::from(&made)
+        );
+    }
+
+    #[test]
     fn git_workspace_tracks_the_branch_rolls_back_and_spots_a_foreign_push() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path();
@@ -3574,6 +3746,7 @@ mod tests {
             target_branch: "main".into(),
             issue_iid: "7".into(),
             worktree_root: p.join("wt").display().to_string(),
+            linked: None,
         };
         assert_eq!(ws.sync(), Ok(Branch::InSync(pushed.clone())));
         let before = ws.snapshot().unwrap();

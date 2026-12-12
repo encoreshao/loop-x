@@ -555,6 +555,11 @@ fn prepare_linked_plan(
             r.work_dir = Some(dir);
         }
     }
+    state.contract = plan
+        .get("contract")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     crate::link_state::save(l.memory_root, &state).map_err(|e| ("linked_prepare_failed", e))?;
     crate::linked_run::check_linked_plan(&plan, &state).map_err(|e| ("linked_plan_invalid", e))?;
     Ok(plan)
@@ -1047,6 +1052,10 @@ mod tests {
             .unwrap();
         let wt = state.repo("camp").unwrap().work_dir.clone().unwrap();
         assert!(Path::new(&wt).join("fix.py").exists());
+        assert_eq!(
+            state.contract, "items carry a tag",
+            "kept for the feedback rounds"
+        );
         assert_eq!(
             read_json(&camp_handoff(&f)).unwrap()["tester"]["verdict"],
             "pass"

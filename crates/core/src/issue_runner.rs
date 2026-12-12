@@ -4645,7 +4645,7 @@ fn run_mr_feedback_round(
         }
         outcome
     }));
-    match ran {
+    let home = match ran {
         Ok(Ok(outcome)) => report_round(ctx, run_id, alias, issue_iid, &outcome),
         Ok(Err(e)) => {
             ctx.log(&format!("{label}: not run: {e}"));
@@ -4657,7 +4657,80 @@ fn run_mr_feedback_round(
             ));
             None
         }
+    };
+    linked_feedback_rounds(ctx, run_id, alias, issue_iid, definition)
+        .into_iter()
+        .fold(home, add_round_cost)
+}
+
+/// Two rounds' costs as [`report_round`] gives them: `None` when neither ran,
+/// unknown when either cost is.
+fn add_round_cost(a: Option<Option<f64>>, b: Option<Option<f64>>) -> Option<Option<f64>> {
+    match (a, b) {
+        (None, x) | (x, None) => x,
+        (Some(Some(x)), Some(Some(y))) => Some(Some(x + y)),
+        _ => Some(None),
     }
+}
+
+/// One feedback round per open merge request of a linked issue's other
+/// repositories, each with its own records; a failure is logged and the
+/// others go on.
+fn linked_feedback_rounds(
+    ctx: &RunCtx,
+    run_id: &str,
+    home: &str,
+    issue_iid: &str,
+    definition: &LoopDefinition,
+) -> Vec<Option<Option<f64>>> {
+    use crate::mr_feedback::{run_round, RoundDeps, RoundOutcome};
+    let memory_root = spec_memory_root(ctx);
+    let Ok(Some(state)) = crate::link_state::load(&memory_root, home, issue_iid) else {
+        return Vec::new();
+    };
+    crate::linked_run::feedback_targets(&state, Some(&memory_root))
+        .into_iter()
+        .map(|repo| {
+            let label = format!("mr feedback {home} #{issue_iid} ({})", repo.alias);
+            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let deps = RoundDeps::real_linked(
+                    ctx,
+                    home,
+                    issue_iid,
+                    &repo,
+                    &state.contract,
+                    definition,
+                )?;
+                let outcome = deps.map_or(RoundOutcome::Skipped, |deps| {
+                    run_round(ctx, run_id, home, issue_iid, definition, &deps)
+                });
+                if let (RoundOutcome::Processed { .. }, Ok(iid)) = (&outcome, issue_iid.parse()) {
+                    crate::mr_watch::after_round_for(
+                        ctx,
+                        run_id,
+                        home,
+                        iid,
+                        Some(&repo.alias),
+                        crate::mr_watch::Limits::of(definition),
+                    );
+                }
+                Ok::<_, String>(outcome)
+            }));
+            match ran {
+                Ok(Ok(outcome)) => report_round(ctx, run_id, home, issue_iid, &outcome),
+                Ok(Err(e)) => {
+                    ctx.log(&format!("{label}: not run: {e}"));
+                    None
+                }
+                Err(_) => {
+                    ctx.log(&format!(
+                        "{label}: stopped unexpectedly; the issue run goes on"
+                    ));
+                    None
+                }
+            }
+        })
+        .collect()
 }
 
 /// [`crate::mr_watch::check`] with the real dependencies: whether the merge
@@ -5328,8 +5401,7 @@ fn issue_branch_finished(
 }
 
 fn mr_iid_of(url: &str) -> Option<i64> {
-    let (_, tail) = url.rsplit_once("/merge_requests/")?;
-    tail.trim_end_matches('/').parse().ok()
+    crate::mr_feedback::mr_iid_of(url)
 }
 
 /// The merge request state of a linked repository, through its GitLab project.
@@ -7480,6 +7552,18 @@ mod tests {
             &mut |l| log.push(l.to_string())
         ));
         assert!(log.is_empty());
+    }
+
+    #[test]
+    fn linked_round_costs_add_to_the_home_rounds() {
+        assert_eq!(add_round_cost(None, None), None);
+        assert_eq!(add_round_cost(Some(Some(0.5)), None), Some(Some(0.5)));
+        assert_eq!(add_round_cost(None, Some(Some(0.25))), Some(Some(0.25)));
+        assert_eq!(
+            add_round_cost(Some(Some(0.5)), Some(Some(0.25))),
+            Some(Some(0.75))
+        );
+        assert_eq!(add_round_cost(Some(Some(0.5)), Some(None)), Some(None));
     }
 
     #[test]

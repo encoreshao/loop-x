@@ -37,6 +37,9 @@ pub struct LinkState {
     pub home: String,
     pub iid: String,
     pub repos: Vec<RepoState>,
+    /// The planner's shared contract, for the feedback rounds on the merge requests.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub contract: String,
 }
 
 pub fn path(memory_root: &Path, home: &str, iid: &str) -> PathBuf {
@@ -82,6 +85,7 @@ impl LinkState {
             home: home.to_string(),
             iid: iid.to_string(),
             repos: vec![planned(home, branch)],
+            contract: String::new(),
         };
         state.reconcile(linked);
         state

@@ -179,12 +179,17 @@ struct Scope<'a> {
     run_id: &'a str,
     alias: &'a str,
     iid: i64,
+    /// A linked repository's merge request of the issue, else the home one.
+    repo: Option<&'a str>,
 }
 
 impl Scope<'_> {
     fn log(&self, text: &str) {
-        self.ctx
-            .log(&format!("mr watch {} #{}: {text}", self.alias, self.iid));
+        let repo = self.repo.map(|r| format!(" ({r})")).unwrap_or_default();
+        self.ctx.log(&format!(
+            "mr watch {} #{}{repo}: {text}",
+            self.alias, self.iid
+        ));
     }
 
     fn emit(&self, event_type: &str, data: Value) {
@@ -201,7 +206,12 @@ impl Scope<'_> {
     }
 
     fn save(&self, w: &Watch) {
-        if let Err(e) = w.save(self.alias, self.iid, self.ctx.memory_root.as_deref()) {
+        if let Err(e) = w.save_for(
+            self.alias,
+            self.iid,
+            self.repo,
+            self.ctx.memory_root.as_deref(),
+        ) {
             self.log(&format!("saving the watch failed: {e}"));
         }
     }
@@ -221,6 +231,9 @@ impl Scope<'_> {
         });
         if let (Some(d), Value::Object(e)) = (data.as_object_mut(), extra) {
             d.extend(e);
+        }
+        if let Some(repo) = self.repo {
+            data["repo"] = json!(repo);
         }
         self.log(&format!("needs you: {reason}"));
         self.emit(EVENT_NEEDS_YOU, data.clone());
@@ -248,6 +261,7 @@ pub fn check(
         run_id,
         alias,
         iid: issue_iid,
+        repo: None,
     };
     let mut w = Watch::load(alias, issue_iid, ctx.memory_root.as_deref());
     if let Some(why) = &w.stopped {
@@ -353,13 +367,26 @@ fn conflict(s: &Scope, w: &mut Watch, deps: &WatchDeps, mr: &MrView) {
 /// Counts a review round that did work; the one that reaches the limit
 /// ends the watch.
 pub fn after_round(ctx: &RunCtx, run_id: &str, alias: &str, issue_iid: i64, limits: Limits) {
+    after_round_for(ctx, run_id, alias, issue_iid, None, limits);
+}
+
+/// [`after_round`] for one linked repository's merge request (`repo`), or the home one.
+pub fn after_round_for(
+    ctx: &RunCtx,
+    run_id: &str,
+    alias: &str,
+    issue_iid: i64,
+    repo: Option<&str>,
+    limits: Limits,
+) {
     let s = Scope {
         ctx,
         run_id,
         alias,
         iid: issue_iid,
+        repo,
     };
-    let mut w = Watch::load(alias, issue_iid, ctx.memory_root.as_deref());
+    let mut w = Watch::load_for(alias, issue_iid, repo, ctx.memory_root.as_deref());
     w.review_wakes += 1;
     if w.review_wakes >= limits.review_wakes && w.stopped.is_none() {
         w.stopped = Some("review_limit".into());
@@ -369,6 +396,18 @@ pub fn after_round(ctx: &RunCtx, run_id: &str, alias: &str, issue_iid: i64, limi
     s.save(&w);
 }
 
+/// Whether the watch of this merge request stopped, so its rounds wait for the user.
+pub fn held_for(
+    alias: &str,
+    issue_iid: i64,
+    repo: Option<&str>,
+    memory_root: Option<&Path>,
+) -> bool {
+    Watch::load_for(alias, issue_iid, repo, memory_root)
+        .stopped
+        .is_some()
+}
+
 /// Starts a stopped watch again with fresh counts.
 pub fn resume(
     alias: &str,
@@ -376,7 +415,18 @@ pub fn resume(
     memory_root: Option<&Path>,
     events_dir: Option<&Path>,
 ) -> Result<(), String> {
-    let w = Watch::load(alias, issue_iid, memory_root);
+    resume_for(alias, issue_iid, None, memory_root, events_dir)
+}
+
+/// [`resume`] for one linked repository's merge request (`repo`), or the home one.
+pub fn resume_for(
+    alias: &str,
+    issue_iid: i64,
+    repo: Option<&str>,
+    memory_root: Option<&Path>,
+    events_dir: Option<&Path>,
+) -> Result<(), String> {
+    let w = Watch::load_for(alias, issue_iid, repo, memory_root);
     let fresh = Watch {
         mr_iid: w.mr_iid,
         mr_web_url: w.mr_web_url,
@@ -384,7 +434,7 @@ pub fn resume(
         ..Watch::default()
     };
     fresh
-        .save(alias, issue_iid, memory_root)
+        .save_for(alias, issue_iid, repo, memory_root)
         .map_err(|e| e.to_string())?;
     crate::events::emit(
         EVENT_RESUMED,
@@ -590,6 +640,7 @@ impl WatchDeps {
         };
         Ok(Some(WatchDeps {
             gitlab: Box::new(crate::mr_feedback::RealMrGitlab {
+                mr: None,
                 project_id,
                 instance: project
                     .get("instance")
@@ -602,6 +653,7 @@ impl WatchDeps {
                     target_branch: text("target_branch"),
                     issue_iid: issue_iid.to_string(),
                     worktree_root: config.worktree_root().map_err(|e| e.to_string())?,
+                    linked: None,
                 },
                 verify,
             }),
@@ -905,6 +957,24 @@ mod tests {
     }
 
     #[test]
+    fn a_linked_merge_request_counts_its_own_review_rounds() {
+        let h = H::new();
+        for _ in 0..3 {
+            after_round_for(&h.ctx, "r1", "p", 7, Some("camp"), LIMITS);
+        }
+        let root = h.ctx.memory_root.as_deref();
+        let camp = Watch::load_for("p", 7, Some("camp"), root);
+        assert_eq!(camp.stopped.as_deref(), Some("review_limit"));
+        assert!(held_for("p", 7, Some("camp"), root));
+        assert_eq!(
+            Watch::load("p", 7, root).review_wakes,
+            0,
+            "the home watch is untouched"
+        );
+        assert!(!held_for("p", 7, None, root));
+    }
+
+    #[test]
     fn a_new_merge_request_starts_a_fresh_watch() {
         let h = H::new();
         h.check();
@@ -1031,6 +1101,7 @@ mod tests {
                 target_branch: "main".into(),
                 issue_iid: "7".into(),
                 worktree_root: r.p.join("wt").display().to_string(),
+                linked: None,
             },
             verify,
         }

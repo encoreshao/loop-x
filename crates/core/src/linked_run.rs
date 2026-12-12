@@ -520,6 +520,23 @@ pub fn sweep_linked_sets(
     }
 }
 
+/// The linked repositories whose merge request gets a feedback round: open,
+/// with a known URL, and a watch that has not stopped.
+pub fn feedback_targets(
+    state: &LinkState,
+    memory_root: Option<&Path>,
+) -> Vec<crate::link_state::RepoState> {
+    let iid: i64 = state.iid.parse().unwrap_or(0);
+    state
+        .repos
+        .iter()
+        .filter(|r| r.alias != state.home)
+        .filter(|r| r.status == RepoStatus::MrOpened && r.mr_url.is_some())
+        .filter(|r| !crate::mr_watch::held_for(&state.home, iid, Some(&r.alias), memory_root))
+        .cloned()
+        .collect()
+}
+
 /// The secret scan of one linked repository's worktree, named `security_scan:<alias>`.
 pub fn security_check(
     alias: &str,
@@ -1357,5 +1374,54 @@ mod tests {
             crate::loop_verifiers::Verifier::name(&check),
             "security_scan:camp"
         );
+    }
+
+    #[test]
+    fn feedback_rounds_go_to_open_linked_merge_requests_whose_watch_runs() {
+        let d = tempfile::tempdir().unwrap();
+        let mut st = LinkState::new(
+            "web",
+            "7",
+            "feature#7-x",
+            &["camp".into(), "api".into(), "ops".into()],
+        );
+        for (alias, status, url) in [
+            (
+                "web",
+                RepoStatus::MrOpened,
+                Some("https://g/web/-/merge_requests/1"),
+            ),
+            (
+                "camp",
+                RepoStatus::MrOpened,
+                Some("https://g/camp/-/merge_requests/5"),
+            ),
+            (
+                "api",
+                RepoStatus::Merged,
+                Some("https://g/api/-/merge_requests/2"),
+            ),
+            (
+                "ops",
+                RepoStatus::MrOpened,
+                Some("https://g/ops/-/merge_requests/3"),
+            ),
+        ] {
+            let r = st.repo_mut(alias).unwrap();
+            r.status = status;
+            r.mr_url = url.map(str::to_owned);
+        }
+        let stopped = crate::mr_watch::Watch {
+            stopped: Some("review_limit".into()),
+            ..Default::default()
+        };
+        stopped
+            .save_for("web", 7, Some("ops"), Some(d.path()))
+            .unwrap();
+        let targets: Vec<String> = feedback_targets(&st, Some(d.path()))
+            .into_iter()
+            .map(|r| r.alias)
+            .collect();
+        assert_eq!(targets, ["camp"]);
     }
 }

@@ -811,11 +811,11 @@ fn post_restore(ctx: &UiCtx) -> UiResponse {
 /// Starts a stopped merge request watch again (`mr_watch:<alias>#<iid>:<key>`).
 fn post_mr_watch(ctx: &UiCtx) -> UiResponse {
     let id = ctx.form().first("id").unwrap_or("").to_string();
-    let Some((alias, iid)) = parse_watch_id(&id) else {
+    let Some((alias, iid, repo)) = parse_watch_id(&id) else {
         return UiResponse::flash_redirect(false, &ctx.t("That item is no longer there."), PATH);
     };
     let memory = memory_root(ctx.state);
-    match loopx_core::mr_watch::resume(&alias, iid, Some(&memory), Some(&ctx.state.events_dir)) {
+    match loopx_core::mr_watch::resume_for(&alias, iid, repo.as_deref(), Some(&memory), Some(&ctx.state.events_dir)) {
         Ok(()) => UiResponse::flash_redirect(
             true,
             &ctx.t("The loop watches the merge request again from its next run."),
@@ -825,22 +825,35 @@ fn post_mr_watch(ctx: &UiCtx) -> UiResponse {
     }
 }
 
-fn parse_watch_id(id: &str) -> Option<(String, i64)> {
+fn parse_watch_id(id: &str) -> Option<(String, i64, Option<String>)> {
     let rest = id.strip_prefix("mr_watch:")?;
     let (alias, rest) = rest.rsplit_once('#')?;
-    let iid = rest.split(':').next()?.parse().ok()?;
-    let alias_ok = !alias.is_empty() && alias != "." && alias != ".." && !alias.contains(['/', '\\']);
-    alias_ok.then(|| (alias.to_string(), iid))
+    let (iid, repo) = parse_scoped_iid(rest.split(':').next()?)?;
+    folder_name(alias).then(|| (alias.to_string(), iid, repo))
 }
 
-/// `mr_thread:<alias>:<iid>:<discussion id>`.
-fn parse_thread_id(id: &str) -> Option<(String, i64, String)> {
+/// A name usable as one path component: not empty, `.`, `..` or holding a slash.
+fn folder_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
+}
+
+/// `<iid>` or `<iid>.<repo>`, the form item ids carry for a linked repository.
+fn parse_scoped_iid(text: &str) -> Option<(i64, Option<String>)> {
+    match text.split_once('.') {
+        Some((iid, repo)) if folder_name(repo) => Some((iid.parse().ok()?, Some(repo.to_string()))),
+        Some(_) => None,
+        None => Some((text.parse().ok()?, None)),
+    }
+}
+
+/// `mr_thread:<alias>:<iid>[.<repo>]:<discussion id>`.
+fn parse_thread_id(id: &str) -> Option<(String, i64, Option<String>, String)> {
     let rest = id.strip_prefix("mr_thread:")?;
     let mut parts = rest.rsplitn(3, ':');
     let discussion = parts.next().filter(|d| !d.is_empty())?;
-    let iid = parts.next()?.parse().ok()?;
+    let (iid, repo) = parse_scoped_iid(parts.next()?)?;
     let alias = parts.next().filter(|a| !a.is_empty())?;
-    Some((alias.to_string(), iid, discussion.to_string()))
+    Some((alias.to_string(), iid, repo, discussion.to_string()))
 }
 
 /// `spec:<alias>:<iid>`, with an alias that names a folder and a numeric iid.
@@ -901,13 +914,47 @@ fn thread_deps(
     definition: &LoopDefinition,
     alias: &str,
     iid: i64,
+    repo: Option<&str>,
 ) -> Result<RoundDeps, String> {
+    round_deps(state.mr_feedback_deps.as_ref(), ctx, definition, alias, iid, repo)?
+        .ok_or_else(|| format!("{alias} has no GitLab merge request to act on"))
+}
+
+/// The round's dependencies for the home merge request, or for one linked
+/// repository's (`repo`), whose link state names its merge request and contract.
+fn round_deps(
+    factory: Option<&crate::ui::state::MrFeedbackDeps>,
+    ctx: &RunCtx,
+    definition: &LoopDefinition,
+    alias: &str,
+    iid: i64,
+    repo: Option<&str>,
+) -> Result<Option<RoundDeps>, String> {
     let iid = iid.to_string();
-    let deps = match &state.mr_feedback_deps {
-        Some(f) => f(ctx, definition, alias, &iid),
-        None => RoundDeps::real(ctx, alias, &iid, definition),
+    let Some(repo) = repo else {
+        return match factory {
+            Some(f) => f(ctx, definition, alias, &iid),
+            None => RoundDeps::real(ctx, alias, &iid, definition),
+        };
     };
-    deps?.ok_or_else(|| format!("{alias} has no GitLab merge request to act on"))
+    let memory = ctx.memory_root.clone().unwrap_or_default();
+    let state = loopx_core::link_state::load(&memory, alias, &iid)?;
+    let contract = state.as_ref().map(|s| s.contract.clone()).unwrap_or_default();
+    match factory {
+        Some(f) => Ok(f(ctx, definition, alias, &iid)?.map(|mut deps| {
+            deps.scope = loopx_core::mr_feedback::RoundScope::Linked {
+                repo: repo.to_string(),
+                contract,
+            };
+            deps
+        })),
+        None => {
+            let Some(r) = state.as_ref().and_then(|s| s.repo(repo)) else {
+                return Err(format!("{alias} #{iid} has no linked project {repo}"));
+            };
+            RoundDeps::real_linked(ctx, alias, &iid, r, &contract, definition)
+        }
+    }
 }
 
 /// Approve, Post my reply, Plan again with my instructions, or Dismiss, for a
@@ -918,7 +965,7 @@ fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
     let form = ctx.form();
     let field = |k: &str| form.first(k).unwrap_or("").to_string();
     let fail = |message: &str| UiResponse::flash_redirect(false, message, PATH);
-    let Some((alias, iid, discussion)) = parse_thread_id(&field("id")) else {
+    let Some((alias, iid, repo, discussion)) = parse_thread_id(&field("id")) else {
         return fail(&ctx.t("That review thread is not waiting on you."));
     };
     let choice = match field("decision").as_str() {
@@ -929,7 +976,7 @@ fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
         _ => return fail(&ctx.t("Choose what to do with the thread.")),
     };
     let state = ctx.state;
-    let stored = IssueThreads::load(&alias, iid, Some(&memory_root(state)));
+    let stored = IssueThreads::load_for(&alias, iid, repo.as_deref(), Some(&memory_root(state)));
     let Some(thread) = stored.threads.get(&discussion).filter(|t| t.status == ThreadStatus::NeedsYou) else {
         return fail(&ctx.t("That review thread is not waiting on you."));
     };
@@ -964,11 +1011,7 @@ fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
         let spawned = std::thread::Builder::new()
             .name(format!("mr-decision-{alias}-{iid}"))
             .spawn(move || {
-                let iid_text = iid.to_string();
-                let deps = match &factory {
-                    Some(f) => f(&run, &definition, &alias, &iid_text),
-                    None => RoundDeps::real(&run, &alias, &iid_text, &definition),
-                };
+                let deps = round_deps(factory.as_ref(), &run, &definition, &alias, iid, repo.as_deref());
                 // decide_thread logs why a decision was not carried out.
                 if let Ok(Some(deps)) = deps {
                     let _ = decide_thread(&run, &definition, &alias, iid, &discussion, UserChoice::Approve, &deps);
@@ -988,7 +1031,7 @@ fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
         UserChoice::Instructions(_) => ctx.t("Instructions saved; the loop plans the thread again on its next run."),
         _ => ctx.t("Dismissed. The thread comes back only if someone writes in it again."),
     };
-    let result = thread_deps(state, &run, &definition, &alias, iid)
+    let result = thread_deps(state, &run, &definition, &alias, iid, repo.as_deref())
         .and_then(|deps| decide_thread(&run, &definition, &alias, iid, &discussion, choice, &deps));
     match result {
         Ok(()) => UiResponse::flash_redirect(true, &message, PATH),
@@ -1492,6 +1535,32 @@ mod tests {
         assert_eq!(thread(d.path()).status, ThreadStatus::Decided);
         assert!(replies.lock().unwrap().is_empty());
         assert!(get(&st, "/needs-you").contains("Nothing needs you right now."));
+    }
+
+    #[test]
+    fn a_linked_merge_requests_thread_is_decided_in_its_own_state() {
+        let d = tempfile::tempdir().unwrap();
+        let (st, replies) = thread_state(d.path());
+        save_thread(d.path(), "change_code");
+        let memory = d.path().join("memory");
+        std::fs::rename(memory.join("web/mr-threads/7.json"), memory.join("web/mr-threads/7.camp.json")).unwrap();
+        assert!(get(&st, "/needs-you").contains("value='mr_thread:web:7.camp:d1'"));
+        let body = "csrf_token=tok&id=mr_thread%3Aweb%3A7.camp%3Ad1&decision=dismiss";
+        let r = post(&st, "/needs-you/mr-thread", body);
+        assert!(r.header("location").unwrap_or_default().contains("ok=1"), "{:?}", r.header("location"));
+        let camp = IssueThreads::load_for("web", 7, Some("camp"), Some(&memory));
+        assert_eq!(camp.threads["d1"].status, ThreadStatus::Decided);
+        assert!(!memory.join("web/mr-threads/7.json").exists(), "the home state is not written");
+        assert!(replies.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn item_ids_with_a_path_for_a_repo_are_refused() {
+        assert_eq!(super::parse_thread_id("mr_thread:web:7.camp:d1"), Some(("web".into(), 7, Some("camp".into()), "d1".into())));
+        assert_eq!(super::parse_thread_id("mr_thread:web:7:d1"), Some(("web".into(), 7, None, "d1".into())));
+        assert_eq!(super::parse_thread_id("mr_thread:web:7.../x:d1"), None);
+        assert_eq!(super::parse_watch_id("mr_watch:web#7.camp:review_limit"), Some(("web".into(), 7, Some("camp".into()))));
+        assert_eq!(super::parse_watch_id("mr_watch:web#7..:review_limit"), None);
     }
 
     #[test]
