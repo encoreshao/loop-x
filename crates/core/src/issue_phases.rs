@@ -555,14 +555,22 @@ fn prepare_linked_plan(
             r.work_dir = Some(dir);
         }
     }
-    state.contract = plan
-        .get("contract")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    keep_contract(&mut state, &plan);
     crate::link_state::save(l.memory_root, &state).map_err(|e| ("linked_prepare_failed", e))?;
     crate::linked_run::check_linked_plan(&plan, &state).map_err(|e| ("linked_plan_invalid", e))?;
     Ok(plan)
+}
+
+/// Records the plan's contract for the feedback rounds; a plan without one
+/// leaves the saved contract as it was.
+fn keep_contract(state: &mut crate::link_state::LinkState, plan: &Value) {
+    if let Some(c) = plan
+        .get("contract")
+        .and_then(Value::as_str)
+        .filter(|c| !c.trim().is_empty())
+    {
+        state.contract = c.to_string();
+    }
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -759,6 +767,18 @@ mod tests {
     use super::*;
     use crate::issue_runner::InvokeMode;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn a_plan_without_a_contract_keeps_the_saved_one() {
+        let mut state =
+            crate::link_state::LinkState::new("web", "7", "feature#7-x", &["camp".into()]);
+        keep_contract(&mut state, &json!({"contract": "items carry a tag"}));
+        keep_contract(&mut state, &json!({"contract": ""}));
+        keep_contract(&mut state, &json!({}));
+        assert_eq!(state.contract, "items carry a tag");
+        keep_contract(&mut state, &json!({"contract": "items carry two tags"}));
+        assert_eq!(state.contract, "items carry two tags");
+    }
 
     fn sh_git(dir: &Path, args: &[&str]) {
         let s = Command::new("git")

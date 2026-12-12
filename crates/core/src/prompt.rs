@@ -369,6 +369,11 @@ pub fn mr_feedback_plan_linked(
     repo: &str,
     contract: &str,
 ) -> String {
+    let contract = if contract.trim().is_empty() {
+        "No contract was recorded for this issue. Treat a comment as changing the contract when it would change anything another repository of the set relies on: an endpoint, a payload or schema field, or a shared name."
+    } else {
+        contract
+    };
     format!(
         "{}\n<<<UNTRUSTED CONTRACT\n{contract}\n>>>",
         linked_md(
@@ -443,6 +448,15 @@ pub fn issue_tester(loop_dir: &Path, issue_iid: &str, plan: &Value, handoff: &Va
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn a_linked_plan_prompt_without_a_contract_says_none_was_recorded() {
+        let d = tempfile::tempdir().unwrap();
+        let with = mr_feedback_plan_linked(d.path(), "web", "7", "camp", "items carry a tag");
+        assert!(with.contains("items carry a tag") && !with.contains("No contract was recorded"));
+        let without = mr_feedback_plan_linked(d.path(), "web", "7", "camp", "  ");
+        assert!(without.contains("No contract was recorded"), "{without}");
+    }
 
     #[test]
     fn issue_phase_prompts_carry_their_inputs() {
