@@ -6051,15 +6051,20 @@ pub fn run_all_issues(
             if !enabled {
                 continue;
             }
-            if let Some(mr) = quiet_mr(ctx, &alias, &iid_text) {
-                ctx.log(&format!(
-                    "{alias} #{iid_text}: quiet, merge request !{mr} is under {} days old and nobody else has commented on the issue; only its review feedback is checked",
+            match quiet_verdict(ctx, &alias, &iid_text) {
+                crate::mr_quiet::Verdict::Quiet { mr_iid } => ctx.log(&format!(
+                    "{alias} #{iid_text}: quiet, merge request !{mr_iid} is under {} days old and nobody else has commented on the issue; only its review feedback is checked",
                     crate::mr_quiet::QUIET_DAYS
-                ));
-                quiet.push((alias.clone(), iid_text));
-                continue;
+                )),
+                crate::mr_quiet::Verdict::Escalated => ctx.log(&format!(
+                    "{alias} #{iid_text}: waiting on a person, it is labelled {NEEDS_HUMAN_LABEL} and nobody else has commented since the loop's last note; only its review feedback is checked"
+                )),
+                crate::mr_quiet::Verdict::Run => {
+                    todo.push((alias.clone(), issue));
+                    continue;
+                }
             }
-            todo.push((alias.clone(), issue));
+            quiet.push((alias.clone(), iid_text));
         }
     }
     let max_parallel = crate::concurrency_config::current().issues;
@@ -6363,11 +6368,24 @@ fn value_text_or_empty(v: &Value) -> String {
     value_text(v)
 }
 
-/// The open MR's iid when the issue is inside the quiet window after the loop
-/// opened its merge request (see [`crate::mr_quiet`]): neither a scheduled
-/// batch nor a manual run should start the agent. GitLab projects only; never
+/// Whether the agent should start on the issue (see [`crate::mr_quiet`]):
+/// `Quiet` inside the window after the loop opened its merge request (no
+/// batch and no manual run), `Escalated` while it waits on a person (no
+/// batch; a manual run or a timer still runs it). GitLab projects only; never
 /// under test fakes; any trouble means "run as usual".
-pub(crate) fn quiet_mr(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<i64> {
+pub(crate) fn quiet_verdict(
+    ctx: &RunCtx,
+    alias: &str,
+    issue_iid: &str,
+) -> crate::mr_quiet::Verdict {
+    quiet_verdict_inner(ctx, alias, issue_iid).unwrap_or(crate::mr_quiet::Verdict::Run)
+}
+
+fn quiet_verdict_inner(
+    ctx: &RunCtx,
+    alias: &str,
+    issue_iid: &str,
+) -> Option<crate::mr_quiet::Verdict> {
     if ctx.fakes.is_some() {
         return None;
     }
@@ -6391,16 +6409,13 @@ pub(crate) fn quiet_mr(ctx: &RunCtx, alias: &str, issue_iid: &str) -> Option<i64
             .and_then(|c| c.get("default").and_then(Value::as_str).map(str::to_owned))
             .filter(|n| !n.is_empty())
     })?;
-    match crate::mr_quiet::check(
+    Some(crate::mr_quiet::check(
         &project_id,
         instance.as_deref(),
         &cache_instance,
         issue_iid,
         &assignee,
-    ) {
-        crate::mr_quiet::Verdict::Quiet { mr_iid } => Some(mr_iid),
-        crate::mr_quiet::Verdict::Run => None,
-    }
+    ))
 }
 
 /// The issue's state, title and link from its tracker, or `None` when they
@@ -6486,7 +6501,7 @@ pub fn run_single_issue(
         ));
         return Ok(None);
     }
-    if let Some(mr) = quiet_mr(ctx, alias, issue_iid) {
+    if let crate::mr_quiet::Verdict::Quiet { mr_iid: mr } = quiet_verdict(ctx, alias, issue_iid) {
         let mode = InvokeMode::Single;
         if let Some(run) =
             quiet_feedback_run_real(ctx, run_id, alias, issue_iid, &definition, &mode)

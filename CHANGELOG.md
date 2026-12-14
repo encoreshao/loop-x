@@ -39,6 +39,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- GitLab issue loop: an issue it escalated (labelled `loop:needs-human`, for example a setup or verification failure) is no longer worked on again by every scheduled run, posting the same comment each time. It now waits until someone else comments on the issue, the label is removed, or you re-run it by hand; review comments on its merge request are still handled.
 - Issue loop: a task cut off by a Claude account's 5-hour or weekly limit now continues at once instead of waiting an hour. With automatic account switching on, the same session resumes on the next account with room, with its whole conversation; when no Claude account is left, the run moves to the fallback CLI with a handoff note. Before, the issue was put off until the next run and neither the account switch nor the fallback CLI ever ran for it.
 - Issue, review-thread and topic runs find `claude` installed in `~/.local/bin` or `~/.claude/local` (the old local install a shell alias points at) instead of failing with "could not start claude: No such file or directory" when the daemon's PATH lacks it.
 - Issue loop: when the agent reports a setup problem that is really Claude Code refusing its command (`cd <worktree> && git ...`, `git -C`, `env -C`), the loop now retries once by itself and tells the agent the form that runs, instead of labelling the issue `loop:needs-human`.

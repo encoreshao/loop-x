@@ -16,6 +16,9 @@ pub const QUIET_DAYS: i64 = 7;
 pub enum Verdict {
     /// Do nothing this run; the MR is `mr_iid`.
     Quiet { mr_iid: i64 },
+    /// The loop escalated the issue (`loop:needs-human`) and nobody else has
+    /// written on it since the loop's last note: a scheduled run leaves it alone.
+    Escalated,
     /// Run the issue as usual.
     Run,
 }
@@ -37,6 +40,9 @@ fn parse(t: Option<&Value>) -> Option<DateTime<Utc>> {
 /// `issue` is the synced issue cache (`notes`, `_notes`, and `loop_mr` with
 /// `iid` and `created_at`). Anything unclear is [`Verdict::Run`].
 pub fn verdict(issue: &Value, assignee: &str, now: DateTime<Utc>) -> Verdict {
+    if waiting_on_a_person(issue, assignee) {
+        return Verdict::Escalated;
+    }
     let Some(mr) = issue.get("loop_mr").filter(|m| m.is_object()) else {
         return Verdict::Run;
     };
@@ -66,6 +72,28 @@ pub fn verdict(issue: &Value, assignee: &str, now: DateTime<Utc>) -> Verdict {
     } else {
         Verdict::Quiet { mr_iid }
     }
+}
+
+fn waiting_on_a_person(issue: &Value, assignee: &str) -> bool {
+    let labelled = issue
+        .get("labels")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|l| l.as_str() == Some(crate::issue_runner::NEEDS_HUMAN_LABEL));
+    let notes: Vec<(bool, i64)> = issue
+        .get("notes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|n| n.get("system").and_then(Value::as_bool) != Some(true))
+        .map(|n| {
+            let ours = n.pointer("/author/username").and_then(Value::as_str) == Some(assignee);
+            (ours, id_of(n.get("id")))
+        })
+        .collect();
+    let last_ours = notes.iter().filter(|n| n.0).map(|n| n.1).max().unwrap_or(0);
+    labelled && !notes.iter().any(|&(ours, id)| !ours && id > last_ours)
 }
 
 /// Fetches the issue and its open loop MR, merges them into the local cache
@@ -170,6 +198,30 @@ mod tests {
             verdict(&issue(json!([n]), None), "me", now()),
             Verdict::Quiet { mr_iid: 7 }
         );
+    }
+
+    fn escalated(notes: Value) -> Value {
+        json!({"labels": ["bug", crate::issue_runner::NEEDS_HUMAN_LABEL], "notes": notes})
+    }
+
+    #[test]
+    fn an_escalated_issue_nobody_answered_waits() {
+        let mut assigned = note(1, "alice", "2026-11-06T09:00:00Z");
+        assigned["system"] = json!(true);
+        let i = escalated(json!([assigned, note(2, "me", "2026-11-06T10:00:00Z")]));
+        assert_eq!(verdict(&i, "me", now()), Verdict::Escalated);
+    }
+
+    #[test]
+    fn an_escalated_issue_runs_once_someone_else_replies_or_the_label_goes() {
+        let answered = escalated(json!([
+            note(2, "me", "2026-11-06T10:00:00Z"),
+            note(3, "alice", "2026-11-06T11:00:00Z")
+        ]));
+        assert_eq!(verdict(&answered, "me", now()), Verdict::Run);
+        let unlabelled =
+            json!({"labels": ["bug"], "notes": [note(2, "me", "2026-11-06T10:00:00Z")]});
+        assert_eq!(verdict(&unlabelled, "me", now()), Verdict::Run);
     }
 
     #[test]
