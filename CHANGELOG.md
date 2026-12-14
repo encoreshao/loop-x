@@ -11,6 +11,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-14
+
 ### Added
 
 - `loopx shared link`: every Claude account, Codex and Gemini share one set of instructions, skills, sessions and memory kept by LoopX, so you can switch account or AI tool and continue the same work (`claude --resume` works across Claude accounts). `loopx shared` shows where each lives, `loopx shared here` prints the task in progress (a `PROGRESS.md` every tool is told to keep current), the Claude session to resume and the saved memory for the current directory, and `loopx shared unlink` gives each tool its own copy again.
@@ -962,7 +964,8 @@ later releases list only what changed since the previous one.
 - `install.sh`, `uninstall.sh` and `setup.sh` with launchd agents and an
   optional nginx front end.
 
-[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.23.0...HEAD
+[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.24.0...HEAD
+[0.24.0]: https://github.com/encoreshao/loop-x/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/encoreshao/loop-x/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/encoreshao/loop-x/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/encoreshao/loop-x/compare/v0.20.0...v0.21.0
