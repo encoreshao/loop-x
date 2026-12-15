@@ -11,6 +11,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Fixed
+
+- Daily Digest lists only todos, issues and merge requests with activity since yesterday, not ones untouched for days, and says nothing about mail unless an Inbox Triage inbox is enabled.
+
 ## [0.24.0] - 2026-12-14
 
 ### Added

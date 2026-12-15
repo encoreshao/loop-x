@@ -125,6 +125,7 @@ impl DailyDigest {
     /// `collect(ctx, ...)`: the payload handed to the model.
     pub fn collect(&self, ctx: &LoopContext) -> Value {
         let yesterday = (local_now(ctx).date_naive() - Duration::days(1)).to_string();
+        let since = local_midnight(ctx, -1).with_timezone(&Utc);
         let mut accounts = Vec::new();
         for account in self.connectors.accounts_with_capability("issues") {
             let mut entry = Map::new();
@@ -138,7 +139,7 @@ impl DailyDigest {
                     if account.kind == "github" {
                         collect_github(conn.as_ref(), &yesterday)
                     } else {
-                        collect_gitlab(conn.as_ref())
+                        collect_gitlab(conn.as_ref(), since)
                     }
                 });
             match gathered {
@@ -172,10 +173,10 @@ impl DailyDigest {
                 default_loop_x(c, events_dir.as_deref())
             }),
         );
-        payload.insert(
-            "inbox".into(),
-            safe(self.inbox_fn.clone(), ctx, default_inbox),
-        );
+        let inbox = safe(self.inbox_fn.clone(), ctx, default_inbox);
+        if !inbox.is_null() {
+            payload.insert("inbox".into(), inbox);
+        }
         payload.insert(
             "topics".into(),
             safe(self.topics_fn.clone(), ctx, default_topics_fn),
@@ -205,16 +206,20 @@ fn default_told_fn(ctx: &LoopContext) -> Result<Value, String> {
 /// How many cached todos the digest lists.
 const DIGEST_TODOS: usize = 10;
 
-fn default_todos_fn(_ctx: &LoopContext) -> Result<Value, String> {
+fn default_todos_fn(ctx: &LoopContext) -> Result<Value, String> {
     let store =
         crate::todos::load(&crate::todos::path()).map_err(|_| "TodosUnreadable".to_string())?;
-    Ok(cached_todos(&store))
+    Ok(cached_todos(
+        &store,
+        local_midnight(ctx, -1).with_timezone(&Utc),
+    ))
 }
 
 /// LoopX's cached GitLab todos for the digest, only while sync is on: pending,
-/// reply-worthy ones, newest first, capped, with the overflow counted. Includes
-/// issues the user was only tagged on, which the live account queries miss.
-pub fn cached_todos(store: &crate::todos::TodoStore) -> Value {
+/// reply-worthy ones raised since `since`, newest first, capped, with the overflow
+/// counted. Includes issues the user was only tagged on, which the live account
+/// queries miss.
+pub fn cached_todos(store: &crate::todos::TodoStore, since: DateTime<Utc>) -> Value {
     if !store.settings.enabled {
         return json!({});
     }
@@ -222,7 +227,11 @@ pub fn cached_todos(store: &crate::todos::TodoStore) -> Value {
         .instances
         .values()
         .flat_map(|i| i.todos.values())
-        .filter(|t| t.state == "pending" && crate::todos::is_reply_worthy(&t.action))
+        .filter(|t| {
+            t.state == "pending"
+                && t.created_at >= since
+                && crate::todos::is_reply_worthy(&t.action)
+        })
         .collect();
     pending.sort_by_key(|t| std::cmp::Reverse(t.created_at));
     let more = pending.len().saturating_sub(DIGEST_TODOS);
@@ -348,11 +357,27 @@ fn gitlab_item(raw: &Map<String, Value>) -> Value {
     Value::Object(item)
 }
 
-fn item_list(rows: &Value) -> Value {
+/// The latest of the row's own and its target's timestamps; `None` when none parse.
+fn last_activity(raw: &Map<String, Value>) -> Option<DateTime<Utc>> {
+    let target = raw.get("target").and_then(Value::as_object);
+    [
+        raw.get("updated_at"),
+        raw.get("created_at"),
+        target.and_then(|t| t.get("updated_at")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|v| crate::seen_store::parse_iso(&py_str(v)))
+    .max()
+}
+
+/// Rows active since `since`; an undated row is kept.
+fn item_list(rows: &Value, since: DateTime<Utc>) -> Value {
     match rows {
         Value::Array(a) => Value::Array(
             a.iter()
                 .filter_map(Value::as_object)
+                .filter(|r| last_activity(r).is_none_or(|t| t >= since))
                 .map(gitlab_item)
                 .collect(),
         ),
@@ -376,11 +401,14 @@ fn api_field(conn: &dyn Connector, path: &str, key: &str) -> Result<String, Stri
     }
 }
 
-fn collect_gitlab(conn: &dyn Connector) -> Result<Map<String, Value>, String> {
+fn collect_gitlab(
+    conn: &dyn Connector,
+    since: DateTime<Utc>,
+) -> Result<Map<String, Value>, String> {
     let user = api_field(conn, "/user", "username")?;
     let get = |path: String| -> Result<Value, String> {
         conn.api("GET", &path, &ApiOpts::default())
-            .map(|v| item_list(&v))
+            .map(|v| item_list(&v, since))
             .map_err(err_class)
     };
     let mut out = Map::new();
@@ -490,17 +518,33 @@ pub fn default_loop_x(ctx: &LoopContext, events_dir: Option<&Path>) -> Result<Va
     Ok(json!({"completed": completed, "escalated": escalated}))
 }
 
-/// Urgent counts from `outputs/inbox-triage/status.json`.
-pub fn default_inbox(ctx: &LoopContext) -> Result<Value, String> {
-    let path = ctx.repo_root.join("outputs/inbox-triage/status.json");
-    let data: Value = std::fs::read_to_string(&path)
+fn default_inbox(ctx: &LoopContext) -> Result<Value, String> {
+    let enabled: Vec<String> =
+        crate::inbox_config::enabled_inboxes(&crate::inbox_config::default_config_path())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|i| i["name"].as_str().map(str::to_string))
+            .collect();
+    Ok(inbox_urgent(
+        &ctx.repo_root.join("outputs/inbox-triage/status.json"),
+        &enabled,
+    ))
+}
+
+/// Urgent counts per enabled inbox from Inbox Triage's `status.json`; `Null`
+/// when no inbox is enabled, so the digest says nothing about mail.
+pub fn inbox_urgent(status: &Path, enabled: &[String]) -> Value {
+    if enabled.is_empty() {
+        return Value::Null;
+    }
+    let data: Value = std::fs::read_to_string(status)
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_else(|| json!({"inboxes": {}}));
     let mut rows = Map::new();
     let mut total = 0usize;
     if let Some(inboxes) = data.get("inboxes").and_then(Value::as_object) {
-        for (name, e) in inboxes {
+        for (name, e) in inboxes.iter().filter(|(n, _)| enabled.contains(n)) {
             if let Some(e) = e.as_object() {
                 let n = e
                     .get("urgent")
@@ -511,7 +555,7 @@ pub fn default_inbox(ctx: &LoopContext) -> Result<Value, String> {
             }
         }
     }
-    Ok(json!({"urgent_by_inbox": rows, "urgent_total": total}))
+    json!({"urgent_by_inbox": rows, "urgent_total": total})
 }
 
 fn default_topics_fn(ctx: &LoopContext) -> Result<Value, String> {
@@ -1436,12 +1480,98 @@ mod tests {
             json!({"inboxes": {"a": {"urgent": [1, 2]}, "b": {}, "c": 5}}).to_string(),
         )
         .unwrap();
-        let mut c = ctx();
-        c.repo_root = d.path().to_path_buf();
+        let status = d.path().join("outputs/inbox-triage/status.json");
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            default_inbox(&c).unwrap(),
+            inbox_urgent(&status, &names(&["a", "b", "c"])),
             json!({"urgent_by_inbox": {"a": 2, "b": 0}, "urgent_total": 2})
         );
+        assert_eq!(
+            inbox_urgent(&status, &names(&["b"])),
+            json!({"urgent_by_inbox": {"b": 0}, "urgent_total": 0})
+        );
+        assert_eq!(inbox_urgent(&status, &[]), Value::Null);
+    }
+
+    #[test]
+    fn no_inbox_key_without_inbox_triage_and_stale_gitlab_rows_are_dropped() {
+        with_tz("UTC", || {
+            let mut s = Source::default();
+            s.accounts.push(gl_account("a"));
+            s.add(gl_account("a"), || {
+                Box::new(FakeApi {
+                    info: &gitlab::INFO,
+                    account: gl_account("a"),
+                    paths: Default::default(),
+                    handler: Box::new(|p| {
+                        if p == "/user" {
+                            return Ok(json!({"username": "u"}));
+                        }
+                        Ok(json!([
+                            {"title": "old", "web_url": "https://gl/old",
+                             "updated_at": "2026-09-28T08:00:00Z",
+                             "target": {"updated_at": "2026-09-28T08:00:00Z"}},
+                            {"title": "old todo, fresh issue", "web_url": "https://gl/bumped",
+                             "created_at": "2026-09-28T08:00:00Z",
+                             "target": {"updated_at": "2026-10-05T12:00:00Z"}},
+                            {"title": "new", "web_url": "https://gl/new",
+                             "updated_at": "2026-10-05T00:30:00Z"},
+                            {"title": "undated", "web_url": "https://gl/undated"}
+                        ]))
+                    }),
+                })
+            });
+            let data = plugin(s)
+                .with_inbox_fn(Arc::new(|_| Ok(Value::Null)))
+                .collect(&ctx());
+            assert!(data.get("inbox").is_none());
+            let urls: Vec<&str> = data["accounts"][0]["assigned"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|i| i["url"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                urls,
+                ["https://gl/bumped", "https://gl/new", "https://gl/undated"]
+            );
+        });
+    }
+
+    #[test]
+    fn cached_todos_older_than_the_window_are_left_out() {
+        use crate::todos::{InstanceState, Todo, TodoStore};
+        let mut store = TodoStore::default();
+        store.settings.enabled = true;
+        let st = store
+            .instances
+            .entry("work".into())
+            .or_insert_with(InstanceState::default);
+        for (id, day) in [(1, 1), (2, 5)] {
+            st.todos.insert(
+                id,
+                Todo {
+                    id,
+                    instance: "work".into(),
+                    action: "directly_addressed".into(),
+                    target_type: "Issue".into(),
+                    target_iid: Some(id),
+                    title: format!("T{id}"),
+                    web_url: format!("https://gl/{id}"),
+                    project: "g/p".into(),
+                    author: "ann".into(),
+                    body: String::new(),
+                    created_at: Utc.with_ymd_and_hms(2026, 10, day, 9, 0, 0).unwrap(),
+                    state: "pending".into(),
+                    done_at: None,
+                    target_url: String::new(),
+                    draft_approval_id: None,
+                },
+            );
+        }
+        let v = cached_todos(&store, Utc.with_ymd_and_hms(2026, 10, 5, 0, 0, 0).unwrap());
+        assert_eq!(v["important"].as_array().unwrap().len(), 1);
+        assert_eq!(v["important"][0]["title"], "T2");
     }
 
     #[test]
@@ -1533,7 +1663,7 @@ mod tests {
         ] {
             st.todos.insert(t.id, t);
         }
-        let v = cached_todos(&store);
+        let v = cached_todos(&store, Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap());
         let ids: Vec<i64> = v["important"]
             .as_array()
             .unwrap()
@@ -1544,7 +1674,10 @@ mod tests {
         assert_eq!(v["more"], 0);
         assert!(v["important"][0]["body"].as_str().unwrap().chars().count() <= 201);
         store.settings.enabled = false;
-        assert_eq!(cached_todos(&store), json!({}));
+        assert_eq!(
+            cached_todos(&store, Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()),
+            json!({})
+        );
     }
 
     #[test]
@@ -1579,7 +1712,7 @@ mod tests {
                 },
             );
         }
-        let v = cached_todos(&store);
+        let v = cached_todos(&store, Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap());
         assert_eq!(v["important"].as_array().unwrap().len(), 10);
         assert_eq!(v["more"], 3);
     }
