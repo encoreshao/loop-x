@@ -381,7 +381,7 @@ pub fn run_issue(a: IssueArgs) -> ExitCode {
             exclude_author,
             mark_seen,
         } => {
-            let r = match resolve_ref(&issue.project) {
+            let r = match resolve_ref(&issue.project, instance.as_deref()) {
                 Ok(r) => r,
                 Err(code) => return code,
             };
@@ -393,7 +393,7 @@ pub fn run_issue(a: IssueArgs) -> ExitCode {
             argv.extend(exclude_author);
             issues_cmd::comments(&argv)
         }
-        IssueCmd::Images { issue } => match resolve_ref(&issue.project) {
+        IssueCmd::Images { issue } => match resolve_ref(&issue.project, instance.as_deref()) {
             Ok(r) => issues_cmd::images(&[r.instance, r.project_id, issue.iid.to_string()]),
             Err(code) => code,
         },
@@ -411,11 +411,24 @@ pub fn run_issue(a: IssueArgs) -> ExitCode {
     }
 }
 
-fn resolve_ref(project: &ProjectRef) -> Result<cli_ref::Resolved, ExitCode> {
-    resolve(project).map_err(|e| {
+/// Resolve a reference for a leaf that keys on `<instance> <project_id>`. An
+/// alias resolves to one instance, so a different `--instance` is a usage
+/// error, as [`check_instance`] makes it for `<instance>:<project_id>`.
+fn resolve_ref(project: &ProjectRef, flag: Option<&str>) -> Result<cli_ref::Resolved, ExitCode> {
+    let r = resolve(project).map_err(|e| {
         eprintln!("{e}");
         ExitCode::from(1)
-    })
+    })?;
+    if let (ProjectRef::Alias(alias), Some(f)) = (project, flag) {
+        if f != r.instance {
+            eprintln!(
+                "loopx: --instance={f} contradicts '{alias}', which is on instance '{}': drop --instance",
+                r.instance
+            );
+            return Err(ExitCode::from(2));
+        }
+    }
+    Ok(r)
 }
 
 pub(super) fn mr_argv(cmd: MrCmd, instance: Option<&str>) -> Option<Vec<String>> {

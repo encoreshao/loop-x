@@ -1687,6 +1687,24 @@ fn reference_leaves_resolve_hosted_and_gitlab_only_aliases_like_project_get() {
         "connectors.json",
         r#"[{"id": "github-work", "type": "github", "settings": {}}]"#,
     );
+    // Seed issue 4 with notes under each alias's own cache key, so a leaf that
+    // resolved to the wrong instance or project_id reads `[]` and fails.
+    for dir in [
+        d.path()
+            .join("loopx/data/github/github-work/projects/o__r/issues"),
+        d.path()
+            .join("home/.gitlab/cache/g/projects/grp__ops/issues"),
+    ] {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("4.json"),
+            r#"{"iid": 4, "title": "Seeded", "notes": [
+                {"id": 1, "body": "first note", "author": {"username": "pm"}},
+                {"id": 2, "body": "second note", "author": {"username": "pm"}}],
+              "_notes": {"loop_last_seen_note_id": "0"}}"#,
+        )
+        .unwrap();
+    }
     for alias in ["gh", "ops"] {
         let o = lx(d.path(), &["project", "get", alias]);
         assert!(o.status.success(), "{}", err(&o));
@@ -1696,6 +1714,7 @@ fn reference_leaves_resolve_hosted_and_gitlab_only_aliases_like_project_get() {
         let issue = format!("{alias}#4");
         let o = lx(d.path(), &["issue", "comments", &issue]);
         assert!(o.status.success(), "{alias}: {}", err(&o));
+        assert!(out(&o).contains("second note"), "{alias}: {}", out(&o));
         same(
             d.path(),
             &["issues", "comments", &inst, &pid, "4"],
@@ -1782,6 +1801,39 @@ fn instance_flag_contradicting_the_reference_is_a_usage_error() {
     );
     let o = lx(d.path(), &["issue", "comments", "g:123#42", "--instance=g"]);
     assert!(o.status.success(), "{}", err(&o));
+}
+
+/// An alias reference resolves to one instance: a different `--instance` on
+/// the leaves that resolve it is a usage error too, the same one is accepted.
+#[test]
+fn instance_flag_contradicting_an_alias_reference_is_a_usage_error() {
+    let d = sandbox();
+    let dir = d.path().join("home/.gitlab");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("config.json"),
+        r#"{"default_instance": "g", "instances": {"g": {"url": "https://gitlab.example.invalid", "token": "t"}},
+           "projects": {"web": {"project_id": "123", "instance": "g"}}}"#,
+    )
+    .unwrap();
+    seed_issue(d.path());
+    for args in [
+        &["issue", "comments", "web#42", "--instance=x"][..],
+        &["issue", "comments", "web#42", "--mark-seen", "--instance=x"],
+        &["issue", "images", "web#42", "--instance=x"],
+    ] {
+        let o = lx(d.path(), args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", err(&o));
+        assert_eq!(out(&o), "", "{args:?}");
+        assert!(
+            err(&o).contains("--instance=x contradicts 'web', which is on instance 'g'"),
+            "{args:?}: {}",
+            err(&o)
+        );
+    }
+    let o = lx(d.path(), &["issue", "comments", "web#42", "--instance=g"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out(&o).contains("from pm"), "{}", out(&o));
 }
 
 /// `mr fix` replaced the hidden `_mr-fix run`, and `loop ledger backfill`
