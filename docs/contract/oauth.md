@@ -103,7 +103,7 @@ never touched), otherwise the Keychain. Service names get `.sandbox-<sha256(real
 `keychain:loop-engineering.config/<account>` (accounts: `gitlab/instances/<name>/token`, `gitlab/bundles/<name>/token`,
 `slack/webhook_url`, `slack/bundle_webhooks/<name>`). It refuses without `--yes`, writes a 0600 `config.json.bak-<timestamp>` first,
 reads each value back from the store before rewriting the file, and is idempotent. `--dry-run` prints field paths and
-references only. `loopx secret list|set <account>|delete <account>` never print values (`set` reads stdin).
+references only. `loopx secret list|set <account>|remove <account>` never print values (`set` reads stdin).
 
 `loopx gitlab`, `loopx issue`, `loopx notify` etc. resolve references transparently (`gitlab::Client::from_config`,
 `slack::load_webhook_url`) and still accept plain values. A reference that cannot be resolved is an error, never an empty token.

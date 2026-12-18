@@ -53,10 +53,10 @@ Two more config files live outside this tree entirely, editable from the dashboa
 `loopx project` and `loopx config` are the only code that reads `projects.json` — use them to sanity-check your config from a terminal:
 
 ```bash
-loopx project list                   # every configured project alias
-loopx project get <alias>        # that alias's full config, incl. resolved GitLab instance
-loopx config get assignee               # the GitLab username being tracked
-loopx config get worktree-root          # where per-issue worktrees get created
+loopx project list                 # every configured project alias
+loopx project get <alias>          # that alias's full config, incl. resolved GitLab instance
+loopx config get assignee          # the GitLab username being tracked
+loopx config get worktree-root     # where per-issue worktrees get created
 ```
 
 If `~/.loopx/projects.json` doesn't exist yet, every command that needs it fails fast with a message saying so — nothing silently guesses paths. Save a project from the dashboard's **Loops → GitLab Issues → Projects** page, or copy `config/projects.json.template`.
@@ -243,7 +243,7 @@ Expand for the full list
 | `loopx loop list`, `loopx config get ai-cli` | The loops registry (`loops.json`: name, schedule, entry point) and which AI CLI (`claude`, `codex`, `gemini`, `kimi` or `cursor`) every loop invokes (`ai_cli.json`) |
 | `loopx project`, `loopx config` | Reads `~/.loopx/projects.json` (`project list\|get\|hints`: aliases, per-project config; `config get\|list`: assignee, worktree root, local paths, instance, AI CLI; `config set ai-cli <name>` is the only write) |
 | `loopx issue` (`assigned`, `list`, `get`, `comments`, …) | Lists open GitLab issues assigned to the configured user across configured projects; detects which notes on a cached issue are new since the loop last looked |
-| `loopx project lesson list|add`, `loopx memory` | Reads/records per-project lessons stored in the GitLab cache; reads/records per-issue task memory as markdown files (one per issue, plus a per-project MEMORY.md index) |
+| `loopx project lesson list\|add`, `loopx memory` | Reads/records per-project lessons stored in the GitLab cache; reads/records per-issue task memory as markdown files (one per issue, plus a per-project MEMORY.md index) |
 | `loopx shared [status\|link\|unlink\|here]` | One home for what AI tools keep between sessions, so switching Claude account or AI tool continues the same work. `link` merges every Claude account's `CLAUDE.md`, `projects` (sessions and memory), `plans`, `tasks`, `todos`, `skills`, `agents` and `commands`, Codex's `AGENTS.md`, `skills` and `prompts`, and Gemini's `GEMINI.md` and `skills` into `<home>/shared/` and replaces each with a symlink; the three instruction files become one `instructions.md`. Conflicting older files go to `<home>/shared/.backup/<time>/`. Quit running AI sessions first. `here` prints the task in progress (`PROGRESS.md`: done, next step, open questions, which tool or account last updated it), the newest Claude session to resume and the memory index for the current directory; the shared instructions tell every tool to read it first and keep `PROGRESS.md` current before it stops; `unlink` gives each tool its own copy again. Codex's sessions and memories stay its own (SQLite) |
 | `loopx topic` | Topic registry (`topics.json`), the rolling 7-day dedup window per topic, and the topic monitor run (`loopx run topic-loop`) |
 | `loopx run inbox-triage-loop`, `loopx loop list --kit` | The Inbox Triage runner; runs a LoopKit plugin |
