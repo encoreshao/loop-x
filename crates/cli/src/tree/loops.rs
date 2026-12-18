@@ -45,6 +45,8 @@ pub enum LoopCmd {
     Status(Rest),
     /// Check a loop definition and its environment: `<loop.yaml>`
     Doctor(Rest),
+    /// Runs and estimated AI cost from the run ledger: `[--events-dir DIR]`
+    Cost(Rest),
     /// Run the eval suites (`--golden`, `--chat`, `--review`) or eval cases
     Eval(Rest),
     /// Execute a loop definition: `<loop.yaml> [--prompt-file F] ...`
@@ -90,6 +92,7 @@ pub fn run_loop(c: LoopCmd) -> ExitCode {
         LoopCmd::Replay(r) => fwd("replay", r),
         LoopCmd::Status(r) => fwd("status", r),
         LoopCmd::Doctor(r) => fwd("doctor", r),
+        LoopCmd::Cost(r) => fwd("cost", r),
         LoopCmd::Eval(r) => fwd("eval", r),
         // `loop_cmd` still calls it `run`.
         LoopCmd::Exec(r) => fwd("run", r),

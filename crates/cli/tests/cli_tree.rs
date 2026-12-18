@@ -63,6 +63,7 @@ fn lx(home: &Path, args: &[&str]) -> Output {
         .env("LOOPX_ROOT", home.join("root"))
         .env("LOOP_UPDATE_DIR", home.join("update"))
         .env("LOOP_EVENTS_DIR", home.join("events"))
+        .current_dir(home)
         .output()
         .unwrap()
 }
@@ -424,4 +425,121 @@ fn old_spellings_of_forwarded_nouns_still_reach_their_handlers() {
     let n = lx(d.path(), &["timer", "remove", "nope"]);
     assert_eq!(o.status.code(), n.status.code(), "{}\n{}", err(&o), err(&n));
     assert_eq!(out(&o), out(&n));
+}
+
+#[test]
+fn loop_cost_prints_the_run_ledger_report() {
+    let d = sandbox();
+    let ev = d.path().join("events");
+    std::fs::create_dir_all(&ev).unwrap();
+    let o = lx(
+        d.path(),
+        &["loop", "cost", "--events-dir", ev.to_str().unwrap()],
+    );
+    assert!(o.status.success(), "{}", err(&o));
+    // Byte for byte what `loop_cmd::cmd_cost` printed at the base commit
+    // (the `-0.00` of an empty ledger included).
+    assert_eq!(
+        out(&o),
+        "Loop Cost Report\n\nRuns                  0\nEstimated Cost       $-0.00\n"
+    );
+    assert!(!err(&o).contains("is now"), "{}", err(&o));
+}
+
+/// `~/.gitlab/config.json`: what the old `gitlab project-info|list-projects` read.
+const GITLAB: &str = r#"{
+  "default_instance": "g",
+  "instances": {"g": {"url": "https://gitlab.example.invalid"}},
+  "projects": {
+    "web": {"project_id": "123", "instance": "g", "bundle": "team-web", "description": "The web app"},
+    "ops": {"project_id": "grp/ops", "instance": "g"}
+  }
+}"#;
+
+const PROJECTS_STR_ID: &str = r#"{
+  "gitlab_instance": "g",
+  "projects": {"web": {"project_id": "123", "local_path": "/w", "target_branch": "main"}}
+}"#;
+
+fn gitlab_fixture(home: &Path) {
+    let dir = home.join("home").join(".gitlab");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.json"), GITLAB).unwrap();
+}
+
+fn json(s: &str) -> serde_json::Value {
+    serde_json::from_str(s).unwrap_or_else(|e| panic!("{e}: {s}"))
+}
+
+#[test]
+fn project_get_is_superset_of_project_info() {
+    let d = sandbox();
+    gitlab_fixture(d.path());
+    write(d.path(), "projects.json", PROJECTS_STR_ID);
+    // What `gitlab project-info web` printed at the base commit.
+    let info = serde_json::json!({"project_id": "123", "instance": "g", "bundle": "team-web"});
+    let o = lx(d.path(), &["project", "get", "web"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let got = json(&out(&o));
+    for (k, v) in info.as_object().unwrap() {
+        assert_eq!(&got[k], v, "{k} in {got}");
+    }
+    // Today's `config project` keys are still there.
+    assert_eq!(got["local_path"], "/w");
+    assert!(got["hints"].is_object(), "{got}");
+    same(
+        d.path(),
+        &["gitlab", "project-info", "web"],
+        &["project", "get", "web"],
+        "project get",
+    );
+    // No gitlab entry: bundle is null, project_id stays.
+    let d = sandbox();
+    write(d.path(), "projects.json", PROJECTS_STR_ID);
+    let got = json(&out(&lx(d.path(), &["project", "get", "web"])));
+    assert_eq!(got["bundle"], serde_json::Value::Null, "{got}");
+    assert_eq!(got["project_id"], "123");
+}
+
+#[test]
+fn project_get_resolves_gitlab_config_only_alias() {
+    let d = sandbox();
+    gitlab_fixture(d.path());
+    write(d.path(), "projects.json", PROJECTS_STR_ID);
+    let o = lx(d.path(), &["project", "get", "ops"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let got = json(&out(&o));
+    assert_eq!(got["project_id"], "grp/ops");
+    assert_eq!(got["instance"], "g");
+    assert_eq!(got["bundle"], serde_json::Value::Null);
+    // With no projects.json at all, too.
+    let d = sandbox();
+    gitlab_fixture(d.path());
+    let o = lx(d.path(), &["project", "get", "ops"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!(json(&out(&o))["project_id"], "grp/ops");
+    // Unknown everywhere: still an error.
+    assert_eq!(
+        lx(d.path(), &["project", "get", "nope"]).status.code(),
+        Some(1)
+    );
+}
+
+#[test]
+fn gitlab_projects_matches_old_list_projects() {
+    let d = sandbox();
+    gitlab_fixture(d.path());
+    same(
+        d.path(),
+        &["gitlab", "list-projects"],
+        &["gitlab", "projects"],
+        "gitlab projects",
+    );
+    let o = lx(d.path(), &["gitlab", "projects"]);
+    assert!(o.status.success(), "{}", err(&o));
+    // The old human table, verbatim.
+    assert_eq!(
+        out(&o),
+        "Available project aliases:\n  - web\n    Project ID: 123\n    Instance: g\n    Description: The web app\n\n  - ops\n    Project ID: grp/ops\n    Instance: g\n    Description: No description\n\n"
+    );
 }

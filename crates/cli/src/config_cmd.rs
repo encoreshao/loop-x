@@ -47,7 +47,26 @@ impl From<ConfigError> for Failure {
 }
 
 fn dispatch(command: &str, rest: &[String]) -> Result<String, Failure> {
-    dispatch_with(&default_config_path(), command, rest)
+    // `project` also reads the GitLab config, the file `gitlab project-info` read.
+    let gitlab = (command == "project")
+        .then(loopx_core::gitlab::load_config)
+        .flatten();
+    dispatch_with(&default_config_path(), gitlab.as_ref(), command, rest)
+}
+
+/// `project_id` (default: the alias), `instance` and `bundle` (default: null),
+/// each taken from the alias's GitLab-config entry where the view lacks it: the
+/// keys `gitlab project-info` printed, so `project get` is a superset of both.
+fn with_project_info(view: &mut Value, alias: &str, entry: Option<&Value>) {
+    for (key, default) in [
+        ("project_id", json!(alias)),
+        ("instance", Value::Null),
+        ("bundle", Value::Null),
+    ] {
+        if view.get(key).is_none_or(Value::is_null) {
+            view[key] = entry.and_then(|e| e.get(key)).cloned().unwrap_or(default);
+        }
+    }
 }
 
 /// A project as the agent sees it: the stored commands under `hints` (they
@@ -75,7 +94,12 @@ fn agent_view(mut project: Value, connectors: &loopx_core::connectors_config::Pa
     project
 }
 
-fn dispatch_with(path: &Path, command: &str, rest: &[String]) -> Result<String, Failure> {
+fn dispatch_with(
+    path: &Path,
+    gitlab: Option<&Value>,
+    command: &str,
+    rest: &[String],
+) -> Result<String, Failure> {
     let load = || Config::load(path);
     let alias = |usage: &str| {
         rest.first()
@@ -95,7 +119,17 @@ fn dispatch_with(path: &Path, command: &str, rest: &[String]) -> Result<String, 
                 config_path: path.parent().map(|d| d.join("connectors.json")),
                 ..Default::default()
             };
-            pyjson::to_string_pretty(&agent_view(load()?.project(&alias)?, &connectors))
+            let entry = gitlab
+                .and_then(|c| c.get("projects"))
+                .and_then(|p| p.get(alias.as_str()));
+            let mut view = match (load().and_then(|c| c.project(&alias)), entry) {
+                (Ok(project), _) => agent_view(project, &connectors),
+                // Known only to the GitLab config: what `gitlab project-info` printed.
+                (Err(_), Some(_)) => json!({}),
+                (Err(e), None) => return Err(e.into()),
+            };
+            with_project_info(&mut view, &alias, entry);
+            pyjson::to_string_pretty(&view)
         }
         "command-hints" => {
             let alias = alias("command-hints")?;
@@ -124,7 +158,7 @@ mod tests {
             .to_string(),
         )
         .unwrap();
-        let Ok(out) = dispatch_with(&p, "project", &["web".to_string()]) else {
+        let Ok(out) = dispatch_with(&p, None, "project", &["web".to_string()]) else {
             panic!("dispatch failed");
         };
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -155,7 +189,7 @@ mod tests {
             r#"[{"id": "gh-work", "type": "github", "settings": {}}]"#,
         )
         .unwrap();
-        let Ok(out) = dispatch_with(&p, "project", &["hub".to_string()]) else {
+        let Ok(out) = dispatch_with(&p, None, "project", &["hub".to_string()]) else {
             panic!("dispatch failed");
         };
         let v: Value = serde_json::from_str(&out).unwrap();
@@ -174,13 +208,44 @@ mod tests {
             json!({"gitlab_instance": "g", "projects": {"q": {"project_id": "g/q"}}}).to_string(),
         )
         .unwrap();
-        let Ok(out) = dispatch_with(&p, "project", &["q".to_string()]) else {
+        let Ok(out) = dispatch_with(&p, None, "project", &["q".to_string()]) else {
             panic!("dispatch failed");
         };
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["code_changes"], false);
         assert_eq!(v["local_path"], Value::Null);
         assert_eq!(v["target_branch"], Value::Null);
-        assert!(matches!(dispatch_with(&p, "local-paths", &[]), Ok(s) if s.is_empty()));
+        assert!(matches!(dispatch_with(&p, None, "local-paths", &[]), Ok(s) if s.is_empty()));
+    }
+
+    #[test]
+    fn project_fills_project_info_keys_from_the_gitlab_config() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("projects.json");
+        std::fs::write(
+            &p,
+            json!({"gitlab_instance": "g", "projects": {"web": {"local_path": "/w"}}}).to_string(),
+        )
+        .unwrap();
+        let gitlab = json!({"projects": {
+            "web": {"project_id": "1", "instance": "other", "bundle": "b"},
+            "ops": {"project_id": "grp/ops"}
+        }});
+        let get = |alias: &str| -> Value {
+            let Ok(out) = dispatch_with(&p, Some(&gitlab), "project", &[alias.to_string()]) else {
+                panic!("dispatch failed for {alias}");
+            };
+            serde_json::from_str(&out).unwrap()
+        };
+        let web = get("web");
+        // projects.json wins where it has the key; the GitLab config fills the rest.
+        assert_eq!(web["instance"], "g");
+        assert_eq!(web["project_id"], "1");
+        assert_eq!(web["bundle"], "b");
+        assert_eq!(
+            get("ops"),
+            json!({"project_id": "grp/ops", "instance": null, "bundle": null})
+        );
+        assert!(dispatch_with(&p, Some(&gitlab), "project", &["nope".to_string()]).is_err());
     }
 }

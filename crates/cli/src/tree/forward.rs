@@ -36,6 +36,7 @@ const REVERSE: &[(&[&str], &[&str])] = &[
     (&["webhook", "install"], &["webhook", "setup"]),
     (&["webhook", "uninstall"], &["webhook", "off"]),
     (&["gitlab", "instances"], &["gitlab", "list-instances"]),
+    (&["gitlab", "projects"], &["gitlab", "list-projects"]),
     (&["mr", "fix"], &["mr-fix", "run"]),
     (&["topic", "list"], &["topic", "config", "names"]),
     (&["topic", "get"], &["topic", "config", "topic"]),

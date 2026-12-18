@@ -125,7 +125,7 @@ pub enum Command {
     Timer(Rest),
     /// Headless screenshot of a page (`[check|serve] ...`)
     Screenshot(Rest),
-    /// GitLab plumbing: whoami|instances|sync|cache
+    /// GitLab plumbing: whoami|instances|projects|sync|cache
     Gitlab(Rest),
 
     // ---- Used by loops ----

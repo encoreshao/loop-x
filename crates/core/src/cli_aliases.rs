@@ -59,7 +59,6 @@ use ArgRewrite::{Custom, IssueRef2, IssueRef3, MrRef2};
 
 pub static ALIASES: &[Alias] = &[
     row!(["loop", "run"] => ["loop", "exec"]),
-    row!(["loop", "cost"] => ["report", "cost"]),
     row!(["loop", "ledger", "backfill"] => ["event", "backfill"]),
     row!(["ledger", "backfill"] => ["event", "backfill"]),
     row!(["loops", "names"] => ["loop", "list"]),
@@ -104,7 +103,7 @@ pub static ALIASES: &[Alias] = &[
     row!(["gitlab", "sync-project"] => ["gitlab", "sync", "project"]),
     row!(["gitlab", "sync-group"] => ["gitlab", "sync", "group"]),
     row!(["gitlab", "list-instances"] => ["gitlab", "instances"]),
-    row!(["gitlab", "list-projects"] => ["project", "list"]),
+    row!(["gitlab", "list-projects"] => ["gitlab", "projects"]),
     row!(["gitlab", "project-info"] => ["project", "get"]),
     // runners / hidden plumbing
     row!(["mr-fix", "run"] => ["mr", "fix"]),
@@ -488,6 +487,13 @@ mod tests {
     }
 
     #[test]
+    fn loop_cost_stays_a_loop_verb() {
+        let r = rewrite(&v(&["loop", "cost", "--events-dir", "e"]));
+        assert_eq!(r.argv, v(&["loop", "cost", "--events-dir", "e"]));
+        assert!(r.notice.is_none());
+    }
+
+    #[test]
     fn every_spec_row_rewrites() {
         let rows: &[(&[&str], &[&str])] = &[
             (
@@ -585,7 +591,7 @@ mod tests {
                 &["gitlab", "sync", "group", "g/x"],
             ),
             (&["gitlab", "list-instances"], &["gitlab", "instances"]),
-            (&["gitlab", "list-projects"], &["project", "list"]),
+            (&["gitlab", "list-projects"], &["gitlab", "projects"]),
             (
                 &["gitlab", "project-info", "web"],
                 &["project", "get", "web"],
@@ -722,7 +728,6 @@ mod tests {
                 ],
             ),
             (&["loop", "run", "x.yaml"], &["loop", "exec", "x.yaml"]),
-            (&["loop", "cost"], &["report", "cost"]),
             (&["cost", "report"], &["report", "cost"]),
             (&["loop", "ledger", "backfill"], &["event", "backfill"]),
             (&["ledger", "backfill"], &["event", "backfill"]),
