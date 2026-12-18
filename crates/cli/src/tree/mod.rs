@@ -8,9 +8,9 @@
 //! its `Usage:` line first.
 
 mod agent;
-mod forward;
 mod gitlab;
 mod loops;
+mod setup;
 
 use crate::{
     accounting_cmds, app_cmd, chat_tool_cmd, inbox_cmd, loopkit_cmd, mcp_cmd, mr_fix_cmd,
@@ -80,17 +80,18 @@ impl Rest {
 pub enum Command {
     // ---- Everyday ----
     /// Serve the dashboard backend and the Mac app's API (`[--port N]`)
-    Serve(Rest),
+    Serve(setup::ServeArgs),
     /// First-launch checks: AI CLIs, credentials, config files, backend (`[--json]`)
-    Doctor(Rest),
-    /// Update check: `check|status|notification`
-    Update(Rest),
+    Doctor(setup::DoctorArgs),
+    /// Update check: check|status|notification
+    #[command(subcommand)]
+    Update(setup::UpdateCmd),
     /// Terminal view of every loop step (`[--follow] [--lines N]`)
-    Watch(Rest),
+    Watch(setup::WatchArgs),
     /// Run one registered loop now: `<loop> [args...]`
-    Run(Rest),
-    /// Review local changes like the MR Review loop (`[--base B|--uncommitted]`), or check its `config` and `tools`
-    Review(Rest),
+    Run(setup::RunArgs),
+    /// Review local changes like the MR Review loop (`[--base B|--uncommitted]`), or check its config|tools|skill
+    Review(setup::ReviewArgs),
     /// Loop definitions and the loops registry
     #[command(subcommand)]
     Loop(loops::LoopCmd),
@@ -108,26 +109,32 @@ pub enum Command {
     /// Merge requests: list|get|diff|comment|open|push|fix
     Mr(gitlab::MrArgs),
     /// The loop's pending approvals: list|get|approve|deny|request-changes
-    Approval(Rest),
+    #[command(subcommand)]
+    Approval(setup::ApprovalCmd),
     /// OAuth sign-ins: `<google|linkedin> login|status|refresh|logout`
-    Auth(Rest),
+    #[command(subcommand)]
+    Auth(setup::AuthCmd),
 
     // ---- Connectors and setup ----
     /// Secret store: list|set|remove|migrate
-    Secret(Rest),
+    #[command(subcommand)]
+    Secret(setup::SecretCmd),
     /// MCP servers: list|test|add|remove|secret
-    Mcp(Rest),
+    #[command(subcommand)]
+    Mcp(setup::McpCmd),
     /// The Slack agent: listen|status|test|install|uninstall|restart|pause|resume|manifest
-    Slack(Rest),
+    #[command(subcommand)]
+    Slack(setup::SlackCmd),
     /// GitLab webhooks: list|add|remove|deliveries|install|uninstall|status
-    Webhook(Rest),
+    #[command(subcommand)]
+    Webhook(setup::WebhookCmd),
     /// One home for every AI tool's instructions, skills, sessions and memory: status|link|unlink|here
-    Shared(Rest),
+    Shared(setup::SharedArgs),
     /// One-off timers (reminders and loop wake-ups): add|list|remove
     #[command(subcommand)]
     Timer(agent::TimerCmd),
-    /// Headless screenshot of a page (`[check|serve] ...`)
-    Screenshot(Rest),
+    /// Headless screenshot of a page: `--url URL --out FILE.png`, or check|serve
+    Screenshot(setup::ScreenshotArgs),
     /// GitLab plumbing: whoami|instances|projects|sync|cache
     Gitlab(gitlab::GitlabArgs),
 
@@ -269,9 +276,7 @@ fn code(c: i32) -> ExitCode {
     ExitCode::from(c.clamp(0, 255) as u8)
 }
 
-/// `legacy`: the old-spelling argv when `main` rewrote one; forwarded nouns run it as typed.
-pub fn run(cli: Cli, legacy: Option<Vec<String>>) -> ExitCode {
-    use forward::forward as fwd;
+pub fn run(cli: Cli) -> ExitCode {
     match cli.command {
         Command::Loop(c) => loops::run_loop(c),
         Command::Report(c) => loops::run_report(c),
@@ -281,22 +286,21 @@ pub fn run(cli: Cli, legacy: Option<Vec<String>>) -> ExitCode {
         Command::Mr(a) => gitlab::run_mr(a),
         Command::Gitlab(a) => gitlab::run_gitlab(a),
         Command::Worktree(c) => gitlab::run_worktree(c),
-        Command::Serve(r) => fwd(legacy, "serve", r),
-        Command::Doctor(r) => fwd(legacy, "doctor", r),
-        Command::Update(r) => fwd(legacy, "update", r),
-        Command::Watch(r) => fwd(legacy, "watch", r),
-        // A rewrite can land here from another noun (`topic run`): run the new argv.
-        Command::Run(r) => fwd(None, "run", r),
-        Command::Review(r) => fwd(legacy, "review", r),
-        Command::Approval(r) => fwd(legacy, "approval", r),
-        Command::Auth(r) => fwd(legacy, "auth", r),
-        Command::Secret(r) => fwd(legacy, "secret", r),
-        Command::Mcp(r) => fwd(legacy, "mcp", r),
-        Command::Slack(r) => fwd(legacy, "slack", r),
-        Command::Webhook(r) => fwd(legacy, "webhook", r),
-        Command::Shared(r) => fwd(legacy, "shared", r),
+        Command::Serve(a) => setup::run_serve(a),
+        Command::Doctor(a) => setup::run_doctor(a),
+        Command::Update(a) => setup::run_update(a),
+        Command::Watch(a) => setup::run_watch(a),
+        Command::Run(a) => setup::run_run(a),
+        Command::Review(a) => setup::run_review(a),
+        Command::Approval(a) => setup::run_approval(a),
+        Command::Auth(a) => setup::run_auth(a),
+        Command::Secret(a) => setup::run_secret(a),
+        Command::Mcp(a) => setup::run_mcp(a),
+        Command::Slack(a) => setup::run_slack(a),
+        Command::Webhook(a) => setup::run_webhook(a),
+        Command::Shared(a) => setup::run_shared(a),
         Command::Timer(c) => agent::run_timer(c),
-        Command::Screenshot(r) => fwd(legacy, "screenshot", r),
+        Command::Screenshot(a) => setup::run_screenshot(a),
         Command::Memory(c) => agent::run_memory(c),
         Command::Event(c) => agent::run_event(c),
         Command::Notify(c) => agent::run_notify(c),

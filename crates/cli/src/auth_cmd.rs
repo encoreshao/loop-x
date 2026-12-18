@@ -11,7 +11,7 @@ const DEFAULT_PORT: u16 = 8420;
 const USAGE: &str = "Usage: loopx auth <google|linkedin> <command> [options]
 
 Commands:
-  start    [--account A] [--kind connector|inbox] [--scope S] [--login-hint H]
+  login    [--account A] [--kind connector|inbox] [--scope S] [--login-hint H]
            [--app-scheme SCHEME] [--port N] [--open]
            Print {authorization_url, state, redirect_uri}; open the URL in a browser. The
            redirect lands on the running `loopx serve` (port: --port, else the live
@@ -57,7 +57,7 @@ fn dispatch(args: &[String]) -> Result<String, String> {
     let account = opt(rest, "--account").unwrap_or(oauth::DEFAULT_ACCOUNT);
     let now = oauth::now_secs();
     match cmd {
-        "start" => {
+        "login" => {
             let port = match opt(rest, "--port") {
                 Some(p) => p
                     .parse::<u16>()

@@ -10,10 +10,10 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "Usage: loopx secrets migrate [--dry-run] [--yes] [--gitlab-config P] [--slack-config P]
-       loopx secrets list [--gitlab-config P] [--slack-config P]
-       loopx secrets set <account|keychain:ref> [--service S]     (value read from stdin)
-       loopx secrets delete <account|keychain:ref> [--service S]
+    "Usage: loopx secret migrate [--dry-run] [--yes] [--gitlab-config P] [--slack-config P]
+       loopx secret list [--gitlab-config P] [--slack-config P]
+       loopx secret set <account|keychain:ref> [--service S]     (value read from stdin)
+       loopx secret remove <account|keychain:ref> [--service S]
 
 migrate moves plaintext GitLab tokens and Slack webhook URLs into the secret store (the macOS
 Keychain, or the file store when LOOPX_KEYCHAIN=file:<dir>) and leaves keychain:<service>/<account>
@@ -93,7 +93,7 @@ fn dispatch(args: &[String]) -> Result<String, String> {
                 keychain::format_ref(&service_base(rest), &account)
             ))
         }
-        Some("delete") => {
+        Some("remove") => {
             let (store, account) = target(rest)?;
             store.delete(&account).map_err(|e| e.to_string())?;
             Ok(format!("deleted {account}"))

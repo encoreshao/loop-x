@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 const USAGE: &str = "Usage: loopx mcp list
        loopx mcp test <name>
-       loopx mcp add-playwright
+       loopx mcp add playwright
        loopx mcp remove <name>
        loopx mcp secret set <account>      (value read from stdin)
-       loopx mcp secret delete <account>
+       loopx mcp secret remove <account>
 
 Servers live in ~/.loopx/mcp.json; secrets in the Keychain service loop-engineering.mcp.
 A loop opts in with `mcp_servers: [name]` in its loop.yaml.";
@@ -108,10 +108,10 @@ fn dispatch(args: &[String], ctx: &Ctx, stdin: &mut dyn Read) -> Result<String, 
     match words.as_slice() {
         ["list"] => list(ctx),
         ["test", name] => test(ctx, name),
-        ["add-playwright"] => add_playwright(ctx),
+        ["add", "playwright"] => add_playwright(ctx),
         ["remove", name] => remove(ctx, name),
         ["secret", "set", account] => secret_set(ctx, account, stdin),
-        ["secret", "delete", account] => {
+        ["secret", "remove", account] => {
             check_account(account)?;
             ctx.store.delete(account).map_err(|e| e.to_string())?;
             Ok(format!("deleted {account}"))
@@ -154,7 +154,7 @@ fn list(ctx: &Ctx) -> Result<String, String> {
     let registry = reg::load(&reg::path(&ctx.home))?;
     if registry.servers.is_empty() {
         return Ok(format!(
-            "No MCP servers in {}. Add one with `loopx mcp add-playwright`.",
+            "No MCP servers in {}. Add one with `loopx mcp add playwright`.",
             reg::path(&ctx.home).display()
         ));
     }
@@ -304,7 +304,7 @@ mod tests {
         )
         .is_err());
         dispatch(
-            &args(&["secret", "delete", "demo-token"]),
+            &args(&["secret", "remove", "demo-token"]),
             &c,
             &mut "".as_bytes(),
         )
@@ -340,7 +340,7 @@ mod tests {
         let chrome = d.path().join("Chrome");
         std::fs::write(&chrome, "").unwrap();
         let c = ctx(d.path(), Some(chrome.clone()));
-        let out = dispatch(&args(&["add-playwright"]), &c, &mut "".as_bytes()).unwrap();
+        let out = dispatch(&args(&["add", "playwright"]), &c, &mut "".as_bytes()).unwrap();
         assert!(out.contains(reg::PLAYWRIGHT_INSTALL_CMD), "{out}");
         let saved = reg::load(&reg::path(&c.home)).unwrap();
         assert_eq!(
@@ -351,7 +351,7 @@ mod tests {
         assert!(list.contains("not_installed"), "{list}");
         assert!(list.contains(reg::PLAYWRIGHT_INSTALL_CMD), "{list}");
         let none = ctx(d.path(), None);
-        let e = dispatch(&args(&["add-playwright"]), &none, &mut "".as_bytes()).unwrap_err();
+        let e = dispatch(&args(&["add", "playwright"]), &none, &mut "".as_bytes()).unwrap_err();
         assert_eq!(e, reg::CHROME_NOT_FOUND);
         dispatch(&args(&["remove", "playwright"]), &c, &mut "".as_bytes()).unwrap();
         assert!(reg::load(&reg::path(&c.home)).unwrap().servers.is_empty());
@@ -364,7 +364,7 @@ mod tests {
         let chrome = d.path().join("Chrome");
         std::fs::write(&chrome, "").unwrap();
         let c = ctx(d.path(), Some(chrome));
-        dispatch(&args(&["add-playwright"]), &c, &mut "".as_bytes()).unwrap();
+        dispatch(&args(&["add", "playwright"]), &c, &mut "".as_bytes()).unwrap();
         let e = dispatch(&args(&["test", "playwright"]), &c, &mut "".as_bytes()).unwrap_err();
         assert!(e.contains(reg::PLAYWRIGHT_INSTALL_CMD), "{e}");
         let saved = mcp_probe::load_results(&mcp_probe::results_path(&c.repo_root));

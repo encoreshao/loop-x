@@ -1263,3 +1263,336 @@ fn topic_run_help_matches_base() {
         assert_eq!(err(&o), "");
     }
 }
+
+/// `lx` with the file-backed secret store inside the sandbox (never the real Keychain).
+fn lxk(home: &Path, args: &[&str], stdin: &str) -> Output {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_loopx"))
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .env("LOOP_ENGINEERING_HOME", home.join("loopx"))
+        .env("HOME", home.join("home"))
+        .env("LOOPX_ROOT", home.join("root"))
+        .env("LOOP_UPDATE_DIR", home.join("update"))
+        .env("LOOP_EVENTS_DIR", home.join("events"))
+        .env(
+            "LOOPX_KEYCHAIN",
+            format!("file:{}", home.join("keys").display()),
+        )
+        .current_dir(home)
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+fn same_k(home: &Path, old: &[&str], new: &[&str], stdin: &str, hint: &str) {
+    let o = lxk(home, old, stdin);
+    let n = lxk(home, new, stdin);
+    assert_eq!(out(&o), out(&n), "stdout of {old:?} vs {new:?}");
+    assert_eq!(o.status.code(), n.status.code(), "{}\n{}", err(&o), err(&n));
+    assert!(err(&o).contains(&format!("is now '{hint}'")), "{}", err(&o));
+}
+
+#[test]
+fn secret_list_matches_secrets_list() {
+    let d = sandbox();
+    let g = d.path().join("home/g.json");
+    std::fs::write(&g, r#"{"instances":{"a":{"token":"plain-token"}}}"#).unwrap();
+    let s = d.path().join("home/s.json");
+    std::fs::write(&s, "{}").unwrap();
+    let (g, s) = (g.to_str().unwrap(), s.to_str().unwrap());
+    let args = ["--gitlab-config", g, "--slack-config", s];
+    let old: Vec<&str> = ["secrets", "list"].into_iter().chain(args).collect();
+    let new: Vec<&str> = ["secret", "list"].into_iter().chain(args).collect();
+    same_k(d.path(), &old, &new, "", "secret list");
+    // set then remove round-trip, old and new spellings.
+    let set = lxk(d.path(), &["secret", "set", "acct"], "v\n");
+    assert!(set.status.success(), "{}", err(&set));
+    same_k(
+        d.path(),
+        &["secrets", "delete", "acct"],
+        &["secret", "remove", "acct"],
+        "",
+        "secret remove",
+    );
+}
+
+#[test]
+fn approval_get_matches_approvals_show() {
+    let d = sandbox();
+    let dir = d.path().join("root/outputs/approvals");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("a1.json"),
+        r#"{"id":"a1","status":"pending","kind":"x","expires_at":"2999-01-01T00:00:00+00:00"}"#,
+    )
+    .unwrap();
+    same(
+        d.path(),
+        &["approvals", "show", "a1"],
+        &["approval", "get", "a1"],
+        "approval get",
+    );
+    same(
+        d.path(),
+        &["approvals", "list"],
+        &["approval", "list"],
+        "approval list",
+    );
+    let n = lx(d.path(), &["approval", "get", "a1"]);
+    assert!(out(&n).contains("\"id\": \"a1\""), "{}", out(&n));
+    let m = lx(d.path(), &["approval", "get", "missing"]);
+    assert_eq!(m.status.code(), Some(1));
+    let r = lx(
+        d.path(),
+        &["approval", "request-changes", "a1", "--notes", "-x"],
+    );
+    assert_ne!(r.status.code(), Some(2), "{}", err(&r));
+}
+
+#[test]
+fn webhook_status_matches_webhook_setup_status() {
+    let d = sandbox();
+    let off = lxk(d.path(), &["webhook", "status"], "");
+    assert!(
+        out(&off).starts_with("Off: run `loopx webhook install`"),
+        "{}",
+        out(&off)
+    );
+    let on = lxk(d.path(), &["webhook", "install"], "");
+    assert!(on.status.success(), "{}", err(&on));
+    assert!(err(&lxk(d.path(), &["webhook", "setup"], "")).contains("is now 'webhook install'"));
+    let st = lxk(d.path(), &["webhook", "status"], "");
+    assert!(out(&st).starts_with("On:"), "{}", out(&st));
+    let un = lxk(d.path(), &["webhook", "off"], "");
+    assert!(err(&un).contains("is now 'webhook uninstall'"));
+    assert!(out(&un).starts_with("Off:"), "{}", out(&un));
+}
+
+#[test]
+fn auth_google_browser_flag_rejected() {
+    let d = sandbox();
+    let o = lx(d.path(), &["auth", "google", "login", "--browser"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert_eq!(out(&o), "");
+    // linkedin --browser needs an account and nothing else.
+    let o = lx(d.path(), &["auth", "linkedin", "login", "--browser"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    let o = lx(d.path(), &["linkedin-login"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    let o = lx(
+        d.path(),
+        &[
+            "auth",
+            "linkedin",
+            "login",
+            "--account",
+            "bad id!",
+            "--browser",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert!(err(&o).contains("invalid connector id"), "{}", err(&o));
+}
+
+#[test]
+fn mcp_list_matches() {
+    let d = sandbox();
+    let o = lxk(d.path(), &["mcp", "list"], "");
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out(&o).contains("loopx mcp add playwright"), "{}", out(&o));
+    same_k(
+        d.path(),
+        &["mcp", "add-playwright"],
+        &["mcp", "add", "playwright"],
+        "",
+        "mcp add playwright",
+    );
+    same_k(
+        d.path(),
+        &["mcp", "secret", "delete", "k"],
+        &["mcp", "secret", "remove", "k"],
+        "",
+        "mcp secret remove",
+    );
+    let bad = lx(d.path(), &["mcp", "add", "nope"]);
+    assert_eq!(bad.status.code(), Some(2));
+}
+
+#[test]
+fn old_auth_start_still_prints_the_authorization_url() {
+    let d = sandbox();
+    let o = lxk(d.path(), &["auth", "google", "start", "--port", "1"], "");
+    let n = lxk(d.path(), &["auth", "google", "login", "--port", "1"], "");
+    assert_eq!(o.status.code(), n.status.code());
+    assert!(
+        err(&o).contains("is now 'auth google login'"),
+        "{}",
+        err(&o)
+    );
+}
+
+#[test]
+fn app_and_launcher_argv_still_parse() {
+    let d = sandbox();
+    // Scratch dirs, no launchctl: what the app's `slack` calls pass.
+    let a = d.path().join("agents");
+    let l = d.path().join("launchd");
+    let (a, l) = (a.to_str().unwrap(), l.to_str().unwrap());
+    for verb in ["status", "pause", "resume", "restart", "uninstall"] {
+        let o = lx(
+            d.path(),
+            &["slack", verb, "--launch-agents-dir", a, "--launchd-dir", l],
+        );
+        assert_ne!(
+            o.status.code(),
+            Some(2).filter(|_| err(&o).contains("Usage: loopx slack <")),
+            "{verb}: {}",
+            err(&o)
+        );
+        assert!(
+            !err(&o).contains("unexpected argument"),
+            "{verb}: {}",
+            err(&o)
+        );
+    }
+    let o = lx(
+        d.path(),
+        &[
+            "slack",
+            "install",
+            "--yes",
+            "--real-launchd",
+            "--launch-agents-dir",
+            a,
+            "--launchd-dir",
+            l,
+        ],
+    );
+    assert!(!err(&o).contains("unexpected argument"), "{}", err(&o));
+    let o = lx(d.path(), &["slack", "listen", "--account", "nope"]);
+    assert!(!err(&o).contains("unexpected argument"), "{}", err(&o));
+    // `serve [--port N] [--no-legacy]`: parsed (a bad port is the only refusal).
+    let o = lx(d.path(), &["serve", "--port", "x", "--no-legacy"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    let o = lx(d.path(), &["scheduler", "status", "--json"]);
+    assert!(!err(&o).contains("unexpected argument"), "{}", err(&o));
+    let o = lx(
+        d.path(),
+        &[
+            "app",
+            "launched",
+            "--launch-agents-dir",
+            a,
+            "--launchd-dir",
+            l,
+        ],
+    );
+    assert!(!err(&o).contains("unexpected argument"), "{}", err(&o));
+}
+
+#[test]
+fn everyday_commands_accept_their_old_flags() {
+    let d = sandbox();
+    let o = lx(d.path(), &["doctor", "--json"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out(&o).trim_start().starts_with('{'));
+    let o = lx(
+        d.path(),
+        &[
+            "update",
+            "status",
+            "--state-dir",
+            d.path().join("u").to_str().unwrap(),
+        ],
+    );
+    assert!(o.status.success(), "{}", err(&o));
+    let o = lx(d.path(), &["update"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = lx(
+        d.path(),
+        &[
+            "watch",
+            "--lines",
+            "3",
+            "--events-dir",
+            d.path().join("ev").to_str().unwrap(),
+        ],
+    );
+    assert!(
+        out(&o).contains("Nothing is running"),
+        "{}{}",
+        out(&o),
+        err(&o)
+    );
+    // run: extras (hyphens included) reach the runner; an unknown loop is its own error.
+    let o = lx(d.path(), &["run", "no-such-loop", "--force", "-x"]);
+    assert_ne!(
+        o.status.code(),
+        Some(2).filter(|_| err(&o).contains("unexpected")),
+        "{}",
+        err(&o)
+    );
+    assert!(!err(&o).contains("unexpected argument"), "{}", err(&o));
+    let o = lx(d.path(), &["run"]);
+    assert_eq!(o.status.code(), Some(2));
+    // review tools / config, shared.
+    let o = lx(d.path(), &["review", "config"]);
+    assert!(
+        out(&o).contains("No .loopx/review.yaml found"),
+        "{}{}",
+        out(&o),
+        err(&o)
+    );
+    let o = lx(d.path(), &["review", "skill"]);
+    assert!(out(&o).starts_with("---\nname: loopx-review"));
+    let o = lx(d.path(), &["review", "--format", "bogus"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = lx(d.path(), &["shared", "status"]);
+    assert!(out(&o).starts_with("Shared folder:"), "{}", err(&o));
+}
+
+#[test]
+fn screenshot_keeps_its_forms() {
+    let d = sandbox();
+    let o = lx(d.path(), &["screenshot", "--help"]);
+    let h = out(&o);
+    for f in [
+        "--url",
+        "--out",
+        "--serve",
+        "--window",
+        "--viewport",
+        "--timeout-s",
+        "check",
+        "serve",
+    ] {
+        assert!(h.contains(f), "{f} missing from:\n{h}");
+    }
+    let o = lx(d.path(), &["screenshot", "serve", "stop"]);
+    assert!(o.status.success(), "{}", err(&o));
+    let o = lx(
+        d.path(),
+        &[
+            "screenshot",
+            "--url",
+            "http://example.com/",
+            "--out",
+            "o.png",
+        ],
+    );
+    assert_eq!(o.status.code(), Some(1));
+    assert!(err(&o).contains("must be on this machine"), "{}", err(&o));
+    let o = lx(d.path(), &["screenshot", "--window"]);
+    assert_eq!(o.status.code(), Some(1));
+    let o = lx(d.path(), &["screenshot", "check"]);
+    assert_eq!(o.status.code(), Some(2));
+}

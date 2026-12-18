@@ -6,7 +6,7 @@ use loopx_core::{approvals, proposals, pyjson};
 use serde_json::Value;
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: loopx approvals list [--all]\n       loopx approvals show <id>\n       loopx approvals approve <id> [--by NAME]\n       loopx approvals deny <id> [--by NAME]\n       loopx approvals request-changes <id> --notes TEXT [--by NAME]";
+const USAGE: &str = "Usage: loopx approval list [--all]\n       loopx approval get <id>\n       loopx approval approve <id> [--by NAME]\n       loopx approval deny <id> [--by NAME]\n       loopx approval request-changes <id> --notes TEXT [--by NAME]";
 
 pub fn run(args: &[String]) -> ExitCode {
     match dispatch(args) {
@@ -56,7 +56,7 @@ fn dispatch_in(
                 dir, status, now,
             ))))
         }
-        Some("show") => {
+        Some("get") => {
             let id = args.get(1).ok_or(USAGE)?;
             approvals::expire_overdue(dir, now);
             approvals::get(dir, id)

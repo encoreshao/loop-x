@@ -50,5 +50,5 @@ fn main() -> ExitCode {
         eprintln!("{notice}");
     }
     let cli = tree::parse(std::iter::once(prog).chain(rw.argv));
-    tree::run(cli, rw.notice.is_some().then_some(typed))
+    tree::run(cli)
 }
