@@ -323,9 +323,9 @@ pub fn island_entry(
     }
 }
 
-/// Launch `<exe> release-mr run <job_id>` detached (own process group), output to `log`.
+/// Launch `<exe> _job release-mr <job_id>` detached (own process group), output to `log`.
 pub fn spawn_runner(log: &Path, exe: &str, job_id: &str) -> Result<i64, String> {
-    let argv: Vec<String> = [exe, "release-mr", "run", job_id]
+    let argv: Vec<String> = [exe, "_job", "release-mr", job_id]
         .iter()
         .map(|s| s.to_string())
         .collect();
@@ -336,6 +336,28 @@ pub fn spawn_runner(log: &Path, exe: &str, job_id: &str) -> Result<i64, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn spawn_runner_launches_the_hidden_job_command() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("j.log");
+        let pid = spawn_runner(&log, "/bin/echo", "r-1").unwrap();
+        assert!(pid > 0);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            if text.contains("loopx-exit=0") {
+                assert!(text.contains("_job release-mr r-1"), "{text}");
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "no exit marker: {text}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
     use chrono::{Duration, Utc};
 
     fn me() -> i64 {

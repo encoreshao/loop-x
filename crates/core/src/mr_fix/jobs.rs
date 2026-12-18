@@ -315,10 +315,10 @@ pub fn stop(dir: &Path, id: &str) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Launch `<exe> mr-fix run <mr_ref> [extra...]` detached (own process group), output
+/// Launch `<exe> mr fix <mr_ref> [extra...]` detached (own process group), output
 /// to `log`. Every argument is one argv element, never interpreted by a shell.
 pub fn spawn_runner(log: &Path, exe: &str, mr_ref: &str, extra: &[String]) -> Result<i64, String> {
-    let argv: Vec<String> = [exe, "mr-fix", "run", mr_ref]
+    let argv: Vec<String> = [exe, "mr", "fix", mr_ref]
         .iter()
         .map(|s| s.to_string())
         .chain(extra.iter().cloned())
@@ -527,7 +527,7 @@ mod tests {
             let text = std::fs::read_to_string(&log).unwrap_or_default();
             if text.contains("loopx-exit=0") {
                 assert!(
-                    text.contains("arg=[a:1!7]\narg=[--ci-failure]\narg=[/x/a b;rm -rf.json]"),
+                    text.contains("arg=[mr]\narg=[fix]\narg=[a:1!7]\narg=[--ci-failure]\narg=[/x/a b;rm -rf.json]"),
                     "{text}"
                 );
                 break;
@@ -551,7 +551,7 @@ mod tests {
         loop {
             let text = std::fs::read_to_string(&log).unwrap_or_default();
             if text.contains("loopx-exit=0") {
-                assert!(text.contains("mr-fix run a:1!7"), "{text}");
+                assert!(text.contains("mr fix a:1!7"), "{text}");
                 break;
             }
             assert!(

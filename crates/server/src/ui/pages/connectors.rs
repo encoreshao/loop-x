@@ -1338,12 +1338,14 @@ fn linkedin_action(ctx: &UiCtx, action: &str) -> (bool, String) {
     )
 }
 
-/// The detached sign-in process: this same `loopx` binary's `linkedin-login`.
+/// The detached sign-in process: this same `loopx` binary's `auth linkedin login --account <id> --browser`.
 fn linkedin_login_argv(id: &str) -> Vec<String> {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "loopx".to_string());
-    vec![exe, "linkedin-login".to_string(), id.to_string()]
+    let mut argv = vec![exe];
+    argv.extend(["auth", "linkedin", "login", "--account", id, "--browser"].map(String::from));
+    argv
 }
 
 fn linkedin_connect(ctx: &UiCtx) -> UiResponse {
@@ -1609,7 +1611,10 @@ mod linkedin_login_tests {
     #[test]
     fn connect_runs_the_loopx_binary_not_a_python_script() {
         let argv = linkedin_login_argv("li-main");
-        assert_eq!(argv[1..], ["linkedin-login".to_string(), "li-main".to_string()]);
+        assert_eq!(
+            argv[1..],
+            ["auth", "linkedin", "login", "--account", "li-main", "--browser"].map(String::from)
+        );
         assert!(!argv.iter().any(|a| a.contains("python") || a.ends_with(".py")), "{argv:?}");
         assert_eq!(std::path::Path::new(&argv[0]), std::env::current_exe().unwrap());
     }
