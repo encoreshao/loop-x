@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks the Office world renders: screenshots at three hours and from the left
-# camera must exist, be > 200 KB (the empty container alone is ~110 KB) and
+# Checks the Office world renders: screenshots from the default, left, right and
+# inside cameras must exist, be > 100 KB (a blank capture is ~35 KB) and
 # differ from each other; with WebGL off the page must show the List with the
 # note; under reduced motion two captures taken at different moments must be
 # identical (nothing ambient moves).
@@ -33,24 +33,22 @@ OFFICE_URL="$(grep '^OFFICE_URL=' "$LOG" | head -1 | cut -d= -f2-)"
 [ -n "$OFFICE_URL" ] || { cat "$LOG" >&2; echo "FAIL: sandbox did not start" >&2; exit 1; }
 export OFFICE_URL
 
-# A capture under ~200 KB is the empty dark container (the scene had not drawn
-# yet); a loaded office is 300+ KB. Retry such a capture twice before failing on it.
+# A capture under ~100 KB is the empty dark container (the scene had not drawn
+# yet); a loaded office is 150+ KB. Retry such a capture twice before failing on it.
 shoot() {
   local out="$2"
   for attempt in 1 2 3; do
     "$REPO/tests/office/shot.sh" "$@"
-    [ "$(wc -c < "$out")" -gt 200000 ] && return 0
+    [ "$(wc -c < "$out")" -gt 100000 ] && return 0
     echo "note: $out came out blank (attempt $attempt)" >&2
   done
 }
-shoot 13 "$OUT/day.png"
-shoot 17.9 "$OUT/dusk.png"
-shoot 23 "$OUT/night.png"
-shoot 13 "$OUT/left.png" "left&h=13"
-shoot 23 "$OUT/right-night.png" "right&h=23"
-shoot 13 "$OUT/inside.png" "in&h=13"
-SHOT_FLAGS="--force-prefers-reduced-motion" SHOT_TIMEOUT=6000 shoot 13 "$OUT/reduced-a.png"
-SHOT_FLAGS="--force-prefers-reduced-motion" SHOT_TIMEOUT=9000 shoot 13 "$OUT/reduced-b.png"
+shoot 10 "$OUT/office.png" "h=10&quiet"
+shoot 10 "$OUT/left.png" "left&h=10&quiet"
+shoot 10 "$OUT/right.png" "right&h=10&quiet"
+shoot 10 "$OUT/inside.png" "in&h=10&quiet"
+SHOT_FLAGS="--force-prefers-reduced-motion" SHOT_TIMEOUT=6000 shoot 10 "$OUT/reduced-a.png"
+SHOT_FLAGS="--force-prefers-reduced-motion" SHOT_TIMEOUT=9000 shoot 10 "$OUT/reduced-b.png"
 
 # No WebGL: the DOM after load must show the List and the note, and log no errors.
 PROFILE="$(mktemp -d)"
@@ -71,12 +69,12 @@ def digest(name):
         fails.append(f"{name}: missing")
         return None
     size = os.path.getsize(path)
-    if size <= 200_000:
+    if size <= 100_000:
         fails.append(f"{name}: only {size} bytes (blank?)")
     with open(path, "rb") as f:
         return hashlib.sha256(f.read()).hexdigest()
 
-shots = ["day.png", "dusk.png", "night.png", "left.png", "right-night.png", "inside.png"]
+shots = ["office.png", "left.png", "right.png", "inside.png"]
 hashes = {name: digest(name) for name in shots}
 seen = {}
 for name, h in hashes.items():

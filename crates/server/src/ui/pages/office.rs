@@ -248,7 +248,7 @@ fn script_json(v: &Value) -> String {
 
 fn client_strings(ctx: &UiCtx) -> Value {
     let mut all = base_strings(ctx);
-    for more in [assign_strings(ctx), toast_strings(ctx), needs_you_strings(ctx), tower_strings(ctx)] {
+    for more in [assign_strings(ctx), persona_strings(ctx), routine_strings(ctx), toast_strings(ctx), needs_you_strings(ctx)] {
         all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     }
     all
@@ -273,12 +273,12 @@ fn toast_strings(ctx: &UiCtx) -> Value {
     })
 }
 
-/// The colleague card's send-out and conversation controls, and the lines of an assigned chat.
+/// The colleague card's break and conversation controls, and the lines of an assigned chat.
 fn assign_strings(ctx: &UiCtx) -> Value {
     json!({
-        "staff_video": ctx.t("Video"),
-        "staff_chat": ctx.t("Chat"),
-        "send_out": ctx.t("Send out"),
+        "take_break": ctx.t("Take a break"),
+        "coffee_break": ctx.t("Coffee break"),
+        "read_break": ctx.t("Read in the library"),
         "call_back": ctx.t("Call back to desk"),
         "talk_about": ctx.t("Talk with a colleague"),
         "any_topic": ctx.t("Any topic…"),
@@ -299,17 +299,54 @@ fn assign_strings(ctx: &UiCtx) -> Value {
     })
 }
 
-/// The floor plates' department names and the street's shop signs.
-fn tower_strings(ctx: &UiCtx) -> Value {
+/// Each colleague's role and one line about them; their names are not translated.
+fn persona_strings(ctx: &UiCtx) -> Value {
     json!({
-        "ramen_shop": ctx.t("Ramen bar"),
-        "florist": ctx.t("Florist"),
-        "bakery": ctx.t("Bakery"),
-        "arcade": ctx.t("Arcade"),
-        "gelato": ctx.t("Gelato"),
-        "floor_99": ctx.t("Lounge"),
-        "floor_100": ctx.t("Studio"),
-        "floor_101": ctx.t("Engineering"),
+        "persona_E1_role": ctx.t("Senior Software Engineer"),
+        "persona_E1_bio": ctx.t("Calm and methodical. Reads every diff twice before it ships."),
+        "persona_E2_role": ctx.t("Software Engineer"),
+        "persona_E2_bio": ctx.t("Quick and curious. First to grab a whiteboard marker."),
+        "persona_E3_role": ctx.t("QA Engineer"),
+        "persona_E3_bio": ctx.t("Breaks things on purpose so customers never do."),
+        "persona_E4_role": ctx.t("Video Producer"),
+        "persona_E4_bio": ctx.t("Storyboards everything, even lunch."),
+        "persona_E5_role": ctx.t("Support Lead"),
+        "persona_E5_bio": ctx.t("Answers your question before you finish asking it."),
+    })
+}
+
+/// What a colleague is doing between tasks (their name tag and card), the stand-up's lines and
+/// the room's signs.
+fn routine_strings(ctx: &UiCtx) -> Value {
+    json!({
+        "doing_coffee": ctx.t("Making a coffee"),
+        "doing_water": ctx.t("At the water cooler"),
+        "doing_fridge": ctx.t("Grabbing a snack"),
+        "doing_print": ctx.t("At the printer"),
+        "doing_read": ctx.t("Reading in the library"),
+        "doing_sofa": ctx.t("On the lounge sofa"),
+        "doing_phone": ctx.t("On a call"),
+        "doing_whiteboard": ctx.t("At the whiteboard"),
+        "doing_studio": ctx.t("Watching the shoot"),
+        "doing_window": ctx.t("Looking out of the window"),
+        "doing_collab": ctx.t("Working at the big table"),
+        "doing_lunch": ctx.t("Having lunch"),
+        "doing_standup": ctx.t("In the stand-up"),
+        "doing_pair": ctx.t("Pairing with {name}"),
+        "doing_visit": ctx.t("Talking with {name}"),
+        "doing_back": ctx.t("Heading back to the desk"),
+        "standup_ok": ctx.t("{loop} ran cleanly. No blockers."),
+        "standup_failed": ctx.t("{loop} failed on its last run. I'm on it."),
+        "standup_waiting": ctx.t("{loop} is waiting on a decision from you."),
+        "standup_disabled": ctx.t("{loop} is still switched off."),
+        "standup_none": ctx.t("Nothing new from me. No blockers."),
+        "standup_video": ctx.t("Editing the next video. No blockers."),
+        "standup_chat": ctx.t("Answering questions as they come in."),
+        "standup_end": ctx.t("Thanks, everyone. Back to it!"),
+        "meeting_room": ctx.t("Meeting room"),
+        "kitchen": ctx.t("Kitchen"),
+        "studio": ctx.t("Studio"),
+        "library": ctx.t("Library"),
     })
 }
 
@@ -324,24 +361,13 @@ fn base_strings(ctx: &UiCtx) -> Value {
         "enable": ctx.t("Enable"),
         "disable": ctx.t("Disable"),
         "stale": ctx.t("Showing last known state"),
-        "time_of_day": ctx.t("Time of day"),
         "animate": ctx.t("Animate the office"),
         "animate_hint": ctx.t("Your system's Reduce Motion setting is on, so the office stays still. Turn this on to animate it anyway."),
-        "auto": ctx.t("Auto"),
-        "day": ctx.t("Day"),
-        "dawn": ctx.t("Dawn"),
-        "dusk": ctx.t("Dusk"),
-        "night": ctx.t("Night"),
         "no_webgl": ctx.t("The office view needs WebGL, which this browser has turned off. Use the Dashboard instead."),
-        "canvas_label": ctx.t("3D office: the LoopX tower, floors 99 to 101, with the colleagues at work"),
+        "canvas_label": ctx.t("3D office: the LoopX team at work in an open-plan office"),
         "loops": ctx.t("Loops"),
         "no_loops": ctx.t("No loops yet"),
         "answering": ctx.t("Answering your question"),
-        "coffee_shop": ctx.t("Coffee shop"),
-        "bookstore": ctx.t("Bookstore"),
-        "at_coffee": ctx.t("At the coffee shop"),
-        "at_books": ctx.t("At the bookstore"),
-        "at_roam": ctx.t("Strolling round the office"),
         "topic_1": ctx.t("Should the daily review run earlier?"),
         "topic_2": ctx.t("Which loop is costing us the most time?"),
         "topic_3": ctx.t("Can we trust the inbox triage on its own yet?"),
@@ -380,7 +406,9 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 .office-note{{margin:0 0 1rem}}\
 .office-panel{{position:absolute;top:12px;right:12px;max-height:calc(100% - 68px);width:min(300px,calc(100% - 24px));box-sizing:border-box;overflow:auto;padding:1rem;border-radius:12px;background:rgba(20,22,28,.94);color:#e6e8ee;font-size:.9rem;box-shadow:0 8px 28px rgba(0,0,0,.4)}}\
 .office-panel-close{{position:absolute;top:.5rem;right:.5rem;font:inherit;font-size:.8rem;padding:.2rem .6rem;border:0;border-radius:999px;background:rgba(255,255,255,.12);color:inherit;cursor:pointer}}\
-.office-panel-name{{margin:0 3.5rem .4rem 0;font-size:1.1rem;word-break:break-word}}\
+.office-panel-name{{margin:0 3.5rem .15rem 0;font-size:1.1rem;word-break:break-word}}\
+.office-panel-role{{margin:0 0 .35rem;color:#c9ced8;font-size:.85rem;font-weight:600}}\
+.office-panel-bio{{margin:0 0 .7rem;color:#9aa1ad;font-size:.82rem;line-height:1.35}}\
 .office-panel-state{{display:inline-block;margin:0 0 .8rem;padding:.15rem .7rem;border-radius:999px;background:rgba(255,255,255,.12);font-size:.8rem}}\
 .office-panel-state::before{{content:'';display:inline-block;width:.55rem;height:.55rem;margin-right:.4rem;border-radius:50%;background:#7d8590}}\
 .office-panel-state[data-state='working']::before{{background:#3ddc84}}\
@@ -428,7 +456,7 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 <script type='importmap'>{{\"imports\":{{\"three\":\"/office/assets/three.module.min.js?v={version}\",\"three/addons/controls/OrbitControls.js\":\"/office/assets/OrbitControls.js?v={version}\"}}}}</script>\
 <template id='office-panel'><aside class='office-panel' role='dialog' aria-label=\"{panel_label}\">\
 <button type='button' class='office-panel-close' aria-label=\"{close}\">{close}</button>\
-<h2 class='office-panel-name'></h2><p class='office-panel-state'></p>\
+<h2 class='office-panel-name'></h2><p class='office-panel-role' hidden></p><p class='office-panel-bio' hidden></p><p class='office-panel-state'></p>\
 <p class='office-panel-note' hidden></p>\
 <h3>{loops}</h3><ul class='office-panel-loops'></ul><p class='office-panel-empty' hidden>{no_loops}</p>\
 <p class='office-panel-error' role='alert' hidden>{action_failed}</p></aside></template>\
@@ -436,7 +464,7 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 <input type='hidden' id='office-csrf' value=\"{token}\">\
 <script type='module' src='/office/assets/office.js?v={version}' onerror=\"{load_failed_js}\"></script>\
 </section>",
-        label = h(&ctx.t("3D office: the LoopX tower, floors 99 to 101, with the colleagues at work")),
+        label = h(&ctx.t("3D office: the LoopX team at work in an open-plan office")),
         panel_label = h(&ctx.t("Colleague details")),
         close = h(&ctx.t("Close")),
         loops = h(&ctx.t("Loops")),

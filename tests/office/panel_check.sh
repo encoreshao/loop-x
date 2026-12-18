@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks the Office details card of a colleague: selecting E1, E2 or E3 opens a card
-# with their name, translated state and one row per loop (link, state, Run now,
+# with their persona's name, role and bio, translated state and one row per loop (link, state, Run now,
 # Enable/Disable); Escape and a click on empty space close it and return focus; a real
 # click on a person (projected to screen) selects them and the camera eases to them;
 # hover turns the cursor to a pointer; French shows French labels; a hostile loop name
@@ -52,11 +52,11 @@ fails = []
 def load(c, lang=None):
     c.goto("about:blank")
     if lang:
-        c.goto(f"{url}/office#h=20")
+        c.goto(f"{url}/office#h=20&quiet")
         c.wait_for("document.readyState === 'complete'", timeout=30)
         c.evaluate(f"document.cookie = 'loop_lang={lang}; path=/'")
         c.goto("about:blank")
-    c.goto(f"{url}/office#h=20")
+    c.goto(f"{url}/office#h=20&quiet")
     c.wait_for("window.__office && window.__office.ready && window.__office.syncs >= 1 && !!window.__office.select", timeout=60)
 
 def js(c, expr):
@@ -72,7 +72,8 @@ def panel_open(c):
 def read_card(c):
     return js(c, f"""(() => {{ const p = {PANEL}; if (!p) return null;
       const q = (s) => p.querySelector(s);
-      return {{name: q('.office-panel-name').textContent, chip: q('.office-panel-state').textContent,
+      return {{name: q('.office-panel-name').textContent, role: q('.office-panel-role').textContent, bio: q('.office-panel-bio').textContent,
+        chip: q('.office-panel-state').textContent,
         note: !q('.office-panel-note').hidden, empty: !q('.office-panel-empty').hidden,
         rows: [...p.querySelectorAll('.office-panel-loop')].map(r => ({{
           loop: r.dataset.loop, href: r.querySelector('a').getAttribute('href'), text: r.querySelector('a').textContent,
@@ -119,6 +120,7 @@ FIXTURE = {"issue-loop": "waiting", "busy-loop": "working", "broken-loop": "fail
            "quiet-loop": "idle", "off-loop": "disabled"}
 DEALT = {"E1": ["broken-loop", "off-loop"], "E2": ["busy-loop", "quiet-loop"], "E3": ["issue-loop"]}
 STATE = {"E1": "failed", "E2": "working", "E3": "waiting"}
+PERSONA = {"E1": ("Maya Chen", "Senior Software Engineer"), "E2": ("Daniel Okafor", "Software Engineer"), "E3": ("Sofia Martins", "QA Engineer")}
 
 with Chrome() as c:
     try:
@@ -137,8 +139,8 @@ with Chrome() as c:
         if not wait_open(c, who):
             continue
         p = read_card(c)
-        if p["name"] != who:
-            fails.append(f"{who}: card heading {p['name']!r}")
+        if (p["name"], p["role"]) != PERSONA[who] or not p["bio"]:
+            fails.append(f"{who}: card heading {p['name']!r} / role {p['role']!r} / bio {p['bio']!r}, expected {PERSONA[who]} and a bio")
         if p["chip"].strip() != i18n["state_" + STATE[who]]:
             fails.append(f"{who}: chip {p['chip']!r}, expected {i18n['state_' + STATE[who]]!r}")
         if [r["loop"] for r in p["rows"]] != loops:

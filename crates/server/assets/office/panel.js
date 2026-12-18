@@ -86,8 +86,8 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     return sec;
   }
 
-  /// The "Send out" and "Talk" controls: shops, calling back, and a conversation with a colleague
-  /// about a topic (typed, or one of the everyday suggestions).
+  /// The "Take a break" and "Talk" controls: a coffee or a read, calling back to the desk, and a
+  /// conversation with a colleague about a topic (typed, or one of the everyday suggestions).
   function assignSection(who) {
     const sec = document.createElement("div");
     sec.className = "office-panel-assign";
@@ -97,9 +97,9 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
       b.textContent = text;
       b.setAttribute("aria-disabled", String(!!off));
       b.addEventListener("click", () => {
-        if (off) return say(t("unavailable").replace("{name}", String(who.title || who.name)));
+        if (off) return say(t("unavailable").replace("{name}", String(who.first || who.name)));
         const ok = onClick();
-        if (!ok) say(t("unavailable").replace("{name}", String(who.title || who.name)));
+        if (!ok) say(t("unavailable").replace("{name}", String(who.first || who.name)));
         else if (hooks.people) {
           const next = hooks.people().find((p) => p.name === who.name);
           if (next) render(next);
@@ -108,14 +108,14 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
       return b;
     };
     const h = document.createElement("h3");
-    h.textContent = t("send_out");
-    const shops = document.createElement("div");
-    shops.className = "office-panel-row";
-    shops.dataset.row = "shops";
-    if (who.away) shops.append(btn(t("call_back"), () => hooks.assign(who.name, "back")));
+    h.textContent = t("take_break");
+    const breaks = document.createElement("div");
+    breaks.className = "office-panel-row";
+    breaks.dataset.row = "breaks";
+    if (who.away) breaks.append(btn(t("call_back"), () => hooks.assign(who.name, "back")));
     else {
-      shops.append(btn(t("coffee_shop"), () => hooks.assign(who.name, "coffee"), !who.free));
-      shops.append(btn(t("bookstore"), () => hooks.assign(who.name, "books"), !who.free));
+      breaks.append(btn(t("coffee_break"), () => hooks.assign(who.name, "coffee"), !who.free));
+      breaks.append(btn(t("read_break"), () => hooks.assign(who.name, "read"), !who.free));
     }
     const h2 = document.createElement("h3");
     h2.textContent = t("talk_about");
@@ -129,7 +129,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     chats.dataset.row = "chats";
     const others = hooks.people ? hooks.people().filter((p) => p.name !== who.name) : [];
     for (const o of others) {
-      chats.append(btn(t("chat_with").replace("{name}", String(o.title || o.name)), () => hooks.assign(who.name, "talk", { with: o.name, topic: topic.value }), !who.canTalk || !o.canTalk));
+      chats.append(btn(t("chat_with").replace("{name}", String(o.first || o.name)), () => hooks.assign(who.name, "talk", { with: o.name, topic: topic.value }), !who.canTalk || !o.canTalk));
     }
     const msg = document.createElement("p");
     msg.className = "office-panel-assign-msg";
@@ -139,7 +139,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
       msg.textContent = text;
       msg.hidden = !text;
     }
-    sec.append(h, shops, h2, combo.wrap, chats, msg);
+    sec.append(h, breaks, h2, combo.wrap, chats, msg);
     return sec;
   }
 
@@ -256,12 +256,18 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
   function render(who) {
     current = who;
     q(".office-panel-name").textContent = String(who.title || who.name);
+    const role = q(".office-panel-role");
+    role.textContent = who.role ? String(who.role) : "";
+    role.hidden = !who.role;
+    const bio = q(".office-panel-bio");
+    bio.textContent = who.bio ? String(who.bio) : "";
+    bio.hidden = !who.bio;
     const state = String(who.state);
     const chip = q(".office-panel-state");
     chip.textContent = t("state_" + state) || state;
     chip.dataset.state = state;
     const note = q(".office-panel-note");
-    note.textContent = who.note ? t(who.note) : "";
+    note.textContent = who.note ? String(who.note) : "";
     note.hidden = !who.note;
     const oldNeeds = q(".office-panel-needs");
     const needs = needsSection(who);

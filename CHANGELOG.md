@@ -11,6 +11,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- Office: the tower, its lift and the Lujiazui riverside are replaced by one open-plan office under steady indoor light, with no time-of-day switch: two desk pods, a glass meeting room with a whiteboard, a kitchen with a coffee machine, water cooler and lunch table, a phone booth, the video studio, a printer, a lounge, a library corner and a big shared table. The five colleagues are now people with names, roles and a line about them in their card: Maya Chen (Senior Software Engineer), Daniel Okafor (Software Engineer) and Sofia Martins (QA Engineer) share the loops, Kenji Watanabe (Video Producer) takes the Creator's video jobs and Priya Nair (Support Lead) answers the chat. Between tasks each one makes coffee, prints, takes calls, reads, sits in the lounge or works at the big table to their own taste, has lunch at the kitchen table from 12:00 to 13:30, and joins a stand-up in the meeting room where everyone says where their loops are. A free engineer walks over and pairs with one whose loop is reviewing, verifying or in the security scan. The card's "Send out" buttons are now "Coffee break" and "Read in the library".
+
 ### Fixed
 
 - Daily Digest lists only todos, issues and merge requests with activity since yesterday, not ones untouched for days, and says nothing about mail unless an Inbox Triage inbox is enabled.

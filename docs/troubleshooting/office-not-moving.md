@@ -1,16 +1,16 @@
-# The Office view is frozen: nobody walks, the cars and pedestrians stand still
+# The Office view is frozen: nobody gets up, walks or talks
 
 ## Symptom
 
-In the Office view the colleagues stay in their seats and never get up or talk,
-and the cars, pedestrians, clouds and birds outside do not move. The day/night
-colours and the colleagues' states (working, waiting, failed) still update.
+In the Office view the colleagues stay in their seats: nobody fetches a coffee,
+has lunch, joins a stand-up, pairs on a review or talks. Their states (working,
+waiting, failed) and the screens on their desks still update.
 
 ## Cause
 
 macOS **Reduce Motion** is switched on. The Office reads it through the page's
 `prefers-reduced-motion` setting and, by design, draws everything still: no
-walking, talking, traffic, clouds or birds. It is an accessibility feature, not
+walking, errands, stand-ups or talking. It is an accessibility feature, not
 a bug, and it applies to any browser and to the LoopX app.
 
 ## Check

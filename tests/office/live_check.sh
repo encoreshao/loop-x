@@ -68,7 +68,7 @@ def write_status(name, state):
 STALE = "(() => { const n = document.querySelector('#office .office-stale'); return !!(n && !n.hidden && n.textContent.trim()); })()"
 
 with Chrome() as c:
-    load(c, "h=20&poll=1000")
+    load(c, "h=20&quiet&poll=1000")
     c.evaluate("window.__marker = 12345")
     settled(c)
 
@@ -140,7 +140,7 @@ with Chrome() as c:
 
 # (c) The server goes away: the note appears after the stale timeout, clears on return.
 with Chrome() as c:
-    load(c, "h=20&stale=2000&poll=500")
+    load(c, "h=20&quiet&stale=2000&poll=500")
     if c.evaluate(STALE):
         fails.append("(c) the stale note shows while the server is up")
     os.kill(sandbox_pid, signal.SIGUSR1)
@@ -169,7 +169,7 @@ with Chrome() as c:
 with Chrome() as c:
     c.call("Page.addScriptToEvaluateOnNewDocument", {"source": "window.EventSource = undefined"}, session=c.session)
     c.goto("about:blank")
-    c.goto(f"{url}/office#h=20&poll=60000")
+    c.goto(f"{url}/office#h=20&quiet&poll=60000")
     c.wait_for("window.__office && window.__office.ready", timeout=60)
     try:
         c.wait_for("window.__office.syncs >= 1 && window.__office.debug().some(a => a.loops.length)", timeout=3, interval=0.2)
@@ -182,7 +182,7 @@ with Chrome() as c:
         "const f = window.fetch; window.fetch = (u, o) => window.__bad && String(u).includes('/office/state')"
         " ? Promise.resolve(new Response('{}', {status: 200, headers: {'Content-Type': 'application/json'}})) : f(u, o)"},
         session=c.session)
-    load(c, "h=20&stale=2000&poll=500")
+    load(c, "h=20&quiet&stale=2000&poll=500")
     count = lambda: sum(len(a["loops"]) for a in debug(c))
     n = count()
     c.evaluate("window.__bad = true")
@@ -200,7 +200,7 @@ with Chrome() as c:
 
 # (g) Frames stop while the office is not visible and resume afterwards.
 with Chrome() as c:
-    load(c, "h=20")
+    load(c, "h=20&quiet")
     f0 = c.evaluate("window.__office.frames")
     c.pump(1)
     if c.evaluate("window.__office.frames") <= f0:
@@ -219,7 +219,7 @@ with Chrome() as c:
 
 # (h) Reduced motion draws on demand: idle means no frames, a selection draws some.
 with Chrome(reduced_motion=True) as c:
-    load(c, "h=20")
+    load(c, "h=20&quiet")
     c.pump(2)
     f1 = c.evaluate("window.__office.frames")
     c.pump(1)
@@ -236,7 +236,7 @@ with Chrome() as c:
     c.call("Network.enable", session=c.session)
     c.call("Network.setBlockedURLs", {"urls": ["*three.module.min.js*"]}, session=c.session)
     c.goto("about:blank")
-    c.goto(f"{url}/office#h=20")
+    c.goto(f"{url}/office#h=20&quiet")
     try:
         c.wait_for("document.getElementById('office').hidden && !document.getElementById('office-list').hidden"
                    " && !!document.querySelector('#office-list .office-note')", timeout=20, interval=0.3)
@@ -245,7 +245,7 @@ with Chrome() as c:
 
 # (j) Hash hooks are clamped: poll=10 still means at most a few fetches a second.
 with Chrome() as c:
-    load(c, "h=20&poll=10")
+    load(c, "h=20&quiet&poll=10")
     n0 = c.evaluate("performance.getEntriesByType('resource').filter(r => r.name.includes('/office/state')).length")
     c.pump(2)
     n1 = c.evaluate("performance.getEntriesByType('resource').filter(r => r.name.includes('/office/state')).length")

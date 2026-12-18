@@ -1,54 +1,42 @@
-// The office people, ported from the prototype's `person`: a blocky figure whose
-// body, head, arms and legs are separate groups so the agents can pose them. Each
-// loop's look is a stable function of its name.
-
-const SHIRTS = [0x4b79c4, 0xc4574b, 0x4bc48a, 0x9a6ad1, 0xd1a84b, 0x4bb5c4, 0xc44b8f, 0x6a8f3d, 0xd17a4b, 0x5b6ad1, 0x3d8f8f];
-const SKINS = [0xe0b48f, 0xc68e66, 0x8d5a3b, 0xf1c9a5, 0xa8714d, 0xe8bf9a];
-const HAIRS = [0x2b1d14, 0x6b4a2b, 0x111111, 0xb5651d];
-const PANTS = [0x2c3140, 0x3b3b3b, 0x4a3f35, 0x23324a];
-
-/// 32-bit FNV-1a of `text`, salted so each body part gets its own draw.
-function hash(text, salt) {
-  let h = (0x811c9dc5 ^ salt) >>> 0;
-  for (const ch of text) {
-    h ^= ch.codePointAt(0);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h;
-}
-
-/// The same name always gets the same shirt, skin, hair and trousers.
-export function appearanceFor(name) {
-  const s = String(name);
-  const pick = (list, salt) => list[hash(s, salt) % list.length];
-  return { shirt: pick(SHIRTS, 1), skin: pick(SKINS, 2), hair: pick(HAIRS, 3), pants: pick(PANTS, 4) };
-}
+// The office people: a blocky figure whose body, head, arms and legs are separate groups so the
+// agents can pose them. The look comes from the persona (persona.js): skin, hair and its style
+// (`short`, `bob`, `long`, `bun`), shirt, trousers, glasses and a headset. Props held in the hands
+// (a mug, a book, a phone, a sheet of paper) start hidden.
 
 // Geometries are shared by every person (per THREE instance).
 const geometryCache = new WeakMap();
 function geometries(THREE) {
   let g = geometryCache.get(THREE);
   if (!g) {
-    const shin = new THREE.CylinderGeometry(0.09, 0.08, 0.55, 10);
     g = {
       torso: new THREE.BoxGeometry(0.62, 0.8, 0.36),
       head: new THREE.SphereGeometry(0.28, 24, 18),
-      hair: new THREE.SphereGeometry(0.3, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      cap: new THREE.SphereGeometry(0.3, 24, 18, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      back: new THREE.BoxGeometry(0.56, 0.62, 0.16),
+      bob: new THREE.BoxGeometry(0.62, 0.36, 0.5),
+      bun: new THREE.SphereGeometry(0.13, 14, 10),
       eye: new THREE.SphereGeometry(0.035, 8, 8),
+      lens: new THREE.TorusGeometry(0.06, 0.012, 6, 16),
+      bridge: new THREE.BoxGeometry(0.06, 0.012, 0.012),
+      band: new THREE.TorusGeometry(0.31, 0.02, 6, 24, Math.PI),
+      cup: new THREE.CylinderGeometry(0.07, 0.07, 0.05, 14),
+      mic: new THREE.BoxGeometry(0.015, 0.015, 0.2),
       arm: new THREE.CylinderGeometry(0.09, 0.08, 0.8, 10),
       hand: new THREE.SphereGeometry(0.09, 10, 8),
       thigh: new THREE.CylinderGeometry(0.1, 0.09, 0.42, 10),
-      shin,
+      shin: new THREE.CylinderGeometry(0.09, 0.08, 0.55, 10),
       shoe: new THREE.BoxGeometry(0.16, 0.08, 0.26),
       mug: new THREE.CylinderGeometry(0.07, 0.06, 0.14, 12),
+      book: new THREE.BoxGeometry(0.3, 0.04, 0.22),
+      phone: new THREE.BoxGeometry(0.08, 0.15, 0.015),
+      paper: new THREE.BoxGeometry(0.22, 0.005, 0.3),
     };
     geometryCache.set(THREE, g);
   }
   return g;
 }
 
-/// A person facing -z, feet at the origin. `shirtMat` is recoloured grey when the
-/// loop is disabled; `mug` (in the right hand) starts hidden.
+/// A person facing -z, feet at the origin.
 export function buildPerson(THREE, look) {
   const G = geometries(THREE);
   const M = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.05 });
@@ -63,15 +51,34 @@ export function buildPerson(THREE, look) {
   const group = new THREE.Group();
   const body = new THREE.Group();
   group.add(body);
-  const shirtMat = M(look.shirt), skinMat = M(look.skin), pantsMat = M(look.pants);
+  const shirtMat = M(look.shirt), skinMat = M(look.skin), pantsMat = M(look.pants), hairMat = M(look.hair);
   mesh(G.torso, shirtMat, 0, 1.4, 0, body);
   const head = new THREE.Group();
   head.position.set(0, 2.1, 0);
   body.add(head);
   mesh(G.head, skinMat, 0, 0, 0, head);
-  mesh(G.hair, M(look.hair), 0, 0.04, 0.03, head);
+  mesh(G.cap, hairMat, 0, 0.04, 0.03, head);
+  if (look.style === "long") mesh(G.back, hairMat, 0, -0.22, 0.17, head);
+  if (look.style === "bob") mesh(G.bob, hairMat, 0, -0.06, 0.06, head);
+  if (look.style === "bun") mesh(G.bun, hairMat, 0, 0.2, 0.24, head);
   const eyeMat = M(0x111111);
   for (const ex of [-0.1, 0.1]) mesh(G.eye, eyeMat, ex, 0.02, -0.26, head).castShadow = false;
+  if (look.glasses) {
+    const rim = M(0x1b1d22);
+    for (const ex of [-0.1, 0.1]) mesh(G.lens, rim, ex, 0.02, -0.285, head).castShadow = false;
+    mesh(G.bridge, rim, 0, 0.03, -0.29, head).castShadow = false;
+  }
+  if (look.headset) {
+    const dark = M(0x22252b);
+    const band = mesh(G.band, dark, 0, 0.02, 0, head);
+    band.rotation.y = Math.PI / 2;
+    for (const sx of [-1, 1]) {
+      const c = mesh(G.cup, dark, sx * 0.29, -0.02, 0, head);
+      c.rotation.z = Math.PI / 2;
+    }
+    const mic = mesh(G.mic, dark, 0.24, -0.12, -0.12, head);
+    mic.rotation.y = 0.5;
+  }
   const arm = (sx) => {
     const a = new THREE.Group();
     a.position.set(sx * 0.4, 1.7, 0);
@@ -94,7 +101,16 @@ export function buildPerson(THREE, look) {
     return { hip, knee };
   };
   const lArm = arm(-1), rArm = arm(1);
-  const mug = mesh(G.mug, M(0xffffff), 0, -0.9, -0.08, rArm);
-  mug.visible = false;
-  return { group, body, head, lArm, rArm, legL: leg(-1), legR: leg(1), mug, shirtMat };
+  const prop = (geo, mat, parent, x, y, z) => {
+    const m = mesh(geo, mat, x, y, z, parent);
+    m.visible = false;
+    return m;
+  };
+  const props = {
+    mug: prop(G.mug, M(0xffffff), rArm, 0, -0.9, -0.08),
+    book: prop(G.book, M(0xd64545), rArm, -0.15, -0.92, -0.1),
+    phone: prop(G.phone, M(0x15171b), rArm, 0, -0.9, -0.08),
+    paper: prop(G.paper, M(0xffffff), rArm, -0.12, -0.92, -0.12),
+  };
+  return { group, body, head, lArm, rArm, legL: leg(-1), legR: leg(1), props, shirtMat };
 }

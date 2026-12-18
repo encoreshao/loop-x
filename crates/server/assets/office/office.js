@@ -1,9 +1,9 @@
 // Entry module for the Office view: checks WebGL (falling back to the List view
-// with a note), mounts the renderer in #office, builds the world, runs day/night
-// and the render loop, and seats the colleagues on floors 100 and 101 of the LoopX tower, dealing
-// them the loops of `/office/state`. Test
-// hooks in the URL hash: `h=<hour>` overrides the clock, `sel=E1` opens a colleague, `left`/`right`/`in` pick a
-// camera (e.g. `#left&h=23`). Hovering a person highlights their name tag; clicking
+// with a note), mounts the renderer in #office, builds the office floor, runs the render loop
+// and seats the colleagues, dealing them the loops of `/office/state`. Test
+// hooks in the URL hash: `h=<hour>` overrides the viewer's clock (lunch is 12:00-13:30), `sel=E1`
+// opens a colleague, `left`/`right`/`in` pick a camera (e.g. `#left&h=12.5`), `quiet` stops the
+// colleagues' own routines (errands, stand-ups, chats) so a check sees only what it drives. Hovering a person highlights their name tag; clicking
 // one (or `select(name)`) opens the details panel and eases the camera to them,
 // clicking empty space or pressing Escape releases it. `window.__office` exposes
 // `debug()` (where everyone is), `setLoops(loops)` (draw these states instead),
@@ -66,28 +66,7 @@ function hashHooks() {
   // Floors keep a stray hash from hammering the server.
   const floor = (v, min) => (v === null ? null : Math.max(min, v));
   const sel = parts.map((p) => p.match(/^sel=(E[1-5])$/)).find(Boolean);
-  return { camera, select: sel ? sel[1] : null, hour: h ? Number(h[1]) : null, staleMs: floor(num("stale"), 1000), pollMs: floor(num("poll"), 250), toastMs: floor(num("toast"), 500) };
-}
-
-function timeControl(onPick, initial) {
-  const presets = [["auto", null], ["dawn", 5.2], ["day", 13], ["dusk", 17.9], ["night", 23]];
-  const group = document.createElement("div");
-  group.className = "office-tod";
-  group.setAttribute("role", "group");
-  group.setAttribute("aria-label", strings.time_of_day || "");
-  const buttons = presets.map(([key, hour]) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = strings[key] || key;
-    b.setAttribute("aria-pressed", String(hour === initial));
-    b.addEventListener("click", () => {
-      for (const o of buttons) o.setAttribute("aria-pressed", String(o === b));
-      onPick(hour);
-    });
-    group.append(b);
-    return b;
-  });
-  return group;
+  return { camera, quiet: parts.includes("quiet"), select: sel ? sel[1] : null, hour: h ? Number(h[1]) : null, staleMs: floor(num("stale"), 1000), pollMs: floor(num("poll"), 250), toastMs: floor(num("toast"), 500) };
 }
 
 /// An AbortSignal that fires after `ms` (older browsers lack `AbortSignal.timeout`).
@@ -125,9 +104,8 @@ async function main() {
     }
   })();
   const reducedMotion = systemStill && !forceMotion;
-  const [{ buildWorld, buildLights, freezeStatic }, { createDayNight }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }] = await Promise.all([
+  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }] = await Promise.all([
     import("./world.js" + V),
-    import("./daynight.js" + V),
     import("./agents.js" + V),
     import("./panel.js" + V),
     import("./live.js" + V),
@@ -155,48 +133,40 @@ async function main() {
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x20232a);
-  const camera = new THREE.PerspectiveCamera(42, w0 / h0, 0.1, 300);
-  // Facing the cut-away floors 99-101, with the street at the foot of the tower in view.
-  camera.position.set(0, 40, 84);
+  const camera = new THREE.PerspectiveCamera(38, w0 / h0, 0.1, 200);
+  // Looking down into the cut-away office from in front, the whole floor in view.
+  camera.position.set(0, 37, 43);
   const controls = new OrbitControls(camera, canvas);
-  controls.target.set(0, 30, 2);
+  controls.target.set(0, 0, 0.5);
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI / 2.05;
-  // Dragging the view slides it along the street and up and down the tower (right-drag or two
-  // fingers turns it), within the town.
+  // Dragging the view slides it across the office (right-drag or two fingers turns it).
   controls.screenSpacePanning = true;
   controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
-  controls.minDistance = 5;
-  controls.maxDistance = 150;
-  const PAN_LIMIT = { x: 95, zMin: -30, zMax: 60, yMin: 0, yMax: 62 };
+  controls.minDistance = 4;
+  controls.maxDistance = 60;
+  const PAN_LIMIT = { x: 18, zMin: -10, zMax: 10, yMin: 0, yMax: 4 };
   const hooks = hashHooks();
-  // `left`: the shops west of the lobby; `right`: the lift in the east wing; `in`: the round desk on 101.
+  // `left`: the meeting room and the lounge; `right`: the kitchen and the studio; `in`: the engineering pod.
   if (hooks.camera === "left") {
-    camera.position.set(-44, 10, 44);
-    controls.target.set(-44, 2, 9);
+    camera.position.set(-8, 12, 12);
+    controls.target.set(-15, 0.5, -2);
   } else if (hooks.camera === "right") {
-    camera.position.set(12, 42, 26);
-    controls.target.set(21, 38.5, 1.6);
+    camera.position.set(9, 11, 8);
+    controls.target.set(7, 0.5, -7);
   } else if (hooks.camera === "in") {
-    camera.position.set(-8, 51.5, 16);
-    controls.target.set(-8, 46.8, 1);
+    camera.position.set(-7.5, 9, 13.5);
+    controls.target.set(-8.5, 1, 1.5);
   }
   controls.update();
 
-  const lights = buildLights(scene, THREE);
-  const { handles } = buildWorld(scene, THREE, { strings, reducedMotion });
-  // Only the clouds, cars, birds, walkers, the lift, sun and moon move; the rest keeps its matrices.
-  const movers = [
-    handles.lift.car,
-    ...handles.clouds, ...handles.cars.map((c) => c.g), ...handles.birds.map((b) => b.g), ...handles.walkers.map((w) => w.g),
-    ...handles.folk.map((f) => f.g),
-    handles.sun.mesh, handles.sun.halo, handles.moon.mesh, handles.moon.halo,
-  ];
-  freezeStatic(scene, movers);
+  buildLights(scene, THREE);
+  const { handles } = buildWorld(scene, THREE, { strings });
+  // Nothing in the room moves but the clock's hands.
+  freezeStatic(scene, handles.hands);
   const worldObjects = new Set(scene.children);
-  const dayNight = createDayNight(THREE, scene, handles, lights);
-  const agents = createAgents({ THREE, scene, handles, strings, reducedMotion });
+  const agents = createAgents({ THREE, scene, strings, reducedMotion, ambient: !hooks.quiet });
   // Shown while the server cannot be reached: what is drawn is the last state we got.
   const staleNote = document.createElement("p");
   staleNote.className = "office-stale";
@@ -215,7 +185,7 @@ async function main() {
     onRun: (name) => name && agents.runRequested(name),
     people: () => agents.employees(),
     assign: (who, kind, arg) =>
-      kind === "coffee" || kind === "books" ? agents.sendTo(who, kind) : kind === "back" ? agents.callBack(who) : agents.chatWith(who, arg.with, arg.topic),
+      kind === "coffee" || kind === "read" ? agents.sendTo(who, kind) : kind === "back" ? agents.callBack(who) : agents.chatWith(who, arg.with, arg.topic),
     onClose: () => release(),
   });
   // Runs starting, moving on a step, finishing, failing or waiting: bottom left. A click
@@ -292,9 +262,9 @@ async function main() {
   };
   office.toolRequested = () => agents.toolRequested();
   office.talkNow = () => agents.talkNow();
-  office.visitNow = (place) => agents.visitNow(place);
+  office.visitNow = (kind) => agents.visitNow(kind);
+  office.standupNow = () => agents.standupNow();
   office.debug = () => agents.debug();
-  office.street = () => handles.folk.map((f) => [f.g.position.x, f.g.position.z, f.g.visible]);
 
   // ---------- selection, hover and the camera ----------
   const FOCUS_MS = 600, FOCUS_DIST = 11, CHEST = 1.5;
@@ -326,9 +296,8 @@ async function main() {
     agents.setHighlight([hovered, selected].filter(Boolean));
     requestRender();
   }
-  // What can hide a person from the pointer: the tower's static objects and furniture,
-  // not the sky, the ground or the city outside.
-  const ROOM_BOX = new THREE.Box3(new THREE.Vector3(-25, -1, -12), new THREE.Vector3(28, 56, 14));
+  // What can hide a person from the pointer: the room's furniture, not the floor or the walls.
+  const ROOM_BOX = new THREE.Box3(new THREE.Vector3(-19.8, 0.05, -11.8), new THREE.Vector3(19.8, 3.4, 12));
   let indoor = null, indoorList = [], indoorFurniture = null;
   function occluders() {
     if (!indoor) {
@@ -337,7 +306,7 @@ async function main() {
         if (o.isLight || o.isSprite || o.isPoints || o.isLine) return false;
         box.setFromObject(o);
         box.getSize(size);
-        return box.intersectsBox(ROOM_BOX) && Math.max(size.x, size.y, size.z) < 60;
+        return box.intersectsBox(ROOM_BOX) && Math.max(size.x, size.y, size.z) < 12;
       });
     }
     const f = agents.furnitureGroup();
@@ -461,11 +430,11 @@ async function main() {
     const p = selected && chestOf(selected);
     return p ? { target: controls.target.toArray(), person: p.toArray() } : null;
   };
-  let override = hooks.hour;
   const apply = () => {
-    const hour = dayNight.currentHour(override);
+    const now = new Date();
+    const hour = hooks.hour ?? now.getHours() + now.getMinutes() / 60;
     agents.setHour(hour);
-    dayNight.apply(hour);
+    handles.setTime(hour);
     requestRender();
   };
   apply();
@@ -488,10 +457,6 @@ async function main() {
     group.append(b);
     root.append(group);
   }
-  root.append(timeControl((hour) => {
-    override = hour;
-    apply();
-  }, override));
 
   const resize = () => {
     const [w, h] = size();
@@ -513,8 +478,8 @@ async function main() {
     requestRender();
   });
   if (reducedMotion) controls.enableDamping = false;
-  /// Keeps the view's centre inside the town and no higher than the roof (the camera moves with it).
-  function keepInTown() {
+  /// Keeps the view's centre inside the office (the camera moves with it).
+  function keepInside() {
     const t = controls.target, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const x = clamp(t.x, -PAN_LIMIT.x, PAN_LIMIT.x), y = clamp(t.y, PAN_LIMIT.yMin, PAN_LIMIT.yMax), z = clamp(t.z, PAN_LIMIT.zMin, PAN_LIMIT.zMax);
     if (x === t.x && y === t.y && z === t.z) return;
@@ -547,10 +512,9 @@ async function main() {
     lastFrame = now;
     const dt = Math.min(clock.getDelta(), 0.1);
     agents.tick(dt, clock.elapsedTime);
-    handles.tick(dt, clock.elapsedTime);
     stepFocus(clock.elapsedTime);
     controls.update();
-    keepInTown();
+    keepInside();
     renderer.render(scene, camera);
     office.frames += 1;
     if (!office.ready) office.ready = true;
