@@ -9,6 +9,7 @@
 
 use crate::account_switch;
 use crate::agent_guard;
+use crate::agent_permissions::{bash_deny_patterns, bash_patterns, ALWAYS_DENIED};
 use crate::agent_session::AgentSession;
 use crate::agents::{extract_new_cli_reply, new_cli_args, RunOptions};
 use crate::config::{default_config_path, Config};
@@ -62,28 +63,74 @@ const USAGE_TOKEN_FIELDS: [&str; 4] = [
     "cache_write_tokens",
 ];
 
-/// `loopx` subcommands the agent may run. `mr` (opening the MR) is withheld in
-/// gate mode, where the loop itself opens it after verification.
-const AGENT_SUBCOMMANDS: [&str; 14] = [
-    "config",
-    "events",
+/// `loopx` commands the agent may run (new names; [`agent_permissions`] adds
+/// their old spellings). `config` is per key: `config get ai-cli` was never an
+/// agent tool, and `config set` is denied. `mr` is per verb, so `mr fix` stays out.
+const AGENT_SUBCOMMANDS: [&str; 24] = [
+    "config get local-paths",
+    "config get worktree-root",
+    "config get assignee",
+    "config get instance",
+    "project list",
+    "project get",
+    "project hints",
+    "project lesson",
+    "event emit",
+    "event list",
     "notify",
     "gitlab",
-    "issues",
+    "issue",
+    "mr list",
+    "mr get",
+    "mr diff",
+    "mr comment",
     "memory",
-    "memory-store",
-    "risk",
     "status",
-    "messages",
+    "message",
     "worktree",
     "screenshot",
     "timer add",
     "timer list",
 ];
-/// The helpers an offline (golden eval) run keeps.
-const OFFLINE_SUBCOMMANDS: [&str; 5] = ["config", "events", "risk", "memory-store", "memory get"];
+/// Opening and pushing the MR, withheld in gate mode, where the loop itself
+/// opens it after verification.
+const AGENT_MR: [&str; 2] = ["mr open", "mr push"];
+/// The helpers an offline (golden eval) run keeps: task memory read/write,
+/// project lessons read only.
+const OFFLINE_SUBCOMMANDS: [&str; 11] = [
+    "config get local-paths",
+    "config get worktree-root",
+    "config get assignee",
+    "config get instance",
+    "project list",
+    "project get",
+    "project hints",
+    "event emit",
+    "event list",
+    "issue risk",
+    "memory",
+];
+/// Project lessons, read only, offline.
+const OFFLINE_LESSONS: [&str; 1] = ["project lesson list"];
 /// What an offline run must never reach: GitLab, Slack, the live dashboard.
-const OFFLINE_DENIED_SUBCOMMANDS: [&str; 5] = ["gitlab", "issues", "notify", "status", "messages"];
+/// Per verb, so `issue risk` stays reachable.
+const OFFLINE_DENIED_SUBCOMMANDS: [&str; 15] = [
+    "gitlab",
+    "issue list",
+    "issue assigned",
+    "issue get",
+    "issue comments",
+    "issue images",
+    "issue comment",
+    "issue stats",
+    "mr list",
+    "mr get",
+    "mr diff",
+    "mr comment",
+    "notify",
+    "status",
+    "message",
+];
 
 pub(crate) const DISALLOWED_TOOLS: &str = "Bash(git merge*) Bash(git push --force*) Bash(git push -f*) Bash(git checkout*) Bash(git reset*) Bash(git clean*) Read(**/.env*) Read(**/*.key) Read(**/id_rsa*)";
 
@@ -120,12 +167,6 @@ const PUSH_PATTERNS: [&str; 3] = [
     "Bash(git push origin loop/issue-*)",
 ];
 
-fn tool_patterns(exe: &str, subs: &[&str]) -> Vec<String> {
-    subs.iter()
-        .flat_map(|s| [format!("Bash(loopx {s}*)"), format!("Bash({exe} {s}*)")])
-        .collect()
-}
-
 /// The enforced Bash/file permission list for the agent. `gate` withholds
 /// opening the MR and pushing (the loop does both after verification);
 /// `offline` swaps GitLab/Slack/dashboard helpers for the offline helper set.
@@ -151,16 +192,17 @@ pub fn allowed_tools(repo_root: &str, exe: &str, gate: bool, offline: bool) -> S
     if offline {
         // The golden fixtures are Python repos: their test_cmd must be runnable.
         t.push("Bash(python3 -m pytest*)".into());
-        t.extend(tool_patterns(exe, &OFFLINE_SUBCOMMANDS));
+        t.extend(bash_patterns(exe, &OFFLINE_SUBCOMMANDS));
+        t.extend(bash_patterns(exe, &OFFLINE_LESSONS));
     } else {
         t.extend(crate::verify_commands::claude_patterns());
         t.push("Bash(RAILS_ENV=test bundle exec rake db:test:prepare*)".into());
         // Asset builds a screenshot may need; the verify allowlist stays closed to them.
         t.extend(ASSET_BUILD_PATTERNS.iter().map(|s| s.to_string()));
-        t.extend(tool_patterns(exe, &AGENT_SUBCOMMANDS));
+        t.extend(bash_patterns(exe, &AGENT_SUBCOMMANDS));
         t.extend(CHROME_TOOLS.iter().map(|s| s.to_string()));
         if !gate {
-            t.extend(tool_patterns(exe, &["mr"]));
+            t.extend(bash_patterns(exe, &AGENT_MR));
         }
     }
     if gate {
@@ -203,13 +245,12 @@ pub fn disallowed_tools(exe: &str, gate: bool, offline: bool) -> String {
     parts.extend(event_log_denied());
     parts.extend(crate::mcp_registry::edit_denied(&crate::config::home_dir()));
     if gate {
-        parts.push(format!(
-            "Bash(loopx mr open*) Bash({exe} mr open*) Bash(loopx mr push*) Bash({exe} mr push*) {}",
-            PUSH_PATTERNS.join(" ")
-        ));
+        parts.extend(bash_deny_patterns(exe, &AGENT_MR));
+        parts.push(PUSH_PATTERNS.join(" "));
     }
+    parts.extend(bash_deny_patterns(exe, &ALWAYS_DENIED));
     if offline {
-        parts.extend(tool_patterns(exe, &OFFLINE_DENIED_SUBCOMMANDS));
+        parts.extend(bash_deny_patterns(exe, &OFFLINE_DENIED_SUBCOMMANDS));
     } else {
         parts.push(CHROME_DENIED.to_string());
     }
@@ -9508,8 +9549,9 @@ mod tests {
         let exe = "/bin/loopx";
         for (gate, offline) in [(false, false), (true, false), (true, true)] {
             let t = allowed_tools("/repo", exe, gate, offline);
-            assert!(t.contains("Bash(loopx memory-store*)"), "{gate} {offline}");
-            assert!(t.contains("Bash(/bin/loopx memory-store*)"));
+            // `memory*` covers the task store, and its 0.24 name `memory-store`.
+            assert!(t.contains("Bash(loopx memory*)"), "{gate} {offline}");
+            assert!(t.contains("Bash(/bin/loopx memory*)"));
         }
         // Everything under `memory-store` covers the new read-only subcommands, and the
         // golden/offline set keeps them (they never reach GitLab or Slack).
@@ -9577,8 +9619,10 @@ mod tests {
         assert!(t.contains("Write(/r/outputs/handoffs/**)"));
         assert!(!t.contains("git push origin"));
         assert!(!t.contains("Bash(loopx mr*)"));
+        assert!(!t.contains("Bash(loopx mr open*)"));
         assert!(t.contains("Bash(loopx worktree*)"));
-        assert!(t.contains("Bash(/bin/loopx events*)"));
+        assert!(t.contains("Bash(/bin/loopx event emit*)"));
+        assert!(t.contains("Bash(/bin/loopx events emit*)"));
         let normal = allowed_tools("/r", "/bin/loopx", false, false);
         assert!(normal.contains("Bash(git push origin loop/issue-*)"));
         assert!(normal.contains("Bash(git push origin bug#*)"));
@@ -9587,7 +9631,11 @@ mod tests {
             denied.contains("Bash(loopx mr push*)")
                 && denied.contains("Bash(git push origin feature#*)")
         );
-        assert!(normal.contains("Bash(loopx mr*)"));
+        // Per verb: a bare `mr*` would now reach `mr fix`.
+        assert!(normal.contains("Bash(loopx mr open*)"));
+        assert!(normal.contains("Bash(loopx mr push*)"));
+        assert!(!normal.contains("Bash(loopx mr*)"));
+        assert!(!normal.contains("mr fix"));
         assert!(!normal.contains("handoffs"));
     }
 
@@ -9736,11 +9784,23 @@ mod tests {
     fn offline_tools_swap_in_the_helper_allowlist() {
         let t = allowed_tools("/r", "/bin/loopx", true, true);
         assert!(t.contains("Bash(python3 -m pytest*)"));
-        assert!(t.contains("Bash(loopx memory get*)"));
+        assert!(t.contains("Bash(loopx memory*)"));
+        assert!(t.contains("Bash(loopx project lesson list*)"));
+        assert!(t.contains("Bash(loopx issue risk*)"));
+        assert!(!t.contains("Bash(loopx issue*)"));
         assert!(!t.contains("Bash(loopx gitlab*)"));
         assert!(!t.contains("bundle exec"));
         let d = disallowed_tools("/bin/loopx", true, true);
-        for sub in ["gitlab", "issues", "notify", "status", "messages"] {
+        for sub in [
+            "gitlab",
+            "issue list",
+            "issue comment",
+            "issues",
+            "notify",
+            "status",
+            "message",
+            "config set",
+        ] {
             assert!(d.contains(&format!("Bash(loopx {sub}*)")), "{sub}");
         }
         assert!(d.contains("Bash(loopx mr open*)"));

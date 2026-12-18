@@ -34,8 +34,15 @@ pub const DEFINITION_RELATIVE_PATH: &str = "loops/topic-monitor/loop.yaml";
 /// How much of a failed CLI's output a topic's error keeps.
 const CLI_MESSAGE_CHARS: usize = 300;
 
-/// `loopx` subcommands the topic agent may run (its only helpers).
-const AGENT_BASH: [&str; 4] = ["topic config", "topic seen", "topic report", "status"];
+/// `loopx` commands the topic agent may run (its only helpers; new names,
+/// [`agent_permissions`](crate::agent_permissions) adds their old spellings).
+const AGENT_BASH: [&str; 5] = [
+    "topic get",
+    "topic list",
+    "topic seen",
+    "topic report",
+    "status",
+];
 
 /// The allow list. The real write boundary is the deny list below: an allow rule
 /// grants, it never revokes, and `--add-dir` only adds directories.
@@ -54,10 +61,7 @@ pub fn allowed_tools(exe: &str) -> String {
         "WebFetch".into(),
         "Bash(cd *)".into(),
     ];
-    for sub in AGENT_BASH {
-        t.push(format!("Bash(loopx {sub}*)"));
-        t.push(format!("Bash({exe} {sub}*)"));
-    }
+    t.extend(crate::agent_permissions::bash_patterns(exe, &AGENT_BASH));
     t.join(" ")
 }
 
@@ -66,7 +70,9 @@ pub fn allowed_tools(exe: &str) -> String {
 /// installed LaunchAgents directory is outside it, so it gets an absolute rule
 /// built from the real (expanded) home directory - a literal `$HOME` would
 /// match nothing, since no shell expands it.
-pub fn disallowed_tools(home: &str) -> String {
+pub fn disallowed_tools(home: &str, exe: &str) -> String {
+    let loopx =
+        crate::agent_permissions::bash_deny_patterns(exe, &crate::agent_permissions::ALWAYS_DENIED);
     format!(
         "Bash(git*) \
 Read(**/.env*) Read(**/*.key) Read(**/id_rsa*) Read(**/.ssh/**) \
@@ -76,7 +82,8 @@ Edit(**/.claude/**) Edit(**/.git/**) Edit(**/.ssh/**) \
 Edit(**/instructions/gitlab-issue.md) Edit(**/instructions/topic-monitor.md) Edit(**/instructions/loopx/**) Edit(**/CLAUDE.md) \
 Edit(**/README.md) Edit(**/TASK.md) Edit(**/PROGRESS.md) \
 Edit(**/outputs/history/**) Edit(**/outputs/daily-review.md) \
-Edit(/{home}/Library/LaunchAgents/**)"
+Edit(/{home}/Library/LaunchAgents/**) {}",
+        loopx.join(" ")
     )
 }
 
@@ -121,7 +128,7 @@ pub fn cli_command(
         s("--allowedTools"),
         allowed_tools(exe),
         s("--disallowedTools"),
-        disallowed_tools(home),
+        disallowed_tools(home, exe),
     ];
     cmd.extend(crate::models::args(crate::models::GENERAL));
     cmd.extend(cost::budget_args(max_budget_usd));
@@ -599,7 +606,7 @@ mod tests {
 
     #[test]
     fn disallowed_tools_use_the_real_home_for_launchagents() {
-        let d = disallowed_tools("/Users/me");
+        let d = disallowed_tools("/Users/me", "/bin/loopx");
         assert!(d.contains("Edit(//Users/me/Library/LaunchAgents/**)"));
         assert!(d.starts_with("Bash(git*) "));
         for deny in [
@@ -611,6 +618,7 @@ mod tests {
             assert!(d.contains(deny), "{deny}");
         }
         assert!(!d.contains("$HOME"));
+        assert!(d.contains("Bash(loopx config set*) Bash(/bin/loopx config set*)"));
     }
 
     #[test]
@@ -625,6 +633,12 @@ mod tests {
         let a = allowed_tools("/bin/loopx");
         assert!(a.contains("WebSearch WebFetch"));
         assert!(a.contains("Bash(loopx topic seen*)"));
+        assert!(a.contains("Bash(loopx topic get*)"));
+        assert!(a.contains("Bash(loopx topic list*)"));
+        // 0.24 spellings, rewritten by the alias shim (0.25 only).
+        assert!(a.contains("Bash(loopx topic config topic*)"));
+        assert!(a.contains("Bash(/bin/loopx topic config names*)"));
+        assert!(!a.contains("Bash(loopx topic config*)"));
         assert!(a.contains("Bash(/bin/loopx topic report*)"));
         assert!(
             !a.contains("notify"),

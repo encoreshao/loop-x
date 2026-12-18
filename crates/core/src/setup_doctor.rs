@@ -285,18 +285,14 @@ pub fn doctor_allowed_tools(exe: &str, work_dir: &str, handoff: &Path) -> String
             "Bash(createuser*)",
             "Bash(createdb*)",
             "Bash(shasum*)",
-            "Bash(loopx memory-store setup*)",
-            "Bash(loopx memory-store list*)",
-            "Bash(loopx events emit*)",
         ]
         .iter()
         .map(|s| s.to_string()),
     );
-    t.extend(
-        ["memory-store setup", "memory-store list", "events emit"]
-            .iter()
-            .map(|s| format!("Bash({exe} {s}*)")),
-    );
+    t.extend(crate::agent_permissions::bash_patterns(
+        exe,
+        &["memory setup", "memory list", "event emit"],
+    ));
     let abs = |p: &str| format!("/{}", p.trim_end_matches('/'));
     t.push(format!("Edit({}/**)", abs(work_dir)));
     t.push(format!("Write({}/**)", abs(work_dir)));
@@ -325,9 +321,6 @@ pub fn doctor_disallowed_tools(exe: &str) -> String {
         "createdb *-h*",
         "createdb *--host*",
         "brew install */*",
-        "loopx gitlab*",
-        "loopx notify*",
-        "loopx mr*",
         "git submodule foreach*",
         "Edit(**/.git/**)",
         "Write(**/.git/**)",
@@ -361,6 +354,12 @@ pub fn doctor_disallowed_tools(exe: &str) -> String {
             parts.push(format!("Bash({exe} {rest})"));
         }
     }
+    // GitLab, Slack and merge requests by every spelling. `mr` has no space:
+    // it covers the old `mr-fix` too, as 0.24's `loopx mr*` did.
+    parts.extend(crate::agent_permissions::bash_deny_patterns(
+        exe,
+        &["gitlab", "issue", "notify", "mr", "_mr-fix", "config set"],
+    ));
     parts.join(" ")
 }
 

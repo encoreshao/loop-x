@@ -1,5 +1,5 @@
 //! The fix agent: its fenced `claude -p` argv, the real [`Agent`] that runs it,
-//! and the plan-file handshake behind `loopx mr-fix announce <plan-file>`.
+//! and the plan-file handshake behind `loopx _mr-fix announce <plan-file>`.
 //!
 //! Handshake: the agent writes its plan draft and runs the announce command,
 //! which validates the draft ([`parse_plan`]) and writes it to the plan path
@@ -85,23 +85,29 @@ const HOME_SECRETS: [&str; 9] = [
     ".ssh/**",
 ];
 
-/// loopx subcommands denied by name (the announce command is the only one
+/// loopx commands denied by name (the announce command is the only one
 /// allowed; these are listed so a broad future allow cannot reopen them).
-const LOOPX_DENIED: [&str; 14] = [
+/// New names; [`agent_permissions`](crate::agent_permissions) adds every old
+/// spelling. `mr ` keeps its space so `_mr-fix announce` is not caught.
+const LOOPX_DENIED: [&str; 17] = [
     "gitlab",
     "mr ",
-    "mr-fix run",
     "mr-fix stop",
-    "issues",
+    "_mr-fix run",
+    "issue",
     "notify",
     "slack",
     "status",
     "serve",
     "chat-tool",
+    // Every `config` verb, `config set` included.
     "config",
-    "secrets",
+    "project list",
+    "project get",
+    "project hints",
+    "secret",
     "worktree",
-    "events",
+    "event",
 ];
 
 fn strs(a: &[&str]) -> Vec<String> {
@@ -135,12 +141,12 @@ pub fn handoff_path(scratch: &Path) -> PathBuf {
     scratch.join("handoff.json")
 }
 
+/// The agent's start-note callback (hidden; `mr-fix announce` before 0.25).
+const ANNOUNCE: &str = "_mr-fix announce";
+
 /// The announce command exactly as the agent must run it (and as it is allowed).
 pub fn announce_command(exe: &str, scratch: &Path) -> String {
-    format!(
-        "{exe} mr-fix announce {}",
-        plan_draft_path(scratch).display()
-    )
+    format!("{exe} {ANNOUNCE} {}", plan_draft_path(scratch).display())
 }
 
 /// `claude -p` for one fix session, sealed like the Creator jobs (no MCP, no
@@ -149,7 +155,8 @@ pub fn announce_command(exe: &str, scratch: &Path) -> String {
 /// - git limited to status/diff/log/show/add/commit, `git push` and every
 ///   history, remote or config command denied (the runner pushes);
 /// - the project's stack lint/test commands (`verify_commands`);
-/// - one loopx command: `<exe> mr-fix announce <scratch>/plan-draft.json`,
+/// - one loopx command: `<exe> _mr-fix announce <scratch>/plan-draft.json`
+///   (and its 0.24 spelling `mr-fix announce`),
 ///   exactly; every GitLab, Slack, dashboard and network tool denied.
 pub fn fix_argv(
     cli: &str,
@@ -180,8 +187,11 @@ pub fn fix_argv(
     allowed.extend(crate::verify_commands::claude_patterns());
     allowed.push("Bash(RAILS_ENV=test bundle exec rake db:test:prepare*)".into());
     let draft = plan_draft_path(scratch);
-    allowed.push(format!("Bash(loopx mr-fix announce {})", draft.display()));
-    allowed.push(format!("Bash({})", announce_command(f.exe, scratch)));
+    allowed.extend(crate::agent_permissions::bash_exact(
+        f.exe,
+        ANNOUNCE,
+        &draft.display().to_string(),
+    ));
     // Screenshots of the page the fix changes: `loopx screenshot` only visits
     // localhost and starts only a known dev-server command, so it is safe to
     // allow as a whole (every other loopx command stays denied).
@@ -201,10 +211,10 @@ pub fn fix_argv(
     }
     denied.extend(strs(&GIT_DENIED));
     denied.extend(crate::mcp_registry::edit_denied(f.loopx_home));
-    for sub in LOOPX_DENIED {
-        denied.push(format!("Bash(loopx {sub}*)"));
-        denied.push(format!("Bash({} {sub}*)", f.exe));
-    }
+    denied.extend(crate::agent_permissions::bash_deny_patterns(
+        f.exe,
+        &LOOPX_DENIED,
+    ));
     denied.extend(strs(&["WebFetch", "WebSearch"]));
     // CI config runs on the forge with the project's secrets.
     // `.git` is a file in a worktree: repointing it would move the commits.
@@ -611,6 +621,11 @@ mod tests {
             "Bash(loopx gitlab*)",
             "Bash(/opt/bin/loopx gitlab*)",
             "Bash(loopx mr *)",
+            "Bash(loopx mr-fix run*)",
+            "Bash(loopx _mr-fix run*)",
+            "Bash(loopx issue*)",
+            "Bash(loopx config*)",
+            "Bash(loopx ai-cli set*)",
             "Bash(loopx notify*)",
             "Bash(loopx slack*)",
             "Bash(loopx serve*)",
@@ -664,6 +679,9 @@ mod tests {
             "Edit(//tmp/job1/**)",
             "Bash(git commit *)",
             "Bash(bundle exec rspec*)",
+            "Bash(loopx _mr-fix announce /tmp/job1/plan-draft.json)",
+            "Bash(/opt/bin/loopx _mr-fix announce /tmp/job1/plan-draft.json)",
+            // The 0.24 spelling, which the alias shim rewrites (0.25 only).
             "Bash(loopx mr-fix announce /tmp/job1/plan-draft.json)",
             "Bash(/opt/bin/loopx mr-fix announce /tmp/job1/plan-draft.json)",
         ] {
@@ -671,7 +689,12 @@ mod tests {
         }
         // No deny rule (a deny wins) swallows the announce command.
         let denied = rules(flag(&a, "--disallowedTools"));
+        assert_eq!(
+            announce_command(EXE, Path::new("/tmp/job1")),
+            "/opt/bin/loopx _mr-fix announce /tmp/job1/plan-draft.json"
+        );
         for cmd in [
+            "loopx _mr-fix announce /tmp/job1/plan-draft.json".to_string(),
             "loopx mr-fix announce /tmp/job1/plan-draft.json".to_string(),
             announce_command(EXE, Path::new("/tmp/job1")),
         ] {
@@ -687,11 +710,12 @@ mod tests {
                 assert!(!hit, "{rule} denies {cmd}");
             }
         }
-        // The exact announce command is the only loopx command without a wildcard,
-        // and `screenshot` the only one with one (localhost pages only).
+        // The exact announce command (new and old spelling, by name and by
+        // path) is the only loopx command without a wildcard, and `screenshot`
+        // the only one with one (localhost pages only).
         let loopx: Vec<_> = allowed.iter().filter(|r| r.contains("loopx")).collect();
         let exact: Vec<_> = loopx.iter().filter(|r| !r.contains('*')).collect();
-        assert_eq!(exact.len(), 2, "{loopx:?}");
+        assert_eq!(exact.len(), 4, "{loopx:?}");
         assert!(exact.iter().all(|r| r.contains("mr-fix announce")));
         let wild: Vec<_> = loopx.iter().filter(|r| r.contains('*')).collect();
         assert!(wild.iter().all(|r| r.contains("screenshot *)")), "{wild:?}");
