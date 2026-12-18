@@ -881,21 +881,19 @@ pub fn run_watch(a: WatchArgs) -> ExitCode {
 
 #[derive(Args)]
 pub struct RunArgs {
-    /// A registered loop's name
-    #[arg(value_name = "LOOP")]
-    name: String,
-    /// Passed to the loop's runner as typed
+    /// A registered loop's name, then arguments passed to its runner as typed
+    /// (`--help` after the name included)
     #[arg(
-        value_name = "ARGS",
+        value_name = "LOOP [ARGS]...",
+        required = true,
         trailing_var_arg = true,
         allow_hyphen_values = true
     )]
-    extra: Vec<String>,
+    words: Vec<String>,
 }
 
 pub fn run_run(a: RunArgs) -> ExitCode {
-    let argv: Vec<String> = std::iter::once(a.name).chain(a.extra).collect();
-    run_cmds::run(&argv)
+    run_cmds::run(&a.words)
 }
 
 #[cfg(test)]

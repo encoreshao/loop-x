@@ -1596,3 +1596,31 @@ fn screenshot_keeps_its_forms() {
     let o = lx(d.path(), &["screenshot", "check"]);
     assert_eq!(o.status.code(), Some(2));
 }
+
+#[test]
+fn run_loop_help_flag_is_passed_to_the_runner() {
+    let d = sandbox();
+    // What the runner does with these extras on an unknown loop, no flag involved.
+    let base = lx(d.path(), &["run", "no-such-loop", "--force"]);
+    for flag in ["--help", "-h"] {
+        let o = lx(d.path(), &["run", "no-such-loop", flag]);
+        assert!(
+            !out(&o).contains("Usage: loopx run"),
+            "{flag}: clap help swallowed it"
+        );
+        assert!(!err(&o).contains("Usage: loopx run"), "{flag}: {}", err(&o));
+        assert_eq!(o.status.code(), base.status.code(), "{flag}: {}", err(&o));
+        assert_eq!(out(&o), out(&base));
+        assert_eq!(err(&o).replace(flag, "--force"), err(&base));
+    }
+}
+
+#[test]
+fn run_bare_help_is_clap_help() {
+    let d = sandbox();
+    for flag in ["--help", "-h"] {
+        let o = lx(d.path(), &["run", flag]);
+        assert!(o.status.success(), "{}", err(&o));
+        assert!(out(&o).starts_with("Usage: loopx run"), "{}", out(&o));
+    }
+}
