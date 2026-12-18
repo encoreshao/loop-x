@@ -270,8 +270,8 @@ fi
 if [ "$UPGRADE" -eq 1 ]; then
   # Legacy result.json runs -> event ledger (idempotent). Best effort.
   info "Backfilling legacy runs into the ledger..."
-  LOOP_ENGINEERING_HOME="$DIR" "$LOOPX" ledger backfill \
-    || echo "${C_YELLOW}ledger backfill failed (non-fatal); retry with: $LOOPX ledger backfill${C_RESET}" >&2
+  LOOP_ENGINEERING_HOME="$DIR" "$LOOPX" event backfill \
+    || echo "${C_YELLOW}ledger backfill failed (non-fatal); retry with: $LOOPX event backfill${C_RESET}" >&2
 fi
 
 # ------------------------------------------------------------- launchd plists

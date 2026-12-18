@@ -116,8 +116,8 @@ struct IntegrationTests {
         #expect(snaps.all[0].appState == .idle)
         #expect(snaps.all[0].version == 1)
 
-        // 2. `loopx status write running --pid <us>` shows up as a running loop.
-        _ = try backend.run(["status", "write", "running", "--pid", "\(getpid())"])
+        // 2. `loopx status set running --pid <us>` shows up as a running loop.
+        _ = try backend.run(["status", "set", "running", "--pid", "\(getpid())"])
         #expect(await waitUntil { snaps.all.last?.appState == .running })
         let running = try #require(snaps.all.last)
         #expect(running.runningLoop != nil)
