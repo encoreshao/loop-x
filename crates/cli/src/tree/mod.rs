@@ -8,6 +8,7 @@
 //! its `Usage:` line first.
 
 mod forward;
+mod gitlab;
 mod loops;
 
 use crate::{
@@ -102,9 +103,9 @@ pub enum Command {
     #[command(subcommand)]
     Project(loops::ProjectCmd),
     /// Issues: list|assigned|get|comments|images|comment|stats|risk
-    Issue(Rest),
+    Issue(gitlab::IssueArgs),
     /// Merge requests: list|get|diff|comment|open|push|fix
-    Mr(Rest),
+    Mr(gitlab::MrArgs),
     /// The loop's pending approvals: list|get|approve|deny|request-changes
     Approval(Rest),
     /// OAuth sign-ins: `<google|linkedin> login|status|refresh|logout`
@@ -126,11 +127,12 @@ pub enum Command {
     /// Headless screenshot of a page (`[check|serve] ...`)
     Screenshot(Rest),
     /// GitLab plumbing: whoami|instances|projects|sync|cache
-    Gitlab(Rest),
+    Gitlab(gitlab::GitlabArgs),
 
     // ---- Used by loops ----
     /// Per-issue git worktrees: add
-    Worktree(Rest),
+    #[command(subcommand)]
+    Worktree(gitlab::WorktreeCmd),
     /// Per-issue task memory: list|get|add|setup|profile|graph|guide
     Memory(Rest),
     /// The event ledger: emit|list|backfill
@@ -268,14 +270,16 @@ pub fn run(cli: Cli, legacy: Option<Vec<String>>) -> ExitCode {
         Command::Report(c) => loops::run_report(c),
         Command::Config(c) => loops::run_config(c),
         Command::Project(c) => loops::run_project(c),
+        Command::Issue(a) => gitlab::run_issue(a),
+        Command::Mr(a) => gitlab::run_mr(a),
+        Command::Gitlab(a) => gitlab::run_gitlab(a),
+        Command::Worktree(c) => gitlab::run_worktree(c),
         Command::Serve(r) => fwd(legacy, "serve", r),
         Command::Doctor(r) => fwd(legacy, "doctor", r),
         Command::Update(r) => fwd(legacy, "update", r),
         Command::Watch(r) => fwd(legacy, "watch", r),
         Command::Run(r) => fwd(legacy, "run", r),
         Command::Review(r) => fwd(legacy, "review", r),
-        Command::Issue(r) => fwd(legacy, "issue", r),
-        Command::Mr(r) => fwd(legacy, "mr", r),
         Command::Approval(r) => fwd(legacy, "approval", r),
         Command::Auth(r) => fwd(legacy, "auth", r),
         Command::Secret(r) => fwd(legacy, "secret", r),
@@ -285,8 +289,6 @@ pub fn run(cli: Cli, legacy: Option<Vec<String>>) -> ExitCode {
         Command::Shared(r) => fwd(legacy, "shared", r),
         Command::Timer(r) => fwd(legacy, "timer", r),
         Command::Screenshot(r) => fwd(legacy, "screenshot", r),
-        Command::Gitlab(r) => fwd(legacy, "gitlab", r),
-        Command::Worktree(r) => fwd(legacy, "worktree", r),
         Command::Memory(r) => fwd(legacy, "memory", r),
         Command::Event(r) => fwd(legacy, "event", r),
         Command::Notify(r) => fwd(legacy, "notify", r),

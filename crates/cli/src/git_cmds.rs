@@ -1,4 +1,4 @@
-//! `loopx worktree new` (per-issue git worktrees) and `loopx mr open` (push a
+//! `loopx worktree add` (per-issue git worktrees) and `loopx mr open` (push a
 //! loop branch and open a merge request).
 
 use loopx_core::{mr, worktree};
@@ -10,7 +10,7 @@ pub fn worktree_new(args: &[String]) -> ExitCode {
         [r, d, i, w, flag, home] if flag == "--linked" => (r, d, i, w, Some(home)),
         _ => {
             eprintln!(
-                "Usage: loopx worktree new <repo_path> <default_branch> <issue_iid> <worktree_root> [--linked <home_alias>]"
+                "Usage: loopx worktree add <repo_path> <default_branch> <issue_iid> <worktree_root> [--linked <home_alias>]"
             );
             return ExitCode::from(1);
         }

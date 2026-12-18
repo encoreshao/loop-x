@@ -6,7 +6,7 @@ use loopx_core::pyjson;
 use serde_json::{Map, Value};
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: loopx issues list [username] [project_alias...] (with no arguments, both default from ~/.loopx/projects.json)";
+const USAGE: &str = "Usage: loopx issue assigned [--user <username> <project_alias>...] (with no arguments, both default from ~/.loopx/projects.json)";
 
 pub fn list(args: &[String]) -> ExitCode {
     match run_list(args) {
@@ -67,7 +67,8 @@ fn run_list(args: &[String]) -> Result<String, String> {
 
 const LAST_SEEN_KEY: &str = "loop_last_seen_note_id";
 
-const COMMENTS_USAGE: &str = "Usage: loopx issues comments <instance> <project_id> <issue_iid> [exclude_author]\n       loopx issues comments mark-seen <instance> <project_id> <issue_iid>";
+const COMMENTS_USAGE: &str =
+    "Usage: loopx issue comments <project>#<iid> [--exclude-author <user>] [--mark-seen]";
 
 fn note_id(note: &Value) -> Result<i64, String> {
     match note.get("id") {
@@ -145,9 +146,7 @@ fn run_comments(args: &[String]) -> Result<String, String> {
     // own comments still advance the watermark instead of stalling it.
     if args[0] == "mark-seen" {
         let [_, instance, project_id, iid, ..] = args else {
-            return Err(
-                "Usage: loopx issues comments mark-seen <instance> <project_id> <issue_iid>".into(),
-            );
+            return Err("Usage: loopx issue comments <project>#<iid> --mark-seen".into());
         };
         let Some(cache) = gitlab_cache::get_issue_cache(instance, project_id, iid) else {
             return Ok("OK".to_string());
@@ -181,9 +180,9 @@ fn filter_assigned_to(issues: Vec<Value>, username: &str) -> Vec<Value> {
         .collect()
 }
 
-const IMAGES_USAGE: &str = "Usage: loopx issues images <instance> <project_id> <issue_iid>";
+const IMAGES_USAGE: &str = "Usage: loopx issue images <project>#<iid>";
 
-/// `loopx issues images`: save the images in the issue's description and comments
+/// `loopx issue images`: save the images in the issue's description and comments
 /// (from the synced local copy) under `outputs/issue-images/`, and print what was
 /// saved as JSON, so the agent can look at each file.
 pub fn images(args: &[String]) -> ExitCode {
@@ -211,7 +210,7 @@ fn run_images(args: &[String]) -> Result<String, String> {
         return Err(IMAGES_USAGE.to_string());
     };
     let issue = gitlab_cache::get_issue_cache(instance, project_id, iid).ok_or_else(|| {
-        format!("no synced copy of issue {iid}: run `loopx gitlab sync-issue <alias> {iid}` first")
+        format!("no synced copy of issue {iid}: run `loopx gitlab sync issue <alias>#{iid}` first")
     })?;
     let refs = issue_images::refs_of_issue(&issue);
     let dir = issue_images::images_dir(

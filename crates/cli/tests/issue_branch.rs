@@ -145,7 +145,7 @@ fn worktree_new_linked_uses_the_claimed_branch() {
         false,
     );
     assert_eq!(out.status.code(), Some(1), "{out:?}");
-    assert!(String::from_utf8_lossy(&out.stderr).contains("Usage: loopx worktree new"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Usage: loopx worktree add"));
 }
 
 #[test]

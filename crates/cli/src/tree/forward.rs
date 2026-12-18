@@ -1,15 +1,14 @@
 //! Nouns not typed yet hand their arguments to today's handlers, keyed by the
 //! OLD spelling. When `main` rewrote an old spelling, that original argv runs
 //! as typed (so every old form behaves exactly as before); a new spelling typed
-//! directly has its renamed verb mapped back ([`REVERSE`]). Tasks 3b-3d replace
+//! directly has its renamed verb mapped back ([`REVERSE`]). Tasks 3c-3d replace
 //! these forwards with typed subcommands and this file goes away.
 
 use super::Rest;
 use crate::{
-    accounting_cmds, approvals_cmd, auth_cmd, doctor_cmd, events_cmd, git_cmds, gitlab_cmd,
-    issues_cmd, loop_cmd, mcp_cmd, messages_cmd, mr_fix_cmd, notify_cmd, review_cmd, run_cmds,
-    screenshot_cmd, secrets_cmd, serve_cmd, shared_cmd, slack_cmd, status_cmd, timer_cmd,
-    topic_cmd, update_cmd, watch_cmd, webhook_cmd,
+    accounting_cmds, approvals_cmd, auth_cmd, doctor_cmd, events_cmd, loop_cmd, mcp_cmd,
+    messages_cmd, notify_cmd, review_cmd, run_cmds, screenshot_cmd, secrets_cmd, serve_cmd,
+    shared_cmd, slack_cmd, status_cmd, timer_cmd, topic_cmd, update_cmd, watch_cmd, webhook_cmd,
 };
 use std::process::ExitCode;
 
@@ -21,7 +20,6 @@ const REVERSE: &[(&[&str], &[&str])] = &[
     (&["memory"], &["memory-store"]),
     (&["status", "set"], &["status", "write"]),
     (&["timer", "remove"], &["timer", "cancel"]),
-    (&["worktree", "add"], &["worktree", "new"]),
     (&["secret", "remove"], &["secrets", "delete"]),
     (&["secret"], &["secrets"]),
     (&["mcp", "add", "playwright"], &["mcp", "add-playwright"]),
@@ -35,13 +33,8 @@ const REVERSE: &[(&[&str], &[&str])] = &[
     (&["approval"], &["approvals"]),
     (&["webhook", "install"], &["webhook", "setup"]),
     (&["webhook", "uninstall"], &["webhook", "off"]),
-    (&["gitlab", "instances"], &["gitlab", "list-instances"]),
-    (&["gitlab", "projects"], &["gitlab", "list-projects"]),
-    (&["mr", "fix"], &["mr-fix", "run"]),
     (&["topic", "list"], &["topic", "config", "names"]),
     (&["topic", "get"], &["topic", "config", "topic"]),
-    (&["issue", "risk"], &["risk", "score"]),
-    (&["issue"], &["issues"]),
 ];
 
 pub fn forward(legacy: Option<Vec<String>>, noun: &str, rest: Rest) -> ExitCode {
@@ -107,7 +100,6 @@ fn old(argv: &[String]) -> ExitCode {
         "shared" => shared_cmd::run(rest),
         "timer" => timer_cmd::run(rest),
         "screenshot" => screenshot_cmd::run(rest),
-        "gitlab" => gitlab_cmd::run(rest),
         "memory-store" => accounting_cmds::memory_store(rest),
         "events" => events_cmd::run(rest),
         "ledger" => events_cmd::ledger(rest),
@@ -116,20 +108,9 @@ fn old(argv: &[String]) -> ExitCode {
         "notify-loop" => accounting_cmds::notify_loop(rest),
         "status" => status_cmd::run(rest),
         "messages" => messages_cmd::run(rest),
-        "risk" => accounting_cmds::risk(rest),
-        "mr-fix" => mr_fix_cmd::run(rest),
         "linkedin-login" => match rest {
             [account] => linkedin_login(account),
             _ => usage("Usage: loopx auth linkedin login --account <id> --browser"),
-        },
-        "worktree" => match sub {
-            Some("new") => git_cmds::worktree_new(tail),
-            _ => usage("Usage: loopx worktree add <repo_path> <default_branch> <issue_iid> <worktree_root> [--linked <home_alias>]"),
-        },
-        "mr" => match sub {
-            Some("open") => git_cmds::mr_open(tail),
-            Some("push") => git_cmds::mr_push(tail),
-            _ => usage("Usage: loopx mr <open|push|fix> ..."),
         },
         "topic" => match sub {
             Some("run") if tail.is_empty() => run_cmds::topic_run(&[]),
@@ -141,12 +122,6 @@ fn old(argv: &[String]) -> ExitCode {
             Some("seen") => topic_cmd::seen(tail),
             Some("report") => topic_cmd::report(tail),
             _ => usage("Usage: loopx topic <list|get|seen|report> ..."),
-        },
-        "issues" => match sub {
-            Some("list") => issues_cmd::list(tail),
-            Some("comments") => issues_cmd::comments(tail),
-            Some("images") => issues_cmd::images(tail),
-            _ => usage("Usage: loopx issue <list|assigned|get|comments|images|comment|stats|risk> ..."),
         },
         other => usage(&format!("loopx: unknown command '{other}'")),
     }
@@ -186,8 +161,8 @@ mod tests {
             v(&["timer", "cancel", "t1"])
         );
         assert_eq!(
-            reverse(v(&["issue", "risk", "--title", "t"])),
-            v(&["risk", "score", "--title", "t"])
+            reverse(v(&["secret", "remove", "k"])),
+            v(&["secrets", "delete", "k"])
         );
         assert_eq!(
             reverse(v(&[
@@ -209,6 +184,5 @@ mod tests {
             reverse(v(&["run", "topic-loop"])),
             v(&["run", "topic-loop"])
         );
-        assert_eq!(reverse(v(&["gitlab", "whoami"])), v(&["gitlab", "whoami"]));
     }
 }

@@ -400,14 +400,10 @@ fn hidden_plumbing_still_runs() {
 #[test]
 fn old_spellings_of_forwarded_nouns_still_reach_their_handlers() {
     let d = sandbox();
-    // The issues-comments usage error (old three-positional handler) is still reached.
+    // A one-token old `issues comments` is no reference: the new command's usage error.
     let o = lx(d.path(), &["issues", "comments", "only-one"]);
     assert!(err(&o).contains("is now 'issue comments'"), "{}", err(&o));
-    assert!(
-        err(&o).contains("Usage: loopx issues comments <instance>"),
-        "{}",
-        err(&o)
-    );
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
     // risk score: the old handler's output through `issue risk`.
     let o = lx(
         d.path(),
@@ -542,4 +538,221 @@ fn gitlab_projects_matches_old_list_projects() {
         out(&o),
         "Available project aliases:\n  - web\n    Project ID: 123\n    Instance: g\n    Description: The web app\n\n  - ops\n    Project ID: grp/ops\n    Instance: g\n    Description: No description\n\n"
     );
+}
+
+/// A synced issue in the sandbox's gitlab cache (`~/.gitlab/cache/g/projects/123/issues/42.json`).
+fn seed_issue(home: &Path) {
+    let dir = home.join("home/.gitlab/cache/g/projects/123/issues");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("42.json"),
+        r#"{"iid": 42, "title": "Cached", "notes": [
+            {"id": 1, "body": "from pm", "author": {"username": "pm"}},
+            {"id": 2, "body": "from bot", "author": {"username": "bot"}}],
+          "_notes": {"loop_last_seen_note_id": "0"}}"#,
+    )
+    .unwrap();
+}
+
+#[test]
+fn issue_get_cached_matches_cached_issue() {
+    let d = sandbox();
+    // The fixture's `web` names a bundle that is not configured: use a plain alias.
+    let dir = d.path().join("home/.gitlab");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("config.json"),
+        r#"{"default_instance": "g", "instances": {"g": {"url": "https://gitlab.example.invalid", "token": "t"}},
+           "projects": {"web": {"project_id": "123", "instance": "g"}}}"#,
+    )
+    .unwrap();
+    seed_issue(d.path());
+    same(
+        d.path(),
+        &["gitlab", "cached-issue", "web", "42"],
+        &["issue", "get", "web#42", "--cached"],
+        "issue get",
+    );
+    same(
+        d.path(),
+        &["gitlab", "--instance=g", "cached-issue", "123", "42"],
+        &["issue", "get", "g:123#42", "--cached"],
+        "issue get",
+    );
+    let o = lx(d.path(), &["issue", "get", "web#42", "--cached"]);
+    assert!(
+        out(&o).contains("\"title\": \"Cached\""),
+        "{}{}",
+        out(&o),
+        err(&o)
+    );
+    // A cache miss is exit 1 either way.
+    same(
+        d.path(),
+        &["gitlab", "cached-issue", "web", "43"],
+        &["issue", "get", "web#43", "--cached"],
+        "issue get",
+    );
+    let o = lx(d.path(), &["issue", "get", "web#43", "--cached"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("No cache for 123#43"), "{}", err(&o));
+}
+
+#[test]
+fn gitlab_cache_get_issue_miss_prints_null() {
+    let d = sandbox();
+    let o = lx(d.path(), &["gitlab", "cache", "get-issue", "g", "123", "9"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!(out(&o), "null\n");
+    assert!(!err(&o).contains("is now"), "{}", err(&o));
+    seed_issue(d.path());
+    let o = lx(
+        d.path(),
+        &["gitlab", "cache", "get-issue", "g", "123", "42"],
+    );
+    assert!(out(&o).contains("\"iid\": 42"), "{}", out(&o));
+}
+
+#[test]
+fn issue_risk_matches_risk_score() {
+    let d = sandbox();
+    same(
+        d.path(),
+        &[
+            "risk",
+            "score",
+            "--title",
+            "Rotate the db password",
+            "--description",
+            "migration",
+        ],
+        &[
+            "issue",
+            "risk",
+            "--title",
+            "Rotate the db password",
+            "--description",
+            "migration",
+        ],
+        "issue risk",
+    );
+    // The old command exited 1 on a missing flag; clap's usage error is 2.
+    assert_ne!(
+        lx(d.path(), &["issue", "risk", "--title", "t"])
+            .status
+            .code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn mr_fix_rejects_alias_ref() {
+    let d = sandbox();
+    let o = lx(d.path(), &["mr", "fix", "web!3"]);
+    assert_ne!(o.status.code(), Some(0));
+    assert!(
+        err(&o).contains("is not a valid merge request reference (account:project!iid)"),
+        "{}",
+        err(&o)
+    );
+    same(
+        d.path(),
+        &["mr-fix", "run", "web!3"],
+        &["mr", "fix", "web!3"],
+        "mr fix",
+    );
+}
+
+#[test]
+fn worktree_add_usage_matches_worktree_new() {
+    let d = sandbox();
+    // The handler's own usage error: exit 1, as `worktree new` always was.
+    let o = lx(d.path(), &["worktree", "add"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("worktree add"), "{}", err(&o));
+    assert!(!err(&o).contains("worktree new"), "{}", err(&o));
+    let old = lx(d.path(), &["worktree", "new"]);
+    assert_eq!(old.status.code(), Some(1), "{}", err(&old));
+    assert!(err(&old).contains("is now 'worktree add'"), "{}", err(&old));
+    assert_eq!(out(&o), out(&old));
+}
+
+#[test]
+fn issue_comments_three_positional_alias_hint() {
+    let d = sandbox();
+    seed_issue(d.path());
+    same(
+        d.path(),
+        &["issues", "comments", "g", "123", "42"],
+        &["issue", "comments", "g:123#42"],
+        "issue comments",
+    );
+    same(
+        d.path(),
+        &["issues", "comments", "g", "123", "42", "bot"],
+        &["issue", "comments", "g:123#42", "--exclude-author", "bot"],
+        "issue comments",
+    );
+    let o = lx(
+        d.path(),
+        &["issue", "comments", "g:123#42", "--exclude-author", "bot"],
+    );
+    assert!(
+        out(&o).contains("from pm") && !out(&o).contains("from bot"),
+        "{}",
+        out(&o)
+    );
+    same(
+        d.path(),
+        &["issues", "comments", "mark-seen", "g", "123", "42"],
+        &["issue", "comments", "g:123#42", "--mark-seen"],
+        "issue comments",
+    );
+    // The watermark moved: nothing unseen is left.
+    assert_eq!(
+        out(&lx(d.path(), &["issue", "comments", "g:123#42"])),
+        "[]\n"
+    );
+    // A bare alias without `#iid` is a usage error.
+    assert_eq!(
+        lx(d.path(), &["issue", "get", "web"]).status.code(),
+        Some(2)
+    );
+}
+
+#[test]
+fn issue_images_without_a_synced_copy_matches_old() {
+    let d = sandbox();
+    same(
+        d.path(),
+        &["issues", "images", "g", "123", "9"],
+        &["issue", "images", "g:123#9"],
+        "issue images",
+    );
+    assert_eq!(
+        lx(d.path(), &["issue", "images", "g:123#9"]).status.code(),
+        Some(1)
+    );
+}
+
+#[test]
+fn gitlab_instances_matches_list_instances() {
+    let d = sandbox();
+    gitlab_fixture(d.path());
+    same(
+        d.path(),
+        &["gitlab", "list-instances"],
+        &["gitlab", "instances"],
+        "gitlab instances",
+    );
+    assert!(out(&lx(d.path(), &["gitlab", "instances"])).starts_with("Default instance:"));
+}
+
+#[test]
+fn mr_open_and_push_keep_their_positionals() {
+    let d = sandbox();
+    let o = lx(d.path(), &["mr", "push", "/nowhere", "not-a-loop-branch"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    let o = lx(d.path(), &["mr", "open", "/nowhere"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
 }

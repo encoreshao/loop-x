@@ -295,8 +295,12 @@ pub enum LessonCmd {
 }
 
 /// `<alias>` through projects.json, `<instance>:<project_id>` as written.
-fn resolve(project: &str) -> Result<Resolved, String> {
-    let r = cli_ref::parse_project(project)?;
+fn resolve_str(project: &str) -> Result<Resolved, String> {
+    resolve(&cli_ref::parse_project(project)?)
+}
+
+/// The same for a reference already parsed.
+pub(super) fn resolve(r: &cli_ref::ProjectRef) -> Result<Resolved, String> {
     let projects = std::fs::read_to_string(loopx_core::config::default_config_path())
         .ok()
         .and_then(|t| serde_json::from_str::<Value>(&t).ok())
@@ -313,7 +317,7 @@ pub fn run_project(c: ProjectCmd) -> ExitCode {
             let project = match &c {
                 LessonCmd::List { project } | LessonCmd::Add { project, .. } => project,
             };
-            let r = match resolve(project) {
+            let r = match resolve_str(project) {
                 Ok(r) => r,
                 Err(e) => {
                     eprintln!("{e}");

@@ -1,5 +1,5 @@
 //! Images in an issue's description and comments, saved to disk so the agent can
-//! look at them (`loopx issues images`).
+//! look at them (`loopx issue images`).
 //!
 //! The issue text is untrusted, so what may be fetched is narrow: only images on
 //! the tracker's own host (GitLab uploads, GitHub attachments), only png / jpeg /
