@@ -285,7 +285,8 @@ pub fn run(cli: Cli, legacy: Option<Vec<String>>) -> ExitCode {
         Command::Doctor(r) => fwd(legacy, "doctor", r),
         Command::Update(r) => fwd(legacy, "update", r),
         Command::Watch(r) => fwd(legacy, "watch", r),
-        Command::Run(r) => fwd(legacy, "run", r),
+        // A rewrite can land here from another noun (`topic run`): run the new argv.
+        Command::Run(r) => fwd(None, "run", r),
         Command::Review(r) => fwd(legacy, "review", r),
         Command::Approval(r) => fwd(legacy, "approval", r),
         Command::Auth(r) => fwd(legacy, "auth", r),

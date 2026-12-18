@@ -227,6 +227,9 @@ pub enum TopicCmd {
         )]
         title: Option<String>,
     },
+    /// Old home of `run topic-loop`
+    #[command(hide = true, disable_help_flag = true)]
+    Run(Rest),
     /// Save a topic's briefing: `<topic> '{"summary": "...", "items": [...]}'`
     Report {
         /// The topic name
@@ -252,6 +255,16 @@ pub fn run_topic(c: TopicCmd) -> ExitCode {
                 .collect::<Vec<_>>(),
         ),
         TopicCmd::Seen { topic, .. } => topic_cmd::seen(&[s("get"), topic]),
+        // Bare `topic run` is rewritten to `run topic-loop` before it gets here; what
+        // reaches this arm is `--help` or extra arguments, answered as they always were.
+        TopicCmd::Run(r) if r.args.iter().any(|a| a == "--help" || a == "-h") => {
+            println!("Usage: loopx run topic-loop");
+            ExitCode::SUCCESS
+        }
+        TopicCmd::Run(_) => {
+            eprintln!("Usage: loopx topic <list|get|seen|report> ...");
+            ExitCode::from(2)
+        }
         TopicCmd::Report { topic, json } => topic_cmd::report(&[topic, json]),
     }
 }

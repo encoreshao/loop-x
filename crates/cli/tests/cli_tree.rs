@@ -1226,3 +1226,40 @@ fn timer_remove_matches_timer_cancel() {
         "No timers are waiting.\n"
     );
 }
+
+#[test]
+fn topic_run_still_runs_the_topic_loop() {
+    // An empty sandbox has no topics, so the loop ends at once without any AI CLI;
+    // `topic run` must do exactly what `run topic-loop` does.
+    let d = sandbox();
+    let o = lx(d.path(), &["topic", "run"]);
+    let n = lx(d.path(), &["run", "topic-loop"]);
+    assert!(err(&o).contains("is now 'run topic-loop'"), "{}", err(&o));
+    assert!(!err(&o).contains("unknown command"), "{}", err(&o));
+    assert_eq!(o.status.code(), n.status.code(), "{}\n{}", err(&o), err(&n));
+    assert_eq!(out(&o), out(&n));
+    assert_eq!(
+        err(&o).replace("loopx: 'topic run' is now 'run topic-loop'\n", ""),
+        err(&n)
+    );
+}
+
+#[test]
+fn topic_run_extra_arg_is_usage_error() {
+    let d = sandbox();
+    let o = lx(d.path(), &["topic", "run", "ai"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert_eq!(out(&o), "");
+    assert_eq!(err(&o), "Usage: loopx topic <list|get|seen|report> ...\n");
+}
+
+#[test]
+fn topic_run_help_matches_base() {
+    let d = sandbox();
+    for flag in ["--help", "-h"] {
+        let o = lx(d.path(), &["topic", "run", flag]);
+        assert!(o.status.success(), "{}", err(&o));
+        assert_eq!(out(&o), "Usage: loopx run topic-loop\n");
+        assert_eq!(err(&o), "");
+    }
+}

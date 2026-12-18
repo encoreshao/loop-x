@@ -398,6 +398,8 @@ fn applies(a: &Alias, rest: &[String]) -> bool {
     match a.old {
         ["memory", "get"] => old_lesson_form(rest, 2),
         ["memory", "add"] => old_lesson_form(rest, 3),
+        // Only the bare form ran the loop; `topic run <extra|--help>` keeps its own answers.
+        ["topic", "run"] => rest.is_empty(),
         _ => true,
     }
 }
@@ -710,7 +712,7 @@ mod tests {
             (&["topic", "seen", "get", "ai"], &["topic", "seen", "ai"]),
             (&["topic", "config", "names"], &["topic", "list"]),
             (&["topic", "config", "topic", "ai"], &["topic", "get", "ai"]),
-            (&["topic", "run", "a"], &["run", "topic-loop", "a"]),
+            (&["topic", "run"], &["run", "topic-loop"]),
             (&["timer", "cancel", "7"], &["timer", "remove", "7"]),
             (
                 &["worktree", "new", "a", "b", "c", "d"],
@@ -770,6 +772,15 @@ mod tests {
         for (old, new) in rows {
             assert_eq!(rw(old), v(new), "old: {old:?}");
             assert!(rewrite(&v(old)).notice.is_some(), "no notice for {old:?}");
+        }
+    }
+
+    #[test]
+    fn topic_run_with_arguments_is_not_rewritten() {
+        for a in [&["topic", "run", "a"][..], &["topic", "run", "--help"]] {
+            let r = rewrite(&v(a));
+            assert_eq!(r.argv, v(a));
+            assert!(r.notice.is_none());
         }
     }
 
