@@ -268,8 +268,37 @@ pub fn command() -> clap::Command {
 }
 
 pub fn parse(argv: impl IntoIterator<Item = String>) -> Cli {
-    let matches = command().get_matches_from(argv);
+    let argv: Vec<String> = argv.into_iter().collect();
+    let mut cmd = command();
+    let matches = match cmd.try_get_matches_from_mut(&argv) {
+        Ok(m) => m,
+        Err(e) => fail_with_usage(&cmd, &argv, e),
+    };
     Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit())
+}
+
+/// Exit like clap does, but keep a `Usage: loopx <noun> <verb> ...` line on
+/// errors clap words without one (a missing option value), as the old
+/// hand-parsed usage errors did. The line names the deepest subcommand typed.
+fn fail_with_usage(cmd: &clap::Command, argv: &[String], e: clap::Error) -> ! {
+    use clap::error::ErrorKind;
+    let text = e.to_string();
+    if e.use_stderr() && !text.contains("Usage:") && e.kind() != ErrorKind::DisplayHelp {
+        let mut sub = cmd.clone();
+        for word in argv.iter().skip(1).filter(|a| !a.starts_with('-')) {
+            match sub.find_subcommand(word) {
+                Some(next) => sub = next.clone(),
+                None => break,
+            }
+        }
+        let usage = sub.render_usage().to_string();
+        eprint!(
+            "{}",
+            text.replacen("\n\nFor more", &format!("\n\n{usage}\n\nFor more"), 1)
+        );
+        std::process::exit(2);
+    }
+    e.exit()
 }
 
 fn code(c: i32) -> ExitCode {

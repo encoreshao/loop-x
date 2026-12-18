@@ -1624,3 +1624,15 @@ fn run_bare_help_is_clap_help() {
         assert!(out(&o).starts_with("Usage: loopx run"), "{}", out(&o));
     }
 }
+
+#[test]
+fn clap_errors_keep_a_usage_line() {
+    let d = sandbox();
+    let o = lx(d.path(), &["issue", "get"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(err(&o).contains("Usage: loopx issue get"), "{}", err(&o));
+    // clap words a missing option value without a usage line; we add one.
+    let o = lx(d.path(), &["slack", "listen", "--account"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(err(&o).contains("Usage: loopx slack listen"), "{}", err(&o));
+}
