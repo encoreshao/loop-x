@@ -151,7 +151,7 @@ pub fn doctor_report_markdown(blocked: &Value, result: Option<&DoctorResult>) ->
 /// The feedback handed to the main agent when the doctor fixed the setup.
 pub fn doctor_feedback(result: &DoctorResult) -> String {
     format!(
-        "## Setup was fixed by the setup doctor\n\nThe environment blockers you reported were fixed:\n\n{}\n\nRun step 5's `loopx worktree new` again first (it reuses the existing worktree and branch), then continue from step 7 (Verify) on that same branch, with the existing WIP commit.",
+        "## Setup was fixed by the setup doctor\n\nThe environment blockers you reported were fixed:\n\n{}\n\nRun step 5's `loopx worktree add` again first (it reuses the existing worktree and branch), then continue from step 7 (Verify) on that same branch, with the existing WIP commit.",
         blocker_lines(&result.blockers)
     )
 }
@@ -543,7 +543,7 @@ mod tests {
             "Edit(//wt/orbit-issue-10/**)",
             "Write(//wt/orbit-issue-10/**)",
             "Bash(git submodule update*)",
-            "Bash(loopx memory-store list*)",
+            "Bash(loopx memory list*)",
         ] {
             assert!(has(&allowed, want), "{want} missing");
         }
@@ -723,7 +723,7 @@ mod tests {
         assert!(!f.contains("<iid>"), "{f}");
         assert!(f.contains("WIP commit"));
         assert!(
-            f.contains("Run step 5's `loopx worktree new` again first"),
+            f.contains("Run step 5's `loopx worktree add` again first"),
             "{f}"
         );
         assert!(!f.contains("Do not recreate the worktree"), "{f}");

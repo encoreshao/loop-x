@@ -2,7 +2,7 @@
 //! failed pipeline starts work within a minute instead of at the next poll. The
 //! dashboard listens on 127.0.0.1 only, so GitLab reaches it through a tunnel
 //! you run. Every request must carry the secret token (`X-Gitlab-Token`) set up
-//! with `loopx webhook setup`; a delivery GitLab retries (same
+//! with `loopx webhook install`; a delivery GitLab retries (same
 //! `X-Gitlab-Event-UUID`) is acted on once. A comment on, or assignment of, an
 //! issue of a configured project queues that issue's run; a failed pipeline
 //! queues the Pipeline Doctor. Nothing from the payload's text is stored.

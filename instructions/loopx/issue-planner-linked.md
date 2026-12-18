@@ -6,7 +6,7 @@ The projects, besides `<home>`:
 
 <projects>
 
-Read their checkouts to plan (Read, Grep and Glob work there), but do not edit, create or delete any file in them, and do not run `loopx worktree new` for them. Do step 5 for `<home>` only. The loop creates each other project's worktree on the same branch after your plan is written, and fills in its `work_dir` and `branch`.
+Read their checkouts to plan (Read, Grep and Glob work there), but do not edit, create or delete any file in them, and do not run `loopx worktree add` for them. Do step 5 for `<home>` only. The loop creates each other project's worktree on the same branch after your plan is written, and fills in its `work_dir` and `branch`.
 
 Plan the whole change across every project, then add two keys to the plan JSON:
 

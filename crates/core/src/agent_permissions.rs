@@ -705,11 +705,11 @@ mod tests {
     #[test]
     fn allow_spells_only_what_rewrites_into_the_prefix() {
         let p = bash_patterns("/x", &["event emit"]);
-        assert!(p.contains(&"Bash(loopx events emit*)".to_string()), "{p:?}");
+        assert!(p.contains(&"Bash(loopx events emit*)".to_string()), "{p:?}"); // old-name: ok
         assert!(!p.contains(&"Bash(loopx events*)".to_string()), "{p:?}");
         let p = bash_patterns("/x", &["issue assigned"]);
-        assert!(p.contains(&"Bash(loopx issues list*)".to_string()), "{p:?}");
-        // `issues list` is the old `issue assigned`, not `issue list`.
+        assert!(p.contains(&"Bash(loopx issues list*)".to_string()), "{p:?}"); // old-name: ok
+                                                                               // `issues list` is the old `issue assigned`, not `issue list`.
         let p = bash_patterns("/x", &["issue list"]);
         assert!(!p.iter().any(|r| r.contains(" issues")), "{p:?}");
     }
@@ -755,7 +755,7 @@ mod tests {
             [
                 "Bash(loopx _mr-fix announce /d.json)",
                 "Bash(/x _mr-fix announce /d.json)",
-                "Bash(loopx mr-fix announce /d.json)",
+                "Bash(loopx mr-fix announce /d.json)", // old-name: ok
                 "Bash(/x mr-fix announce /d.json)",
             ]
         );

@@ -191,7 +191,7 @@ pub fn check(env: &Env) -> Value {
         ));
     } else if !selected_found {
         steps.push(format!(
-            "The selected AI CLI ({selected}) is not installed; install it, or switch with `loopx ai-cli set <cli>` to an installed one ({}).",
+            "The selected AI CLI ({selected}) is not installed; install it, or switch with `loopx config set ai-cli <cli>` to an installed one ({}).",
             installed.join(", ")
         ));
     }
@@ -505,7 +505,7 @@ mod tests {
         assert_eq!(r["selected_cli"], "codex");
         assert_eq!(r["ready"], false);
         let steps = r["next_steps"].to_string();
-        assert!(steps.contains("loopx ai-cli set <cli>") && steps.contains("(claude)"));
+        assert!(steps.contains("loopx config set ai-cli <cli>") && steps.contains("(claude)"));
     }
 
     #[test]

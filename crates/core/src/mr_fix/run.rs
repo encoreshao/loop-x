@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 /// The fix agent's instructions, embedded at build time (also seeded by `bundled`).
 pub const PROMPT_TEMPLATE: &str = include_str!("../../../../instructions/loopx/mr-fix.md");
 
-/// Plan caps (`loopx mr-fix announce` refuses a plan over them).
+/// Plan caps (`loopx _mr-fix announce` refuses a plan over them).
 pub const MAX_PLAN_ITEMS: usize = 40;
 pub const MAX_PLAN_TEXT: usize = 300;
 /// Handoff caps.
@@ -254,7 +254,7 @@ fn severity_word(s: &str) -> Option<Severity> {
     }
 }
 
-/// The plan file `loopx mr-fix announce <plan-file>` takes:
+/// The plan file `loopx _mr-fix announce <plan-file>` takes:
 ///
 /// ```json
 /// {"changes": [{"severity": "major|medium|low", "text": "<one line, at most 300 chars>"}]}

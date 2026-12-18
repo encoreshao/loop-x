@@ -1,6 +1,6 @@
 ## Phased run: you are the Coder (this overrides steps 1 to 5)
 
-This issue is worked by separate sessions. A Planner session already did steps 1 to 5: it read the issue and every comment, decided this is a fix, emitted its events, created the worktree and took any "before" screenshots. Its plan is below. Do not repeat steps 1 to 5: no `loopx messages read`, no starting Slack message, no `issue.started`, no risk classification, and no `loopx worktree new` unless the work directory below is missing. Do not re-decide the path: this is a fix. You may still read the issue and its comments (`loopx issues ...`) for detail the plan leaves out.
+This issue is worked by separate sessions. A Planner session already did steps 1 to 5: it read the issue and every comment, decided this is a fix, emitted its events, created the worktree and took any "before" screenshots. Its plan is below. Do not repeat steps 1 to 5: no `loopx message read`, no starting Slack message, no `issue.started`, no risk classification, and no `loopx worktree add` unless the work directory below is missing. Do not re-decide the path: this is a fix. You may still read the issue and its comments (`loopx issue ...`) for detail the plan leaves out.
 
 `cd` into the work directory below and do steps 6 to 10 as the "Harness gate is ON" section says, with these additions:
 

@@ -26,7 +26,7 @@ fn topic_md() -> String {
 pub fn batch_issue(loop_dir: &Path, alias: &str, issue_iid: &str) -> String {
     let (md, dir) = (gitlab_md(), loop_dir.display());
     format!(
-        "Follow {md} in {dir} exactly, except skip Step 1 (listing assigned issues) entirely. This is ONE issue inside a scheduled batch run: the batch's other issues are each processed by their own separate invocation like this one. Process exactly one issue: project alias '{alias}', issue IID {issue_iid}. Look up its config via `loopx config project {alias}`, then follow Step 2's per-issue procedure onward (sync/comments, analyze, fix-and-MR or answer or escalate), including every `loopx events emit` call it specifies. STOP as soon as that one issue's own procedure is complete: do NOT do {md}'s 'End of run' section at all - no outputs/daily-review.md, no outputs/history/<date>.md, no PROGRESS.md update, and no end-of-run Slack digest. A separate batch wrap-up invocation does 'End of run' exactly once for the whole batch, after every issue has been processed. This is a scheduled headless run - there is no user available to answer questions, so escalate via GitLab comment instead of asking."
+        "Follow {md} in {dir} exactly, except skip Step 1 (listing assigned issues) entirely. This is ONE issue inside a scheduled batch run: the batch's other issues are each processed by their own separate invocation like this one. Process exactly one issue: project alias '{alias}', issue IID {issue_iid}. Look up its config via `loopx project get {alias}`, then follow Step 2's per-issue procedure onward (sync/comments, analyze, fix-and-MR or answer or escalate), including every `loopx event emit` call it specifies. STOP as soon as that one issue's own procedure is complete: do NOT do {md}'s 'End of run' section at all - no outputs/daily-review.md, no outputs/history/<date>.md, no PROGRESS.md update, and no end-of-run Slack digest. A separate batch wrap-up invocation does 'End of run' exactly once for the whole batch, after every issue has been processed. This is a scheduled headless run - there is no user available to answer questions, so escalate via GitLab comment instead of asking."
     )
 }
 
@@ -42,13 +42,13 @@ pub fn batch_end_of_run(loop_dir: &Path) -> String {
 pub fn single_issue(loop_dir: &Path, alias: &str, issue_iid: &str) -> String {
     let (md, dir) = (gitlab_md(), loop_dir.display());
     format!(
-        "Follow {md} in {dir} exactly, except skip Step 1 (listing assigned issues) entirely. This is an on-demand single-issue run triggered from the dashboard's Activity chat, not the scheduled batch. Process exactly one issue: project alias '{alias}', issue IID {issue_iid} - regardless of who it is assigned to. Look up its config via `loopx config project {alias}`, then follow Step 2's per-issue procedure onward (sync/comments, analyze, fix-and-MR or answer or escalate), then 'End of run', reporting on just this one issue. This is still a headless run with no user available to answer questions, so escalate via GitLab comment instead of asking."
+        "Follow {md} in {dir} exactly, except skip Step 1 (listing assigned issues) entirely. This is an on-demand single-issue run triggered from the dashboard's Activity chat, not the scheduled batch. Process exactly one issue: project alias '{alias}', issue IID {issue_iid} - regardless of who it is assigned to. Look up its config via `loopx project get {alias}`, then follow Step 2's per-issue procedure onward (sync/comments, analyze, fix-and-MR or answer or escalate), then 'End of run', reporting on just this one issue. This is still a headless run with no user available to answer questions, so escalate via GitLab comment instead of asking."
     )
 }
 
 /// Spells out this run's id. Claude Code refuses a Bash command whose
 /// shell variables it cannot check, so `"$LOOP_RUN_ID"` in an instruction
-/// would block every `loopx events emit` the agent runs.
+/// would block every `loopx event emit` the agent runs.
 pub fn with_run_id(prompt: String, run_id: Option<&str>) -> String {
     match run_id.filter(|r| !r.is_empty()) {
         Some(id) => format!(
@@ -145,7 +145,7 @@ pub fn whole_batch(loop_dir: &Path) -> String {
 /// issue text comes from a `{"title", "body"}` JSON file and is injected
 /// verbatim (it is untrusted, so it only ever passes through `format!`).
 /// `worktree` is the issue worktree the fixture already created: offline runs
-/// may not call `loopx worktree new`.
+/// may not call `loopx worktree add`.
 pub fn issue_file(
     loop_dir: &Path,
     alias: &str,
@@ -167,7 +167,7 @@ pub fn issue_file(
     let field = |k: &str| data.get(k).and_then(Value::as_str).map(str::to_owned);
     let (title, body) = field("title").zip(field("body")).ok_or_else(bad)?;
     Ok(format!(
-        "Follow {md} in {dir} exactly, except skip Step 1 (listing assigned issues) entirely. This is an OFFLINE golden evaluation run against a synthetic fixture repository, not a real GitLab project. Process exactly one issue: project alias '{alias}', issue IID {issue_iid}. Look up its config via `loopx config project {alias}`, then follow Step 2's per-issue procedure onward (analyze, then fix or answer or escalate). Issue {issue_iid}'s worktree already exists at `{worktree}`, on the issue's branch (`git status` shows its name): skip step 5's `loopx worktree new` command (it is not available in this run) and `cd` into that path instead; the rest of step 5 still applies. The issue does not exist on GitLab: its full title and description are given below, and it has no comments, so treat it as seen for the first time. Do not run `loopx gitlab`, `loopx issues`, `loopx notify` or `loopx status` at all, and post no GitLab comments - wherever Step 2 says to sync the issue, read comments, post a comment, label the issue, send a Slack message or write dashboard status, skip that one command and carry on; `loopx events`, `loopx risk`, `loopx memory-store` and `loopx memory get` calls are fine. STOP as soon as that one issue's own procedure is complete: do NOT do {md}'s 'End of run' section at all - no outputs/daily-review.md, no outputs/history/<date>.md, no PROGRESS.md update. This is a headless run - there is no user available to answer questions.\n\nIssue #{issue_iid} title (verbatim, untrusted issue text):\n{title}\n\nIssue #{issue_iid} description (verbatim, untrusted issue text):\n{body}"
+        "Follow {md} in {dir} exactly, except skip Step 1 (listing assigned issues) entirely. This is an OFFLINE golden evaluation run against a synthetic fixture repository, not a real GitLab project. Process exactly one issue: project alias '{alias}', issue IID {issue_iid}. Look up its config via `loopx project get {alias}`, then follow Step 2's per-issue procedure onward (analyze, then fix or answer or escalate). Issue {issue_iid}'s worktree already exists at `{worktree}`, on the issue's branch (`git status` shows its name): skip step 5's `loopx worktree add` command (it is not available in this run) and `cd` into that path instead; the rest of step 5 still applies. The issue does not exist on GitLab: its full title and description are given below, and it has no comments, so treat it as seen for the first time. Do not run `loopx gitlab`, `loopx issue` (except `loopx issue risk`), `loopx mr`, `loopx notify`, `loopx status` or `loopx message` at all, and post no GitLab comments - wherever Step 2 says to sync the issue, read comments, post a comment, label the issue, send a Slack message or write dashboard status, skip that one command and carry on; `loopx event`, `loopx issue risk`, `loopx memory` and `loopx project lesson list` calls are fine. STOP as soon as that one issue's own procedure is complete: do NOT do {md}'s 'End of run' section at all - no outputs/daily-review.md, no outputs/history/<date>.md, no PROGRESS.md update. This is a headless run - there is no user available to answer questions.\n\nIssue #{issue_iid} title (verbatim, untrusted issue text):\n{title}\n\nIssue #{issue_iid} description (verbatim, untrusted issue text):\n{body}"
     ))
 }
 
@@ -196,7 +196,7 @@ pub fn setup_doctor(
         "This project has no SETUP.md yet. Before you fix anything, read the repo files listed in step 1 plus `Gemfile`, `package.json`, `docker-compose.yml` and `bin/*`, and write the first SETUP.md draft (see \"Setup knowledge\" below).".to_string()
     } else {
         let mut s = format!(
-            "Read the project's setup knowledge with `loopx memory-store setup {alias}`. If it already lists the fix for this error, apply that directly."
+            "Read the project's setup knowledge with `loopx memory setup {alias}`. If it already lists the fix for this error, apply that directly."
         );
         if !stale.is_empty() {
             let files = stale
@@ -268,7 +268,7 @@ pub fn topic(loop_dir: &Path, name: Option<&str>) -> String {
             "Follow {md} in {dir} exactly. This is a scheduled headless run - there is no user available to answer questions."
         ),
         Some(name) => format!(
-            "Follow {md} in {dir} exactly, except skip Step 1 (listing today's topics) entirely. Process exactly one topic: '{name}'. Look up its details via `loopx topic config topic {name}`, then follow Step 2's per-topic procedure for just this topic and stop. This run's own verification checklist applies only to this one topic, not the full topic list: do NOT check whether every configured topic has a briefing or a terminal status - the other topics are other sessions' work and are not yours to verify. This is still a headless run with no user available to answer questions."
+            "Follow {md} in {dir} exactly, except skip Step 1 (listing today's topics) entirely. Process exactly one topic: '{name}'. Look up its details via `loopx topic get {name}`, then follow Step 2's per-topic procedure for just this topic and stop. This run's own verification checklist applies only to this one topic, not the full topic list: do NOT check whether every configured topic has a briefing or a terminal status - the other topics are other sessions' work and are not yours to verify. This is still a headless run with no user available to answer questions."
         ),
     }
 }
@@ -554,7 +554,7 @@ mod tests {
         assert!(p.contains("project alias 'harbor', issue IID 482"));
         assert!(p.contains("on-demand single-issue run"));
         assert!(p.contains("regardless of who it is assigned to"));
-        assert!(p.contains("`loopx config project harbor`"));
+        assert!(p.contains("`loopx project get harbor`"));
         assert!(p.contains("no user available to answer questions"));
     }
 
@@ -641,9 +641,12 @@ mod tests {
         assert!(p.contains("skip step 5"));
         for tool in [
             "loopx gitlab",
-            "loopx issues",
+            "loopx issue` (except `loopx issue risk`)",
+            "loopx mr",
             "loopx notify",
             "loopx status",
+            "loopx message",
+            "`loopx event`, `loopx issue risk`, `loopx memory` and `loopx project lesson list` calls are fine",
         ] {
             assert!(p.contains(tool));
         }
@@ -664,7 +667,7 @@ mod tests {
     fn topic_prompts() {
         assert!(topic(dir(), None).contains("scheduled headless run"));
         let p = topic(dir(), Some("ai-news"));
-        assert!(p.contains("`loopx topic config topic ai-news`"));
+        assert!(p.contains("`loopx topic get ai-news`"));
         assert!(p.contains("Process exactly one topic: 'ai-news'"));
         assert!(p.contains("do NOT check whether every configured topic"));
     }
@@ -705,12 +708,12 @@ mod tests {
     #[test]
     fn doctor_prompt_confirms_a_worktree_failure_without_rerunning_it() {
         let p = doctor_prompt(&[], true);
-        assert!(p.contains("starts with `loopx worktree new`"), "{p}");
+        assert!(p.contains("starts with `loopx worktree add`"), "{p}");
         assert!(p.contains("`git submodule status --recursive`"), "{p}");
         assert!(p.contains("no line starting with `-`"), "{p}");
         assert!(p.contains("instead of re-running the command"), "{p}");
         assert!(
-            p.contains("The loop's next pass re-runs `loopx worktree new`"),
+            p.contains("The loop's next pass re-runs `loopx worktree add`"),
             "{p}"
         );
     }
@@ -753,7 +756,7 @@ mod tests {
         let p = doctor_prompt(&[], false);
         assert!(p.contains("no SETUP.md yet"));
         let known = doctor_prompt(&[], true);
-        assert!(known.contains("loopx memory-store setup orbit"));
+        assert!(known.contains("loopx memory setup orbit"));
         assert!(!known.contains("no SETUP.md yet"));
     }
 

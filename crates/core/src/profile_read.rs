@@ -1,5 +1,5 @@
 //! Read-only views of a project's profile and the project graph for the issue
-//! agent (`loopx memory-store profile|graph`) and the dashboard chat
+//! agent (`loopx memory profile|graph`) and the dashboard chat
 //! (`project_profile`). Every text returned here has passed the secret guard:
 //! a profile or graph whose text looks like it holds a secret value is refused
 //! rather than shown.

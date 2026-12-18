@@ -682,7 +682,7 @@ mod tests {
             "Bash(loopx _mr-fix announce /tmp/job1/plan-draft.json)",
             "Bash(/opt/bin/loopx _mr-fix announce /tmp/job1/plan-draft.json)",
             // The 0.24 spelling, which the alias shim rewrites (0.25 only).
-            "Bash(loopx mr-fix announce /tmp/job1/plan-draft.json)",
+            "Bash(loopx mr-fix announce /tmp/job1/plan-draft.json)", // old-name: ok
             "Bash(/opt/bin/loopx mr-fix announce /tmp/job1/plan-draft.json)",
         ] {
             assert!(allowed.contains(&want), "{want} not allowed: {allowed:?}");
@@ -695,7 +695,7 @@ mod tests {
         );
         for cmd in [
             "loopx _mr-fix announce /tmp/job1/plan-draft.json".to_string(),
-            "loopx mr-fix announce /tmp/job1/plan-draft.json".to_string(),
+            "loopx mr-fix announce /tmp/job1/plan-draft.json".to_string(), // old-name: ok
             announce_command(EXE, Path::new("/tmp/job1")),
         ] {
             for rule in &denied {

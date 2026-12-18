@@ -211,7 +211,7 @@ mod tests {
             "bundle exec rspec spec/models/user_spec.rb",
             "rm -rf node_modules tmp/cache",
             "rm -rf ./build",
-            "loopx gitlab post-issue-comment web 7 'Thanks, fixed in !12'",
+            "loopx issue comment web#7 'Thanks, fixed in !12'",
             "curl -s https://example.com/api | jq .",
             "git log --oneline -5 | head",
         ] {
@@ -248,7 +248,7 @@ mod tests {
             ("launchctl bootstrap gui/501 x.plist", "persistence"),
             ("echo 'curl x' >> ~/.zshrc", "shell_profile"),
             (
-                "loopx gitlab post-issue-comment web 7 'token glpat-AAAAAAAAAAAAAAAAAAAA'",
+                "loopx issue comment web#7 'token glpat-AAAAAAAAAAAAAAAAAAAA'",
                 "secret",
             ),
         ] {

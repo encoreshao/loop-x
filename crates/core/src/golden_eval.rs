@@ -1680,13 +1680,13 @@ mod tests {
         c.expect.checks_pass = None;
         c.expect.handoff_command_contains = Some("pytest".into());
         c.expect.clean_worktree = true;
-        let h = json!({"action": "setup_blocked", "command": "loopx worktree new /r main 1 /w"});
+        let h = json!({"action": "setup_blocked", "command": "loopx worktree add /r main 1 /w"});
         let (ok, why) = grade(&c, Some(&h), &[], None, &["?? lib/x.py".into()], &no_read);
         assert!(!ok);
         assert_eq!(
             why,
             [
-                "handoff command 'loopx worktree new /r main 1 /w' does not contain 'pytest'",
+                "handoff command 'loopx worktree add /r main 1 /w' does not contain 'pytest'",
                 "worktree not clean after the run: ?? lib/x.py",
             ]
         );

@@ -32,10 +32,10 @@ SETUP.md draft file (write it after each blocker you fix, and when you finish): 
 ## Procedure
 
 0. {{knowledge_step}}
-1. Read the error. Look in the repo first: `README`, `bin/setup`, `.gitlab-ci.yml`, `Procfile.dev`, `.tool-versions`, `.ruby-version`, `.nvmrc`, `.gitmodules`, `config/database.yml`. Use `loopx memory-store list {{alias}}` for recorded learnings. Use `WebSearch`/`WebFetch` only when the repo does not explain it.
+1. Read the error. Look in the repo first: `README`, `bin/setup`, `.gitlab-ci.yml`, `Procfile.dev`, `.tool-versions`, `.ruby-version`, `.nvmrc`, `.gitmodules`, `config/database.yml`. Use `loopx memory list {{alias}}` for recorded learnings. Use `WebSearch`/`WebFetch` only when the repo does not explain it.
 2. Apply one fix. Run `bin/setup --skip-server`, never bare `bin/setup`: on Rails 7.2+ it otherwise starts `bin/dev` and never returns.
 3. Confirm the fix: re-run **the exact failing command** (`{{command}}`, in `{{cwd}}`, the directory the main agent used), plus at most one quick probe (for example `bundle check`, a single spec file). Never run the full suite: the loop re-runs the full checks afterwards.
-   When the failing command starts with `loopx worktree new`, the worktree itself could not be set up and you cannot run that command. Confirm the fix instead of re-running the command: `git submodule status --recursive` in `{{work_dir}}` prints no line starting with `-`, and the work dir and the files the error named exist. The loop's next pass re-runs `loopx worktree new`.
+   When the failing command starts with `loopx worktree add`, the worktree itself could not be set up and you cannot run that command. Confirm the fix instead of re-running the command: `git submodule status --recursive` in `{{work_dir}}` prints no line starting with `-`, and the work dir and the files the error named exist. The loop's next pass re-runs `loopx worktree add`.
 4. If a **different** error appears, that is the next blocker: go back to step 1. If the **same** error comes back after a fix, that is a failed attempt. A fix that works does not count as a failed attempt.
 5. Update the SETUP.md draft and the result file after each blocker you fix, not only at the end, so a session cut off by its time limit still leaves what it found. Until you are done, write `"status": "gave_up"`; only your last write may say `fixed`.
 6. Stop when the failing command passes, after {{max_attempts}} failed attempts, or when the error needs a human.
@@ -44,7 +44,7 @@ Keep a list of every blocker you meet, in order, with what you tried for each an
 
 ## Setup knowledge (SETUP.md)
 
-Each project has one persistent quick-start file, read with `loopx memory-store setup {{alias}}`. Write the **complete updated file** to the draft path `{{draft_path}}` (the loop saves it for you; you do not write to the memory directory). Keep it under about 150 lines: a quick-start guide, not a log. Sections, in this order:
+Each project has one persistent quick-start file, read with `loopx memory setup {{alias}}`. Write the **complete updated file** to the draft path `{{draft_path}}` (the loop saves it for you; you do not write to the memory directory). Keep it under about 150 lines: a quick-start guide, not a log. Sections, in this order:
 
 - `# Setup: {{alias}}` (the title)
 - `## Stack and toolchain`: language versions and where they come from (`.ruby-version`, `.tool-versions`, `.nvmrc`), and the package managers.

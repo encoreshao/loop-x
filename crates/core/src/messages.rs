@@ -4,7 +4,7 @@
 //! `append_message`, `pop_unseen_user_messages`, `create_chat_session`, ...).
 //!
 //! Two OS processes write these files (the dashboard's chat threads and the
-//! scheduled loop's own `loopx messages ...` calls), so every read-modify-write
+//! scheduled loop's own `loopx message ...` calls), so every read-modify-write
 //! holds an exclusive `flock` on a sibling `<file>.lock` (opened `a+`, never
 //! deleted) and rewrites the whole file atomically (0600, temp file in the same
 //! directory, `rename`), exactly like Python.

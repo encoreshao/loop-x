@@ -1,5 +1,5 @@
 //! Read-only views of a project's guide for the issue agent
-//! (`loopx memory-store guide`) and the dashboard chat. Agents see **approved** pages
+//! (`loopx memory guide`) and the dashboard chat. Agents see **approved** pages
 //! only, and every text returned here has passed the secret guard.
 
 use crate::profile_read::{guard, ReadError};

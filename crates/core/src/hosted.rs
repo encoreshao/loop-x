@@ -2,7 +2,7 @@
 //! `projects.json`): GitHub repositories, or GitLab ones reached through a
 //! connector rather than `~/.gitlab/config.json`.
 //!
-//! The GitLab issue loop, its agent helpers (`loopx issues`, `loopx gitlab`)
+//! The GitLab issue loop, its agent helpers (`loopx issue`, `loopx gitlab`)
 //! and the dashboard all read issues and merge requests as GitLab-shaped
 //! JSON. This module serves a hosted project's issues, comments and change
 //! requests in that same shape (`iid`, `description`, `notes`,
@@ -221,7 +221,7 @@ pub fn loop_mr(code: &dyn CodeHost, issue: &Value) -> PResult<Option<Value>> {
     })))
 }
 
-/// The issue with its `notes` (what `loopx gitlab get-issue` returns).
+/// The issue with its `notes` (what `loopx issue get` returns).
 pub fn issue_with_notes(tracker: &dyn IssueTracker, n: u64) -> PResult<Value> {
     let mut issue = issue_json(tracker.provider(), &tracker.issue(n)?);
     issue["notes"] = Value::Array(

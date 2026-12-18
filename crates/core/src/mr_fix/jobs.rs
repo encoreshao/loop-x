@@ -1,6 +1,6 @@
 //! Fix jobs the MR page's "Fix now" launches: `<dir>/<id>.json` plus `<id>.log`.
 //!
-//! A `running` record's pid is the runner subprocess (`loopx mr-fix run <mr_ref>`), which
+//! A `running` record's pid is the runner subprocess (`loopx mr fix <mr_ref>`), which
 //! calls [`finish`] itself when done. Records are reconciled against the live pid.
 
 use crate::run_control::{kill_process_group, process_alive};
