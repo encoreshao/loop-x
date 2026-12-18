@@ -23,6 +23,7 @@ pub mod checkpoints;
 pub mod claude_status;
 pub mod cli_aliases;
 pub mod cli_fallback;
+pub mod cli_ref;
 pub mod code_skills;
 pub mod codex_usage;
 pub mod command_hints;

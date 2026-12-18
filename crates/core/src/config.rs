@@ -113,6 +113,14 @@ impl Config {
         })
     }
 
+    /// A config from an already-parsed `projects.json` value.
+    pub fn from_value(root: Value) -> Self {
+        Self {
+            path: PathBuf::from("projects.json"),
+            root,
+        }
+    }
+
     fn key(&self, name: &str) -> Result<&Value, ConfigError> {
         self.root
             .get(name)
