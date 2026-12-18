@@ -90,7 +90,7 @@ LoopX 是面向 macOS 的本地优先 AI 智能体编排平台。它按计划运
 4. 每个 issue 发送一条 Slack 消息，并在运行结束时发送一份汇总（每次运行都会发送，即使当天早上没有任何分配给你的 issue）。
 5. 更新 [`PROGRESS.md`](https://github.com/encoreshao/loop-x/blob/main/PROGRESS.md) 和 `outputs/daily-review.md`，让下一次运行——以及你——了解发生了什么。
 
-可复用的跨运行经验（修复模式、坑点）会通过 `loopx memory-store` 按 issue 记录为 markdown 任务记忆文件（在此格式出现之前记录的条目仍通过 `loopx memory` 读取），因此后续运行会比上一次更聪明。
+可复用的跨运行经验（修复模式、坑点）会通过 `loopx memory add` 按 issue 记录为 markdown 任务记忆文件（在此格式出现之前记录的条目仍通过 `loopx memory` 读取），因此后续运行会比上一次更聪明。
 
 第二个独立的循环（`loopx run topic-loop`）不监控 GitLab，而是监控更广泛网络上的任意主题——参见 [`docs/tasks/topic-monitor-loop.md`](https://github.com/encoreshao/loop-x/blob/main/docs/tasks/topic-monitor-loop.md)。
 
@@ -205,7 +205,7 @@ bin/scripts/uninstall-loopx.sh --keep-config   # 去掉 --keep-config 则全部�
 | `~/.loopx/topics.json`     | 要监控哪些主题，以及每个主题中什么算值得关注（仅主题监控循环）                                                                                                                               | 手动复制 [`config/topics.json.template`](https://github.com/encoreshao/loop-x/blob/main/config/topics.json.template)，或交给 `install-loopx.sh` 完成                                                                |
 | `~/.loopx/inboxes.json`    | 要分诊哪些邮箱（服务商、账号、分类、VIP/排除的发件人、Slack bundle）以及共享的默认分类集（仅 Inbox Triage 循环）                                                              | 仪表盘的 **Loops → Inbox Triage → Setup** 页面（`/inbox/setup`），或由 `install-loopx.sh` 从 [`config/inboxes.json.template`](https://github.com/encoreshao/loop-x/blob/main/config/inboxes.json.template) 生成骨架               |
 | `~/.loopx/mail_oauth.json` | Gmail/Outlook OAuth 应用自身的 client ID（Google 还包括 client secret）——这是一次性的应用注册步骤，而不是按邮箱的凭据                                                                           | 仪表盘的 **Loops → Inbox Triage → Setup** 页面                                                                                                                                                     |
-| `~/.loopx/loops.json`      | 定时循环的注册表：每个条目的名称、计划（工作日/小时/分钟）、入口模块、超时以及各循环的参数——由 `loopx loops` 读取，由 `loopx scheduler` 轮询                 | 手动复制 [`config/loops.json.template`](https://github.com/encoreshao/loop-x/blob/main/config/loops.json.template)，或交给 `install-loopx.sh` 完成                                                                  |
+| `~/.loopx/loops.json`      | 定时循环的注册表：每个条目的名称、计划（工作日/小时/分钟）、入口模块、超时以及各循环的参数——由 `loopx loop list` 读取，由 `loopx scheduler` 轮询                 | 手动复制 [`config/loops.json.template`](https://github.com/encoreshao/loop-x/blob/main/config/loops.json.template)，或交给 `install-loopx.sh` 完成                                                                  |
 | `~/.loopx/loop_scheduler_state.json` | 每个循环上次尝试运行的日期，确保调度器不会在同一天重复运行同一循环——不需要手动编辑                                                                                            | 由 `loopx scheduler` 自动写入；`install-loopx.sh` 会为每个已注册循环预填当天日期，因此启用调度器时不会立即触发一次运行 |
 | `~/.loopx/instructions.md` | 你自己的自由文本指令，循环在每次运行开始时读取                                                                                                                                             | 仪表盘 **Settings** 页面的 Instructions 标签页                                                                                                                               |
 | `~/.loopx/ai_cli.json`     | `loopx run` 为每个已注册循环调用哪个 AI CLI（Claude Code 或 Codex CLI）；默认为 `claude`                                                                                                        | 仪表盘 **Settings** 页面的 AI CLI 标签页，或交给 `install-loopx.sh` 完成                                                                                                                |
@@ -216,10 +216,10 @@ bin/scripts/uninstall-loopx.sh --keep-config   # 去掉 --keep-config 则全部�
 `loopx config` 是唯一读取 `projects.json` 的代码——可以在终端用它来检查你的配置是否正确：
 
 ```bash
-loopx config aliases                # 每个已配置的项目别名
-loopx config project <alias>        # 该别名的完整配置，含解析后的 GitLab 实例
-loopx config assignee               # 正在跟踪的 GitLab 用户名
-loopx config worktree-root          # 每个 issue 的 worktree 创建位置
+loopx project list                   # 每个已配置的项目别名
+loopx project get <alias>        # 该别名的完整配置，含解析后的 GitLab 实例
+loopx config get assignee               # 正在跟踪的 GitLab 用户名
+loopx config get worktree-root          # 每个 issue 的 worktree 创建位置
 ```
 
 如果 `~/.loopx/projects.json` 尚不存在，每个需要它的命令都会立即失败并给出提示——不会悄悄猜测路径。可以在仪表盘的 **Loops → GitLab Issues → Projects** 页面保存项目，或复制 `config/projects.json.template`。
@@ -320,7 +320,7 @@ loopx run topic-loop    # the topic monitor loop
 
 **Test 按钮。** 每个账号都有 **Test** 按钮（Slack、Telegram 和聊天 Webhook 为 **Send test message**）；上次结果保存在 `outputs/connectors/test-results.json`。
 
-**循环与通知。** 在 **Loops** 页面，需要某种能力的循环会显示「Needs: …」标签，在存在具备该能力的连接器之前无法启用（UI 和服务端都会拦截）。在 `loops.json` 条目中声明了 `"routes_notifications": true` 的循环（其运行器通过 `loopx notify-loop` 发送）还会有 **Notify via** 选项，以 `notify: [连接器 id]` 的形式保存。`loopx notify-loop` 会把这类循环的通知路由到这些连接器；未设置 `notify` 时，仍和以前一样发送到默认的 Slack Webhook。内置的 GitLab、Topic 和 Inbox 循环尚未声明该字段，仍直接发送到 Slack Webhook；如果它们已有 `notify` 列表，Loops 页面会以只读方式显示，并提供 **Clear** 按钮清除。可以通过命令行试用：`loopx notify-loop <loop> "<text>"`。仪表盘的 AI 面板也能列出连接器（聊天工具 `connector-list`）。
+**循环与通知。** 在 **Loops** 页面，需要某种能力的循环会显示「Needs: …」标签，在存在具备该能力的连接器之前无法启用（UI 和服务端都会拦截）。在 `loops.json` 条目中声明了 `"routes_notifications": true` 的循环（其运行器通过 `loopx notify --loop` 发送）还会有 **Notify via** 选项，以 `notify: [连接器 id]` 的形式保存。`loopx notify --loop` 会把这类循环的通知路由到这些连接器；未设置 `notify` 时，仍和以前一样发送到默认的 Slack Webhook。内置的 GitLab、Topic 和 Inbox 循环尚未声明该字段，仍直接发送到 Slack Webhook；如果它们已有 `notify` 列表，Loops 页面会以只读方式显示，并提供 **Clear** 按钮清除。可以通过命令行试用：`loopx notify --loop <loop> "<text>"`。仪表盘的 AI 面板也能列出连接器（聊天工具 `connector-list`）。
 
 ## 脚本参考
 
@@ -331,18 +331,18 @@ loopx run topic-loop    # the topic monitor loop
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `loopx run <loop>` | 立即运行一个已注册的循环（从 `~/.loopx/loops.json` 查找）——日志写入 `outputs/history/`，记录事件，失败时通知 Slack；`loopx run issue-loop <alias> <issue_iid>` 只处理单个 issue。由 `loopx scheduler`（按计划）或仪表盘（按需）调用 |
 | `loopx scheduler` | launchd（或应用）每 15 分钟运行一次的轮询循环：读取 `~/.loopx/loops.json`，启动已注册且到期的循环 |
-| `loopx loops`, `loopx ai-cli` | 循环注册表（`loops.json`：名称、计划、入口），以及每个循环调用哪个 AI CLI（`claude` 或 `codex`，`ai_cli.json`） |
+| `loopx loop list`, `loopx config get ai-cli` | 循环注册表（`loops.json`：名称、计划、入口），以及每个循环调用哪个 AI CLI（`claude` 或 `codex`，`ai_cli.json`） |
 | `loopx config` | 读取 `~/.loopx/projects.json`（别名、负责人、worktree 根目录、各项目配置） |
-| `loopx issues list`, `loopx issues comments` | 列出已配置项目中分配给所配置用户的未关闭 GitLab issue；检测缓存 issue 上自循环上次查看以来有哪些新 note |
-| `loopx memory`, `loopx memory-store` | 读取（旧版）保存在 GitLab 缓存中的按项目经验；以 markdown 文件形式读取/记录按 issue 的任务记忆（每个 issue 一个文件，外加每个项目一个 MEMORY.md 索引） |
-| `loopx topic` | 主题注册表（`topics.json`）、每个主题滚动 7 天的去重窗口，以及主题监控运行（`loopx topic run`） |
-| `loopx inbox run`, `loopx loopkit` | Inbox Triage 运行器；运行 LoopKit 插件 |
-| `loopx notify`, `loopx notify-loop` | 向配置的 Slack incoming webhook 发送消息；将循环的通知路由到它的连接器 |
-| `loopx worktree new`, `loopx mr open` | 在 `feature#<iid>-<slug>` / `bug#<iid>-<slug>` 分支上创建（或复用）隔离的 git worktree；推送 issue 分支并开 MR——拒绝任何不以 `feature#*` / `bug#*` 命名的分支 |
-| `loopx gitlab`, `loopx secrets`, `loopx auth` | GitLab REST 辅助工具与缓存；钥匙串中的连接器机密；Google/LinkedIn OAuth 登录 |
+| `loopx issue assigned`, `loopx issue comments` | 列出已配置项目中分配给所配置用户的未关闭 GitLab issue；检测缓存 issue 上自循环上次查看以来有哪些新 note |
+| `loopx project lesson`, `loopx memory` | 读取（旧版）保存在 GitLab 缓存中的按项目经验；以 markdown 文件形式读取/记录按 issue 的任务记忆（每个 issue 一个文件，外加每个项目一个 MEMORY.md 索引） |
+| `loopx topic` | 主题注册表（`topics.json`）、每个主题滚动 7 天的去重窗口，以及主题监控运行（`loopx run topic-loop`） |
+| `loopx run inbox-triage-loop`, `loopx loop list --kit` | Inbox Triage 运行器；运行 LoopKit 插件 |
+| `loopx notify`, `loopx notify --loop` | 向配置的 Slack incoming webhook 发送消息；将循环的通知路由到它的连接器 |
+| `loopx worktree add`, `loopx mr open` | 在 `feature#<iid>-<slug>` / `bug#<iid>-<slug>` 分支上创建（或复用）隔离的 git worktree；推送 issue 分支并开 MR——拒绝任何不以 `feature#*` / `bug#*` 命名的分支 |
+| `loopx gitlab`, `loopx secret`, `loopx auth` | GitLab REST 辅助工具与缓存；钥匙串中的连接器机密；Google/LinkedIn OAuth 登录 |
 | `loopx serve`, `loopx chat-tool` | 仪表盘后端和 Mac 应用的 API；仪表盘聊天助手唯一可以运行的命令 |
-| `loopx loop`, `loopx events`, `loopx ledger`, `loopx metrics`, `loopx cost`, `loopx risk`, `loopx learning` | 循环定义（init、validate、audit、eval 等）、事件台账以及基于它生成的报告 |
-| `loopx doctor`, `loopx update`, `loopx status`, `loopx messages`, `loopx approvals` | 首次启动检查；更新检查；运行状态文件；仪表盘聊天收件箱；待处理的审批 |
+| `loopx loop`, `loopx event`, `loopx report`, `loopx issue risk` | 循环定义（init、validate、audit、eval 等）、事件台账以及基于它生成的报告 |
+| `loopx doctor`, `loopx update`, `loopx status`, `loopx message`, `loopx approval` | 首次启动检查；更新检查；运行状态文件；仪表盘聊天收件箱；待处理的审批 |
 | `bin/scripts/install-loopx.sh` | 无需克隆的 `loopx` 二进制安装程序：下载适用于这台 Mac 的发布构建，用 `SHA256SUMS` 校验，生成配置，渲染 `launchd/loopx/*.plist.template`；`--upgrade` 保留配置并只替换程序；`--load-agents`、`--skip-service`、`--release-base` |
 | `bin/scripts/uninstall-loopx.sh` | 删除任一模式的 loopx 安装（LaunchAgents、`loopx.lock`、钥匙串条目、`--remove-app`、`--keep-config`） |
 | `bin/scripts/build_loopx_app.sh` | 围绕指定的 `loopx` 二进制构建通用的 `LoopX.app`（Swift，`macos/LoopX`） |

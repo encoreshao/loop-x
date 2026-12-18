@@ -170,7 +170,7 @@ until the review eval shows it doesn't dilute findings.
 
 ## Commands on merge requests and push triggers
 
-With the GitLab webhook set up (`loopx webhook setup`, triggers including
+With the GitLab webhook set up (`loopx webhook install`, triggers including
 **Comments** and **Merge request events**), two things change:
 
 - **Pushes.** A push to an MR where you are an assignee or reviewer (also open

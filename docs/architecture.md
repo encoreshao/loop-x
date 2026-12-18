@@ -66,7 +66,7 @@ metrics/cost/learning.
   as `0`, as before. Backfilled legacy runs cannot tell unknown from `$0`: a
   recorded `$0` on a run with at least one iteration is booked as `None`
   (no run that called a model really costs `$0`); any other figure is kept.
-- **Backfill** — `loop ledger backfill [--results-dir DIR] [--events-dir DIR]`
+- **Backfill** — `event backfill [--results-dir DIR] [--events-dir DIR]`
   appends a `loop.result` for each pre-existing finished `result.json` that has
   none. It is idempotent (keyed by `run_id`), skips a corrupt `result.json`
   rather than aborting, and never rewrites existing JSONL: it writes only
@@ -380,7 +380,7 @@ connector is deleted or renamed). `notify.notify(loop_name, text)`
 sends to each listed connector that has the `notify` capability and returns one
 `(connector_id, ok, message)` per target without raising; a loop with no
 `notify` goes to the default Slack webhook via `slack.rs`, as before.
-`loopx notify-loop <loop> <text>` is the CLI form. Routing applies only to
+`loopx notify --loop <loop> <text>` is the CLI form. Routing applies only to
 loops whose registry entry declares `"routes_notifications": true` (their runner
 calls `notify`); only those get the dashboard's "Notify via" control. The
 built-in GitLab, Topic and Inbox loops don't declare it and still post to the

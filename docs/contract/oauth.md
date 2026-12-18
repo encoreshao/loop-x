@@ -52,7 +52,7 @@ Client ids live in `$LOOP_ENGINEERING_HOME/mail_oauth.json` (shared with Inbox T
 
 1. **Start** (needs the lock token in `X-LoopX-Token`, or a same-origin browser `Origin`, like `POST /api/approvals/{id}`):
    `POST /api/oauth/{google|linkedin}/start` with optional JSON `{"account", "kind", "scope", "login_hint", "app_scheme"}`
-   returns `{"authorization_url", "state", "redirect_uri"}`. CLI equivalent: `loopx auth google start [--account A] [--kind K] [--open]`.
+   returns `{"authorization_url", "state", "redirect_uri"}`. CLI equivalent: `loopx auth google login [--account A] [--kind K] [--open]`.
    The pending state (CSRF `state` + PKCE verifier, kind `connector` or `inbox`, 10-minute expiry, single use) is a 0600 file
    under `$LOOP_ENGINEERING_HOME/oauth/pending/`, so the process that starts a flow and the server that receives the redirect
    need not be the same.
@@ -98,14 +98,14 @@ never touched), otherwise the Keychain. Service names get `.sandbox-<sha256(real
 
 ## Secret migration
 
-`loopx secrets migrate [--dry-run] [--yes] [--gitlab-config P] [--slack-config P]` moves `~/.gitlab/config.json`
+`loopx secret migrate [--dry-run] [--yes] [--gitlab-config P] [--slack-config P]` moves `~/.gitlab/config.json`
 `instances.*.token`, `bundles.*.token` and `~/.slack/config.json` `webhook_url`, `bundle_webhooks.*` into the store and leaves
 `keychain:loop-engineering.config/<account>` (accounts: `gitlab/instances/<name>/token`, `gitlab/bundles/<name>/token`,
 `slack/webhook_url`, `slack/bundle_webhooks/<name>`). It refuses without `--yes`, writes a 0600 `config.json.bak-<timestamp>` first,
 reads each value back from the store before rewriting the file, and is idempotent. `--dry-run` prints field paths and
-references only. `loopx secrets list|set <account>|delete <account>` never print values (`set` reads stdin).
+references only. `loopx secret list|set <account>|delete <account>` never print values (`set` reads stdin).
 
-`loopx gitlab`, `loopx issues`, `loopx notify` etc. resolve references transparently (`gitlab::Client::from_config`,
+`loopx gitlab`, `loopx issue`, `loopx notify` etc. resolve references transparently (`gitlab::Client::from_config`,
 `slack::load_webhook_url`) and still accept plain values. A reference that cannot be resolved is an error, never an empty token.
 
 **WARNING: the external Python `gitlab-config` skill (`gitlab_api.py`) and `bin/slack_notify.py` read the plaintext values directly and

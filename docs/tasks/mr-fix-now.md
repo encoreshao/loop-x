@@ -11,14 +11,14 @@ MR Review loop, which stays draft-note-only (see
 
 ## The manual flow
 
-1. The button starts a detached `loopx mr-fix run <ref>` job (the dashboard
+1. The button starts a detached `loopx mr fix <ref>` job (the dashboard
    records it as a job and shows its progress).
 2. Pre-check: eligibility and the MR's changed files are checked before
    anything is posted.
 3. A worktree for the MR branch is prepared.
 4. A start note is posted on the MR.
 5. One agent session fixes the feedback (it announces its plan through
-   `loopx mr-fix announce` before editing).
+   `loopx _mr-fix announce` before editing).
 6. The runner, not the agent, re-runs the project's checks.
 7. The runner pushes to the MR's source branch (a plain push, never forced).
 8. A finish note is posted.
@@ -56,7 +56,7 @@ agent's call, and it gives a reason when it skips one.
 
 ## CI failure mode
 
-`loopx mr-fix run <ref> --ci-failure <file>` is how Pipeline Auto-fix
+`loopx mr fix <ref> --ci-failure <file>` is how Pipeline Auto-fix
 ([mr-autofix-loop.md](mr-autofix-loop.md)) starts a run; the button never
 does. `<file>` is a Pipeline Doctor diagnosis (`pipeline_id`, `sha`,
 `category`, `culprit`, `explanation`, `suggested_fix`, `failed_jobs`,
@@ -110,7 +110,7 @@ Fix now, and therefore the pipeline auto-fix (which runs Fix now jobs), reads th
 
 ## Cleanup
 
-The worktree is removed only by `loopx mr-fix run` on a merged or closed MR.
+The worktree is removed only by `loopx mr fix` on a merged or closed MR.
 The dashboard does not trigger it.
 
 ## Open items

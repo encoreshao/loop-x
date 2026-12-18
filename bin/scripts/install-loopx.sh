@@ -235,7 +235,7 @@ scaffold "$CONFIG_PATH" projects.json.template "Edit it now: GitLab username and
 scaffold "$TOPICS_CONFIG_PATH" topics.json.template "Edit it now: which topics to monitor (only needed for the topic monitor loop)."
 scaffold "$INBOXES_CONFIG_PATH" inboxes.json.template "Only needed for the Inbox Triage loop."
 scaffold "$CONNECTORS_CONFIG_PATH" connectors.json.template "Connector accounts - add them from the dashboard's Connectors page; secrets go to the Keychain, never this file."
-scaffold "$AI_CLI_CONFIG_PATH" ai_cli.json.template "Defaults to Claude - switch with 'loopx ai-cli set codex'."
+scaffold "$AI_CLI_CONFIG_PATH" ai_cli.json.template "Defaults to Claude - switch with 'loopx config set ai-cli codex'."
 scaffold "$LOOPS_CONFIG_PATH" loops.json.template "Registers the loops with the scheduler ('loopx scheduler')."
 
 if [ -f "$STATE_PATH" ]; then

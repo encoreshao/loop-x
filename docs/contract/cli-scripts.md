@@ -187,13 +187,13 @@ Note: `LOOP_ENGINEERING_HOME` does not sandbox this; the safety mechanism is a s
 Usage: `new_worktree.sh <repo_path> <default_branch> <issue_iid> <worktree_root>` (exactly 4 args, else usage on stderr, exit 1). Bash, `set -euo pipefail`.
 
 Behavior, in order:
-1. Branch = the issue's existing local branch (`feature#<iid>…`, `bug#<iid>…` or legacy `loop/issue-<iid>`), else a new `bug#<iid>-<slug>` (the issue has a `bug`/`defect`/`regression`/`hotfix`/`type::bug` label) or `feature#<iid>-<slug>`, the slug being the title's ASCII words, lowercased, joined by `-`, at most 40 characters (`loopx worktree new` fetches the title and labels from the tracker; unknown → `feature#<iid>`); worktree path = `<worktree_root>/<basename(repo_path)>-issue-<iid>`; `mkdir -p worktree_root`.
+1. Branch = the issue's existing local branch (`feature#<iid>…`, `bug#<iid>…` or legacy `loop/issue-<iid>`), else a new `bug#<iid>-<slug>` (the issue has a `bug`/`defect`/`regression`/`hotfix`/`type::bug` label) or `feature#<iid>-<slug>`, the slug being the title's ASCII words, lowercased, joined by `-`, at most 40 characters (`loopx worktree add` fetches the title and labels from the tracker; unknown → `feature#<iid>`); worktree path = `<worktree_root>/<basename(repo_path)>-issue-<iid>`; `mkdir -p worktree_root`.
 2. `git -C repo fetch origin <default_branch>` (always, stdout redirected to stderr).
 3. If the branch already exists: add the worktree if the directory is missing; **refuse** (exit 1, `Worktree has uncommitted changes, refusing to sync: <path>`) if `git status --porcelain` is non-empty; then `git merge --no-edit origin/<default_branch>`; on conflict `git merge --abort` and exit 1 with `Merge conflict pulling in <default_branch>, aborted: <path>`.
    Otherwise: `git worktree add -b <branch> <path> origin/<default_branch>`.
 4. Copy `.ruby-version` and `config/database.yml` from repo to worktree if they exist (every run).
 5. `git submodule update --init --recursive` in the worktree.
-6. stdout: **only** the worktree path plus newline. All git chatter goes to stderr (callers capture stdout as the path); `loopx worktree new` ends its stderr with `Branch: <branch>`.
+6. stdout: **only** the worktree path plus newline. All git chatter goes to stderr (callers capture stdout as the path); `loopx worktree add` ends its stderr with `Branch: <branch>`.
 
 Exit codes: 0 success; 1 on usage/dirty/conflict; git's own non-zero (via `set -e`) otherwise. Env: none read. Files: creates/updates worktrees and branches in `repo_path`'s git dir; writes the two copied files. Tests: `tests/test_new_worktree.py` (real local git repos).
 
@@ -320,10 +320,10 @@ Per-file argparse detail beyond the above is intentionally shortened; before por
 
 ## Rust replacements added for `loop_cli.py`, `metrics.py`, update
 
-- `loop_cli.py <sub>` is `loopx loop <sub>` (`init validate audit run status inspect replay cost doctor eval ledger`;
-  `ledger backfill` is also `loopx ledger backfill`). `eval --golden|--chat` stay paid and opt-in. Hidden
+- `loop_cli.py <sub>` is `loopx loop <sub>` (`init validate audit exec status inspect replay cost doctor eval`;
+  the ledger rebuild is `loopx event backfill`). `eval --golden|--chat` stay paid and opt-in. Hidden
   `loopx loop eval-agent` is the golden suite's per-attempt child.
-- `metrics.py [--days N] [--project P] [--events-dir D]` is `loopx metrics`.
+- `metrics.py [--days N] [--project P] [--events-dir D]` is `loopx report metrics`.
 - `update_runner.py run [--repo] [--state-dir] [--install-target]` is `loopx update run`; new: `update check|status|start|notification`.
 - `health.py` and `auth_health.py` have no CLI; they are `loopx_core::health` and `loopx_core::auth_health`.
 - `loopx screenshot check --spec FILE --out FILE` (internal, not in the usage text) is the `ui_check` verifier's subprocess: it starts the

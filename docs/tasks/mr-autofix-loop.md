@@ -71,7 +71,7 @@ of the MR completes, or it is 7 days old.
 
 ## Safety boundary
 
-- The event log is untrusted: agents can write it with `loopx events emit`.
+- The event log is untrusted: agents can write it with `loopx event emit`.
   The `where` filter is only a pre-filter; the GitLab re-check above decides.
 - One attempt per MR, recorded before the job is spawned, so a crash never
   gives a second one.

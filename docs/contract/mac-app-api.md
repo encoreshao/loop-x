@@ -150,7 +150,7 @@ server's own origin, is also accepted; a missing or wrong token is `403`).
 | 404 | Unknown id |
 | 409 | Already decided (`approved`, `denied`, `changes_requested`) or timed out |
 
-`loopx approvals list|show|approve|deny|request-changes <id> --notes TEXT` does the same from a
+`loopx approval list|show|approve|deny|request-changes <id> --notes TEXT` does the same from a
 shell.
 
 ## `POST /api/needs-you/continue`

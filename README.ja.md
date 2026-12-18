@@ -90,7 +90,7 @@ LoopX は、macOS 向けのローカルファーストな AI エージェント�
 4. Issue ごとの Slack メッセージと、実行終了時のダイジェストを 1 件送信します（アサインが何もない朝も含め、毎回の実行で）。
 5. [`PROGRESS.md`](https://github.com/encoreshao/loop-x/blob/main/PROGRESS.md) と `outputs/daily-review.md` を更新し、次回の実行とあなたが何が起きたかを把握できるようにします。
 
-実行をまたいで再利用できる教訓（修正パターン、落とし穴）は、`loopx memory-store` によって Issue ごとに markdown のタスクメモリファイルとして記録されます（この形式以前に記録されたエントリは引き続き `loopx memory` 経由で読み込まれます）。これにより、後の実行は前回より賢い状態から始まります。
+実行をまたいで再利用できる教訓（修正パターン、落とし穴）は、`loopx memory add` によって Issue ごとに markdown のタスクメモリファイルとして記録されます（この形式以前に記録されたエントリは引き続き `loopx memory` 経由で読み込まれます）。これにより、後の実行は前回より賢い状態から始まります。
 
 2 つ目の独立したループ（`loopx run topic-loop`）は、GitLab の代わりに Web 全般の任意のトピックを監視します。詳しくは [`docs/tasks/topic-monitor-loop.md`](https://github.com/encoreshao/loop-x/blob/main/docs/tasks/topic-monitor-loop.md) を参照してください。
 
@@ -205,7 +205,7 @@ bin/scripts/uninstall-loopx.sh --keep-config   # すべて削除するには --k
 | `~/.loopx/topics.json`     | 監視するトピックと、それぞれで注目に値するものの基準（トピックモニターループのみ）                                                                                                                                      | [`config/topics.json.template`](https://github.com/encoreshao/loop-x/blob/main/config/topics.json.template) を手動でコピー、または `install-loopx.sh` に任せる                                                                |
 | `~/.loopx/inboxes.json`    | トリアージするメールボックス（プロバイダー、アカウント、カテゴリ、VIP/除外する送信者、Slack バンドル）と、共有のデフォルトカテゴリセット（Inbox Triage ループのみ）                                                    | ダッシュボードの **Loops → Inbox Triage → Setup** ページ（`/inbox/setup`）、または `install-loopx.sh` に [`config/inboxes.json.template`](https://github.com/encoreshao/loop-x/blob/main/config/inboxes.json.template) から雛形を作成させる               |
 | `~/.loopx/mail_oauth.json` | Gmail/Outlook OAuth アプリ自体のクライアント ID（Google の場合はクライアントシークレットも）— メールボックスごとの認証情報ではなく、一度きりのアプリ登録手順                                                            | ダッシュボードの **Loops → Inbox Triage → Setup** ページ                                                                                                                                              |
-| `~/.loopx/loops.json`      | スケジュールされたループのレジストリ：各エントリの名前、スケジュール（曜日/時/分）、エントリポイントモジュール、タイムアウト、ループごとの設定項目 — `loopx loops` が読み込み、`loopx scheduler` がポーリング | [`config/loops.json.template`](https://github.com/encoreshao/loop-x/blob/main/config/loops.json.template) を手動でコピー、または `install-loopx.sh` に任せる                                                                  |
+| `~/.loopx/loops.json`      | スケジュールされたループのレジストリ：各エントリの名前、スケジュール（曜日/時/分）、エントリポイントモジュール、タイムアウト、ループごとの設定項目 — `loopx loop list` が読み込み、`loopx scheduler` がポーリング | [`config/loops.json.template`](https://github.com/encoreshao/loop-x/blob/main/config/loops.json.template) を手動でコピー、または `install-loopx.sh` に任せる                                                                  |
 | `~/.loopx/loop_scheduler_state.json` | ループごとの最終試行日。スケジューラーが同じループを 1 日に 2 回実行しないようにするためのもので、手動で編集するものではありません                                                                               | `loopx scheduler` が自動で書き込みます。`install-loopx.sh` が登録済みの全ループについて今日の日付で初期化するため、スケジューラーを有効にしても即座に実行が走ることはありません |
 | `~/.loopx/instructions.md` | 自由記述の独自指示。毎回の実行開始時にループが読み込みます                                                                                                                                                              | ダッシュボードの **Settings** ページの Instructions タブ                                                                                                                     |
 | `~/.loopx/ai_cli.json`     | `loopx run` が登録済みの全ループで呼び出す AI CLI（Claude Code または Codex CLI）。デフォルトは `claude`                                                                                                           | ダッシュボードの **Settings** ページの AI CLI タブ、または `install-loopx.sh` に任せる                                                                                                    |
@@ -216,10 +216,10 @@ bin/scripts/uninstall-loopx.sh --keep-config   # すべて削除するには --k
 `loopx config` が `projects.json` を読む唯一のコードです。ターミナルから設定を確認するのに使えます。
 
 ```bash
-loopx config aliases                # 設定済みのすべてのプロジェクトエイリアス
-loopx config project <alias>        # そのエイリアスの完全な設定（解決済みの GitLab インスタンスを含む）
-loopx config assignee               # 追跡している GitLab ユーザー名
-loopx config worktree-root          # issue ごとの worktree が作られる場所
+loopx project list                   # 設定済みのすべてのプロジェクトエイリアス
+loopx project get <alias>        # そのエイリアスの完全な設定（解決済みの GitLab インスタンスを含む）
+loopx config get assignee               # 追跡している GitLab ユーザー名
+loopx config get worktree-root          # issue ごとの worktree が作られる場所
 ```
 
 `~/.loopx/projects.json` がまだ存在しない場合、それを必要とするコマンドはその旨のメッセージとともにすぐに失敗します。パスを黙って推測することはありません。ダッシュボードの **Loops → GitLab Issues → Projects** ページからプロジェクトを保存するか、`config/projects.json.template` をコピーしてください。
@@ -320,7 +320,7 @@ localhost 専用の Web UI（サーバーサイドレンダリング、JS フレ
 
 **Test ボタン。** すべてのアカウントに **Test** ボタンがあります（Slack・Telegram・チャット Webhook は **Send test message**）。最後の結果は `outputs/connectors/test-results.json` に保存されます。
 
-**ループと通知。** **Loops** では、機能を必要とするループに「Needs: …」チップが表示され、その機能を持つコネクタが存在するまで（UI でもサーバー側でも）有効化できません。`loops.json` のエントリで `"routes_notifications": true` を宣言しているループ（ランナーが `loopx notify-loop` 経由で送信するもの）には **Notify via** の選択もあり、`notify: [コネクタ id]` として保存されます。`loopx notify-loop` はそうしたループの通知をそれらのコネクタへ振り分け、`notify` が未設定の場合は従来どおりデフォルトの Slack Webhook に投稿します。組み込みの GitLab・Topic・Inbox ループはまだこれを宣言しておらず、引き続き Slack Webhook に直接投稿します。それらに既に `notify` リストがある場合、Loops では読み取り専用で表示され、**Clear** ボタンで解除できます。CLI からは `loopx notify-loop <loop> "<text>"` で試せます。ダッシュボードの AI パネルからもコネクタを一覧できます（チャットツール `connector-list`）。
+**ループと通知。** **Loops** では、機能を必要とするループに「Needs: …」チップが表示され、その機能を持つコネクタが存在するまで（UI でもサーバー側でも）有効化できません。`loops.json` のエントリで `"routes_notifications": true` を宣言しているループ（ランナーが `loopx notify --loop` 経由で送信するもの）には **Notify via** の選択もあり、`notify: [コネクタ id]` として保存されます。`loopx notify --loop` はそうしたループの通知をそれらのコネクタへ振り分け、`notify` が未設定の場合は従来どおりデフォルトの Slack Webhook に投稿します。組み込みの GitLab・Topic・Inbox ループはまだこれを宣言しておらず、引き続き Slack Webhook に直接投稿します。それらに既に `notify` リストがある場合、Loops では読み取り専用で表示され、**Clear** ボタンで解除できます。CLI からは `loopx notify --loop <loop> "<text>"` で試せます。ダッシュボードの AI パネルからもコネクタを一覧できます（チャットツール `connector-list`）。
 
 ## スクリプトリファレンス
 
@@ -331,18 +331,18 @@ localhost 専用の Web UI（サーバーサイドレンダリング、JS フレ
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `loopx run <loop>` | 登録済みの 1 つのループを今すぐ実行します（`~/.loopx/loops.json` から検索）。`outputs/history/` にログを残し、イベントを記録し、失敗時に Slack へ通知します。`loopx run issue-loop <alias> <issue_iid>` は 1 件の issue だけを処理します。`loopx scheduler`（スケジュール実行）またはダッシュボード（オンデマンド）から呼び出されます |
 | `loopx scheduler` | launchd（またはアプリ）が 15 分ごとに実行するポーリングループ。`~/.loopx/loops.json` を読み、実行時刻になった登録済みループを起動します |
-| `loopx loops`, `loopx ai-cli` | ループのレジストリ（`loops.json`: 名前・スケジュール・エントリポイント）と、すべてのループが呼び出す AI CLI（`claude` または `codex`、`ai_cli.json`） |
+| `loopx loop list`, `loopx config get ai-cli` | ループのレジストリ（`loops.json`: 名前・スケジュール・エントリポイント）と、すべてのループが呼び出す AI CLI（`claude` または `codex`、`ai_cli.json`） |
 | `loopx config` | `~/.loopx/projects.json` を読み取ります（エイリアス、担当者、worktree ルート、プロジェクトごとの設定） |
-| `loopx issues list`, `loopx issues comments` | 設定済みプロジェクト全体で、設定ユーザーに割り当てられた未解決の GitLab issue を一覧表示します。キャッシュ済み issue のうち、ループが前回確認してから新しくなったノートを検出します |
-| `loopx memory`, `loopx memory-store` | GitLab キャッシュに保存された（旧形式の）プロジェクト別の教訓を読み取ります。issue ごとのタスクメモリを markdown ファイルとして読み書きします（issue ごとに 1 ファイル、プロジェクトごとに MEMORY.md インデックス） |
-| `loopx topic` | トピックのレジストリ（`topics.json`）、トピックごとの 7 日間ローリング重複排除ウィンドウ、トピックモニターの実行（`loopx topic run`） |
-| `loopx inbox run`, `loopx loopkit` | Inbox Triage のランナー、LoopKit プラグインの実行 |
-| `loopx notify`, `loopx notify-loop` | 設定済みの Slack Incoming Webhook にメッセージを投稿します。ループの通知をそのコネクタへ振り分けます |
-| `loopx worktree new`, `loopx mr open` | `feature#<iid>-<slug>` / `bug#<iid>-<slug>` ブランチ上に分離された git worktree を作成（または再利用）します。issue ブランチを push して MR を開きます（`feature#*` / `bug#*` 以外は拒否） |
-| `loopx gitlab`, `loopx secrets`, `loopx auth` | GitLab REST ヘルパーとキャッシュ、キーチェーン内のコネクタのシークレット、Google/LinkedIn の OAuth サインイン |
+| `loopx issue assigned`, `loopx issue comments` | 設定済みプロジェクト全体で、設定ユーザーに割り当てられた未解決の GitLab issue を一覧表示します。キャッシュ済み issue のうち、ループが前回確認してから新しくなったノートを検出します |
+| `loopx project lesson`, `loopx memory` | GitLab キャッシュに保存された（旧形式の）プロジェクト別の教訓を読み取ります。issue ごとのタスクメモリを markdown ファイルとして読み書きします（issue ごとに 1 ファイル、プロジェクトごとに MEMORY.md インデックス） |
+| `loopx topic` | トピックのレジストリ（`topics.json`）、トピックごとの 7 日間ローリング重複排除ウィンドウ、トピックモニターの実行（`loopx run topic-loop`） |
+| `loopx run inbox-triage-loop`, `loopx loop list --kit` | Inbox Triage のランナー、LoopKit プラグインの実行 |
+| `loopx notify`, `loopx notify --loop` | 設定済みの Slack Incoming Webhook にメッセージを投稿します。ループの通知をそのコネクタへ振り分けます |
+| `loopx worktree add`, `loopx mr open` | `feature#<iid>-<slug>` / `bug#<iid>-<slug>` ブランチ上に分離された git worktree を作成（または再利用）します。issue ブランチを push して MR を開きます（`feature#*` / `bug#*` 以外は拒否） |
+| `loopx gitlab`, `loopx secret`, `loopx auth` | GitLab REST ヘルパーとキャッシュ、キーチェーン内のコネクタのシークレット、Google/LinkedIn の OAuth サインイン |
 | `loopx serve`, `loopx chat-tool` | ダッシュボードのバックエンドと Mac アプリの API、ダッシュボードのチャットアシスタントが実行できる唯一のコマンド |
-| `loopx loop`, `loopx events`, `loopx ledger`, `loopx metrics`, `loopx cost`, `loopx risk`, `loopx learning` | ループ定義（init、validate、audit、eval など）、イベント台帳とそこから作られるレポート |
-| `loopx doctor`, `loopx update`, `loopx status`, `loopx messages`, `loopx approvals` | 初回起動時のチェック、アップデート確認、実行ステータスファイル、ダッシュボードのチャット受信箱、保留中の承認 |
+| `loopx loop`, `loopx event`, `loopx report`, `loopx issue risk` | ループ定義（init、validate、audit、eval など）、イベント台帳とそこから作られるレポート |
+| `loopx doctor`, `loopx update`, `loopx status`, `loopx message`, `loopx approval` | 初回起動時のチェック、アップデート確認、実行ステータスファイル、ダッシュボードのチャット受信箱、保留中の承認 |
 | `bin/scripts/install-loopx.sh` | `loopx` バイナリのクローン不要インストーラー。この Mac 向けのリリースビルドをダウンロードして `SHA256SUMS` で検証し、設定を生成し、`launchd/loopx/*.plist.template` をレンダリングします。`--upgrade` は設定を保持してプログラムだけを置き換えます。`--load-agents`、`--skip-service`、`--release-base` |
 | `bin/scripts/uninstall-loopx.sh` | どちらのモードの loopx インストールも削除します（LaunchAgents、`loopx.lock`、キーチェーン項目、`--remove-app`、`--keep-config`） |
 | `bin/scripts/build_loopx_app.sh` | 指定した `loopx` バイナリを包むユニバーサルな `LoopX.app`（Swift、`macos/LoopX`）をビルドします |
