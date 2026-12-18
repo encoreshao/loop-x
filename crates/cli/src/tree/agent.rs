@@ -79,6 +79,24 @@ pub enum MemoryCmd {
     },
 }
 
+/// What `memory add` prints for a first argument that is not an issue ref:
+/// the 0.24 project-lesson write `memory add <instance> <project_id> <lesson>`.
+pub const LESSONS_MOVED: &str =
+    "loopx: project lessons moved: use 'loopx project lesson add <project> <lesson>'";
+
+/// `memory add <x> ...` where `<x>` is not a `<project>#<iid>` ref at all (no
+/// `#`: the 0.24 `<instance> <project_id>` lesson form). Checked before clap so
+/// that form gets the pointer, not a usage error, and nothing is written. A
+/// malformed ref (`web#abc`) keeps clap's own error.
+pub fn is_moved_lesson_write(argv: &[String]) -> bool {
+    match argv {
+        [noun, verb, first, ..] if noun == "memory" && verb == "add" => {
+            !first.starts_with('-') && !first.contains('#')
+        }
+        _ => false,
+    }
+}
+
 /// Task memory is kept per project alias: an `<instance>:<project_id>` reference has none.
 fn alias_of(issue: &IssueRef) -> Result<String, String> {
     match &issue.project {

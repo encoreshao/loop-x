@@ -123,7 +123,10 @@ pub static ALIASES: &[Alias] = &[
     row!(["memory-store", "add"] => ["memory", "add"], Custom(memory_store_add)),
     row!(["memory-store", "get"] => ["memory", "get"], IssueRef2),
     row!(["memory", "get"] => ["project", "lesson", "list"], Custom(lesson_list)),
-    row!(["memory", "add"] => ["project", "lesson", "add"], Custom(lesson_add)),
+    // No row for the old lesson write `memory add <instance> <project_id> ...`:
+    // `memory add` is task memory now, and the CLI refuses a non-ref first
+    // argument with a pointer to `project lesson add` (an alias would reopen
+    // lesson writes to every agent allowed task memory).
     // small renames
     row!(["events"] => ["event"]),
     row!(["messages"] => ["message"]),
@@ -332,32 +335,13 @@ fn memory_store_add(a: &[String]) -> Vec<String> {
 }
 
 /// Old project-lessons form: `<instance> <project_id> ...` where the first token is
-/// not a ref (no `#`, `:`) and not a flag. New `memory get|add` always starts with a `<project>#<iid>`.
+/// not a ref (no `#`, `:`) and not a flag. New `memory get` always starts with a `<project>#<iid>`.
 fn old_lesson_form(rest: &[String], min: usize) -> bool {
     rest.len() >= min && !is_flag(&rest[0]) && !rest[0].contains('#') && !rest[0].contains(':')
 }
 
 fn lesson_list(a: &[String]) -> Vec<String> {
     join_ref(a, 2, |t| format!("{}:{}", t[0], t[1])).unwrap_or_else(|| a.to_vec())
-}
-
-/// `<instance> <pid> <lesson> [issue_iid] [tags]`
-fn lesson_add(a: &[String]) -> Vec<String> {
-    let Some(mut o) = join_ref(a, 2, |t| format!("{}:{}", t[0], t[1])) else {
-        return a.to_vec();
-    };
-    let tail: Vec<String> = o.split_off(o.len().min(2));
-    let mut it = tail.into_iter();
-    if let Some(iid) = it.next().filter(|t| !t.is_empty()) {
-        o.push(s("--from-issue"));
-        o.push(iid);
-    }
-    if let Some(tags) = it.next().filter(|t| !t.is_empty()) {
-        o.push(s("--tags"));
-        o.push(tags);
-    }
-    o.extend(it);
-    o
 }
 
 fn notify_loop(a: &[String]) -> Vec<String> {
@@ -397,7 +381,6 @@ fn linkedin_login(a: &[String]) -> Vec<String> {
 fn applies(a: &Alias, rest: &[String]) -> bool {
     match a.old {
         ["memory", "get"] => old_lesson_form(rest, 2),
-        ["memory", "add"] => old_lesson_form(rest, 3),
         // Only the bare form ran the loop; `topic run <extra|--help>` keeps its own answers.
         ["topic", "run"] => rest.is_empty(),
         _ => true,
@@ -634,24 +617,6 @@ mod tests {
                 &["project", "lesson", "list", "gitlab:123"],
             ),
             (
-                &["memory", "add", "gitlab", "123", "lesson", "42", "a,b"],
-                &[
-                    "project",
-                    "lesson",
-                    "add",
-                    "gitlab:123",
-                    "lesson",
-                    "--from-issue",
-                    "42",
-                    "--tags",
-                    "a,b",
-                ],
-            ),
-            (
-                &["memory", "add", "gitlab", "123", "lesson"],
-                &["project", "lesson", "add", "gitlab:123", "lesson"],
-            ),
-            (
                 &["notify-loop", "topic-loop", "hi"],
                 &["notify", "--loop", "topic-loop", "hi"],
             ),
@@ -792,6 +757,8 @@ mod tests {
             &["notify", "hi"],
             &["memory", "get", "web#1"],
             &["memory", "add", "web#1", "lesson"],
+            // The 0.24 lesson write has no alias: the CLI refuses it.
+            &["memory", "add", "gitlab", "123", "lesson"],
             &["config", "get", "ai-cli"],
             &["gitlab", "whoami"],
             &["gitlab", "cache", "get-issue", "x"],

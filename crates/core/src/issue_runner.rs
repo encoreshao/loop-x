@@ -95,6 +95,8 @@ const AGENT_SUBCOMMANDS: [&str; 24] = [
 /// Opening and pushing the MR, withheld in gate mode, where the loop itself
 /// opens it after verification.
 const AGENT_MR: [&str; 2] = ["mr open", "mr push"];
+/// Gate mode's deny: [`AGENT_MR`], and `mr -` for `mr --instance=x open|push`.
+const GATE_DENIED_MR: [&str; 3] = ["mr open", "mr push", "mr -"];
 /// The helpers an offline (golden eval) run keeps: task memory read/write,
 /// project lessons read only.
 const OFFLINE_SUBCOMMANDS: [&str; 11] = [
@@ -113,8 +115,11 @@ const OFFLINE_SUBCOMMANDS: [&str; 11] = [
 /// Project lessons, read only, offline.
 const OFFLINE_LESSONS: [&str; 1] = ["project lesson list"];
 /// What an offline run must never reach: GitLab, Slack, the live dashboard.
-/// Per verb, so `issue risk` stays reachable.
-const OFFLINE_DENIED_SUBCOMMANDS: [&str; 15] = [
+/// Per verb, so `issue risk` stays reachable; `issue -` / `mr -` catch the
+/// global `--instance` placed before a verb.
+const OFFLINE_DENIED_SUBCOMMANDS: [&str; 17] = [
+    "issue -",
+    "mr -",
     "gitlab",
     "issue list",
     "issue assigned",
@@ -245,7 +250,7 @@ pub fn disallowed_tools(exe: &str, gate: bool, offline: bool) -> String {
     parts.extend(event_log_denied());
     parts.extend(crate::mcp_registry::edit_denied(&crate::config::home_dir()));
     if gate {
-        parts.extend(bash_deny_patterns(exe, &AGENT_MR));
+        parts.extend(bash_deny_patterns(exe, &GATE_DENIED_MR));
         parts.push(PUSH_PATTERNS.join(" "));
     }
     parts.extend(bash_deny_patterns(exe, &ALWAYS_DENIED));

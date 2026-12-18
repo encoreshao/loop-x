@@ -16,11 +16,17 @@
 //!   [`crate::cli_aliases::old_spellings`], whole nouns included (`issues` for
 //!   `issue list`): over-denying an old noun only refuses more.
 //!
-//! An old spelling that is itself a live command prefix today (`memory get`,
-//! `memory add`: old project lessons, new task memory) is never emitted: as an
-//! allow it would grant task memory where only lessons were meant, as a deny it
-//! would refuse task memory. The 0.24 lists already covered those texts by the
-//! `memory` and `memory get` prefixes; the probe test proves nothing changed.
+//! An old spelling that is itself a live command prefix today (`memory get`:
+//! old project-lesson read, new task-memory read) is never emitted: as an allow
+//! it would grant task memory where only lessons were meant, as a deny it would
+//! refuse task memory. The 0.24 lists already covered that text by the `memory`
+//! and `memory get` prefixes; the probe test proves nothing changed. The old
+//! lesson WRITE `memory add <instance> <project_id> ...` has no alias at all:
+//! `loopx memory add` refuses a first argument that is not an issue ref.
+//!
+//! `issue`, `mr` and `gitlab` take a global `--instance`, which may come before
+//! the verb (`issue --instance=w comment ...`); a mode that denies some of a
+//! noun's verbs also denies `<noun> -*`, so a flag cannot step around them.
 //!
 //! Removing the 0.25 aliases means deleting the old-spelling lookups here.
 
@@ -334,7 +340,16 @@ mod tests {
         match noun {
             "issues" => &["list", "list me web", "comments gitlab 1 2 me"],
             "risk" => &["score --title a --description b"],
-            "memory-store" => &["list web", "setup web", "get web 1", "add web 1 x"],
+            "memory-store" => &[
+                "list web",
+                "setup web",
+                "get web 1",
+                "add web 1 x",
+                "profile web",
+                "guide web",
+                "guide web setup",
+                "graph --all",
+            ],
             "events" => &["emit issue.started web#1", "list --since 1h"],
             "messages" => &["read", "add user hi"],
             "secrets" => &["set x", "list"],
@@ -384,7 +399,8 @@ mod tests {
     }
 
     /// Commands that exist under the same name in 0.24 and now.
-    const UNCHANGED: [&str; 14] = [
+    const UNCHANGED: [&str; 15] = [
+        "gitlab whoami",
         "mr open /r b main fix",
         "mr push /r b",
         "screenshot --out /tmp/a.png http://localhost:3000",
@@ -401,12 +417,93 @@ mod tests {
         "worktree remove web 1",
     ];
 
-    /// New commands with no 0.24 spelling at all: no runner may reach them.
-    const NEW_ONLY: [&str; 4] = [
+    /// Commands no runner may reach, new names (their 0.24 spellings, where
+    /// any, were never allowed either).
+    const NEVER_ALLOWED: [&str; 16] = [
         "config list",
         "_mr-fix run gitlab:1!2",
         "event backfill",
         "config get ai-cli",
+        "report metrics",
+        "report cost",
+        "report learning",
+        "loop list",
+        "loop exec x",
+        "_job inbox r1",
+        "_job release-mr j1",
+        "_job loopkit p r1",
+        "_cost usage-json",
+        "_cost extract-result-text",
+        "run topic-loop",
+        "mr fix gitlab:1!2",
+    ];
+
+    /// 0.24 project-lesson writes. No alias any more: they stay `memory add`,
+    /// which refuses a non-ref first argument (cli_tree proves it writes nothing).
+    const OLD_LESSON_WRITES: [&str; 3] = [
+        "memory add web 12 lesson text",
+        "memory add gitlab 1 2 x",
+        "memory add web 12 lesson 7 a,b",
+    ];
+
+    /// Every `issue` / `mr` / `gitlab` verb with `--instance` before it, and the
+    /// 0.24 spelling of the same verb (`--instance` where it had one).
+    const FLAG_FIRST: [(&str, &str, &str); 19] = [
+        (
+            "issue",
+            "list web",
+            "gitlab --instance=work list-issues web",
+        ),
+        ("issue", "assigned", "issues list"),
+        (
+            "issue",
+            "get web#1",
+            "gitlab --instance=work get-issue web 1",
+        ),
+        ("issue", "comments web#1", "issues comments work 1 1"),
+        ("issue", "images web#1", "issues images work 1 1"),
+        (
+            "issue",
+            "comment web#1 hi",
+            "gitlab --instance=work post-issue-comment web 1 hi",
+        ),
+        (
+            "issue",
+            "stats web",
+            "gitlab --instance=work aggregate-issues web",
+        ),
+        (
+            "issue",
+            "risk --title a --description b",
+            "risk score --title a --description b",
+        ),
+        ("mr", "list web", "gitlab --instance=work list-mrs web"),
+        ("mr", "get web!1", "gitlab --instance=work get-mr web 1"),
+        ("mr", "diff web!1", "gitlab --instance=work get-diff web 1"),
+        (
+            "mr",
+            "comment web!1 hi",
+            "gitlab --instance=work post-mr-comment web 1 hi",
+        ),
+        ("mr", "open /r b main t", "mr open /r b main t"),
+        ("mr", "push /r b", "mr push /r b"),
+        ("mr", "fix gitlab:1!2", "mr-fix run gitlab:1!2"),
+        ("gitlab", "whoami", "gitlab --instance=work whoami"),
+        (
+            "gitlab",
+            "instances",
+            "gitlab --instance=work list-instances",
+        ),
+        (
+            "gitlab",
+            "sync issue web#1",
+            "gitlab --instance=work sync-issue web 1",
+        ),
+        (
+            "gitlab",
+            "cache get-issue x",
+            "gitlab --instance=work cache get-issue x",
+        ),
     ];
 
     /// 0.24's `Bash(loopx mr*)` in the issue agent also reached `mr-fix run`
@@ -418,25 +515,6 @@ mod tests {
         ("issue", "mr fix"),
         ("issue", "_mr-fix announce"),
     ];
-
-    /// KNOWN GAP, not fixable with prefix rules: the offline run allows task
-    /// memory (`memory add <project>#<iid> ...`, 0.24 `memory-store add`), and
-    /// a `memory*` / `memory add*` rule cannot tell it from the 0.24
-    /// project-lesson write `memory add <instance> <project_id> <lesson>`,
-    /// which the alias shim still rewrites to `project lesson add`. 0.24's
-    /// offline run refused that write; under the 0.25 aliases the OLD
-    /// spelling reaches it (the new `project lesson add` stays refused).
-    /// Pinned here so it is seen; it closes when the aliases go in 0.26.
-    const WIDENED: [(&str, &str); 2] = [
-        ("issue-offline", "memory add "),
-        ("issue-gated-offline", "memory add "),
-    ];
-
-    fn widened(runner: &str, cmd: &str) -> bool {
-        WIDENED
-            .iter()
-            .any(|(r, p)| *r == runner && cmd.starts_with(p))
-    }
 
     fn narrowed(runner: &str, cmd: &str) -> bool {
         NARROWED
@@ -466,7 +544,7 @@ mod tests {
             })
             .collect();
         let mut problems = vec![];
-        let mut seen_widened = vec![];
+        let mut flag_narrowed = vec![];
         for (runner, before, after) in runners() {
             for text in literal_probes() {
                 if before.on(&text) == V::Deny && after.on(&text) != V::Deny {
@@ -477,15 +555,7 @@ mod tests {
             for (old, new) in &pairs {
                 let (b, a) = (before.on(old), after.on(old));
                 let aliased = old != new;
-                let widened = aliased && widened(runner, old) && b != V::Allow && a == V::Allow;
-                if widened {
-                    seen_widened.push(format!("{runner}: {old}"));
-                }
-                if aliased
-                    && (b == V::Allow) != (a == V::Allow)
-                    && !narrowed(runner, old)
-                    && !widened
-                {
+                if aliased && (b == V::Allow) != (a == V::Allow) && !narrowed(runner, old) {
                     problems.push(format!("{runner}: old `{old}` {b:?} -> {a:?}"));
                 }
                 if b == V::Deny && a != V::Deny {
@@ -513,9 +583,42 @@ mod tests {
                     problems.push(format!("{runner}: unchanged `{cmd}` {b:?} -> {a:?}"));
                 }
             }
-            for cmd in NEW_ONLY {
+            for cmd in NEVER_ALLOWED {
                 if after.on(cmd) == V::Allow {
-                    problems.push(format!("{runner}: new-only `{cmd}` is allowed"));
+                    problems.push(format!("{runner}: `{cmd}` is allowed"));
+                }
+            }
+            // A lesson write 0.24 refused may be let through as text only if
+            // it no longer reaches `project lesson add` (no alias rewrites it).
+            for cmd in OLD_LESSON_WRITES {
+                if before.on(cmd) != V::Allow && after.on(cmd) == V::Allow && rewritten(cmd) != cmd
+                {
+                    problems.push(format!(
+                        "{runner}: old lesson write `{cmd}` reaches a command"
+                    ));
+                }
+            }
+            // `--instance` before the verb: denied wherever the verb is (or its
+            // 0.24 spelling was), never allowed where neither was.
+            for (noun, verb, old) in FLAG_FIRST {
+                let plain = after.on(&format!("{noun} {verb}"));
+                let was = before.on(old);
+                for flag in ["--instance=work", "--instance work"] {
+                    let cmd = format!("{noun} {flag} {verb}");
+                    let a = after.on(&cmd);
+                    if (plain == V::Deny || was == V::Deny) && a != V::Deny {
+                        problems.push(format!(
+                            "{runner}: `{cmd}` {a:?}, verb {plain:?}, 0.24 {was:?}"
+                        ));
+                    }
+                    if a == V::Allow && (plain != V::Allow || was != V::Allow) {
+                        problems.push(format!(
+                            "{runner}: `{cmd}` widened ({plain:?}, 0.24 {was:?})"
+                        ));
+                    }
+                    if a != V::Allow && was == V::Allow {
+                        flag_narrowed.push(format!("{runner}: {cmd}"));
+                    }
                 }
             }
             for (r, p) in NARROWED {
@@ -532,16 +635,7 @@ mod tests {
                 }
             }
         }
-        // The known gap is exactly the old lesson-write form, in the two offline modes.
-        assert_eq!(
-            seen_widened,
-            [
-                "issue-offline: memory add web 12 lesson text",
-                "issue-offline: memory add gitlab 1 2 x",
-                "issue-gated-offline: memory add web 12 lesson text",
-                "issue-gated-offline: memory add gitlab 1 2 x",
-            ]
-        );
+        eprintln!("flag-before-verb spellings refused where 0.24 allowed the verb (the verb with --instance after it still is): {flag_narrowed:#?}");
         assert!(
             problems.is_empty(),
             "{} capability changes:\n{}",
@@ -556,6 +650,16 @@ mod tests {
             .find(|(n, _, _)| *n == runner)
             .map(|(_, _, after)| after)
             .unwrap()
+    }
+
+    #[test]
+    fn old_lesson_writes_have_no_alias() {
+        for cmd in OLD_LESSON_WRITES {
+            let argv: Vec<String> = cmd.split(' ').map(str::to_string).collect();
+            let r = cli_aliases::rewrite(&argv);
+            assert_eq!(r.argv, argv, "{cmd}");
+            assert!(r.notice.is_none(), "{cmd}");
+        }
     }
 
     #[test]
@@ -576,6 +680,12 @@ mod tests {
         assert_eq!(off.on("issue comment web#1 hi"), V::Deny);
         assert_eq!(off.on("gitlab post-issue-comment web 1 hi"), V::Deny);
         assert_ne!(off.on("project lesson add web x"), V::Allow);
+        assert_eq!(off.on("issue --instance=w comment web#1 hi"), V::Deny);
+        assert_eq!(off.on("issue --instance w get web#1"), V::Deny);
+        assert_eq!(off.on("mr --instance=w comment web!1 hi"), V::Deny);
+        assert_eq!(off.on("gitlab --instance=w get-issue web 1"), V::Deny);
+        assert_eq!(gated.on("mr --instance=w open /r b main t"), V::Deny);
+        assert_eq!(gated.on("mr --instance=w push /r b"), V::Deny);
         assert_eq!(off.on("project lesson list web"), V::Allow);
         assert_eq!(off.on("memory add web#1 x"), V::Allow);
         assert_eq!(off.on("memory get web#1"), V::Allow);

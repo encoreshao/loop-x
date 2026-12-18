@@ -269,6 +269,10 @@ pub fn command() -> clap::Command {
 
 pub fn parse(argv: impl IntoIterator<Item = String>) -> Cli {
     let argv: Vec<String> = argv.into_iter().collect();
+    if agent::is_moved_lesson_write(argv.get(1..).unwrap_or_default()) {
+        eprintln!("{}", agent::LESSONS_MOVED);
+        std::process::exit(1);
+    }
     let mut cmd = command();
     let matches = match cmd.try_get_matches_from_mut(&argv) {
         Ok(m) => m,

@@ -335,14 +335,19 @@ fn project_lesson_list_matches_memory_get() {
     write(d.path(), "projects.json", PROJECTS);
     let o = lx(
         d.path(),
-        &["memory", "add", "g", "123", "first lesson", "7", "a,b"],
+        &[
+            "project",
+            "lesson",
+            "add",
+            "g:123",
+            "first lesson",
+            "--from-issue",
+            "7",
+            "--tags",
+            "a,b",
+        ],
     );
     assert!(o.status.success(), "{}", err(&o));
-    assert!(
-        err(&o).contains("is now 'project lesson add'"),
-        "{}",
-        err(&o)
-    );
     let o = lx(
         d.path(),
         &[
@@ -369,6 +374,33 @@ fn project_lesson_list_matches_memory_get() {
     assert_eq!(by_alias, out(&lx(d.path(), &["memory", "get", "g", "123"])));
     assert!(by_alias.contains("first lesson") && by_alias.contains("second"));
     assert!(by_alias.contains("\"issue_iid\": 8"), "{by_alias}");
+}
+
+#[test]
+fn old_lesson_write_points_to_project_lesson_add_and_writes_nothing() {
+    let d = sandbox();
+    write(d.path(), "projects.json", PROJECTS);
+    let before = files(d.path());
+    for args in [
+        &["memory", "add", "g", "123", "first lesson", "7", "a,b"][..],
+        &["memory", "add", "g", "123", "first lesson"],
+        &["memory", "add", "web", "first lesson"],
+    ] {
+        let o = lx(d.path(), args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {}", err(&o));
+        assert_eq!(out(&o), "", "{args:?}");
+        assert_eq!(
+            err(&o),
+            "loopx: project lessons moved: use 'loopx project lesson add <project> <lesson>'\n",
+            "{args:?}"
+        );
+    }
+    assert_eq!(files(d.path()), before, "nothing written");
+    let lessons = out(&lx(d.path(), &["project", "lesson", "list", "g:123"]));
+    assert!(!lessons.contains("first lesson"), "{lessons}");
+    // A real issue ref still records task memory.
+    let o = lx(d.path(), &["memory", "add", "web#4", "a lesson"]);
+    assert!(o.status.success(), "{}", err(&o));
 }
 
 #[test]
