@@ -21,6 +21,7 @@ pub mod chat_eval;
 pub mod chat_tools;
 pub mod checkpoints;
 pub mod claude_status;
+pub mod cli_aliases;
 pub mod cli_fallback;
 pub mod code_skills;
 pub mod codex_usage;
