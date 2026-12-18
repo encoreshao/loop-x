@@ -1,11 +1,11 @@
-//! `loopx release-mr run <job_id>`: the runner the MR Review page's release panel launches.
+//! `loopx _job release-mr <job_id>`: the runner the MR Review page's release panel launches.
 
 use loopx_core::agents::sealed::SealedHooks;
 use loopx_core::config::home_dir;
 use loopx_core::release_mr::{api::GitlabApi, job, run};
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: loopx release-mr run <job_id>";
+const USAGE: &str = "Usage: loopx _job release-mr <job_id>";
 
 /// The job id of `run <job_id>`; ids are filename components, never paths.
 fn parse(args: &[String]) -> Result<&str, String> {

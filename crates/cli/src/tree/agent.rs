@@ -80,9 +80,9 @@ pub enum MemoryCmd {
 }
 
 /// What `memory add` prints for a first argument that is not an issue ref:
-/// the 0.24 project-lesson write `memory add <instance> <project_id> <lesson>`.
-pub const LESSONS_MOVED: &str =
-    "loopx: project lessons moved: use 'loopx project lesson add <project> <lesson>'";
+/// the 0.24 project-lesson write `memory add <instance> <project_id> <lesson>`,
+/// or a task-memory write missing its `#<iid>`. It names both stores.
+pub const LESSONS_MOVED: &str = "loopx: 'memory add' takes an issue ref: task memory is 'loopx memory add <alias>#<iid> <lesson>'; project lessons moved to 'loopx project lesson add <project> <lesson>'";
 
 /// `memory add <x> ...` where `<x>` is not a `<project>#<iid>` ref at all (no
 /// `#`: the 0.24 `<instance> <project_id>` lesson form). Checked before clap so

@@ -8,7 +8,6 @@ use crate::{
 };
 use clap::{Subcommand, ValueEnum};
 use loopx_core::cli_ref::{self, Resolved};
-use serde_json::Value;
 use std::process::ExitCode;
 
 fn name(v: &impl ValueEnum) -> String {
@@ -57,9 +56,6 @@ pub enum LoopCmd {
     /// Internal: the golden suite's Fix now child
     #[command(name = "eval-mr-fix", hide = true)]
     EvalMrFix(Rest),
-    /// Old home of `event backfill`
-    #[command(hide = true)]
-    Ledger(Rest),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -98,7 +94,6 @@ pub fn run_loop(c: LoopCmd) -> ExitCode {
         LoopCmd::Exec(r) => fwd("run", r),
         LoopCmd::EvalAgent(r) => fwd("eval-agent", r),
         LoopCmd::EvalMrFix(r) => fwd("eval-mr-fix", r),
-        LoopCmd::Ledger(r) => fwd("ledger", r),
     }
 }
 
@@ -294,18 +289,14 @@ pub enum LessonCmd {
     },
 }
 
-/// `<alias>` through projects.json, `<instance>:<project_id>` as written.
+/// `<alias>` as `project get` reads it, `<instance>:<project_id>` as written.
 fn resolve_str(project: &str) -> Result<Resolved, String> {
     resolve(&cli_ref::parse_project(project)?)
 }
 
 /// The same for a reference already parsed.
 pub(super) fn resolve(r: &cli_ref::ProjectRef) -> Result<Resolved, String> {
-    let projects = std::fs::read_to_string(loopx_core::config::default_config_path())
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .unwrap_or(Value::Null);
-    r.resolve(&projects)
+    r.resolve(config_cmd::project_view)
 }
 
 pub fn run_project(c: ProjectCmd) -> ExitCode {

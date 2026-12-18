@@ -11,30 +11,21 @@ use std::process::ExitCode;
 const USAGE: &str = "Usage: loopx gitlab [--instance=<name>] <command> [args...]
 
 Commands:
-  list-instances                                   - List configured GitLab instances
-  list-projects                                    - List configured project aliases
-  project-info <alias>                             - Print {project_id, instance, bundle} for one alias as JSON
-  whoami                                           - Show the authenticated GitLab user
-  get-issue <project> <issue_iid>                  - Fetch issue with comments
-  list-issues <project> [state] [labels...] [--assignee=<user>] [--author=<user>]
-                                                   - List issues with filters (paginates through all results)
-  get-mr <project> <mr_iid>                        - Fetch merge request with changes
-  list-mrs <project> [state] [--assignee=<user>] [--author=<user>]
-                                                   - List merge requests (paginates through all results)
-  post-issue-comment <project> <issue_iid> <comment>
-  post-mr-comment <project> <mr_iid> <comment>
-  get-diff <project> <mr_iid>                      - Get unified diff for MR
-  aggregate-issues <project> [days]                - Get issue statistics
-  sync-issue <project> <issue_iid>                 - Fetch issue+notes (and the loop's open MR's notes) into the local cache
-  sync-project <project>                           - Fetch project+members (and its parent group) into the cache
-  sync-group <group_path>                          - Fetch group+members into the cache
-  cached-issue <project> <issue_iid>               - Read the cached issue (no network call)
+  instances                         - List configured GitLab instances
+  projects                          - List configured project aliases
+  whoami                            - Show the authenticated GitLab user
+  sync issue <project>#<iid>        - Fetch issue+notes (and the loop's open MR's notes) into the local cache
+  sync project <project>            - Fetch project+members (and its parent group) into the cache
+  sync group <group_path>           - Fetch group+members into the cache
   cache <get-issue|get-users|get-group|get-project|annotate-issue|annotate-project> ...
+
+Issues and merge requests: loopx issue --help, loopx mr --help.
+One alias's {project_id, instance, bundle}: loopx project get <alias>.
 
 Options:
   --instance=<name>  Specify which GitLab instance to use (from config file)
 
-Note: <project> can be a project alias (from config) or full project ID";
+Note: <project> is a project alias (from config) or <instance>:<project_id>";
 
 type Out = Result<Option<String>, String>;
 
@@ -146,9 +137,7 @@ fn dispatch(argv: &[String]) -> Out {
         "list-instances" => return list_instances(config.as_ref()),
         "list-projects" => return list_projects(config.as_ref()),
         "project-info" => {
-            let alias = args
-                .get(1)
-                .ok_or("Usage: loopx gitlab project-info <alias>")?;
+            let alias = args.get(1).ok_or("Usage: loopx project get <alias>")?;
             let project = config
                 .as_ref()
                 .and_then(|c| c.get("projects"))

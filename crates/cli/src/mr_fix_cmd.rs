@@ -1,5 +1,5 @@
-//! `loopx mr-fix run <account:project!iid>` (the runner "Fix now" launches) and
-//! `loopx mr-fix announce <plan-file>` (what the fix agent runs before it edits).
+//! `loopx mr fix <account:project!iid>` (the runner "Fix now" launches) and
+//! `loopx _mr-fix announce <plan-file>` (what the fix agent runs before it edits).
 
 use loopx_core::config::{default_config_path, home_dir, Config};
 use loopx_core::connectors_config::ConfigConnectors;
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
-const USAGE: &str = "Usage: loopx mr-fix run <account:project!iid> [--ci-failure <file>]\n       loopx mr-fix announce <plan-file>";
+const USAGE: &str = "Usage: loopx mr fix <account:project!iid> [--ci-failure <file>]\n       loopx _mr-fix announce <plan-file>";
 
 #[derive(Debug)]
 enum Cmd<'a> {

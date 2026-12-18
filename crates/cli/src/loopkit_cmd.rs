@@ -1,10 +1,12 @@
-//! `loopx loopkit`: run a LoopKit plugin (mirrors `bin/loopkit.py`'s CLI,
-//! which each `bin/loop_plugins/*.py` exposed as `<plugin> <run_id> [--force]`).
+//! `loopx _job loopkit`: run a LoopKit plugin (mirrors `bin/loopkit.py`'s CLI,
+//! which each `bin/loop_plugins/*.py` exposed as `<plugin> <run_id> [--force]`);
+//! `loopx loop list --kit` lists them.
 
 use loopx_core::loop_plugins;
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: loopx loopkit <plugin> <run_id> [--force]\n       loopx loopkit list";
+const USAGE: &str =
+    "Usage: loopx _job loopkit <plugin> <run_id> [--force]\n       loopx loop list --kit";
 
 pub fn run(args: &[String]) -> ExitCode {
     match args.split_first() {
@@ -16,13 +18,13 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         Some((plugin, rest)) => {
             if loop_plugins::module_for_entry(plugin).is_none() {
-                eprintln!("loopx loopkit: unknown plugin {plugin:?}\n{USAGE}");
+                eprintln!("loopx _job loopkit: unknown plugin {plugin:?}\n{USAGE}");
                 return ExitCode::from(2);
             }
             match loop_plugins::run_entry(plugin, rest) {
                 Some(code) => ExitCode::from(code.clamp(0, 255) as u8),
                 None => {
-                    eprintln!("loopx loopkit: {plugin} cannot run natively in this build");
+                    eprintln!("loopx _job loopkit: {plugin} cannot run natively in this build");
                     ExitCode::from(1)
                 }
             }

@@ -1,4 +1,4 @@
-//! `loopx inbox run <run_id>`: the Inbox Triage loop's entry point (replaces
+//! `loopx _job inbox <run_id>`: the Inbox Triage loop's entry point (replaces
 //! `bin/inbox_triage_runner.py <run_id>`). `loopx run inbox-triage-loop` reaches
 //! the same code through `loopx _entry`.
 

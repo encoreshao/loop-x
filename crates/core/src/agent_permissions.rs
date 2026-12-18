@@ -697,7 +697,9 @@ mod tests {
         assert_eq!(fix.on(&format!("_mr-fix announce {DRAFT}")), V::Allow);
         assert_eq!(fix.on(&format!("mr-fix announce {DRAFT}")), V::Allow);
         assert_ne!(fix.on("_mr-fix announce /tmp/other.json"), V::Allow);
-        assert_eq!(fix.on("_mr-fix run gitlab:1!2"), V::Deny);
+        // `_mr-fix run` is gone (`mr fix` replaced it); never allowed either way.
+        assert_ne!(fix.on("_mr-fix run gitlab:1!2"), V::Allow);
+        assert_eq!(fix.on("mr-fix run gitlab:1!2"), V::Deny);
         assert_eq!(fix.on("mr comment web!1 x"), V::Deny);
         assert_eq!(fix.on("mr fix gitlab:1!2"), V::Deny);
     }

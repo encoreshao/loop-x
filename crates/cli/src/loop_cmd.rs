@@ -1,7 +1,8 @@
 //! `loopx loop <subcommand>`: the loop-definition CLI (replaces
 //! `bin/loop_cli.py`): `init`, `validate`, `audit`, `run`, `status`,
 //! `inspect`, `replay`, `cost`, `doctor`, `eval` (scripted, `--golden`,
-//! `--chat`, `--review`) and `ledger backfill` (also available as `loopx ledger`).
+//! `--chat`, `--review`); `loopx loop exec` reaches `run`. The ledger backfill
+//! lives at `loopx event backfill`.
 //!
 //! Manual argv handling, like the Python: flags are looked up anywhere in the
 //! argument list and the first non-flag shape of each subcommand is kept.
@@ -27,9 +28,8 @@ use std::process::ExitCode;
 /// ever supplied a looser allow list, these can never run.
 const DEFAULT_DISALLOWED_TOOLS: &str = "Bash(git merge*) Bash(git push --force*) Bash(git push -f*) Bash(git checkout*) Bash(git reset*) Bash(git clean*) Read(**/.env*) Read(**/*.key) Read(**/id_rsa*)";
 
-const COMMANDS: [&str; 11] = [
+const COMMANDS: [&str; 10] = [
     "init", "validate", "audit", "run", "status", "inspect", "cost", "doctor", "eval", "replay",
-    "ledger",
 ];
 
 fn code(c: u8) -> ExitCode {
@@ -79,7 +79,6 @@ pub fn run(args: &[String]) -> ExitCode {
         "cost" => cmd_cost(rest),
         "doctor" => cmd_doctor(rest),
         "eval" => cmd_eval(rest),
-        "ledger" => cmd_ledger(rest),
         // The hidden child of the golden suite.
         "eval-agent" => ExitCode::from(golden_eval::agent_child_main(rest).clamp(0, 255) as u8),
         "eval-mr-fix" => {
@@ -612,7 +611,7 @@ fn cmd_inspect(argv: &[String]) -> ExitCode {
 fn cmd_cost(argv: &[String]) -> ExitCode {
     if argv.iter().any(|a| a == "--results-dir") {
         return err(
-            "cost: --results-dir is no longer supported; costs are read from the event ledger. Run `loop ledger backfill [--results-dir DIR]` then `loop cost [--events-dir DIR]`.",
+            "cost: --results-dir is no longer supported; costs are read from the event ledger. Run `loopx event backfill [--results-dir DIR]` then `loopx loop cost [--events-dir DIR]`.",
             2,
         );
     }
@@ -630,10 +629,6 @@ fn cmd_cost(argv: &[String]) -> ExitCode {
         println!("Cost / Run           ${per_run:.2}");
     }
     ExitCode::SUCCESS
-}
-
-fn cmd_ledger(argv: &[String]) -> ExitCode {
-    crate::events_cmd::ledger(argv)
 }
 
 // ---- eval -----------------------------------------------------------------------

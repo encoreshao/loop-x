@@ -391,7 +391,7 @@ fn old_lesson_write_points_to_project_lesson_add_and_writes_nothing() {
         assert_eq!(out(&o), "", "{args:?}");
         assert_eq!(
             err(&o),
-            "loopx: project lessons moved: use 'loopx project lesson add <project> <lesson>'\n",
+            "loopx: 'memory add' takes an issue ref: task memory is 'loopx memory add <alias>#<iid> <lesson>'; project lessons moved to 'loopx project lesson add <project> <lesson>'\n",
             "{args:?}"
         );
     }
@@ -1667,4 +1667,158 @@ fn clap_errors_keep_a_usage_line() {
     let o = lx(d.path(), &["slack", "listen", "--account"]);
     assert_eq!(o.status.code(), Some(2));
     assert!(err(&o).contains("Usage: loopx slack listen"), "{}", err(&o));
+}
+
+/// A `code_host` (GitHub) project in projects.json and a GitLab-config-only
+/// alias: the reference leaves must key on exactly the `instance` and
+/// `project_id` that `project get` prints, as the old 3-positional forms did.
+#[test]
+fn reference_leaves_resolve_hosted_and_gitlab_only_aliases_like_project_get() {
+    let d = sandbox();
+    gitlab_fixture(d.path());
+    write(
+        d.path(),
+        "projects.json",
+        r#"{"gitlab_instance": "g", "projects": {
+             "gh": {"local_path": "/h", "code_host": {"account": "github-work", "repo": "o/r"}}}}"#,
+    );
+    write(
+        d.path(),
+        "connectors.json",
+        r#"[{"id": "github-work", "type": "github", "settings": {}}]"#,
+    );
+    for alias in ["gh", "ops"] {
+        let o = lx(d.path(), &["project", "get", alias]);
+        assert!(o.status.success(), "{}", err(&o));
+        let got = json(&out(&o));
+        let inst = got["instance"].as_str().unwrap().to_string();
+        let pid = got["project_id"].as_str().unwrap().to_string();
+        let issue = format!("{alias}#4");
+        let o = lx(d.path(), &["issue", "comments", &issue]);
+        assert!(o.status.success(), "{alias}: {}", err(&o));
+        same(
+            d.path(),
+            &["issues", "comments", &inst, &pid, "4"],
+            &["issue", "comments", &issue],
+            "issue comments",
+        );
+        same(
+            d.path(),
+            &["issues", "comments", "mark-seen", &inst, &pid, "4"],
+            &["issue", "comments", &issue, "--mark-seen"],
+            "issue comments",
+        );
+        same(
+            d.path(),
+            &["issues", "images", &inst, &pid, "4"],
+            &["issue", "images", &issue],
+            "issue images",
+        );
+        let o = lx(
+            d.path(),
+            &[
+                "project",
+                "lesson",
+                "add",
+                alias,
+                &format!("lesson for {alias}"),
+            ],
+        );
+        assert!(o.status.success(), "{alias}: {}", err(&o));
+        same(
+            d.path(),
+            &["memory", "get", &inst, &pid],
+            &["project", "lesson", "list", alias],
+            "project lesson list",
+        );
+        let o = lx(d.path(), &["project", "lesson", "list", alias]);
+        assert!(
+            out(&o).contains(&format!("lesson for {alias}")),
+            "{}",
+            out(&o)
+        );
+    }
+}
+
+/// An `<instance>:<project_id>` reference names its instance: a different
+/// `--instance` is a usage error (exit 2), the same one is accepted.
+#[test]
+fn instance_flag_contradicting_the_reference_is_a_usage_error() {
+    let d = sandbox();
+    let dir = d.path().join("home/.gitlab");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("config.json"),
+        r#"{"default_instance": "g", "instances": {"g": {"url": "https://gitlab.example.invalid", "token": "t"}}}"#,
+    )
+    .unwrap();
+    seed_issue(d.path());
+    for args in [
+        &["issue", "get", "g:123#42", "--cached", "--instance=x"][..],
+        &["issue", "--instance=x", "get", "g:123#42", "--cached"],
+        &["issue", "comments", "g:123#42", "--instance=x"],
+        &["issue", "images", "g:123#42", "--instance=x"],
+        &["issue", "stats", "g:123", "--instance=x"],
+        &["mr", "get", "g:123!7", "--instance=x"],
+        &["gitlab", "sync", "issue", "g:123#42", "--instance=x"],
+    ] {
+        let o = lx(d.path(), args);
+        assert_eq!(o.status.code(), Some(2), "{args:?}: {}", err(&o));
+        assert_eq!(out(&o), "", "{args:?}");
+        assert!(
+            err(&o).contains("--instance=x contradicts 'g:123"),
+            "{args:?}: {}",
+            err(&o)
+        );
+    }
+    let same_instance = lx(
+        d.path(),
+        &["issue", "get", "g:123#42", "--cached", "--instance=g"],
+    );
+    assert!(same_instance.status.success(), "{}", err(&same_instance));
+    assert_eq!(
+        out(&same_instance),
+        out(&lx(d.path(), &["issue", "get", "g:123#42", "--cached"]))
+    );
+    let o = lx(d.path(), &["issue", "comments", "g:123#42", "--instance=g"]);
+    assert!(o.status.success(), "{}", err(&o));
+}
+
+/// `mr fix` replaced the hidden `_mr-fix run`, and `loop ledger backfill`
+/// reaches `event backfill` through the alias alone.
+#[test]
+fn dead_hidden_spellings_are_gone_and_loop_ledger_backfill_still_works() {
+    let d = sandbox();
+    let o = lx(d.path(), &["_mr-fix", "run", "a:p!1"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert!(
+        err(&o).contains("unrecognized subcommand 'run'"),
+        "{}",
+        err(&o)
+    );
+    let o = lx(d.path(), &["loop", "ledger"]);
+    assert_eq!(o.status.code(), Some(2), "{}", err(&o));
+    assert!(
+        err(&o).contains("unrecognized subcommand 'ledger'"),
+        "{}",
+        err(&o)
+    );
+    let (r, e) = (d.path().join("results"), d.path().join("events"));
+    std::fs::create_dir_all(&r).unwrap();
+    std::fs::create_dir_all(&e).unwrap();
+    let (r, e) = (r.to_str().unwrap(), e.to_str().unwrap());
+    same(
+        d.path(),
+        &[
+            "loop",
+            "ledger",
+            "backfill",
+            "--results-dir",
+            r,
+            "--events-dir",
+            e,
+        ],
+        &["event", "backfill", "--results-dir", r, "--events-dir", e],
+        "event backfill",
+    );
 }

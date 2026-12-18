@@ -1,6 +1,6 @@
-//! `loopx loops` (replaces `bin/loops_config.py`'s CLI, used by run-loop-now.sh)
-//! and `loopx ai-cli` (replaces `bin/ai_cli_config.py`'s CLI, used by the
-//! run-loop shell scripts).
+//! `loopx loop list|get` (replaces `bin/loops_config.py`'s CLI, used by
+//! run-loop-now.sh) and `loopx config get|set ai-cli` (replaces
+//! `bin/ai_cli_config.py`'s CLI, used by the run-loop shell scripts).
 
 use loopx_core::ai_cli_config;
 use loopx_core::loops_config::{self, py_str, shell_quote, LoopsError};
@@ -8,9 +8,9 @@ use serde_json::Value;
 use std::process::ExitCode;
 
 const LOOPS_USAGE: &str =
-    "Usage: loopx loops <names|entry-point|timeout-seconds|log-suffix|emit-run-events|bash-env> [name]";
+    "Usage: loopx loop list\n       loopx loop get <name> <entry-point|timeout-seconds|log-suffix|emit-run-events|bash-env>";
 const AI_CLI_USAGE: &str =
-    "Usage: loopx ai-cli get\n       loopx ai-cli set <claude|codex|gemini|kimi|cursor>";
+    "Usage: loopx config get ai-cli\n       loopx config set ai-cli <claude|codex|gemini|kimi|cursor>";
 
 fn fail(msg: &str) -> ExitCode {
     eprintln!("{msg}");
@@ -36,7 +36,7 @@ pub fn loops(args: &[String]) -> ExitCode {
         };
     }
     let Some(name) = args.get(1) else {
-        return fail(&format!("Usage: loopx loops {command} <name>"));
+        return fail(&format!("Usage: loopx loop get <name> {command}"));
     };
     let entry = match loops_config::get_loop(name, &config, None) {
         Ok(l) => l,
@@ -110,7 +110,7 @@ pub fn ai_cli(args: &[String]) -> ExitCode {
         }
         Some("set") => {
             let Some(cli) = args.get(1) else {
-                return fail("Usage: loopx ai-cli set <claude|codex|gemini|kimi|cursor>");
+                return fail("Usage: loopx config set ai-cli <claude|codex|gemini|kimi|cursor>");
             };
             match ai_cli_config::set_selected_cli(cli, &path) {
                 Ok(msg) => {

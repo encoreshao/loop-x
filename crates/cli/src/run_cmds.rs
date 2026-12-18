@@ -1,4 +1,4 @@
-//! `loopx run`, `loopx scheduler`, `loopx topic run` and the internal
+//! `loopx run` (`loopx run topic-loop` included), `loopx scheduler` and the internal
 //! `loopx _entry` (replace `run-loop-now.sh`, `bin/loop_scheduler.py` and the
 //! per-loop runner scripts).
 

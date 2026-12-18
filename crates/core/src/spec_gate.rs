@@ -6,7 +6,7 @@
 //! (per the issue's label events). Per-issue state lives at
 //! `<memory root>/<alias>/spec/<iid>.json`. Only the runner and the dashboard
 //! write it: the issue agent's Claude tool lists deny Edit/Write there, and
-//! `loopx gitlab post-*-comment` refuses quick-action lines such as `/label`.
+//! `loopx issue comment` / `loopx mr comment` refuse quick-action lines such as `/label`.
 
 use chrono::{DateTime, Utc};
 use regex::Regex;

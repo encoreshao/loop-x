@@ -336,6 +336,7 @@ pub fn spawn_runner(log: &Path, exe: &str, job_id: &str) -> Result<i64, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{Duration, Utc};
 
     #[cfg(unix)]
     #[test]
@@ -358,7 +359,6 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
     }
-    use chrono::{Duration, Utc};
 
     fn me() -> i64 {
         std::process::id() as i64

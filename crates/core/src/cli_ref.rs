@@ -1,7 +1,6 @@
 //! References typed on the `loopx` command line: `web`, `gitlab:123`,
 //! `web#42` (issue), `gitlab:123!7` (merge request).
 
-use crate::config::Config;
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,9 +70,13 @@ fn text(v: &Value) -> Option<String> {
 }
 
 impl ProjectRef {
-    /// `projects` is the parsed `projects.json`; an alias is read through
-    /// `Config::project`, the reader behind `loopx config project`.
-    pub fn resolve(&self, projects: &Value) -> Result<Resolved, String> {
+    /// `view` reads an alias the way `loopx project get <alias>` does (GitHub
+    /// `code_host` projects and GitLab-config-only aliases included); its
+    /// `instance` and `project_id` are what the reference resolves to.
+    pub fn resolve(
+        &self,
+        view: impl FnOnce(&str) -> Result<Value, String>,
+    ) -> Result<Resolved, String> {
         match self {
             ProjectRef::Id {
                 instance,
@@ -84,13 +87,11 @@ impl ProjectRef {
                 project_id: project_id.clone(),
             }),
             ProjectRef::Alias(alias) => {
-                let p = Config::from_value(projects.clone())
-                    .project(alias)
-                    .map_err(|e| e.to_string())?;
+                let p = view(alias)?;
                 let field = |k: &str| {
                     p.get(k)
                         .and_then(text)
-                        .ok_or_else(|| format!("project '{alias}' has no {k} in projects.json"))
+                        .ok_or_else(|| format!("project '{alias}' has no {k}"))
                 };
                 Ok(Resolved {
                     alias: Some(alias.clone()),
@@ -128,7 +129,7 @@ mod tests {
                 project_id: "123".into()
             }
         );
-        let res = r.project.resolve(&json!({})).unwrap();
+        let res = r.project.resolve(|_| unreachable!()).unwrap();
         assert_eq!(res.alias, None);
         assert_eq!(
             (res.instance.as_str(), res.project_id.as_str()),
@@ -152,9 +153,13 @@ mod tests {
     }
 
     #[test]
-    fn alias_resolves_through_projects_json() {
-        let cfg = json!({"projects":{"web":{"instance":"gitlab","project_id":123}}});
-        let r = alias("web").resolve(&cfg).unwrap();
+    fn alias_resolves_through_the_project_view() {
+        let view = |a: &str| match a {
+            "web" => Ok(json!({"instance": "gitlab", "project_id": 123})),
+            "bare" => Ok(json!({"instance": null, "project_id": "bare"})),
+            _ => Err(format!("unknown project '{a}'")),
+        };
+        let r = alias("web").resolve(view).unwrap();
         assert_eq!(
             r,
             Resolved {
@@ -163,12 +168,10 @@ mod tests {
                 project_id: "123".into()
             }
         );
-        assert!(alias("nope").resolve(&cfg).is_err());
-    }
-
-    #[test]
-    fn alias_without_instance_uses_the_top_level_default() {
-        let cfg = json!({"gitlab_instance":"g","projects":{"q":{"project_id":"g/q"}}});
-        assert_eq!(alias("q").resolve(&cfg).unwrap().instance, "g");
+        assert!(alias("nope").resolve(view).is_err());
+        assert_eq!(
+            alias("bare").resolve(view).unwrap_err(),
+            "project 'bare' has no instance"
+        );
     }
 }

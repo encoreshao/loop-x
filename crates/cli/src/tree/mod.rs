@@ -197,7 +197,7 @@ pub enum Command {
     /// Runner entry points
     #[command(name = "_job", hide = true, subcommand)]
     Job(JobCmd),
-    /// Fix now: the runner and the agent's start-note callback
+    /// Fix now: the agent's start-note callback
     #[command(name = "_mr-fix", hide = true, subcommand)]
     MrFix(MrFixCmd),
 }
@@ -217,8 +217,6 @@ pub enum JobCmd {
 pub enum MrFixCmd {
     /// Validate the agent's plan and post the start note: `<plan-file>`
     Announce(Rest),
-    /// Fix an open merge request's review feedback: `<account:project!iid> [--ci-failure F]`
-    Run(Rest),
 }
 
 /// The top-level help's grouped command list.
@@ -361,7 +359,6 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Job(JobCmd::ReleaseMr(r)) => release_mr_cmd::run(&r.after("run")),
         Command::Job(JobCmd::Loopkit(r)) => loopkit_cmd::run(&r.args),
         Command::MrFix(MrFixCmd::Announce(r)) => mr_fix_cmd::run(&r.after("announce")),
-        Command::MrFix(MrFixCmd::Run(r)) => mr_fix_cmd::run(&r.after("run")),
     }
 }
 

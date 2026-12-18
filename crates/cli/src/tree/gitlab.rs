@@ -230,6 +230,59 @@ fn s(x: &str) -> String {
     x.to_string()
 }
 
+/// An `<instance>:<project_id>` reference names its instance: a different
+/// `--instance` is refused (exit 2) rather than silently dropped.
+fn check_instance(project: Option<&ProjectRef>, flag: Option<&str>) -> Result<(), ExitCode> {
+    match (project, flag) {
+        (
+            Some(ProjectRef::Id {
+                instance,
+                project_id,
+            }),
+            Some(f),
+        ) if f != instance => {
+            eprintln!(
+                "loopx: --instance={f} contradicts '{instance}:{project_id}': drop --instance or use {f}:{project_id}"
+            );
+            Err(ExitCode::from(2))
+        }
+        _ => Ok(()),
+    }
+}
+
+impl IssueCmd {
+    fn project(&self) -> Option<&ProjectRef> {
+        match self {
+            IssueCmd::List { project, .. } | IssueCmd::Stats { project, .. } => Some(project),
+            IssueCmd::Get { issue, .. }
+            | IssueCmd::Comments { issue, .. }
+            | IssueCmd::Images { issue }
+            | IssueCmd::Comment { issue, .. } => Some(&issue.project),
+            IssueCmd::Assigned { .. } | IssueCmd::Risk { .. } => None,
+        }
+    }
+}
+
+impl MrCmd {
+    fn project(&self) -> Option<&ProjectRef> {
+        match self {
+            MrCmd::List { project, .. } => Some(project),
+            MrCmd::Get { mr } | MrCmd::Diff { mr } | MrCmd::Comment { mr, .. } => Some(&mr.project),
+            MrCmd::Open { .. } | MrCmd::Push { .. } | MrCmd::Fix { .. } => None,
+        }
+    }
+}
+
+impl GitlabCmd {
+    fn project(&self) -> Option<&ProjectRef> {
+        match self {
+            GitlabCmd::Sync(SyncCmd::Issue { issue }) => Some(&issue.project),
+            GitlabCmd::Sync(SyncCmd::Project { project }) => Some(project),
+            _ => None,
+        }
+    }
+}
+
 /// The old argv head for a project: an `<instance>:<project_id>` reference
 /// becomes `--instance=<instance>` plus the numeric id, an alias goes through
 /// (the handler resolves it, GitHub and `code_host` aliases included).
@@ -310,6 +363,9 @@ pub(super) fn issue_argv(cmd: IssueCmd, instance: Option<&str>) -> Option<Vec<St
 }
 
 pub fn run_issue(a: IssueArgs) -> ExitCode {
+    if let Err(code) = check_instance(a.cmd.project(), a.instance.as_deref()) {
+        return code;
+    }
     let instance = a.instance;
     match a.cmd {
         IssueCmd::Assigned { user, projects } => match (user, projects.len()) {
@@ -389,6 +445,9 @@ pub(super) fn mr_argv(cmd: MrCmd, instance: Option<&str>) -> Option<Vec<String>>
 }
 
 pub fn run_mr(a: MrArgs) -> ExitCode {
+    if let Err(code) = check_instance(a.cmd.project(), a.instance.as_deref()) {
+        return code;
+    }
     match a.cmd {
         MrCmd::Open {
             repo_path,
@@ -444,6 +503,9 @@ pub(super) fn gitlab_verb_argv(cmd: GitlabCmd, instance: Option<&str>) -> Vec<St
 }
 
 pub fn run_gitlab(a: GitlabArgs) -> ExitCode {
+    if let Err(code) = check_instance(a.cmd.project(), a.instance.as_deref()) {
+        return code;
+    }
     gitlab_cmd::run(&gitlab_verb_argv(a.cmd, a.instance.as_deref()))
 }
 

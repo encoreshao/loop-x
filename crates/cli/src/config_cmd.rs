@@ -94,6 +94,32 @@ fn agent_view(mut project: Value, connectors: &loopx_core::connectors_config::Pa
     project
 }
 
+/// What `loopx project get <alias>` prints, as JSON: the `instance` and
+/// `project_id` every `<alias>`-taking reference leaf keys on.
+pub fn project_view(alias: &str) -> Result<Value, String> {
+    let gitlab = loopx_core::gitlab::load_config();
+    project_view_with(&default_config_path(), gitlab.as_ref(), alias).map_err(|e| e.message())
+}
+
+fn project_view_with(path: &Path, gitlab: Option<&Value>, alias: &str) -> Result<Value, Failure> {
+    // connectors.json sits beside projects.json.
+    let connectors = loopx_core::connectors_config::Paths {
+        config_path: path.parent().map(|d| d.join("connectors.json")),
+        ..Default::default()
+    };
+    let entry = gitlab
+        .and_then(|c| c.get("projects"))
+        .and_then(|p| p.get(alias));
+    let mut view = match (Config::load(path).and_then(|c| c.project(alias)), entry) {
+        (Ok(project), _) => agent_view(project, &connectors),
+        // Known only to the GitLab config: what `gitlab project-info` printed.
+        (Err(_), Some(_)) => json!({}),
+        (Err(e), None) => return Err(e.into()),
+    };
+    with_project_info(&mut view, alias, entry);
+    Ok(view)
+}
+
 fn dispatch_with(
     path: &Path,
     gitlab: Option<&Value>,
@@ -114,22 +140,7 @@ fn dispatch_with(
         "instance" => load()?.instance()?,
         "project" => {
             let alias = alias("project")?;
-            // connectors.json sits beside projects.json.
-            let connectors = loopx_core::connectors_config::Paths {
-                config_path: path.parent().map(|d| d.join("connectors.json")),
-                ..Default::default()
-            };
-            let entry = gitlab
-                .and_then(|c| c.get("projects"))
-                .and_then(|p| p.get(alias.as_str()));
-            let mut view = match (load().and_then(|c| c.project(&alias)), entry) {
-                (Ok(project), _) => agent_view(project, &connectors),
-                // Known only to the GitLab config: what `gitlab project-info` printed.
-                (Err(_), Some(_)) => json!({}),
-                (Err(e), None) => return Err(e.into()),
-            };
-            with_project_info(&mut view, &alias, entry);
-            pyjson::to_string_pretty(&view)
+            pyjson::to_string_pretty(&project_view_with(path, gitlab, &alias)?)
         }
         "command-hints" => {
             let alias = alias("command-hints")?;

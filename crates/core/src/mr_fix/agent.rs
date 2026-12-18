@@ -89,11 +89,10 @@ const HOME_SECRETS: [&str; 9] = [
 /// allowed; these are listed so a broad future allow cannot reopen them).
 /// New names; [`agent_permissions`](crate::agent_permissions) adds every old
 /// spelling. `mr ` keeps its space so `_mr-fix announce` is not caught.
-const LOOPX_DENIED: [&str; 17] = [
+const LOOPX_DENIED: [&str; 16] = [
     "gitlab",
     "mr ",
     "mr-fix stop",
-    "_mr-fix run",
     "issue",
     "notify",
     "slack",
@@ -622,7 +621,6 @@ mod tests {
             "Bash(/opt/bin/loopx gitlab*)",
             "Bash(loopx mr *)",
             "Bash(loopx mr-fix run*)",
-            "Bash(loopx _mr-fix run*)",
             "Bash(loopx issue*)",
             "Bash(loopx config*)",
             "Bash(loopx ai-cli set*)",
@@ -650,6 +648,11 @@ mod tests {
         ] {
             assert!(denied.contains(&want), "{want} not denied: {denied:?}");
         }
+        // `_mr-fix run` no longer exists: `mr ` (denied) is its only spelling.
+        assert!(
+            !denied.iter().any(|r| r.contains("_mr-fix run")),
+            "{denied:?}"
+        );
         let allowed = rules(flag(&a, "--allowedTools"));
         for rule in &allowed {
             assert!(!rule.contains("push"), "{rule}");
