@@ -24,15 +24,6 @@ pub fn run(args: &[String]) -> ExitCode {
     ))
 }
 
-/// `loopx topic run`: the topic monitor loop, now (alias of `loopx run topic-loop`).
-pub fn topic_run(_args: &[String]) -> ExitCode {
-    code(run_loop::run_loop_now(
-        &RunLoopOpts::real(),
-        "topic-loop",
-        &[],
-    ))
-}
-
 /// `loopx _entry <entry_point> <run_id> [extra...]`: the process `loopx run`
 /// supervises; not meant to be typed by hand.
 pub fn entry(args: &[String]) -> ExitCode {

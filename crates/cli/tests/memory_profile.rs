@@ -1,4 +1,4 @@
-//! `loopx memory-store profile|graph`: real subprocesses against a scratch home.
+//! `loopx memory profile|graph`: real subprocesses against a scratch home.
 
 use loopx_core::project_profile::{self, Link, Origin, Profile, Section, SectionKey, Status};
 use std::collections::BTreeMap;
@@ -73,7 +73,7 @@ fn write_projects(home: &Path, aliases: &[&str]) {
 fn cli_profile_prints_markdown() {
     let d = tempfile::tempdir().unwrap();
     save(d.path(), &profile("web", vec![], None));
-    let o = loopx(d.path(), &["memory-store", "profile", "web"]);
+    let o = loopx(d.path(), &["memory", "profile", "web"]);
     assert!(o.status.success());
     let text = out(&o);
     assert!(text.contains("## Overview") && text.contains("A synthetic shop."));
@@ -83,7 +83,7 @@ fn cli_profile_prints_markdown() {
 #[test]
 fn cli_profile_absent_prints_placeholder() {
     let d = tempfile::tempdir().unwrap();
-    let o = loopx(d.path(), &["memory-store", "profile", "web"]);
+    let o = loopx(d.path(), &["memory", "profile", "web"]);
     assert!(o.status.success());
     assert_eq!(out(&o).trim(), "(no profile yet)");
 }
@@ -99,13 +99,13 @@ fn cli_graph_lists_neighbors() {
     };
     save(d.path(), &profile("web", vec![link], None));
     save(d.path(), &profile("api", vec![], None));
-    let o = loopx(d.path(), &["memory-store", "graph", "web"]);
+    let o = loopx(d.path(), &["memory", "graph", "web"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
     assert_eq!(v["neighbors"], serde_json::json!(["api"]));
     assert_eq!(v["edges"][0]["kind"], "calls");
     // The whole graph, without an alias.
-    let o = loopx(d.path(), &["memory-store", "graph"]);
+    let o = loopx(d.path(), &["memory", "graph"]);
     let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
     assert_eq!(v["nodes"].as_array().unwrap().len(), 2);
 }
@@ -118,9 +118,24 @@ fn cli_output_refuses_a_secret_value() {
         d.path(),
         &profile("web", vec![], Some(&format!("token {token}"))),
     );
-    let o = loopx(d.path(), &["memory-store", "profile", "web"]);
+    let o = loopx(d.path(), &["memory", "profile", "web"]);
     assert_eq!(o.status.code(), Some(1));
     let all = format!("{}{}", out(&o), String::from_utf8_lossy(&o.stderr));
     assert!(!all.contains(&token), "{all}");
     assert!(all.contains("refused"), "{all}");
+}
+
+#[test]
+fn the_old_memory_store_spelling_names_the_new_one_and_prints_the_same() {
+    let d = tempfile::tempdir().unwrap();
+    save(d.path(), &profile("web", vec![], None));
+    let old = loopx(d.path(), &["memory-store", "profile", "web"]);
+    let new = loopx(d.path(), &["memory", "profile", "web"]);
+    assert_eq!(out(&old), out(&new));
+    assert_eq!(old.status.code(), new.status.code());
+    let err = String::from_utf8_lossy(&old.stderr);
+    assert!(
+        err.contains("'memory-store profile' is now 'memory profile'"),
+        "{err}"
+    );
 }

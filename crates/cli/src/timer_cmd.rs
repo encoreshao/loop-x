@@ -9,7 +9,7 @@ const USAGE: &str = "Usage:
   loopx timer add <when> <note> [--urgent]
   loopx timer add <when> <note> --run <loop> [--issue <alias>#<iid>]
   loopx timer list [--json]
-  loopx timer cancel <id>
+  loopx timer remove <id>
 
 <when>: 30m, 2h, 1d, 1h30m, 09:00, 2026-12-01 09:00 or an RFC 3339 time.
 Without --run the note is sent to you as a reminder when it is due; with --run
@@ -19,7 +19,7 @@ pub fn run(args: &[String]) -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("add") => add(&args[1..]),
         Some("list") => list(&args[1..]),
-        Some("cancel") => cancel(&args[1..]),
+        Some("remove") => remove(&args[1..]),
         Some("-h" | "--help") => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -130,9 +130,9 @@ fn list(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn cancel(args: &[String]) -> Result<(), String> {
+fn remove(args: &[String]) -> Result<(), String> {
     let [id] = args else {
-        return Err("Usage: loopx timer cancel <id>".into());
+        return Err("Usage: loopx timer remove <id>".into());
     };
     if timers::cancel(&timers::default_dir(), id) {
         println!("Cancelled {id}.");

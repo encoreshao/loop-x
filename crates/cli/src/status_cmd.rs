@@ -5,8 +5,9 @@ use loopx_core::{loop_scheduler, status};
 use serde_json::{json, Value};
 use std::process::ExitCode;
 
-const WRITE_USAGE: &str = "Usage: loopx status write <state> [--loop NAME] [--exit-code N] [--current-issue TEXT] [--current-step TEXT] [--pid N]";
-const TOPIC_USAGE: &str = "Usage: loopx status topic <topic_name> <state> [--current-step TEXT]";
+const WRITE_USAGE: &str = "Usage: loopx status set <state> [--loop NAME] [--exit-code N] [--current-issue TEXT] [--current-step TEXT] [--pid N]";
+const TOPIC_USAGE: &str =
+    "Usage: loopx status set <state> --topic <topic_name> [--current-step TEXT]";
 
 pub fn run(args: &[String]) -> ExitCode {
     let result = match args.first().map(String::as_str) {

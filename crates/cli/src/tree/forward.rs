@@ -6,20 +6,13 @@
 
 use super::Rest;
 use crate::{
-    accounting_cmds, approvals_cmd, auth_cmd, doctor_cmd, events_cmd, loop_cmd, mcp_cmd,
-    messages_cmd, notify_cmd, review_cmd, run_cmds, screenshot_cmd, secrets_cmd, serve_cmd,
-    shared_cmd, slack_cmd, status_cmd, timer_cmd, topic_cmd, update_cmd, watch_cmd, webhook_cmd,
+    approvals_cmd, auth_cmd, doctor_cmd, loop_cmd, mcp_cmd, review_cmd, run_cmds, screenshot_cmd,
+    secrets_cmd, serve_cmd, shared_cmd, slack_cmd, update_cmd, watch_cmd, webhook_cmd,
 };
 use std::process::ExitCode;
 
 /// New prefix -> old prefix, for renames that keep the arguments as they are.
 const REVERSE: &[(&[&str], &[&str])] = &[
-    (&["event", "backfill"], &["ledger", "backfill"]),
-    (&["event"], &["events"]),
-    (&["message"], &["messages"]),
-    (&["memory"], &["memory-store"]),
-    (&["status", "set"], &["status", "write"]),
-    (&["timer", "remove"], &["timer", "cancel"]),
     (&["secret", "remove"], &["secrets", "delete"]),
     (&["secret"], &["secrets"]),
     (&["mcp", "add", "playwright"], &["mcp", "add-playwright"]),
@@ -33,8 +26,6 @@ const REVERSE: &[(&[&str], &[&str])] = &[
     (&["approval"], &["approvals"]),
     (&["webhook", "install"], &["webhook", "setup"]),
     (&["webhook", "uninstall"], &["webhook", "off"]),
-    (&["topic", "list"], &["topic", "config", "names"]),
-    (&["topic", "get"], &["topic", "config", "topic"]),
 ];
 
 pub fn forward(legacy: Option<Vec<String>>, noun: &str, rest: Rest) -> ExitCode {
@@ -82,8 +73,6 @@ fn old(argv: &[String]) -> ExitCode {
     let Some((noun, rest)) = argv.split_first() else {
         return usage("Usage: loopx <command> [args...]");
     };
-    let sub = rest.first().map(String::as_str);
-    let tail = rest.get(1..).unwrap_or(&[]);
     match noun.as_str() {
         "serve" => serve_cmd::run(rest),
         "doctor" => doctor_cmd::run(rest),
@@ -98,30 +87,11 @@ fn old(argv: &[String]) -> ExitCode {
         "slack" => slack_cmd::run(rest),
         "webhook" => webhook_cmd::run(rest),
         "shared" => shared_cmd::run(rest),
-        "timer" => timer_cmd::run(rest),
         "screenshot" => screenshot_cmd::run(rest),
-        "memory-store" => accounting_cmds::memory_store(rest),
-        "events" => events_cmd::run(rest),
-        "ledger" => events_cmd::ledger(rest),
         "loop" => loop_cmd::run(rest),
-        "notify" => notify_cmd::run(rest),
-        "notify-loop" => accounting_cmds::notify_loop(rest),
-        "status" => status_cmd::run(rest),
-        "messages" => messages_cmd::run(rest),
         "linkedin-login" => match rest {
             [account] => linkedin_login(account),
             _ => usage("Usage: loopx auth linkedin login --account <id> --browser"),
-        },
-        "topic" => match sub {
-            Some("run") if tail.is_empty() => run_cmds::topic_run(&[]),
-            Some("run") if tail.iter().any(|a| a == "--help" || a == "-h") => {
-                println!("Usage: loopx run topic-loop");
-                ExitCode::SUCCESS
-            }
-            Some("config") => topic_cmd::config(tail),
-            Some("seen") => topic_cmd::seen(tail),
-            Some("report") => topic_cmd::report(tail),
-            _ => usage("Usage: loopx topic <list|get|seen|report> ..."),
         },
         other => usage(&format!("loopx: unknown command '{other}'")),
     }
@@ -156,10 +126,6 @@ mod tests {
 
     #[test]
     fn reverse_maps_renamed_verbs_back() {
-        assert_eq!(
-            reverse(v(&["timer", "remove", "t1"])),
-            v(&["timer", "cancel", "t1"])
-        );
         assert_eq!(
             reverse(v(&["secret", "remove", "k"])),
             v(&["secrets", "delete", "k"])

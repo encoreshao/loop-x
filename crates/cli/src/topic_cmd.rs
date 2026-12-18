@@ -58,14 +58,10 @@ fn run_config(args: &[String]) -> Result<String, String> {
     let path = topics::default_config_path();
     let e = |e: topics::TopicError| e.to_string();
     match args.first().map(String::as_str) {
-        None => {
-            Err("Usage: loopx topic config names\n       loopx topic config topic <name>".into())
-        }
+        None => Err("Usage: loopx topic list\n       loopx topic get <name>".into()),
         Some("names") => Ok(topics::names(&path).map_err(e)?.join("\n")),
         Some("topic") => {
-            let name = args
-                .get(1)
-                .ok_or("Usage: loopx topic config topic <name>")?;
+            let name = args.get(1).ok_or("Usage: loopx topic get <name>")?;
             Ok(pyjson::to_string_pretty(
                 &topics::get(&path, name).map_err(e)?,
             ))

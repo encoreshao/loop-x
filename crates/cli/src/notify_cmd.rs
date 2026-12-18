@@ -5,20 +5,24 @@ use loopx_core::{connectors_config, slack_report};
 use serde_json::Value;
 use std::process::ExitCode;
 
-const USAGE: &str =
-    "Usage: loopx notify [--bundle=<name>] [--blocks=<json blocks array>] [--urgent] [--about=<key>] <message text>";
+const USAGE: &str = "Usage: loopx notify [--bundle NAME] [--blocks JSON] [--urgent] [--about KEY] [--] <message text>";
 
-pub fn run(args: &[String]) -> ExitCode {
-    if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
-    }
+/// What `loopx notify` was asked to send.
+pub struct Request {
+    pub bundle: Option<String>,
+    pub blocks: Option<String>,
+    pub urgent: bool,
+    pub about: Option<String>,
+    pub text: Option<String>,
+}
+
+pub fn run(req: Request) -> ExitCode {
     if held(std::env::var(slack_report::HOLD_ENV).ok().as_deref()) {
         // A batch agent: the run posts one Slack report at the end instead.
         println!("Held: this batch run posts one Slack report when it finishes.");
         return ExitCode::SUCCESS;
     }
-    match send(args) {
+    match send(req) {
         Ok(Delivery::Sent) => {
             println!("Sent.");
             ExitCode::SUCCESS
@@ -46,33 +50,24 @@ pub fn run(args: &[String]) -> ExitCode {
     }
 }
 
-fn send(args: &[String]) -> Result<Delivery, String> {
-    let mut bundle = None;
-    let mut blocks: Option<Value> = None;
-    let mut urgency = Urgency::Routine;
-    let mut about = None;
-    let mut positional = Vec::new();
-    for arg in args {
-        if let Some(name) = arg.strip_prefix("--bundle=") {
-            bundle = Some(name);
-        } else if let Some(json) = arg.strip_prefix("--blocks=") {
-            blocks = Some(
-                serde_json::from_str(json).map_err(|e| format!("Invalid --blocks JSON: {e}"))?,
-            );
-        } else if let Some(key) = arg.strip_prefix("--about=") {
-            about = Some(key).filter(|k| !k.is_empty());
-        } else if arg == "--urgent" {
-            urgency = Urgency::Urgent;
-        } else {
-            positional.push(arg.as_str());
+fn send(req: Request) -> Result<Delivery, String> {
+    let blocks: Option<Value> = match &req.blocks {
+        Some(json) => {
+            Some(serde_json::from_str(json).map_err(|e| format!("Invalid --blocks JSON: {e}"))?)
         }
-    }
-    let Some(text) = positional.first() else {
+        None => None,
+    };
+    let Some(text) = &req.text else {
         return Err(USAGE.to_string());
+    };
+    let urgency = if req.urgent {
+        Urgency::Urgent
+    } else {
+        Urgency::Routine
     };
     let msg = Outgoing {
         urgency,
-        ..Outgoing::slack_text(text, blocks, bundle).about(about)
+        ..Outgoing::slack_text(text, blocks, req.bundle.as_deref()).about(req.about.as_deref())
     };
     Ok(Outbox::real().deliver(msg, &connectors_config::live_send))
 }

@@ -756,3 +756,473 @@ fn mr_open_and_push_keep_their_positionals() {
     let o = lx(d.path(), &["mr", "open", "/nowhere"]);
     assert_eq!(o.status.code(), Some(2), "{}", err(&o));
 }
+
+// ---- Task 3c: memory, event, notify, topic, status, message, timer ----
+
+/// Every file under `dir` (relative path -> content), timestamps blanked.
+fn files(dir: &Path) -> std::collections::BTreeMap<String, String> {
+    fn scrub(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, x) in m.iter_mut() {
+                    if k.contains("time")
+                        || k.ends_with("_at")
+                        || k == "event_id"
+                        || k == "ts"
+                        || k == "pid"
+                    {
+                        *x = serde_json::Value::Null;
+                    } else {
+                        scrub(x);
+                    }
+                }
+            }
+            serde_json::Value::Array(a) => a.iter_mut().for_each(scrub),
+            _ => {}
+        }
+    }
+    fn walk(base: &Path, dir: &Path, into: &mut std::collections::BTreeMap<String, String>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(base, &p, into);
+            } else if let Ok(text) = std::fs::read_to_string(&p) {
+                if let Ok(mut v) = serde_json::from_str::<serde_json::Value>(&text) {
+                    scrub(&mut v);
+                    let rel = p.strip_prefix(base).unwrap().to_string_lossy().to_string();
+                    into.insert(rel, v.to_string());
+                    continue;
+                }
+                let text = text
+                    .lines()
+                    .map(|l| match serde_json::from_str::<serde_json::Value>(l) {
+                        Ok(mut v) => {
+                            scrub(&mut v);
+                            v.to_string()
+                        }
+                        Err(_) => l.to_string(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let rel = p.strip_prefix(base).unwrap().to_string_lossy().to_string();
+                into.insert(rel, text);
+            }
+        }
+    }
+    let mut m = std::collections::BTreeMap::new();
+    walk(dir, dir, &mut m);
+    m
+}
+
+#[test]
+fn memory_add_then_get_roundtrip_new_names() {
+    let d = sandbox();
+    write(d.path(), "projects.json", PROJECTS);
+    let o = lx(
+        d.path(),
+        &[
+            "memory",
+            "add",
+            "web#4",
+            "remember x",
+            "--tags",
+            "a",
+            "--category",
+            "c",
+        ],
+    );
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out(&o).contains("\"action\": \"created\""), "{}", out(&o));
+    let g = lx(d.path(), &["memory", "get", "web#4"]);
+    assert!(out(&g).contains("remember x"), "{}", out(&g));
+    let l = lx(d.path(), &["memory", "list", "web"]);
+    assert!(out(&l).contains("remember x"), "{}", out(&l));
+    // An <instance>:<project_id> reference has no alias to keep memory under.
+    let o = lx(d.path(), &["memory", "get", "g:123#4"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    assert!(err(&o).contains("alias"), "{}", err(&o));
+}
+
+#[test]
+fn memory_store_old_form_same_stdout() {
+    let d = sandbox();
+    write(d.path(), "projects.json", PROJECTS);
+    let o = lx(
+        d.path(),
+        &[
+            "memory-store",
+            "add",
+            "web",
+            "5",
+            "old lesson",
+            "a,b",
+            "bug",
+        ],
+    );
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(err(&o).contains("is now 'memory add'"), "{}", err(&o));
+    same(
+        d.path(),
+        &["memory-store", "get", "web", "5"],
+        &["memory", "get", "web#5"],
+        "memory get",
+    );
+    same(
+        d.path(),
+        &["memory-store", "list", "web"],
+        &["memory", "list", "web"],
+        "memory list",
+    );
+    same(
+        d.path(),
+        &["memory-store", "graph", "--all"],
+        &["memory", "graph", "--all"],
+        "memory graph",
+    );
+    same(
+        d.path(),
+        &["memory-store", "add", "web", "abc", "x"],
+        &["memory", "add", "web#5", "x", "--bogus"],
+        "memory add",
+    );
+}
+
+#[test]
+fn event_emit_writes_same_line_as_events_emit() {
+    let (a, b) = (sandbox(), sandbox());
+    let args = |verb: &[&str], d: &Path| {
+        let ev = d.join("events");
+        let mut v: Vec<String> = verb.iter().map(|s| s.to_string()).collect();
+        v.extend(
+            [
+                "--type",
+                "issue.started",
+                "--run-id",
+                "r1",
+                "--project",
+                "web",
+                "--issue-iid",
+                "3",
+                "--data",
+                "{\"k\":1}",
+                "--events-dir",
+            ]
+            .map(String::from),
+        );
+        v.push(ev.to_string_lossy().to_string());
+        v
+    };
+    let run = |d: &Path, verb: &[&str]| {
+        let v = args(verb, d);
+        lx(d, &v.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let o = run(a.path(), &["events", "emit"]);
+    let n = run(b.path(), &["event", "emit"]);
+    assert!(
+        o.status.success() && n.status.success(),
+        "{}{}",
+        err(&o),
+        err(&n)
+    );
+    assert!(err(&o).contains("is now 'event emit'"), "{}", err(&o));
+    assert_eq!(out(&o), out(&n));
+    let (fa, fb) = (
+        files(&a.path().join("events")),
+        files(&b.path().join("events")),
+    );
+    assert!(!fa.is_empty());
+    assert_eq!(
+        fa.values().collect::<Vec<_>>(),
+        fb.values().collect::<Vec<_>>()
+    );
+    assert!(fa
+        .values()
+        .any(|t| t.contains("issue.started") && t.contains("\"k\":1")));
+    same(
+        a.path(),
+        &[
+            "events",
+            "list",
+            "--run-id",
+            "r1",
+            "--events-dir",
+            a.path().join("events").to_str().unwrap(),
+        ],
+        &[
+            "event",
+            "list",
+            "--run-id",
+            "r1",
+            "--events-dir",
+            a.path().join("events").to_str().unwrap(),
+        ],
+        "event list",
+    );
+    // Missing --type is the handler's error (exit 1), not clap's.
+    let o = lx(a.path(), &["event", "emit", "--run-id", "r1"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+}
+
+#[test]
+fn event_backfill_matches_ledger_backfill() {
+    let d = sandbox();
+    let (r, e) = (d.path().join("results"), d.path().join("events"));
+    std::fs::create_dir_all(&r).unwrap();
+    std::fs::create_dir_all(&e).unwrap();
+    let (r, e) = (r.to_str().unwrap(), e.to_str().unwrap());
+    same(
+        d.path(),
+        &["ledger", "backfill", "--results-dir", r, "--events-dir", e],
+        &["event", "backfill", "--results-dir", r, "--events-dir", e],
+        "event backfill",
+    );
+    assert!(out(&lx(
+        d.path(),
+        &["event", "backfill", "--results-dir", r, "--events-dir", e]
+    ))
+    .starts_with("Backfilled "));
+}
+
+#[test]
+fn notify_loop_flag_matches_notify_loop() {
+    let d = sandbox();
+    same(
+        d.path(),
+        &["notify-loop", "topic-loop", "hi there"],
+        &["notify", "--loop", "topic-loop", "hi there"],
+        "notify",
+    );
+    // No connector in the sandbox: nothing was sent, exit 1, as before.
+    let n = lx(d.path(), &["notify", "--loop", "topic-loop", "hi"]);
+    assert_eq!(n.status.code(), Some(1), "{}", err(&n));
+    // A text that starts with `-` passes through, with or without `--`.
+    for argv in [
+        vec!["notify", "--loop", "topic-loop", "-- dashed"],
+        vec!["notify", "--loop", "topic-loop", "--", "-dashed"],
+    ] {
+        let o = lx(d.path(), &argv);
+        assert!(
+            !err(&o).contains("unexpected argument"),
+            "{argv:?}: {}",
+            err(&o)
+        );
+    }
+}
+
+#[test]
+fn notify_help_and_dashed_text() {
+    let d = sandbox();
+    let o = lx(d.path(), &["notify", "--help"]);
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out(&o).starts_with("Usage: loopx notify"), "{}", out(&o));
+    assert!(
+        out(&o).contains("--urgent") && out(&o).contains("--"),
+        "{}",
+        out(&o)
+    );
+    // Held batch run: the same text whatever the message looks like.
+    for argv in [
+        vec!["notify", "--", "-starts with a dash"],
+        vec!["notify", "--urgent", "--bundle=b", "--", "--x"],
+        vec!["notify", "-x dash"],
+    ] {
+        let o = Command::new(env!("CARGO_BIN_EXE_loopx"))
+            .args(&argv)
+            .env("LOOP_ENGINEERING_HOME", d.path().join("loopx"))
+            .env("HOME", d.path().join("home"))
+            .env("LOOPX_ROOT", d.path().join("root"))
+            .env("LOOP_UPDATE_DIR", d.path().join("update"))
+            .env("LOOP_EVENTS_DIR", d.path().join("events"))
+            .env(loopx_core::slack_report::HOLD_ENV, "1")
+            .output()
+            .unwrap();
+        assert!(o.status.success(), "{argv:?}: {}", err(&o));
+        assert!(out(&o).starts_with("Held:"), "{argv:?}: {}", out(&o));
+    }
+    // Old `notify` with no text and no hold: its usage, exit 1.
+    let o = lx(d.path(), &["notify"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+}
+
+#[test]
+fn topic_seen_add_then_list() {
+    let d = sandbox();
+    let o = lx(
+        d.path(),
+        &[
+            "topic",
+            "seen",
+            "ai",
+            "--add",
+            "https://x.test/1",
+            "--title",
+            "A title",
+        ],
+    );
+    assert!(o.status.success(), "{}", err(&o));
+    assert_eq!(out(&o), "OK\n");
+    let l = lx(d.path(), &["topic", "seen", "ai"]);
+    assert!(out(&l).contains("https://x.test/1"), "{}", out(&l));
+    same(
+        d.path(),
+        &["topic", "seen", "get", "ai"],
+        &["topic", "seen", "ai"],
+        "topic seen",
+    );
+    same(
+        d.path(),
+        &["topic", "seen", "add", "ai", "https://x.test/2", "T2"],
+        &[
+            "topic",
+            "seen",
+            "ai",
+            "--add",
+            "https://x.test/2",
+            "--title",
+            "T2",
+        ],
+        "topic seen",
+    );
+    // An add with no title is the handler's usage error.
+    let o = lx(d.path(), &["topic", "seen", "ai", "--add", "u"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+}
+
+#[test]
+fn topic_list_get_report_match_old() {
+    let d = sandbox();
+    write(
+        d.path(),
+        "topics.json",
+        r#"{"topics": {"ai": {"description": "d"}}}"#,
+    );
+    same(
+        d.path(),
+        &["topic", "config", "names"],
+        &["topic", "list"],
+        "topic list",
+    );
+    same(
+        d.path(),
+        &["topic", "config", "topic", "ai"],
+        &["topic", "get", "ai"],
+        "topic get",
+    );
+    let o = lx(
+        d.path(),
+        &[
+            "topic",
+            "report",
+            "ai",
+            "{\"summary\": \"s\", \"items\": []}",
+        ],
+    );
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(out(&o).starts_with("Saved the ai briefing"), "{}", out(&o));
+    assert!(!err(&o).contains("is now"));
+}
+
+#[test]
+fn status_set_topic_writes_same_file_as_status_topic() {
+    let (a, b) = (sandbox(), sandbox());
+    let o = lx(
+        a.path(),
+        &[
+            "status",
+            "topic",
+            "ai",
+            "running",
+            "--current-step",
+            "reading",
+        ],
+    );
+    let n = lx(
+        b.path(),
+        &[
+            "status",
+            "set",
+            "running",
+            "--topic",
+            "ai",
+            "--current-step",
+            "reading",
+        ],
+    );
+    assert!(
+        o.status.success() && n.status.success(),
+        "{}{}",
+        err(&o),
+        err(&n)
+    );
+    assert!(err(&o).contains("is now 'status set'"), "{}", err(&o));
+    let (fa, fb) = (
+        files(&a.path().join("loopx")),
+        files(&b.path().join("loopx")),
+    );
+    assert!(fa.keys().any(|k| k.ends_with("status.json")), "{fa:?}");
+    assert_eq!(fa, fb);
+    // Plain loop status: `write` and `set` agree too.
+    let o = lx(
+        a.path(),
+        &["status", "write", "idle", "--loop", "x", "--exit-code", "3"],
+    );
+    let n = lx(
+        b.path(),
+        &["status", "set", "idle", "--loop", "x", "--exit-code", "3"],
+    );
+    assert_eq!(o.status.code(), n.status.code());
+    assert_eq!(
+        files(&a.path().join("loopx")),
+        files(&b.path().join("loopx"))
+    );
+    // A non-integer is the handler's error (exit 1).
+    let n = lx(b.path(), &["status", "set", "idle", "--pid", "abc"]);
+    assert_eq!(n.status.code(), Some(1), "{}", err(&n));
+}
+
+#[test]
+fn message_add_and_read_match_messages() {
+    let (a, b) = (sandbox(), sandbox());
+    let o = lx(a.path(), &["messages", "add", "user", "hello there"]);
+    let n = lx(b.path(), &["message", "add", "user", "-hello there"]);
+    assert!(
+        o.status.success() && n.status.success(),
+        "{}{}",
+        err(&o),
+        err(&n)
+    );
+    assert!(err(&o).contains("is now 'message add'"), "{}", err(&o));
+    let r = lx(a.path(), &["message", "read"]);
+    assert!(out(&r).contains("hello there"), "{}", out(&r));
+    let r = lx(b.path(), &["message", "read"]);
+    assert!(out(&r).contains("-hello there"), "{}", out(&r));
+}
+
+#[test]
+fn timer_remove_matches_timer_cancel() {
+    let d = sandbox();
+    same(
+        d.path(),
+        &["timer", "cancel", "nope"],
+        &["timer", "remove", "nope"],
+        "timer remove",
+    );
+    let o = lx(
+        d.path(),
+        &["timer", "add", "30m", "stretch", "legs", "--urgent"],
+    );
+    assert!(o.status.success(), "{}", err(&o));
+    assert!(
+        out(&o).contains("urgent reminder \"stretch legs\""),
+        "{}",
+        out(&o)
+    );
+    let l = lx(d.path(), &["timer", "list", "--json"]);
+    let id = json(&out(&l))[0]["id"].as_str().unwrap().to_string();
+    let r = lx(d.path(), &["timer", "remove", &id]);
+    assert_eq!(out(&r), format!("Cancelled {id}.\n"), "{}", err(&r));
+    assert_eq!(
+        out(&lx(d.path(), &["timer", "list"])),
+        "No timers are waiting.\n"
+    );
+}

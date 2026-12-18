@@ -21,7 +21,7 @@ fn dir_flag(argv: &[String]) -> Option<PathBuf> {
 
 pub fn run(args: &[String]) -> ExitCode {
     let Some(command) = args.first() else {
-        eprintln!("Usage: loopx events emit --type T --run-id R [...] | loopx events list (--date D | --run-id R) [...]");
+        eprintln!("Usage: loopx event emit --type T --run-id R [...] | loopx event list (--date D | --run-id R) [...]");
         return ExitCode::from(1);
     };
     let rest = &args[1..];
@@ -102,10 +102,10 @@ fn cmd_list(argv: &[String]) -> u8 {
     0
 }
 
-/// `loopx ledger backfill [--results-dir DIR] [--events-dir DIR]`.
+/// `loopx event backfill [--results-dir DIR] [--events-dir DIR]`.
 pub fn ledger(args: &[String]) -> ExitCode {
     if args.first().map(String::as_str) != Some("backfill") {
-        eprintln!("Usage: loopx ledger backfill [--results-dir DIR] [--events-dir DIR]");
+        eprintln!("Usage: loopx event backfill [--results-dir DIR] [--events-dir DIR]");
         return ExitCode::from(2);
     }
     let rest = &args[1..];

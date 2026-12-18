@@ -7,6 +7,7 @@
 //! [`HELP_GROUPS`] (each name with its `about`). Every other help page puts
 //! its `Usage:` line first.
 
+mod agent;
 mod forward;
 mod gitlab;
 mod loops;
@@ -123,7 +124,8 @@ pub enum Command {
     /// One home for every AI tool's instructions, skills, sessions and memory: status|link|unlink|here
     Shared(Rest),
     /// One-off timers (reminders and loop wake-ups): add|list|remove
-    Timer(Rest),
+    #[command(subcommand)]
+    Timer(agent::TimerCmd),
     /// Headless screenshot of a page (`[check|serve] ...`)
     Screenshot(Rest),
     /// GitLab plumbing: whoami|instances|projects|sync|cache
@@ -134,17 +136,22 @@ pub enum Command {
     #[command(subcommand)]
     Worktree(gitlab::WorktreeCmd),
     /// Per-issue task memory: list|get|add|setup|profile|graph|guide
-    Memory(Rest),
+    #[command(subcommand)]
+    Memory(agent::MemoryCmd),
     /// The event ledger: emit|list|backfill
-    Event(Rest),
+    #[command(subcommand)]
+    Event(agent::EventCmd),
     /// Post a message to the loop's connectors (`<text> [--loop NAME] [--bundle B] [--blocks JSON]`)
-    Notify(Rest),
+    Notify(agent::NotifyArgs),
     /// Topic monitor registry and dedup state: list|get|seen|report
-    Topic(Rest),
+    #[command(subcommand)]
+    Topic(agent::TopicCmd),
     /// Write run status files: `set <state> [--loop NAME|--topic NAME]`
-    Status(Rest),
+    #[command(subcommand)]
+    Status(agent::StatusCmd),
     /// The dashboard chat inbox: read|add
-    Message(Rest),
+    #[command(subcommand)]
+    Message(agent::MessageCmd),
 
     // ---- Hidden plumbing ----
     /// Queue every loop that is due and start the queue worker (`[status [--json]]`)
@@ -287,14 +294,14 @@ pub fn run(cli: Cli, legacy: Option<Vec<String>>) -> ExitCode {
         Command::Slack(r) => fwd(legacy, "slack", r),
         Command::Webhook(r) => fwd(legacy, "webhook", r),
         Command::Shared(r) => fwd(legacy, "shared", r),
-        Command::Timer(r) => fwd(legacy, "timer", r),
+        Command::Timer(c) => agent::run_timer(c),
         Command::Screenshot(r) => fwd(legacy, "screenshot", r),
-        Command::Memory(r) => fwd(legacy, "memory", r),
-        Command::Event(r) => fwd(legacy, "event", r),
-        Command::Notify(r) => fwd(legacy, "notify", r),
-        Command::Topic(r) => fwd(legacy, "topic", r),
-        Command::Status(r) => fwd(legacy, "status", r),
-        Command::Message(r) => fwd(legacy, "message", r),
+        Command::Memory(c) => agent::run_memory(c),
+        Command::Event(c) => agent::run_event(c),
+        Command::Notify(c) => agent::run_notify(c),
+        Command::Topic(c) => agent::run_topic(c),
+        Command::Status(c) => agent::run_status(c),
+        Command::Message(c) => agent::run_message(c),
         Command::Scheduler(r) => run_cmds::scheduler(&r.args),
         Command::QueueWorker => run_cmds::queue_worker(&[]),
         Command::McpLaunch(r) => mcp_cmd::launch(&r.args),
