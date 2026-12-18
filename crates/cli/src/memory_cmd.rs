@@ -1,4 +1,4 @@
-//! `loopx memory`: durable cross-run lessons per GitLab project, stored in the
+//! `loopx project lesson`: durable cross-run lessons per GitLab project, stored in the
 //! project's cache entry under `_memory.fix_learnings`.
 
 use loopx_core::gitlab_cache;
@@ -7,12 +7,27 @@ use serde_json::{json, Value};
 use std::process::ExitCode;
 
 const MEMORY_KEY: &str = "fix_learnings";
-const USAGE: &str = "Usage: loopx memory get <instance> <project_id>\n       loopx memory add <instance> <project_id> <lesson> [issue_iid] [tags_comma_separated]";
 
-pub fn run(args: &[String]) -> ExitCode {
-    match dispatch(args) {
-        Ok(out) => {
-            println!("{out}");
+/// `loopx project lesson list <project>`: the lessons as a JSON array.
+pub fn list(instance: &str, project_id: &str) -> ExitCode {
+    println!(
+        "{}",
+        pyjson::to_string_pretty(&Value::Array(learnings(instance, project_id)))
+    );
+    ExitCode::SUCCESS
+}
+
+/// `loopx project lesson add <project> <lesson> [--from-issue N] [--tags a,b]`.
+pub fn add(
+    instance: &str,
+    project_id: &str,
+    lesson: &str,
+    from_issue: Option<u64>,
+    tags: Option<&str>,
+) -> ExitCode {
+    match append(instance, project_id, lesson, from_issue, tags) {
+        Ok(()) => {
+            println!("OK");
             ExitCode::SUCCESS
         }
         Err(msg) => {
@@ -31,38 +46,26 @@ fn learnings(instance: &str, project_id: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-fn dispatch(args: &[String]) -> Result<String, String> {
-    let Some(command) = args.first() else {
-        return Err(USAGE.to_string());
-    };
-    match (command.as_str(), &args[1..]) {
-        ("get", [instance, project_id, ..]) => Ok(pyjson::to_string_pretty(&Value::Array(
-            learnings(instance, project_id),
-        ))),
-        ("add", [instance, project_id, lesson, rest @ ..]) => {
-            add(instance, project_id, lesson, rest)?;
-            Ok("OK".to_string())
-        }
-        ("get" | "add", _) => Err(USAGE.to_string()),
-        (other, _) => Err(format!("Unknown command: {other}")),
-    }
-}
-
-fn add(instance: &str, project_id: &str, lesson: &str, rest: &[String]) -> Result<(), String> {
-    let non_empty = |i: usize| rest.get(i).filter(|s| !s.is_empty());
+fn entry(lesson: &str, from_issue: Option<u64>, tags: Option<&str>) -> Value {
     let mut entry = json!({ "lesson": lesson });
-    if let Some(iid) = non_empty(0) {
-        let iid: i64 = iid
-            .trim()
-            .parse()
-            .map_err(|_| format!("invalid issue_iid: {iid:?} (expected an integer)"))?;
+    if let Some(iid) = from_issue {
         entry["issue_iid"] = json!(iid);
     }
-    if let Some(tags) = non_empty(1) {
+    if let Some(tags) = tags.filter(|t| !t.is_empty()) {
         entry["tags"] = json!(tags.split(',').collect::<Vec<_>>());
     }
+    entry
+}
+
+fn append(
+    instance: &str,
+    project_id: &str,
+    lesson: &str,
+    from_issue: Option<u64>,
+    tags: Option<&str>,
+) -> Result<(), String> {
     let mut all = learnings(instance, project_id);
-    all.push(entry);
+    all.push(entry(lesson, from_issue, tags));
     gitlab_cache::annotate_project(instance, project_id, MEMORY_KEY, Value::Array(all))
         .map_err(|e| e.to_string())
 }
@@ -72,13 +75,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_non_integer_issue_iid_before_writing() {
-        let err = add("i", "p", "x", &["abc".to_string()]).unwrap_err();
-        assert!(err.contains("invalid issue_iid"));
-    }
-
-    #[test]
-    fn get_without_args_is_usage() {
-        assert_eq!(dispatch(&["get".into()]).unwrap_err(), USAGE);
+    fn entry_keeps_the_old_shape() {
+        assert_eq!(
+            entry("x", Some(7), Some("a,b")),
+            json!({"lesson": "x", "issue_iid": 7, "tags": ["a", "b"]})
+        );
+        assert_eq!(entry("x", None, Some("")), json!({"lesson": "x"}));
     }
 }

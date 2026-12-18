@@ -1,5 +1,5 @@
-//! CLIs for the accounting/policy/memory slice: `risk` (bin/risk.py), `cost`
-//! (bin/cost.py), `learning` (bin/learning.py), `memory-store`
+//! CLIs for the accounting/policy/memory slice: `issue risk` (bin/risk.py), `_cost`
+//! and `report cost` (bin/cost.py), `report learning` (bin/learning.py), `memory-store`
 //! (bin/memory_store.py) and `notify-loop` (bin/notify.py).
 
 use chrono::{Duration, Utc};
@@ -21,8 +21,8 @@ fn parse_flag<'a>(argv: &'a [String], name: &str) -> Option<&'a str> {
 }
 
 /// `--days N` -> (since, until) UTC dates, like Python.
-fn days_window(argv: &[String], who: &str) -> Result<(Option<String>, Option<String>), String> {
-    let Some(raw) = parse_flag(argv, "--days") else {
+fn days_window(days: Option<&str>, who: &str) -> Result<(Option<String>, Option<String>), String> {
+    let Some(raw) = days else {
         return Ok((None, None));
     };
     let days: i64 = raw
@@ -34,8 +34,9 @@ fn days_window(argv: &[String], who: &str) -> Result<(Option<String>, Option<Str
     Ok((Some(since.to_string()), Some(until.to_string())))
 }
 
-fn events_dir_flag(argv: &[String], who: &str) -> Result<Option<PathBuf>, String> {
-    match parse_flag(argv, "--events-dir").filter(|s| !s.is_empty()) {
+/// `--events-dir DIR`: empty means unset; a missing directory is an error.
+fn events_dir_flag(raw: Option<&str>, who: &str) -> Result<Option<PathBuf>, String> {
+    match raw.filter(|s| !s.is_empty()) {
         None => Ok(None),
         Some(raw) if !Path::new(raw).exists() => {
             Err(format!("{who}: --events-dir {raw} does not exist"))
@@ -94,32 +95,35 @@ pub fn cost(args: &[String]) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        "report" => {
-            let (since, until) = match days_window(argv, "report") {
-                Ok(w) => w,
-                Err(m) => return fail(&m),
-            };
-            let dir = match events_dir_flag(argv, "report") {
-                Ok(d) => d,
-                Err(m) => return fail(&m),
-            };
-            let report =
-                cost::build_cost_report(dir.as_deref(), since.as_deref(), until.as_deref(), None);
-            println!("{}", cost::format_cost_report(&report));
-            ExitCode::SUCCESS
-        }
+        "report" => cost_report(parse_flag(argv, "--days"), parse_flag(argv, "--events-dir")),
         other => fail(&format!(
             "Usage: unknown command '{other}' (expected extract-result-text|usage-json|report)"
         )),
     }
 }
 
-pub fn learning(args: &[String]) -> ExitCode {
-    let (since, until) = match days_window(args, "learning") {
+/// `loopx report cost [--days N] [--events-dir DIR]`.
+pub fn cost_report(days: Option<&str>, events_dir: Option<&str>) -> ExitCode {
+    let (since, until) = match days_window(days, "report") {
         Ok(w) => w,
         Err(m) => return fail(&m),
     };
-    let dir = match events_dir_flag(args, "learning") {
+    let dir = match events_dir_flag(events_dir, "report") {
+        Ok(d) => d,
+        Err(m) => return fail(&m),
+    };
+    let report = cost::build_cost_report(dir.as_deref(), since.as_deref(), until.as_deref(), None);
+    println!("{}", cost::format_cost_report(&report));
+    ExitCode::SUCCESS
+}
+
+/// `loopx report learning [--days N] [--project P] [--events-dir DIR]`.
+pub fn learning(days: Option<&str>, project: Option<&str>, events_dir: Option<&str>) -> ExitCode {
+    let (since, until) = match days_window(days, "learning") {
+        Ok(w) => w,
+        Err(m) => return fail(&m),
+    };
+    let dir = match events_dir_flag(events_dir, "learning") {
         Ok(d) => d,
         Err(m) => return fail(&m),
     };
@@ -127,7 +131,7 @@ pub fn learning(args: &[String]) -> ExitCode {
         dir.as_deref(),
         since.as_deref(),
         until.as_deref(),
-        parse_flag(args, "--project"),
+        project,
         None,
     );
     println!("{}", learning::format_learning_report(&report));

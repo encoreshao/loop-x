@@ -5,32 +5,39 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "Usage: loopx config <aliases|local-paths|worktree-root|assignee|instance>\n       loopx config project <alias>\n       loopx config command-hints <alias>";
-
-pub fn run(args: &[String]) -> ExitCode {
-    let Some(command) = args.first() else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(1);
-    };
-    match dispatch(command, &args[1..]) {
+/// Print one `projects.json` reading: `aliases`, `local-paths`, `worktree-root`,
+/// `assignee`, `instance`, or `project`/`command-hints` with the alias in `rest`.
+/// What `loopx project list|get|hints` and `loopx config get <key>` run.
+pub fn run(command: &str, rest: &[String]) -> ExitCode {
+    match dispatch(command, rest) {
         Ok(out) => {
             println!("{out}");
             ExitCode::SUCCESS
         }
-        Err(Failure::Usage(msg)) => {
-            eprintln!("{msg}");
-            ExitCode::from(1)
-        }
-        Err(Failure::Config(e)) => {
-            eprintln!("{e}");
+        Err(e) => {
+            eprintln!("{}", e.message());
             ExitCode::from(1)
         }
     }
 }
 
+/// The text [`run`] would print for a no-argument reading, or its error.
+pub fn value(command: &str) -> Result<String, String> {
+    dispatch(command, &[]).map_err(|e| e.message())
+}
+
 enum Failure {
     Usage(String),
     Config(ConfigError),
+}
+
+impl Failure {
+    fn message(&self) -> String {
+        match self {
+            Failure::Usage(msg) => msg.clone(),
+            Failure::Config(e) => e.to_string(),
+        }
+    }
 }
 
 impl From<ConfigError> for Failure {
