@@ -3,9 +3,8 @@ import Foundation
 /// The page shown until a backend answers. Light and dark share one stacked layout: the LoopX mark
 /// large over a soft halo, the name under it, one gradient tagline, then a thin progress bar and the
 /// status line; only the version sits in the footer.
-/// Light is a pale backdrop with its own crisper, deeper-coloured mark, since the glow mark's soft
-/// edges blur on white; dark is the glow
-/// stage, a violet halo breathing and a light sheen passing over the mark only. A failure swaps
+/// Light is the app icon tile (the glow mark's soft edges blur on white) over a slowly drifting
+/// pastel aurora in the mark's colours; dark is the glow stage, a violet halo breathing and a light sheen passing over the mark only. A failure swaps
 /// the bar for the reason and a Try again button.
 /// Under Reduce Motion the entrance, halo and sheen are off; the bar keeps moving, since its motion
 /// is the sign that startup is still going.
@@ -17,7 +16,7 @@ public enum StartScreen {
     public static let tagline = "Autonomous agents, human in the loop."
 
     /// `mark` is the brand mark image's URL (a data URL); empty shows no mark. `markLight` is the
-    /// light-appearance mark; empty uses `mark` in both. `name` is the brand name's markup (the name
+    /// light-appearance mark (the app icon tile); empty uses `mark` in both. `name` is the brand name's markup (the name
     /// images); empty falls back to the plain text "LoopX".
     public static func html(_ text: String, failed: Bool, version: String = "", mark: String = "", markLight: String = "", name: String = "") -> String {
         func escape(_ t: String) -> String {
@@ -44,7 +43,12 @@ public enum StartScreen {
         @media(prefers-color-scheme:dark){:root{--fg:#f5f5f7;--sub:rgba(245,245,247,.55);--accent:#a78bfa;--track:rgba(255,255,255,.1);--err:#ff6b5e;
         --grad:linear-gradient(90deg,#ff6fa3,#d77ad0 45%,#ffb36b);
         --halo:radial-gradient(circle,rgba(150,90,255,.45),rgba(255,70,140,.16) 45%,transparent 70%)}}
-        html{background:radial-gradient(ellipse at 50% 40%,#ffffff 0%,#f5f5f7 55%,#e9e9ee 100%) fixed,#f5f5f7}
+        html{background:radial-gradient(ellipse at 50% 40%,#ffffff 0%,#f7f6fb 55%,#eeecf4 100%) fixed,#f7f6fb}
+        .aurora{position:fixed;inset:-15%;z-index:-1;pointer-events:none;filter:blur(48px);
+        background:radial-gradient(34% 30% at 26% 28%,rgba(34,211,238,.3),transparent 70%),
+        radial-gradient(36% 32% at 76% 24%,rgba(224,63,184,.26),transparent 70%),
+        radial-gradient(40% 34% at 72% 78%,rgba(240,149,79,.24),transparent 70%),
+        radial-gradient(38% 34% at 24% 76%,rgba(139,92,246,.28),transparent 70%)}
         @media(prefers-color-scheme:dark){html{background:radial-gradient(ellipse at 50% 40%,#1d1640 0%,#0d0b1e 60%,#08070f 100%) fixed,#08070f}}
         html,body{height:100%;margin:0;overflow:hidden}
         body{font:13px -apple-system,system-ui;color:var(--sub);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;text-align:center;padding:0 24px 24px;box-sizing:border-box}
@@ -64,6 +68,7 @@ public enum StartScreen {
         .retry:hover{filter:brightness(1.08)}
         footer{position:fixed;bottom:16px;left:0;right:0;font-size:11.5px;color:var(--sub);opacity:.7}
         @media(prefers-color-scheme:dark){
+        .aurora{display:none}
         .mark.on-light{display:none}.mark.on-dark{display:block}
         .halo{inset:-30%;opacity:1}
         .sheen{display:block;position:absolute;inset:0;mix-blend-mode:overlay;background:linear-gradient(105deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%) no-repeat;background-size:250% 100%;background-position:150% 0;
@@ -74,12 +79,14 @@ public enum StartScreen {
         h1{animation:enter .5s cubic-bezier(.22,1,.36,1) .1s both}
         .tag{animation:enter .5s cubic-bezier(.22,1,.36,1) .2s both}
         .halo{animation:breathe 3.6s ease-in-out infinite}
-        .sheen{animation:sheen 3.2s ease-in-out .6s infinite}}
+        .sheen{animation:sheen 3.2s ease-in-out .6s infinite}
+        .aurora{animation:drift 16s ease-in-out infinite alternate}}
         @keyframes enter{from{opacity:0;transform:scale(.96)}}
         @keyframes slide{to{left:100%}}
+        @keyframes drift{to{transform:translate3d(3%,-2%,0) rotate(8deg) scale(1.06)}}
         @keyframes breathe{50%{opacity:1;transform:scale(1.08)}}
         @keyframes sheen{0%{background-position:150% 0}55%,100%{background-position:-50% 0}}
-        </style></head><body><div class='\(TitlebarChrome.dragStripClass)'></div>
+        </style></head><body><div class='\(TitlebarChrome.dragStripClass)'></div><i class='aurora'></i>
         \(markHTML)<h1>\(name.isEmpty ? "LoopX" : name)</h1>
         <p class='tag'>\(tagline)</p>
         \(status)

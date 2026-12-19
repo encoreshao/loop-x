@@ -94,7 +94,7 @@ START="$BRAND/start"
 mkdir -p "$START"
 # The mark master holds only about 450px of real detail, so the start screen shows it at 220pt (these
 # are 2x) and adds no sharpening, which only turns its blur into jagged halos. On a light background
-# trim the faintest glow and deepen the colour, since pale glow on white is only haze.
+# it shows the app icon tile instead, since pale glow on white is only haze.
 plain() {
   magick "$1" -background none -filter Lanczos -resize "$2" -strip "PNG32:$3"
 }
@@ -104,7 +104,7 @@ on_light() {
 }
 plain "$BRAND/mark.png" 440x "$START/mark.png"
 plain "$BRAND/name.png" 360x "$START/name.png"
-on_light "$BRAND/mark.png" 440x "$START/mark-light.png"
+plain "$TMP/icon-tile.png" 440x "$START/mark-light.png"
 on_light "$BRAND/name-light.png" 360x "$START/name-light.png"
 
 echo "==> rendered app-icon.png, AppIcon.iconset ($(ls "$ICONSET" | wc -l | tr -d ' ') sizes), favicon.ico, the dashboard's /brand images and the start screen's images"

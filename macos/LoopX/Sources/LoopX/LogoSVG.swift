@@ -8,7 +8,7 @@ enum LogoSVG {
     /// The brand mark as a data URL: the start screen shows it and masks its sheen to its shape.
     static let mark: String = dataURL("brand-mark") ?? ""
 
-    /// The mark redrawn for light backgrounds: tighter glow and deeper colour, so it stays sharp on white.
+    /// The app icon tile, the mark for light backgrounds, where the bare glow mark washes out.
     static let markLight: String = dataURL("brand-mark-light") ?? ""
 
     /// The "LoopX" name images: ink lettering for the light appearance, white for the dark one.

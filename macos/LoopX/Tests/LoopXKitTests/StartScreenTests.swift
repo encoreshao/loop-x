@@ -111,7 +111,7 @@ import Testing
         }
     }
 
-    @Test func lightModeShowsItsOwnCrispMarkAndDarkKeepsTheGlowMark() {
+    @Test func lightModeShowsTheAppIconTileAndDarkKeepsTheGlowMark() {
         let light = "data:image/png;base64,LL"
         let h = StartScreen.html("Starting…", failed: false, mark: Self.mark, markLight: light)
         #expect(h.contains("<img class='mark on-light' src='\(light)'"))
@@ -120,6 +120,16 @@ import Testing
         #expect(h.contains("--m:url('\(Self.mark)')") && !h.contains("--m:url('\(light)')"))
         let dark = h.components(separatedBy: "@media(prefers-color-scheme:dark){").dropFirst().joined()
         #expect(dark.contains(".mark.on-light{display:none}") && dark.contains(".mark.on-dark{display:block}"))
+    }
+
+    @Test func theAuroraIsLightOnlyAndDriftsOnlyWithMotionAllowed() {
+        let h = html()
+        #expect(h.contains("<i class='aurora'></i>"))
+        let dark = h.components(separatedBy: "@media(prefers-color-scheme:dark){").dropFirst().joined()
+        #expect(dark.contains(".aurora{display:none}"))
+        let motion = h.components(separatedBy: "@media(prefers-reduced-motion:no-preference){")[1]
+        #expect(motion.contains(".aurora{animation:drift"))
+        #expect(!h.components(separatedBy: "\n.aurora{")[1].components(separatedBy: "}")[0].contains("animation"))
     }
 
     @Test func neitherMarkIsBlurredByFilters() {
