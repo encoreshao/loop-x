@@ -13,7 +13,7 @@
 )]
 
 use crate::connectors::http::quote;
-use crate::connectors::{ApiOpts, Connector, ConnectorSource, Field};
+use crate::connectors::{ApiOpts, Connector, ConnectorError, ConnectorSource, Field};
 use crate::loopkit::{self, LoopContext, LoopPlugin, Outcome, PluginError, Status, WorkItem};
 use crate::loops_config::{py_str, py_truthy};
 use crate::seen_store::{parse_iso, py_isoformat};
@@ -323,6 +323,7 @@ impl CalendarPrep {
                         WorkItem::new(key, title, payload).with_url(loopkit::chat_url(&file_url)),
                     );
                 }
+                Err(ConnectorError::Message(m)) => failed = loopkit::chat_text(&m, 200),
                 Err(e) => failed = e.class_name(),
             }
         }
@@ -1648,6 +1649,11 @@ mod tests {
                 .lock()
                 .unwrap()
                 .push(format!("doc:{id}"));
+            if self.fail && id.ends_with("expired") {
+                return Err(ConnectorError::msg(
+                    "Google sign-in expired or was revoked - click Reconnect",
+                ));
+            }
             if self.fail {
                 return Err(ConnectorError::Other {
                     class: "PermissionError".into(),
@@ -2696,6 +2702,21 @@ mod tests {
             assert!(logs.contains(want), "{logs}");
             assert!(!logs.contains("403"), "{logs}");
         }
+    }
+
+    #[test]
+    fn a_dead_docs_sign_in_is_logged_with_its_reconnect_message() {
+        let h = harness(Opts {
+            docs: Some(true),
+            ..one_cal(vec![finished("expired", -90)])
+        });
+        let (c, logs) = ctx_with(json!({}));
+        assert!(notes_items(&h.plugin.discover(&c).unwrap()).is_empty());
+        let logs = logs.lock().unwrap().join("\n");
+        assert!(
+            logs.contains("unreadable: Google sign-in expired or was revoked - click Reconnect"),
+            "{logs}"
+        );
     }
 
     #[test]
