@@ -235,6 +235,7 @@ impl CalendarPrep {
 
     /// Append the Gemini summary to the meeting's own notes (the dashboard's
     /// `meeting-notes.json`, beside the briefs), below anything the user wrote.
+    /// The Doc link stays out of the editable text; the dashboard shows it from the content record.
     fn add_to_meeting_notes(
         &self,
         ctx: &LoopContext,
@@ -399,10 +400,10 @@ impl CalendarPrep {
         if !names.is_empty() {
             md.push_str(&format!("Attendees: {}\n\n", names.join(", ")));
         }
-        let mut body = String::new();
         if !item.url.is_empty() {
-            body.push_str(&format!("[Gemini notes]({})\n\n", item.url));
+            md.push_str(&format!("[Gemini notes]({})\n\n", item.url));
         }
+        let mut body = String::new();
         if !summary.is_empty() {
             body.push_str(&format!("{summary}\n\n"));
         }
@@ -425,12 +426,14 @@ impl CalendarPrep {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
         std::fs::write(&path, md.trim_end().to_string() + "\n").map_err(io)?;
-        self.add_to_meeting_notes(
-            ctx,
-            &item.key.replacen("notes:", "cal:", 1),
-            body.trim_end(),
-        )
-        .map_err(io)?;
+        if !body.trim().is_empty() {
+            self.add_to_meeting_notes(
+                ctx,
+                &item.key.replacen("notes:", "cal:", 1),
+                body.trim_end(),
+            )
+            .map_err(io)?;
+        }
         let follow_ups: Vec<&String> = actions.iter().chain(&questions).take(MAX_ENTRIES).collect();
         self.save_series(
             ctx,
@@ -2830,7 +2833,8 @@ mod tests {
             .as_str()
             .unwrap();
         assert!(
-            meeting.starts_with("[Gemini notes](https://docs.google.com/document/d/doc-done/edit)\n\nAgreed to ship on Friday.")
+            meeting.starts_with("Agreed to ship on Friday.")
+                && !meeting.contains("docs.google.com")
                 && meeting.contains("## Action items")
                 && !meeting.contains("# Sync"),
             "{meeting}"
@@ -2863,9 +2867,19 @@ mod tests {
             notes[&key]["text"]
                 .as_str()
                 .unwrap()
-                .starts_with("Mine\n\n[Gemini notes]("),
+                .starts_with("Mine\n\nAgreed to ship on Friday."),
             "{notes}"
         );
+    }
+
+    #[test]
+    fn notes_without_a_summary_leave_the_meeting_notes_alone() {
+        let h = harness(one_cal(vec![finished("done", -90)]));
+        let item = discover(&h, json!({})).remove(0);
+        h.plugin
+            .after_item(&item, &json!({"summary": ""}), &ctx())
+            .unwrap();
+        assert!(!h.dir.path().join("meeting-notes.json").exists());
     }
 
     #[test]

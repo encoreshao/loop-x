@@ -52,8 +52,35 @@ fn notes_text(notes: &Map<String, Value>, key: &str) -> String {
     notes.get(key).map(|n| gs(n, "text", "")).filter(|t| !t.trim().is_empty()).unwrap_or_default()
 }
 
-/// The icon button that opens one meeting's notes in the side sheet.
-fn meeting_notes_button(ctx: &UiCtx, notes: &Map<String, Value>, key: &str, view: &str) -> String {
+/// Gemini notes Doc of each finished meeting, by meeting key, from the
+/// Content records Meeting Prep keeps for them.
+fn gemini_links(records: &[Value]) -> std::collections::HashMap<String, String> {
+    records
+        .iter()
+        .filter_map(|r| {
+            let (key, url) = (gs(r, "item_key", ""), gs(r, "url", ""));
+            (key.starts_with("notes:") && is_http(&url)).then(|| (key.replacen("notes:", "cal:", 1), url))
+        })
+        .collect()
+}
+
+fn gemini_button(ctx: &UiCtx, url: &str) -> String {
+    let label = h(&ctx.t("Gemini notes"));
+    format!(
+        "<a class='meeting-notes-btn meeting-gemini-btn' href='{}' target='_blank' rel='noopener' title='{label}' aria-label='{label}'>{}</a>",
+        h(url),
+        crate::ui::icons::icon("open_in_new")
+    )
+}
+
+/// The icon buttons of one meeting: its Gemini notes Doc, if any, and its notes in the side sheet.
+fn meeting_notes_button(
+    ctx: &UiCtx,
+    notes: &Map<String, Value>,
+    links: &std::collections::HashMap<String, String>,
+    key: &str,
+    view: &str,
+) -> String {
     if key.is_empty() {
         return String::new();
     }
@@ -64,7 +91,8 @@ fn meeting_notes_button(ctx: &UiCtx, notes: &Map<String, Value>, key: &str, view
         ("edit_note", ctx.t("Add notes"), "")
     };
     format!(
-        "<a class='meeting-notes-btn{class}' href='{}' title='{label}' aria-label='{label}'>{}</a>",
+        "{}<a class='meeting-notes-btn{class}' href='{}' title='{label}' aria-label='{label}'>{}</a>",
+        links.get(key).map(|u| gemini_button(ctx, u)).unwrap_or_default(),
         h(&notes_url(view, key, !has)),
         crate::ui::icons::icon(icon),
         label = h(&label)
@@ -119,6 +147,10 @@ fn meeting_notes_sheet(ctx: &UiCtx, view: &str) -> String {
         )
     };
     let close = icon_link(&close_href, "close", &ctx.t("Close"));
+    let gemini = gemini_links(&loopx_core::content_archive::load(&output_dir(ctx.state, MEETING_LOOP).join("content.json")))
+        .get(key)
+        .map(|u| gemini_button(ctx, u))
+        .unwrap_or_default();
     let (actions, body, hold) = if editing {
         let cancel = if text.is_empty() { close_href.clone() } else { notes_url(view, key, false) };
         (
@@ -155,7 +187,7 @@ fn meeting_notes_sheet(ctx: &UiCtx, view: &str) -> String {
         "<a class='ny-sheet-backdrop' href='{back}' aria-label='{close_label}' tabindex='-1'></a>\
 <aside class='ny-sheet meeting-notes-sheet' role='dialog' aria-modal='true' aria-labelledby='meeting-notes-title'{hold}>\
 <header class='ny-sheet-head'><div><h2 id='meeting-notes-title'>{}</h2><p class='muted'>{}</p></div>\
-<div class='meeting-notes-actions'>{actions}</div></header>{body}</aside>\
+<div class='meeting-notes-actions'>{gemini}{actions}</div></header>{body}</aside>\
 <script>document.addEventListener('keydown',function(e){{if(e.key==='Escape')location.href='{back}';}});</script>",
         h(&title),
         h(&when),
@@ -470,6 +502,7 @@ fn meetings_today_card(ctx: &UiCtx, name: &str) -> String {
     }
     let briefs = read_json_obj(&dir.join("briefs.json")).unwrap_or_default();
     let notes = read_json_obj(&meeting_notes_path(ctx.state)).unwrap_or_default();
+    let links = gemini_links(&loopx_core::content_archive::load(&dir.join("content.json")));
     let mut rows = String::new();
     for (m, start) in &meetings {
         let end = m.get("end").and_then(|e| aware(&py_str(e)));
@@ -536,7 +569,7 @@ fn meetings_today_card(ctx: &UiCtx, name: &str) -> String {
             h(&when),
             h(&brief_label),
             h(&label),
-            meeting_notes_button(ctx, &notes, &key, "live")
+            meeting_notes_button(ctx, &notes, &links, &key, "live")
         ));
     }
     let note = match updated {
@@ -597,7 +630,12 @@ fn linked(items: Option<&Value>, text_key: &str, url_key: &str) -> Vec<Entry> {
         .collect()
 }
 
-fn content_record_html(ctx: &UiCtx, record: &Value, notes: Option<&Map<String, Value>>) -> String {
+fn content_record_html(
+    ctx: &UiCtx,
+    record: &Value,
+    notes: Option<&Map<String, Value>>,
+    links: &std::collections::HashMap<String, String>,
+) -> String {
     let empty = Value::Object(Map::new());
     let data = match record.get("data") {
         Some(d) if d.is_object() => d,
@@ -682,7 +720,7 @@ fn content_record_html(ctx: &UiCtx, record: &Value, notes: Option<&Map<String, V
         parts.push(text_p(field_str(record, "summary")));
     }
     let notes_btn = match notes.filter(|_| brief.is_some()) {
-        Some(notes) => meeting_notes_button(ctx, notes, &gs(record, "item_key", ""), "content"),
+        Some(notes) => meeting_notes_button(ctx, notes, links, &gs(record, "item_key", ""), "content"),
         None => String::new(),
     };
     format!(
@@ -704,11 +742,12 @@ fn content_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> Strin
         )
     } else {
         let notes = (name == MEETING_LOOP).then(|| read_json_obj(&meeting_notes_path(ctx.state)).unwrap_or_default());
+        let links = gemini_links(&records);
         // A meeting's Gemini summary lives in that meeting's notes, not in a row of its own.
         records
             .iter()
             .filter(|r| !gs(r, "item_key", "").starts_with("notes:"))
-            .map(|r| content_record_html(ctx, r, notes.as_ref()))
+            .map(|r| content_record_html(ctx, r, notes.as_ref(), &links))
             .collect()
     };
     format!("{}{inner}", flash_html(flash, ok))
@@ -2324,17 +2363,22 @@ mod meeting_notes_tests {
     }
 
     #[test]
-    fn gemini_notes_records_stay_out_of_the_content_list() {
+    fn gemini_notes_become_a_link_on_the_meeting_not_a_row() {
         let (_d, st) = fixture();
         std::fs::write(
             output_dir(&st, MEETING_LOOP).join("content.json"),
             json!([{"item_key": KEY, "label": "Sync", "data": {"brief": {"summary": "Past brief"}}},
-                   {"item_key": "notes:a:ev1:x", "label": "Sync", "summary": "meeting notes saved", "data": {"label": "Sync"}}])
+                   {"item_key": "notes:a:ev1:2026-01-01T10:00:00+00:00", "label": "Sync", "summary": "meeting notes saved",
+                    "url": "https://docs.google.com/document/d/g", "data": {"label": "Sync"}}])
             .to_string(),
         )
         .unwrap();
         let html = page(&st, "/loops/meeting-prep-loop?view=content");
         assert!(html.contains("Past brief") && !html.contains("meeting notes saved"), "{html}");
+        let gemini = "<a class='meeting-notes-btn meeting-gemini-btn' href='https://docs.google.com/document/d/g'";
+        assert!(html.contains(gemini), "{html}");
+        assert!(page(&st, "/loops/meeting-prep-loop").contains(gemini));
+        assert!(page(&st, &format!("/loops/meeting-prep-loop?notes={}&edit=1", pyfmt::quote(KEY, ""))).contains(gemini));
     }
 
     #[test]

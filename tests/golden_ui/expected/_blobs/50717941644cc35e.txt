@@ -1969,6 +1969,7 @@ ul.plain li { font-size: 0.9rem; }
 .meeting-notes-btn:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); }
 .meeting-notes-btn.has-notes { color: var(--md-primary); }
 .section-header .meeting-notes-btn { margin-left: auto; }
+.section-header .meeting-gemini-btn + .meeting-notes-btn { margin-left: 0; }
 .ny-sheet-head > .meeting-notes-actions { flex: 0 0 auto; display: flex; align-items: center; gap: 0.25rem; }
 .meeting-notes-actions form { margin: 0; }
 .meeting-notes-actions button.ny-sheet-close { border: none; background: none; cursor: pointer; padding: 0; }

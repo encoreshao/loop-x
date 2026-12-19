@@ -73,10 +73,10 @@ yesterday when the window does):
 - Saved as Markdown in
   `outputs/loops/meeting-prep-loop/notes/<local date>-<title>-<key hash>.md`
   (gitignored). That file marks the meeting done, so its Doc is never read again.
-- The same summary, with a link to the Gemini Doc, is appended to the meeting's
-  own notes (`meeting-notes.json`, key `cal:...`) below anything you wrote, so
-  it opens from the meeting's notes button. The Content tab shows no separate
-  row for it.
+- The same summary (not the link) is appended to the meeting's own notes
+  (`meeting-notes.json`, key `cal:...`) below anything you wrote; an empty
+  summary adds nothing. The Content tab shows no separate row for it: the
+  meeting gets a button to the Gemini Doc, from the notes item's Content record.
 - The summary and the first 5 action items and open questions replace the
   series' `last_time` in `series.json`, so the next brief of a recurring
   meeting follows up on what the meeting actually decided.
