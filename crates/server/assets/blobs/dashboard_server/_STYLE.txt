@@ -1063,6 +1063,7 @@ html .chat-page.is-empty .activity-composer {
   position: relative;
   left: auto;
   right: auto;
+  bottom: auto;
   z-index: 1;
   width: 100%;
   max-width: calc(var(--chat-width) + 2.5rem);
