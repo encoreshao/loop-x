@@ -13,7 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
-- Meeting Prep summarises the Gemini notes of each finished meeting: once "Notes by Gemini" is attached to the event, it reads the Doc through a Google Docs connector and saves the summary, decisions, action items and open questions as Markdown under `outputs/loops/meeting-prep-loop/notes/`. The next brief of a recurring meeting follows up on those action items. New setting `notes_window_hours` (default 6; 0 turns it off).
+- Meeting Prep summarises the Gemini notes of each finished meeting: once "Notes by Gemini" is attached to the event, it reads the Doc through a Google Docs connector and saves the summary, decisions, action items and open questions as Markdown under `outputs/loops/meeting-prep-loop/notes/`. The summary and a link to the Gemini Doc are added to that meeting's notes (its notes button on the Live and Content tabs) instead of a separate row. The next brief of a recurring meeting follows up on those action items. New setting `notes_window_hours` (default 6; 0 turns it off).
 
 ### Changed
 

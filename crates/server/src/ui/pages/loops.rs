@@ -704,7 +704,12 @@ fn content_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> Strin
         )
     } else {
         let notes = (name == MEETING_LOOP).then(|| read_json_obj(&meeting_notes_path(ctx.state)).unwrap_or_default());
-        records.iter().map(|r| content_record_html(ctx, r, notes.as_ref())).collect()
+        // A meeting's Gemini summary lives in that meeting's notes, not in a row of its own.
+        records
+            .iter()
+            .filter(|r| !gs(r, "item_key", "").starts_with("notes:"))
+            .map(|r| content_record_html(ctx, r, notes.as_ref()))
+            .collect()
     };
     format!("{}{inner}", flash_html(flash, ok))
 }
@@ -2316,6 +2321,20 @@ mod meeting_notes_tests {
         assert!(r.header("Location").unwrap().starts_with("/loops/meeting-prep-loop?flash="));
         assert!(!read_json_obj(&meeting_notes_path(&st)).unwrap().contains_key(KEY));
         assert!(!page(&st, "/loops/meeting-prep-loop?notes=cal:unknown").contains("meeting-notes-sheet"));
+    }
+
+    #[test]
+    fn gemini_notes_records_stay_out_of_the_content_list() {
+        let (_d, st) = fixture();
+        std::fs::write(
+            output_dir(&st, MEETING_LOOP).join("content.json"),
+            json!([{"item_key": KEY, "label": "Sync", "data": {"brief": {"summary": "Past brief"}}},
+                   {"item_key": "notes:a:ev1:x", "label": "Sync", "summary": "meeting notes saved", "data": {"label": "Sync"}}])
+            .to_string(),
+        )
+        .unwrap();
+        let html = page(&st, "/loops/meeting-prep-loop?view=content");
+        assert!(html.contains("Past brief") && !html.contains("meeting notes saved"), "{html}");
     }
 
     #[test]

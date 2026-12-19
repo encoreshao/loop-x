@@ -233,6 +233,32 @@ impl CalendarPrep {
         }
     }
 
+    /// Append the Gemini summary to the meeting's own notes (the dashboard's
+    /// `meeting-notes.json`, beside the briefs), below anything the user wrote.
+    fn add_to_meeting_notes(
+        &self,
+        ctx: &LoopContext,
+        key: &str,
+        text: &str,
+    ) -> std::io::Result<()> {
+        let path = self.briefs_file(ctx).with_file_name("meeting-notes.json");
+        let mut notes = read_json(&path);
+        let mine = notes
+            .get(key)
+            .map(|n| field_text(n, "text"))
+            .unwrap_or_default();
+        let text = if mine.trim().is_empty() {
+            text.to_string()
+        } else {
+            format!("{}\n\n{text}", mine.trim_end())
+        };
+        notes.insert(
+            key.to_string(),
+            json!({"text": text, "updated_at": ctx.now.to_rfc3339()}),
+        );
+        write_json_atomic(&path, &Value::Object(notes))
+    }
+
     // --- discovery -----------------------------------------------------------
 
     fn gitlab_connectors(&self, ctx: &LoopContext) -> Vec<Box<dyn Connector>> {
@@ -373,11 +399,12 @@ impl CalendarPrep {
         if !names.is_empty() {
             md.push_str(&format!("Attendees: {}\n\n", names.join(", ")));
         }
+        let mut body = String::new();
         if !item.url.is_empty() {
-            md.push_str(&format!("[Gemini notes]({})\n\n", item.url));
+            body.push_str(&format!("[Gemini notes]({})\n\n", item.url));
         }
         if !summary.is_empty() {
-            md.push_str(&format!("{summary}\n\n"));
+            body.push_str(&format!("{summary}\n\n"));
         }
         for (heading, entries) in [
             ("Decisions", &decisions),
@@ -385,18 +412,25 @@ impl CalendarPrep {
             ("Open questions", &questions),
         ] {
             if !entries.is_empty() {
-                md.push_str(&format!("## {heading}\n\n"));
+                body.push_str(&format!("## {heading}\n\n"));
                 for e in entries {
-                    md.push_str(&format!("- {e}\n"));
+                    body.push_str(&format!("- {e}\n"));
                 }
-                md.push('\n');
+                body.push('\n');
             }
         }
+        md.push_str(&body);
         let io = |e: std::io::Error| PluginError::new("OSError", e.to_string());
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
         }
         std::fs::write(&path, md.trim_end().to_string() + "\n").map_err(io)?;
+        self.add_to_meeting_notes(
+            ctx,
+            &item.key.replacen("notes:", "cal:", 1),
+            body.trim_end(),
+        )
+        .map_err(io)?;
         let follow_ups: Vec<&String> = actions.iter().chain(&questions).take(MAX_ENTRIES).collect();
         self.save_series(
             ctx,
@@ -2788,6 +2822,19 @@ mod tests {
             assert!(md.contains(want), "{want}\n{md}");
         }
         assert!(!md.contains("N/A"), "{md}");
+        let notes: Value = serde_json::from_str(
+            &std::fs::read_to_string(h.dir.path().join("meeting-notes.json")).unwrap(),
+        )
+        .unwrap();
+        let meeting = notes[item.key.replacen("notes:", "cal:", 1)]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            meeting.starts_with("[Gemini notes](https://docs.google.com/document/d/doc-done/edit)\n\nAgreed to ship on Friday.")
+                && meeting.contains("## Action items")
+                && !meeting.contains("# Sync"),
+            "{meeting}"
+        );
         let series: Value = serde_json::from_str(
             &std::fs::read_to_string(h.dir.path().join("series.json")).unwrap(),
         )
@@ -2801,6 +2848,24 @@ mod tests {
             ])
         );
         assert!(h.plugin.digest(&[out], &ctx()).is_none());
+    }
+
+    #[test]
+    fn gemini_notes_go_below_the_users_own_meeting_notes() {
+        let h = harness(one_cal(vec![finished("done", -90)]));
+        let item = discover(&h, json!({})).remove(0);
+        let key = item.key.replacen("notes:", "cal:", 1);
+        let path = h.dir.path().join("meeting-notes.json");
+        std::fs::write(&path, json!({&key: {"text": "Mine\n"}}).to_string()).unwrap();
+        h.plugin.after_item(&item, &notes_answer(), &ctx()).unwrap();
+        let notes: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(
+            notes[&key]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Mine\n\n[Gemini notes]("),
+            "{notes}"
+        );
     }
 
     #[test]
