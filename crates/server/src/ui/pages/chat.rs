@@ -119,6 +119,15 @@ pub const TOOL_LABELS: &[(&str, &str)] = &[
     ("gdocs.edit", "Editing document"),
     ("gsheets.edit", "Editing spreadsheet"),
     ("slides.edit_deck", "Editing presentation"),
+    ("slides.list_templates", "Listing templates"),
+    ("slides.template_info", "Reading template"),
+    ("slides.create_deck", "Creating presentation"),
+    ("slides.review_deck", "Reviewing presentation"),
+    ("project_profile.add_wiki", "Saving wiki page"),
+    ("office.rename_colleague", "Renaming colleague"),
+    ("timer.remind", "Setting reminder"),
+    ("timer.list", "Listing reminders"),
+    ("timer.cancel", "Cancelling reminder"),
     ("creator.list_sources", "Listing sources"),
     ("creator.list_videos", "Listing videos"),
     ("creator.start_scout", "Starting scout"),
@@ -1365,6 +1374,16 @@ fn _paths(_: PathBuf) {}
 mod tests {
     use super::*;
     use crate::ui::routes::UiRequest;
+
+    #[test]
+    fn every_chat_tool_has_a_chip_label() {
+        let missing: Vec<&str> = loopx_core::chat_tools::tools()
+            .iter()
+            .map(|t| t.name)
+            .filter(|n| !TOOL_LABELS.iter().any(|(name, _)| name == n))
+            .collect();
+        assert!(missing.is_empty(), "the chat would show these raw names: {missing:?}");
+    }
 
     #[test]
     fn google_file_tools_have_translated_labels() {

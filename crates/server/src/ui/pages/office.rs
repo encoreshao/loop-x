@@ -99,7 +99,7 @@ fn with_html_class(html: String, class: &str) -> String {
 }
 
 const CHOOSER_CSS: &str = "<style>\
-html.chooser-mode .sidebar,html.chooser-mode .topbar,html.chooser-mode .ai-panel,html.chooser-mode .app-bg,html.chooser-mode .update-banner{display:none!important}\
+html.chooser-mode .sidebar,html.chooser-mode .topbar,html.chooser-mode .status-bar,html.chooser-mode .ai-panel,html.chooser-mode .app-bg,html.chooser-mode .update-banner{display:none!important}\
 html.chooser-mode .content-area,html.chooser-mode .main-scroll,html.chooser-mode .wrap{margin:0;padding:0;max-width:none;border-radius:0;overflow:visible}\
 .chooser{color-scheme:dark;--md-primary:#0A84FF;--md-primary-container:#1B3A5E;--md-on-primary-container:#64B1FF;--md-surface-dim:#1C1C1E;--md-surface:#242426;\
 --md-on-surface:#F5F5F7;--md-on-surface-variant:#AEAEB2;--md-outline-variant:#3A3A3C}\
@@ -190,8 +190,9 @@ const OFFICE_MODE_CSS: &str = "<style>\
 html.office-mode .sidebar,html.office-mode .topbar,html.office-mode .app-bg,html.office-mode .update-banner{display:none!important}\
 html.office-mode .content-area,html.office-mode .main-scroll,html.office-mode .wrap{margin:0;padding:0;max-width:none;border-radius:0;overflow:hidden}\
 html.office-mode .ai-panel{top:0;right:0;bottom:0;border-radius:0;box-shadow:-1px 0 0 var(--md-outline-variant,#d0d0d0)}\
-html.office-mode #office{position:fixed;top:0;left:0;bottom:0;right:0;height:auto;min-height:0;border-radius:0}\
+html.office-mode #office{position:fixed;top:0;left:0;bottom:var(--shell-bottom);right:0;height:auto;min-height:0;border-radius:0}\
 html.office-mode.ai-panel-open #office{right:var(--ai-panel-width)}\
+html.office-mode .status-bar{padding:0 12px}html.office-mode.ai-panel-open .status-bar{padding-right:calc(var(--ai-panel-width) + 12px)}\
 .pill-btn.office-chat-toggle{display:none}\
 html.office-mode:not(.ai-panel-open) .pill-btn.office-chat-toggle{display:inline-flex}\
 html.office-mode .office-panel{top:56px;max-height:calc(100% - 116px)}\

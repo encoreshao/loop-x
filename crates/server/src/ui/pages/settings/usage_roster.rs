@@ -11,9 +11,12 @@ use loopx_core::codex_usage::CodexReading;
 use loopx_core::quota::Window;
 
 pub const FRAGMENT_URL: &str = "/ai-cli/usage";
+/// The status bar's chip, fetched by the shell after every page has painted.
+pub const BAR_URL: &str = "/ai-cli/usage/bar";
 
 pub fn register(r: &mut Registry) {
     r.get(FRAGMENT_URL, fragment);
+    r.get(BAR_URL, bar);
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,8 +32,18 @@ pub(crate) fn roster_rows(
     codex: Option<Result<CodexReading, String>>,
 ) -> Vec<Row> {
     let row = |cli, r: Result<(Vec<Window>, Option<DateTime<Utc>>), String>| match r {
-        Ok((windows, observed_at)) => Row { cli, windows, observed_at, reason: None },
-        Err(e) => Row { cli, windows: Vec::new(), observed_at: None, reason: Some(e) },
+        Ok((windows, observed_at)) => Row {
+            cli,
+            windows,
+            observed_at,
+            reason: None,
+        },
+        Err(e) => Row {
+            cli,
+            windows: Vec::new(),
+            observed_at: None,
+            reason: Some(e),
+        },
     };
     let mut rows: Vec<Row> = [
         claude.map(|r| row("claude", r.map(|w| (w, None)))),
@@ -39,7 +52,12 @@ pub(crate) fn roster_rows(
     .into_iter()
     .flatten()
     .collect();
-    let tightest = |r: &Row| r.windows.iter().map(|w| w.used_percent).fold(f64::NEG_INFINITY, f64::max);
+    let tightest = |r: &Row| {
+        r.windows
+            .iter()
+            .map(|w| w.used_percent)
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
     rows.sort_by(|a, b| tightest(b).total_cmp(&tightest(a)));
     rows
 }
@@ -61,7 +79,10 @@ fn row_html(ctx: &UiCtx, row: &Row) -> String {
         .map(|at| {
             format!(
                 "<span class='usage-roster-asof'>{}</span>",
-                h(&ctx.tf("as of {when}", &[("when", &reset_text(ctx.state.now(), at))]))
+                h(&ctx.tf(
+                    "as of {when}",
+                    &[("when", &reset_text(ctx.state.now(), at))]
+                ))
             )
         })
         .unwrap_or_default();
@@ -73,7 +94,10 @@ fn row_html(ctx: &UiCtx, row: &Row) -> String {
         Some(why) => format!("<p class='usage-roster-reason'>{}</p>", h(why)),
         None => format!(
             "<div class='usage-meters'>{}</div>",
-            row.windows.iter().map(|w| meter_html(ctx, w)).collect::<String>()
+            row.windows
+                .iter()
+                .map(|w| meter_html(ctx, w))
+                .collect::<String>()
         ),
     };
     format!(
@@ -82,14 +106,16 @@ fn row_html(ctx: &UiCtx, row: &Row) -> String {
     )
 }
 
-pub(crate) fn fragment_html(ctx: &UiCtx) -> String {
+/// Every installed CLI whose usage LoopX can read, tightest first.
+fn readable_rows(ctx: &UiCtx) -> Vec<Row> {
     // Reading Claude's usage takes its Keychain token: only while Claude is the CLI in use.
     let claude_selected =
         loopx_core::ai_cli_config::get_selected_cli(&ctx.state.ai_cli_config_path()) == "claude";
-    let claude = (claude_selected && installed(ctx, "claude")).then(|| match &ctx.state.claude_snapshot {
-        Some(snap) => snap.usage.clone(),
-        None => live_claude(ctx),
-    });
+    let claude =
+        (claude_selected && installed(ctx, "claude")).then(|| match &ctx.state.claude_snapshot {
+            Some(snap) => snap.usage.clone(),
+            None => live_claude(ctx),
+        });
     let codex = installed(ctx, "codex").then(|| match &ctx.state.codex_usage {
         Some(r) => r.clone(),
         None => loopx_core::codex_usage::read_codex_usage(
@@ -97,7 +123,11 @@ pub(crate) fn fragment_html(ctx: &UiCtx) -> String {
             Utc::now(),
         ),
     });
-    let rows = roster_rows(claude, codex);
+    roster_rows(claude, codex)
+}
+
+pub(crate) fn fragment_html(ctx: &UiCtx) -> String {
+    let rows = readable_rows(ctx);
     if rows.is_empty() {
         return format!(
             "<p class='section-subtitle'>{}</p>",
@@ -167,6 +197,73 @@ fn fragment(ctx: &UiCtx) -> UiResponse {
     UiResponse::html(fragment_html(ctx))
 }
 
+/// "2h 48m", "4d 6h" or "12m" from `now` until `at`; empty when the reset time is unknown.
+fn until(now: DateTime<Utc>, at: Option<DateTime<Utc>>) -> String {
+    let Some(at) = at else { return String::new() };
+    let m = (at - now).num_minutes().max(0);
+    let (d, h, m) = (m / 1440, m / 60 % 24, m % 60);
+    match (d, h) {
+        (0, 0) => format!("{m}m"),
+        (0, _) => format!("{h}h {m}m"),
+        _ => format!("{d}d {h}h"),
+    }
+}
+
+/// The status bar: per readable CLI its logo, its first window as a bar, and every window's
+/// percentage with the time until it resets; the selected CLI's name when none can be read.
+fn bar(ctx: &UiCtx) -> UiResponse {
+    let mut rows: Vec<Row> = readable_rows(ctx)
+        .into_iter()
+        .filter(|r| !r.windows.is_empty())
+        .collect();
+    if rows.is_empty() {
+        return UiResponse::html(crate::ui::badge::ai_cli_badge(ctx.state, ctx.lang));
+    }
+    rows.sort_by_key(|r| r.cli != "claude");
+    let now = ctx.state.now();
+    let pct = |w: &Window| w.used_percent.round().clamp(0.0, 100.0) as i64;
+    let groups: String = rows
+        .iter()
+        .map(|row| {
+            let first = &row.windows[0];
+            let windows = row
+                .windows
+                .iter()
+                .map(|w| {
+                    let mut title = format!(
+                        "{}: {}",
+                        super::claude_account::window_name(ctx, w),
+                        ctx.tf("{n}% used", &[("n", &pct(w).to_string())])
+                    );
+                    if let Some(at) = w.resets_at {
+                        title = format!("{title} \u{b7} {}", ctx.tf("Resets {when}", &[("when", &reset_text(now, at))]));
+                    }
+                    format!(
+                        "<span class='status-usage-window{high}' title='{title}'>{}</span>",
+                        h(format!("{}% {}", pct(w), until(now, w.resets_at)).trim_end()),
+                        high = if w.used_percent >= super::claude_account::HIGH_PERCENT { " is-high" } else { "" },
+                        title = h(&title),
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("<span class='status-usage-sep' aria-hidden='true'>\u{b7}</span>");
+            format!(
+                "<a class='status-usage' href='/settings?tab=ai-cli' aria-label='{name}'>{logo}\
+<span class='status-usage-track{high}' aria-hidden='true'><span class='status-usage-fill' style='width:{fill}%'></span></span>{windows}</a>",
+                name = h(&crate::ui::ai_cli::display_name(row.cli)),
+                logo = crate::ui::ai_cli::logo(row.cli),
+                fill = pct(first),
+                high = if first.used_percent >= super::claude_account::HIGH_PERCENT { " is-high" } else { "" },
+            )
+        })
+        .collect();
+    UiResponse::html(format!(
+        "{groups}<button type='button' class='status-usage-refresh' data-status-refresh title='{r}' aria-label='{r}'>{}</button>",
+        crate::ui::icons::icon("refresh"),
+        r = h(&ctx.t("Refresh")),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -211,6 +308,40 @@ mod tests {
         String::from_utf8(fragment(&UiCtx::new(st, &req)).body).unwrap()
     }
 
+    fn render_bar(st: &UiState, cli: &str) -> String {
+        std::fs::write(st.ai_cli_config_path(), format!(r#"{{"cli": "{cli}"}}"#)).unwrap();
+        let req = UiRequest::get(BAR_URL);
+        String::from_utf8(bar(&UiCtx::new(st, &req)).body).unwrap()
+    }
+
+    #[test]
+    fn the_status_bar_shows_every_readable_cli_with_time_to_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let st = state(dir.path(), &["claude", "codex"]);
+        let both = render_bar(&st, "claude");
+        let (claude, codex) = (both.find("fill='#D97757'").unwrap(), both.find(">10% 21h 0m<").unwrap());
+        assert!(claude < codex, "Claude first, as on the reference: {both}");
+        assert!(both.contains(">40% 21h 0m<"), "{both}");
+        assert!(both.contains("style='width:40%'") && both.contains("style='width:10%'"), "{both}");
+        assert!(both.contains(">92% 21h 0m<") && both.contains(" is-high"), "the weekly window: {both}");
+        assert!(both.contains("title='Current session: 40% used"), "{both}");
+        assert!(both.contains("data-status-refresh"), "{both}");
+        assert!(!render_bar(&st, "codex").contains("fill='#D97757'"), "Claude is read only while selected");
+        let none = render_bar(&state(dir.path(), &[]), "gemini");
+        assert!(none.contains("<span>Gemini CLI</span></a>") && !none.contains('%'), "{none}");
+    }
+
+    #[test]
+    fn time_to_reset_reads_like_the_menu_bar() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 4, 12, 0, 0).unwrap();
+        let at = |m: i64| Some(now + chrono::Duration::minutes(m));
+        assert_eq!(until(now, at(168)), "2h 48m");
+        assert_eq!(until(now, at(6 * 24 * 60 - 18 * 60 + 6 * 60)), "5d 12h");
+        assert_eq!(until(now, at(12)), "12m");
+        assert_eq!(until(now, at(-5)), "0m");
+        assert_eq!(until(now, None), "");
+    }
+
     #[test]
     fn roster_sorts_tightest_first() {
         let rows = roster_rows(Some(Ok(vec![w("5-hour", 40.0)])), Some(Ok(reading(92.0))));
@@ -227,7 +358,10 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].cli, "claude");
         assert_eq!(rows[1].cli, "codex");
-        assert_eq!(rows[1].reason.as_deref(), Some("No Codex usage recorded yet"));
+        assert_eq!(
+            rows[1].reason.as_deref(),
+            Some("No Codex usage recorded yet")
+        );
         assert!(rows[1].windows.is_empty());
     }
 
@@ -245,8 +379,14 @@ mod tests {
         let html = render(&state(d.path(), &["claude", "codex"]));
         assert_eq!(html.matches("role='progressbar'").count(), 3, "{html}");
         assert!(html.contains("as of"), "{html}");
-        assert!(html.find("Codex").unwrap() < html.find("Claude").unwrap(), "{html}");
-        assert!(html.contains("is-high"), "92% is over the warning line: {html}");
+        assert!(
+            html.find("Codex").unwrap() < html.find("Claude").unwrap(),
+            "{html}"
+        );
+        assert!(
+            html.contains("is-high"),
+            "92% is over the warning line: {html}"
+        );
     }
 
     #[test]
@@ -275,7 +415,10 @@ mod tests {
     fn fragment_without_any_readable_cli_says_so() {
         let d = tempfile::tempdir().unwrap();
         let html = render(&state(d.path(), &["gemini"]));
-        assert!(html.contains("No CLI whose usage LoopX can read is installed"), "{html}");
+        assert!(
+            html.contains("No CLI whose usage LoopX can read is installed"),
+            "{html}"
+        );
     }
 
     #[test]

@@ -2682,5 +2682,12 @@
   "Thanks, everyone. Back to it!": "みなさん、ありがとう。では作業に戻りましょう！",
   "Meeting room": "会議室",
   "Kitchen": "キッチン",
-  "Working at the big table": "大きなテーブルで作業中"
+  "Working at the big table": "大きなテーブルで作業中",
+  "Renaming colleague": "同僚の名前を変更中",
+  "Saving wiki page": "Wiki ページを保存中",
+  "Creating presentation": "プレゼンテーションを作成中",
+  "Reviewing presentation": "プレゼンテーションを確認中",
+  "Setting reminder": "リマインダーを設定中",
+  "Listing reminders": "リマインダーを一覧表示中",
+  "Cancelling reminder": "リマインダーを取り消し中"
 }

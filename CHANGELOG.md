@@ -15,6 +15,14 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 - Office: rename a colleague from the chat ("call Maya Alice Wong"). The new name shows on their name tag and card at once and is kept in `office_names.json` for every later visit.
 
+### Changed
+
+- A status bar along the bottom of every page shows each AI CLI whose usage LoopX can read: its logo, a usage bar and every window's percentage with the time until it resets ("42% 2h 48m · 59% 4d 6h"), plus a refresh button. The AI CLI pill is gone from the top bar.
+
+### Fixed
+
+- Chat and Slack progress lines name every tool in words ("Renaming colleague", "Setting reminder", "Reviewing presentation") instead of showing raw names like `office.rename_colleague`.
+
 ## [0.25.0] - 2026-12-19
 
 ### Added

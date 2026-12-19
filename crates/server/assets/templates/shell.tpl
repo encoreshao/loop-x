@@ -1576,7 +1576,6 @@
 <div class="header-right">
 ⟦update_chip_html⟧
 ⟦ai_trigger_html⟧
-⟦ai_cli_badge_html⟧
 ⟦refresh_html⟧
 ⟦lang_switch_html⟧
 </div>
@@ -1587,6 +1586,26 @@
 ⟦body_html⟧
 </div>
 </div>
+<footer class="status-bar"><div id="status-usage">⟦ai_cli_badge_html⟧</div></footer>
+<script>
+(function() {
+  var slot = document.getElementById('status-usage');
+  function load() {
+    fetch('/ai-cli/usage/bar')
+      .then(function(r) { return r.ok ? r.text() : Promise.reject(r.status); })
+      .then(function(html) { slot.innerHTML = html; })
+      .catch(function() {});
+  }
+  slot.addEventListener('click', function(ev) {
+    var button = ev.target.closest('[data-status-refresh]');
+    if (!button) return;
+    button.setAttribute('aria-busy', 'true');
+    load();
+  });
+  load();
+  setInterval(load, 300000);
+})();
+</script>
 </main>
 
 ⟦_ai_panel_html(active_page)⟧

@@ -426,7 +426,7 @@ button:focus-visible,
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  margin: 0 var(--shell-right) var(--shell-gap) 0;
+  margin: 0 var(--shell-right) 0 0;
   border-radius: var(--shell-radius);
 }
 
@@ -579,7 +579,7 @@ html.ai-panel-open { --shell-right: calc(var(--ai-panel-width) + var(--shell-gap
   position: fixed;
   top: var(--shell-top);
   right: var(--shell-gap);
-  bottom: var(--shell-gap);
+  bottom: var(--shell-bottom);
   width: var(--ai-panel-width);
   z-index: 95;
   display: none;
@@ -959,6 +959,8 @@ html.collapsed .sidebar-top {
   --shell-top: 64px;
   --shell-left: 220px;
   --shell-gap: 16px;
+  /* The status bar under the main card (see .status-bar). */
+  --shell-bottom: 32px;
   /* Right inset of the main card: just the gap, or the gap plus the AI
      side panel (see .ai-panel) while html.ai-panel-open. */
   --shell-right: var(--shell-gap);
@@ -974,7 +976,7 @@ html.collapsed .sidebar-top {
   top: var(--shell-top);
   left: var(--shell-left);
   right: var(--shell-right);
-  bottom: var(--shell-gap);
+  bottom: var(--shell-bottom);
   border-radius: var(--shell-radius);
   pointer-events: none;
   transition: left 150ms ease;
@@ -1050,7 +1052,7 @@ html.collapsed .sidebar-top {
   position: fixed;
   left: var(--shell-left);
   right: var(--shell-right);
-  bottom: var(--shell-gap);
+  bottom: var(--shell-bottom);
   z-index: 80;
   padding: 1.25rem 1.25rem 1rem;
   border-radius: 0 0 var(--shell-radius) var(--shell-radius);
@@ -1474,7 +1476,7 @@ html.doc-panel-open { --shell-right: calc(var(--doc-panel-width) + var(--shell-g
 html.doc-panel-open .chat-page { align-items: flex-start; }
 html.doc-panel-open .activity-composer-inner { margin: 0; }
 .doc-panel {
-  position: fixed; top: var(--shell-top); right: var(--shell-gap); bottom: var(--shell-gap);
+  position: fixed; top: var(--shell-top); right: var(--shell-gap); bottom: var(--shell-bottom);
   width: var(--doc-panel-width); z-index: 90; display: none; flex-direction: column;
   border-radius: var(--shell-radius); border: 1px solid var(--md-outline-variant);
   background: var(--md-surface); overflow: hidden;
@@ -1507,7 +1509,7 @@ html.file-panel-open .file-panel { display: flex; }
   html.file-panel-open { --shell-right: calc(var(--file-panel-width) + var(--shell-gap) * 2); }
   html.file-panel-open .chat-page { align-items: flex-start; }
   html.file-panel-open .activity-composer-inner { margin: 0; }
-  .file-panel { position: fixed; top: var(--shell-top); right: var(--shell-gap); bottom: var(--shell-gap); width: var(--file-panel-width); }
+  .file-panel { position: fixed; top: var(--shell-top); right: var(--shell-gap); bottom: var(--shell-bottom); width: var(--file-panel-width); }
 }
 @media (max-width: 900px) {
   .chat-page > .file-panel { position: relative; z-index: 1; width: 100%; max-width: var(--chat-width); max-height: 70vh; margin-bottom: var(--composer-space, 9rem); }
@@ -2263,11 +2265,21 @@ table.plugins td:first-child strong { white-space: nowrap; }
 .pill-green { background: var(--md-success-container); color: var(--md-on-success-container); }
 .pill-red { background: var(--md-error-container); color: var(--md-on-error-container); }
 .pill-grey { background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
-/* Topbar AI CLI badge (the selected CLI's name): tinted with the theme
-   accent chosen on the Preferences page - the same active-nav tokens the
-   sidebar's current page link uses - so it follows the selected theme. */
-.pill-ai-cli { background: var(--md-nav-active-surface); color: var(--md-nav-active-on-surface); }
-.pill-ai-cli .ai-cli-logo { width: 18px; height: 18px; flex-shrink: 0; }
+/* The status bar under the main card: the selected AI CLI and how much of its plan is used. */
+.status-bar { flex: 0 0 var(--shell-bottom); min-width: 0; overflow: hidden; padding: 0 var(--shell-right) 0 0.5rem; font-size: 0.8rem; }
+#status-usage { display: flex; align-items: center; gap: 1rem; height: 100%; white-space: nowrap; }
+.status-usage { display: inline-flex; align-items: center; gap: 0.5rem; height: 24px; padding: 0 0.5rem; border-radius: 999px; color: var(--md-on-surface); text-decoration: none; font-variant-numeric: tabular-nums; transition: background-color 200ms ease, color 200ms ease; }
+.status-usage:hover { background: var(--md-nav-active-surface); color: var(--md-nav-active-on-surface); text-decoration: none; }
+.status-usage .ai-cli-logo { width: 16px; height: 16px; flex-shrink: 0; }
+.status-usage-track { flex: 0 0 72px; height: 6px; margin-right: 0.25rem; border-radius: 999px; background: color-mix(in srgb, var(--md-on-surface-variant) 18%, transparent); overflow: hidden; }
+.status-usage-fill { display: block; height: 100%; border-radius: 999px; background: color-mix(in srgb, var(--md-on-surface-variant) 55%, transparent); }
+.status-usage-track.is-high .status-usage-fill { background: var(--md-warning); }
+.status-usage-window.is-high { color: var(--md-warning); }
+.status-usage-sep { opacity: 0.6; }
+.status-usage-refresh { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 999px; background: none; color: var(--md-on-surface-variant); cursor: pointer; transition: background-color 200ms ease; }
+.status-usage-refresh:hover { background: var(--md-nav-active-surface); }
+.status-usage-refresh .icon { width: 16px; height: 16px; font-size: 16px; }
+.status-usage-refresh[aria-busy='true'] .icon { opacity: 0.4; }
 /* In the topbar's right group the pills match the AI button and the
    language switcher (all 40px tall), so the row reads as one set of
    controls rather than small badges next to big buttons. */
@@ -3423,7 +3435,7 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
    view's run updates. One stack, in the theme's colours; see flash_toast_script in shell.rs. */
 .app-toasts{position:fixed;left:calc(var(--shell-left,0px) + 12px);bottom:12px;z-index:1000;display:flex;flex-direction:column;justify-content:flex-end;gap:8px;width:min(340px,calc(100vw - 24px));max-height:calc(100vh - 80px);margin:0;padding:0;list-style:none;overflow:visible;pointer-events:none}
 html.office-mode .app-toasts{left:12px}
-body:has(#office .office-motion) .app-toasts{bottom:52px}
+body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 52px)}
 .app-toast{position:relative;display:flex;align-items:flex-start;gap:.65rem;box-sizing:border-box;padding:.75rem .7rem .75rem .9rem;border-radius:14px;border:1px solid color-mix(in srgb,var(--toast-tint) 28%,var(--md-outline-variant,#888));border-left:3px solid var(--toast-tint);background:color-mix(in srgb,var(--toast-tint) 7%,var(--md-surface-container-high,var(--md-surface,#fff)));color:var(--md-on-surface,#e6e8ee);-webkit-backdrop-filter:saturate(160%) blur(18px);backdrop-filter:saturate(160%) blur(18px);box-shadow:0 1px 2px rgba(0,0,0,.08),0 10px 28px rgba(0,0,0,.16);font-size:.875rem;line-height:1.45;pointer-events:auto;--toast-tint:var(--md-nav-accent,var(--md-primary,#8ab4f8));animation:app-toast-in .32s ease-out both}
 .app-toast.is-link{cursor:pointer}
 .app-toast[data-kind='done']{--toast-tint:var(--md-success,#3ddc84)}

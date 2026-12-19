@@ -1,5 +1,5 @@
 //! Status pills and the AI-CLI badge: `_status_badge`, `_progress_text`,
-//! `_state_label`, `_status_badge_markup` and the topbar's AI CLI pill.
+//! `_state_label`, `_status_badge_markup` and the status bar's AI CLI chip.
 
 use super::ai_cli;
 use super::i18n::{self, Lang};
@@ -105,7 +105,8 @@ pub fn default_badge(ctx: &super::routes::UiCtx) -> String {
     )
 }
 
-/// The always-visible AI CLI pill (logo + display name) linking to its settings.
+/// The status bar's AI CLI chip (logo + display name) linking to its settings, shown until
+/// its usage loads or when that can't be read.
 pub fn ai_cli_badge(state: &UiState, lang: Lang) -> String {
     let selected = ai_cli_config::get_selected_cli(&state.ai_cli_config_path());
     let mut scope = Scope::new(lang);
@@ -136,7 +137,10 @@ mod tests {
             std::fs::write(state.ai_cli_config_path(), format!(r#"{{"cli": "{cli}"}}"#)).unwrap();
             let html = ai_cli_badge(&state, Lang::En);
             assert!(html.contains("<svg class='ai-cli-logo'"), "{cli}: {html}");
-            assert!(html.ends_with(&format!("{name}</a>")), "{cli}: {html}");
+            assert!(
+                html.ends_with(&format!("<span>{name}</span></a>")),
+                "{cli}: {html}"
+            );
         }
     }
 

@@ -2682,5 +2682,12 @@
   "Thanks, everyone. Back to it!": "谢谢大家，开工吧！",
   "Meeting room": "会议室",
   "Kitchen": "茶水间",
-  "Working at the big table": "在大桌旁办公"
+  "Working at the big table": "在大桌旁办公",
+  "Renaming colleague": "正在重命名同事",
+  "Saving wiki page": "正在保存 Wiki 页面",
+  "Creating presentation": "正在创建演示文稿",
+  "Reviewing presentation": "正在审阅演示文稿",
+  "Setting reminder": "正在设置提醒",
+  "Listing reminders": "正在列出提醒",
+  "Cancelling reminder": "正在取消提醒"
 }

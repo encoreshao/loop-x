@@ -32,7 +32,11 @@ pub fn card(ctx: &UiCtx) -> String {
     let config = ai_cli_config::load_config(&ctx.state.ai_cli_config_path());
     let accounts = account_switch::accounts(&config);
     let start = account_switch::primary(&config);
-    let first = if start.config_dir.is_some() { start.name.clone() } else { String::new() };
+    let first = if start.config_dir.is_some() {
+        start.name.clone()
+    } else {
+        String::new()
+    };
     let switcher = if accounts.len() < 2 {
         String::new()
     } else {
@@ -132,7 +136,10 @@ fn login_method(ctx: &UiCtx, a: &Account) -> String {
     match a.plan.as_deref() {
         Some(plan) => {
             let mut chars = plan.chars();
-            let plan = chars.next().map(|c| c.to_uppercase().chain(chars).collect::<String>()).unwrap_or_default();
+            let plan = chars
+                .next()
+                .map(|c| c.to_uppercase().chain(chars).collect::<String>())
+                .unwrap_or_default();
             ctx.tf("Claude {plan} account", &[("plan", &plan)])
         }
         None => ctx.t("Claude account"),
@@ -165,22 +172,29 @@ pub(crate) fn reset_text(now: DateTime<Utc>, at: DateTime<Utc>) -> String {
     }
 }
 
-pub(crate) fn meter_html(ctx: &UiCtx, w: &Window) -> String {
-    let name = match w.label {
+pub(crate) fn window_name(ctx: &UiCtx, w: &Window) -> String {
+    match w.label {
         "5-hour" => ctx.t("Current session"),
         "weekly" => ctx.t("Current week"),
         "daily" => ctx.t("Current day"),
         "monthly" => ctx.t("Current month"),
         "rolling" => ctx.t("Rolling window"),
         other => other.to_string(),
-    };
+    }
+}
+
+pub(crate) fn meter_html(ctx: &UiCtx, w: &Window) -> String {
+    let name = window_name(ctx, w);
     let pct = w.used_percent.round() as i64;
     let resets = w
         .resets_at
         .map(|at| {
             format!(
                 "<p class='usage-meter-reset'>{}</p>",
-                h(&ctx.tf("Resets {when}", &[("when", &reset_text(ctx.state.now(), at))]))
+                h(&ctx.tf(
+                    "Resets {when}",
+                    &[("when", &reset_text(ctx.state.now(), at))]
+                ))
             )
         })
         .unwrap_or_default();
@@ -202,7 +216,10 @@ fn notice(text: &str) -> String {
 pub fn fragment_html(ctx: &UiCtx, snap: &Snapshot) -> String {
     let account = match &snap.account {
         Err(e) => {
-            return notice(&format!("{}: {e}", ctx.t("Could not read the Claude account")));
+            return notice(&format!(
+                "{}: {e}",
+                ctx.t("Could not read the Claude account")
+            ));
         }
         Ok(AccountState::SignedOut) => {
             return format!(
@@ -218,7 +235,10 @@ pub fn fragment_html(ctx: &UiCtx, snap: &Snapshot) -> String {
     let usage = match &snap.usage {
         Ok(windows) => format!(
             "<div class='usage-meters'>{}</div>",
-            windows.iter().map(|w| meter_html(ctx, w)).collect::<String>()
+            windows
+                .iter()
+                .map(|w| meter_html(ctx, w))
+                .collect::<String>()
         ),
         Err(e) => notice(&ctx.tf("Usage unavailable: {reason}", &[("reason", e)])),
     };
@@ -229,7 +249,11 @@ pub(crate) const USAGE_CACHE_TTL: std::time::Duration = std::time::Duration::fro
 
 /// The last usage read per account for a moment, so the account card and the usage
 /// roster, which load together, read the Keychain and call the endpoint once.
-type UsageRead = (std::time::Instant, Option<std::path::PathBuf>, Result<Vec<Window>, String>);
+type UsageRead = (
+    std::time::Instant,
+    Option<std::path::PathBuf>,
+    Result<Vec<Window>, String>,
+);
 
 pub(crate) struct UsageCache(std::sync::Mutex<Option<UsageRead>>);
 
@@ -251,7 +275,11 @@ impl UsageCache {
             }
         }
         let usage = fetch();
-        *last = Some((now, account.map(std::path::Path::to_path_buf), usage.clone()));
+        *last = Some((
+            now,
+            account.map(std::path::Path::to_path_buf),
+            usage.clone(),
+        ));
         usage
     }
 }
@@ -259,7 +287,11 @@ impl UsageCache {
 static USAGE: UsageCache = UsageCache::new();
 
 pub(crate) fn shared_usage(account: &account_switch::Account) -> Result<Vec<Window>, String> {
-    USAGE.get(account.config_dir.as_deref(), std::time::Instant::now(), &|| account_switch::live_usage(account))
+    USAGE.get(
+        account.config_dir.as_deref(),
+        std::time::Instant::now(),
+        &|| account_switch::live_usage(account),
+    )
 }
 
 fn live(account: &account_switch::Account) -> Snapshot {
@@ -267,19 +299,30 @@ fn live(account: &account_switch::Account) -> Snapshot {
         "zsh",
         &std::env::var("PATH").unwrap_or_default(),
     );
-    claude_status::snapshot_in(&path, account.config_dir.as_deref(), &|| shared_usage(account))
+    claude_status::snapshot_in(&path, account.config_dir.as_deref(), &|| {
+        shared_usage(account)
+    })
 }
 
 /// The registered account named by `?account=`; the default one when absent or unknown.
 fn requested_account(ctx: &UiCtx) -> account_switch::Account {
-    let accounts = account_switch::accounts(&ai_cli_config::load_config(&ctx.state.ai_cli_config_path()));
+    let accounts =
+        account_switch::accounts(&ai_cli_config::load_config(&ctx.state.ai_cli_config_path()));
     let wanted = ctx.query().first("account").unwrap_or("").to_string();
     let default = accounts[0].clone();
-    accounts.into_iter().skip(1).find(|a| a.name == wanted).unwrap_or(default)
+    accounts
+        .into_iter()
+        .skip(1)
+        .find(|a| a.name == wanted)
+        .unwrap_or(default)
 }
 
 fn fragment(ctx: &UiCtx) -> UiResponse {
-    let snap = ctx.state.claude_snapshot.clone().unwrap_or_else(|| live(&requested_account(ctx)));
+    let snap = ctx
+        .state
+        .claude_snapshot
+        .clone()
+        .unwrap_or_else(|| live(&requested_account(ctx)));
     UiResponse::html(fragment_html(ctx, &snap))
 }
 
@@ -297,11 +340,27 @@ mod tests {
         let t0 = std::time::Instant::now();
         let _ = cache.get(None, t0, &fetch);
         let _ = cache.get(None, t0 + std::time::Duration::from_secs(5), &fetch);
-        assert_eq!(calls.load(Ordering::SeqCst), 1, "the card and the roster load together");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "the card and the roster load together"
+        );
         let _ = cache.get(Some(std::path::Path::new("/w")), t0, &fetch);
-        assert_eq!(calls.load(Ordering::SeqCst), 2, "another account reads its own");
-        let _ = cache.get(None, t0 + USAGE_CACHE_TTL + std::time::Duration::from_secs(1), &fetch);
-        assert_eq!(calls.load(Ordering::SeqCst), 3, "Refresh after a moment reads again");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            2,
+            "another account reads its own"
+        );
+        let _ = cache.get(
+            None,
+            t0 + USAGE_CACHE_TTL + std::time::Duration::from_secs(1),
+            &fetch,
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            3,
+            "Refresh after a moment reads again"
+        );
     }
 
     use super::*;
@@ -311,7 +370,14 @@ mod tests {
     use loopx_core::quota::Window;
 
     fn state(dir: &std::path::Path) -> UiState {
-        UiState::explicit(dir, dir, dir, dir, "tok", Some(Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap()))
+        UiState::explicit(
+            dir,
+            dir,
+            dir,
+            dir,
+            "tok",
+            Some(Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap()),
+        )
     }
 
     fn team() -> Account {
@@ -332,7 +398,10 @@ mod tests {
     }
 
     fn signed_in(usage: Result<Vec<Window>, String>) -> Snapshot {
-        Snapshot { account: Ok(AccountState::SignedIn(team())), usage }
+        Snapshot {
+            account: Ok(AccountState::SignedIn(team())),
+            usage,
+        }
     }
 
     fn render(snap: &Snapshot, cookie: Option<&str>) -> String {
@@ -353,13 +422,22 @@ mod tests {
         let html = card(&UiCtx::new(&st, &req));
         assert!(html.contains("data-claude-account"), "{html}");
         assert!(html.contains("Claude account &amp; usage"), "{html}");
-        assert!(html.contains("data-lazy-src='/ai-cli/claude-status'"), "{html}");
+        assert!(
+            html.contains("data-lazy-src='/ai-cli/claude-status'"),
+            "{html}"
+        );
         assert!(
             !html.contains("data-lazy-load"),
             "the shell's page-load handler would fetch it on every Settings visit: {html}"
         );
-        assert!(html.contains("md-spinner") && html.contains("Loading your Claude account and usage"), "{html}");
-        assert!(html.contains("data-claude-refresh") && html.contains(">Refresh<"), "{html}");
+        assert!(
+            html.contains("md-spinner") && html.contains("Loading your Claude account and usage"),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-claude-refresh") && html.contains(">Refresh<"),
+            "{html}"
+        );
     }
 
     fn state_with_accounts(dir: &std::path::Path) -> UiState {
@@ -386,9 +464,18 @@ mod tests {
         let st = state_with_accounts(d.path());
         let html = card(&UiCtx::new(&st, &UiRequest::get("/settings?tab=ai-cli")));
         assert_eq!(html.matches("pref-segmented-option").count(), 3, "{html}");
-        assert!(html.contains("data-claude-pick='' aria-pressed='true'"), "{html}");
-        assert!(html.contains("data-claude-pick='Work' aria-pressed='false'"), "{html}");
-        assert!(html.contains("data-claude-pick='A&amp;B'"), "names are escaped: {html}");
+        assert!(
+            html.contains("data-claude-pick='' aria-pressed='true'"),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-claude-pick='Work' aria-pressed='false'"),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-claude-pick='A&amp;B'"),
+            "names are escaped: {html}"
+        );
     }
 
     #[test]
@@ -401,8 +488,14 @@ mod tests {
         )
         .unwrap();
         let html = card(&UiCtx::new(&st, &UiRequest::get("/settings?tab=ai-cli")));
-        assert!(html.contains("data-claude-pick='' aria-pressed='false'"), "{html}");
-        assert!(html.contains("data-claude-pick='Work' aria-pressed='true'"), "{html}");
+        assert!(
+            html.contains("data-claude-pick='' aria-pressed='false'"),
+            "{html}"
+        );
+        assert!(
+            html.contains("data-claude-pick='Work' aria-pressed='true'"),
+            "{html}"
+        );
         assert!(html.contains("var account = \"Work\";"), "{html}");
     }
 
@@ -411,7 +504,10 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut st = state_with_accounts(d.path());
         st.claude_snapshot = Some(signed_in(Ok(vec![window("5-hour", 7.0, None)])));
-        for url in [format!("{FRAGMENT_URL}?account=Work"), format!("{FRAGMENT_URL}?account=Nobody")] {
+        for url in [
+            format!("{FRAGMENT_URL}?account=Work"),
+            format!("{FRAGMENT_URL}?account=Nobody"),
+        ] {
             let res = st.registry.dispatch(&st, &UiRequest::get(&url)).unwrap();
             assert_eq!(res.status, 200, "{url}");
             assert!(res.body_text().contains("7% used"), "{url}");
@@ -430,22 +526,40 @@ mod tests {
     fn a_sign_in_without_a_plan_is_a_plain_claude_account_and_other_methods_show_as_is() {
         let mut a = team();
         a.plan = None;
-        let snap = Snapshot { account: Ok(AccountState::SignedIn(a.clone())), usage: Ok(vec![]) };
+        let snap = Snapshot {
+            account: Ok(AccountState::SignedIn(a.clone())),
+            usage: Ok(vec![]),
+        };
         assert!(render(&snap, None).contains("Claude account"), "no plan");
         a.method = "apiKey".into();
-        let snap = Snapshot { account: Ok(AccountState::SignedIn(a)), usage: Ok(vec![]) };
+        let snap = Snapshot {
+            account: Ok(AccountState::SignedIn(a)),
+            usage: Ok(vec![]),
+        };
         assert!(render(&snap, None).contains("apiKey"));
     }
 
     #[test]
     fn usage_is_a_bar_per_window_with_its_percent() {
         let html = render(
-            &signed_in(Ok(vec![window("5-hour", 42.0, None), window("weekly", 19.4, None)])),
+            &signed_in(Ok(vec![
+                window("5-hour", 42.0, None),
+                window("weekly", 19.4, None),
+            ])),
             None,
         );
-        assert!(html.contains("Current session") && html.contains("42% used"), "{html}");
-        assert!(html.contains("Current week") && html.contains("19% used"), "{html}");
-        assert!(html.contains("style='width:42%'") && html.contains("style='width:19%'"), "{html}");
+        assert!(
+            html.contains("Current session") && html.contains("42% used"),
+            "{html}"
+        );
+        assert!(
+            html.contains("Current week") && html.contains("19% used"),
+            "{html}"
+        );
+        assert!(
+            html.contains("style='width:42%'") && html.contains("style='width:19%'"),
+            "{html}"
+        );
         assert_eq!(html.matches("role='progressbar'").count(), 2, "{html}");
         assert!(html.contains("aria-valuenow='42'"), "{html}");
     }
@@ -453,12 +567,18 @@ mod tests {
     #[test]
     fn a_window_near_its_limit_is_marked_high() {
         let html = render(
-            &signed_in(Ok(vec![window("5-hour", 100.0, None), window("weekly", 19.0, None)])),
+            &signed_in(Ok(vec![
+                window("5-hour", 100.0, None),
+                window("weekly", 19.0, None),
+            ])),
             None,
         );
         assert_eq!(html.matches("is-high").count(), 1, "{html}");
         let high = &html[html.find("is-high").unwrap()..];
-        assert!(high.find("100% used").unwrap() < high.find("19% used").unwrap(), "{html}");
+        assert!(
+            high.find("100% used").unwrap() < high.find("19% used").unwrap(),
+            "{html}"
+        );
     }
 
     #[test]
@@ -466,9 +586,14 @@ mod tests {
         // 2026-11-02 12:00 UTC is "now"; one reset later today, one a week out.
         let soon = Utc.with_ymd_and_hms(2026, 11, 2, 13, 39, 0).unwrap();
         let later = Utc.with_ymd_and_hms(2026, 11, 9, 5, 59, 0).unwrap();
-        let local = |t: chrono::DateTime<Utc>, f: &str| t.with_timezone(&chrono::Local).format(f).to_string();
+        let local = |t: chrono::DateTime<Utc>, f: &str| {
+            t.with_timezone(&chrono::Local).format(f).to_string()
+        };
         let html = render(
-            &signed_in(Ok(vec![window("5-hour", 10.0, Some((2, 13, 39))), window("weekly", 10.0, Some((9, 5, 59)))])),
+            &signed_in(Ok(vec![
+                window("5-hour", 10.0, Some((2, 13, 39))),
+                window("weekly", 10.0, Some((9, 5, 59))),
+            ])),
             None,
         );
         let now = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
@@ -487,7 +612,10 @@ mod tests {
     fn a_usage_failure_keeps_the_account_and_says_why() {
         let html = render(&signed_in(Err("no Claude Code sign-in found".into())), None);
         assert!(html.contains("loopx@ekohe.com"), "{html}");
-        assert!(html.contains("Usage unavailable: no Claude Code sign-in found"), "{html}");
+        assert!(
+            html.contains("Usage unavailable: no Claude Code sign-in found"),
+            "{html}"
+        );
         assert!(!html.contains("role='progressbar'"), "{html}");
     }
 
@@ -498,8 +626,14 @@ mod tests {
             usage: Err("not signed in".into()),
         };
         let html = render(&snap, None);
-        assert!(html.contains("Not signed in") && html.contains("claude auth login"), "{html}");
-        assert!(!html.contains("Usage unavailable"), "the sign-in hint is the whole story: {html}");
+        assert!(
+            html.contains("Not signed in") && html.contains("claude auth login"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("Usage unavailable"),
+            "the sign-in hint is the whole story: {html}"
+        );
     }
 
     #[test]
@@ -518,9 +652,15 @@ mod tests {
         let mut a = team();
         a.email = Some("<b>x</b>@e.com".into());
         a.org = Some("A & B".into());
-        let snap = Snapshot { account: Ok(AccountState::SignedIn(a)), usage: Ok(vec![]) };
+        let snap = Snapshot {
+            account: Ok(AccountState::SignedIn(a)),
+            usage: Ok(vec![]),
+        };
         let html = render(&snap, None);
-        assert!(html.contains("&lt;b&gt;x&lt;/b&gt;@e.com") && html.contains("A &amp; B"), "{html}");
+        assert!(
+            html.contains("&lt;b&gt;x&lt;/b&gt;@e.com") && html.contains("A &amp; B"),
+            "{html}"
+        );
         assert!(!html.contains("<b>x"), "{html}");
     }
 
@@ -529,10 +669,16 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut st = state(d.path());
         st.claude_snapshot = Some(signed_in(Ok(vec![window("5-hour", 7.0, None)])));
-        let res = st.registry.dispatch(&st, &UiRequest::get(FRAGMENT_URL)).unwrap();
+        let res = st
+            .registry
+            .dispatch(&st, &UiRequest::get(FRAGMENT_URL))
+            .unwrap();
         assert_eq!(res.status, 200);
         let body = res.body_text();
         assert!(!body.contains("<html"), "a fragment, not a page");
-        assert!(body.contains("loopx@ekohe.com") && body.contains("7% used"), "{body}");
+        assert!(
+            body.contains("loopx@ekohe.com") && body.contains("7% used"),
+            "{body}"
+        );
     }
 }

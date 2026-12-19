@@ -1,1 +1,1 @@
-<a class='pill pill-ai-cli' href='/settings?tab=ai-cli'>⟦_AI_CLI_LOGOS[selected_cli]⟧⟦html.escape(ai_cli_name)⟧</a>
+<a class='status-usage' href='/settings?tab=ai-cli'>⟦_AI_CLI_LOGOS[selected_cli]⟧<span>⟦html.escape(ai_cli_name)⟧</span></a>

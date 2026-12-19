@@ -2682,5 +2682,12 @@
   "Thanks, everyone. Back to it!": "Merci à tous. Au travail !",
   "Meeting room": "Salle de réunion",
   "Kitchen": "Cuisine",
-  "Working at the big table": "Travaille à la grande table"
+  "Working at the big table": "Travaille à la grande table",
+  "Renaming colleague": "Renommage du collègue",
+  "Saving wiki page": "Enregistrement de la page wiki",
+  "Creating presentation": "Création de la présentation",
+  "Reviewing presentation": "Relecture de la présentation",
+  "Setting reminder": "Création du rappel",
+  "Listing reminders": "Liste des rappels",
+  "Cancelling reminder": "Annulation du rappel"
 }

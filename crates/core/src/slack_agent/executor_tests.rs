@@ -926,13 +926,16 @@ fn the_progress_message_describes_tools_in_words() {
         "web.search",
         "Bash",
         "timer.snooze_all",
+        "office.rename_colleague",
+        "slides.review_deck",
     ];
     let text = progress_text(&names.map(String::from));
     assert_eq!(
         text,
         format!(
             "{ON_IT}\n• Listing projects\n• Listing GitLab users\n• Commenting on GitLab\n\
-             • Searching the web\n• Running a command\n• Using timer snooze all"
+             • Searching the web\n• Running a command\n• Using timer snooze all\n\
+             • Renaming office colleague\n• Reviewing slides deck"
         )
     );
 }
