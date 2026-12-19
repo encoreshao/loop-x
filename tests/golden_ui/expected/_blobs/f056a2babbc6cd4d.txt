@@ -2268,10 +2268,11 @@ table.plugins td:first-child strong { white-space: nowrap; }
 /* The status bar under the main card: the selected AI CLI and how much of its plan is used. */
 .status-bar { flex: 0 0 var(--shell-bottom); min-width: 0; overflow: hidden; padding: 0 var(--shell-right) 0 0.5rem; font-size: 0.8rem; }
 #status-usage { display: flex; align-items: center; gap: 1rem; height: 100%; white-space: nowrap; }
+#status-usage > *, .status-usage > * { flex: none; }
 .status-usage { display: inline-flex; align-items: center; gap: 0.5rem; height: 24px; padding: 0 0.5rem; border-radius: 999px; color: var(--md-nav-on-surface); text-decoration: none; font-variant-numeric: tabular-nums; transition: background-color 200ms ease, color 200ms ease; }
 .status-usage:hover { background: var(--md-nav-active-surface); color: var(--md-nav-active-on-surface); text-decoration: none; }
 .status-usage .ai-cli-logo { width: 16px; height: 16px; flex-shrink: 0; }
-.status-usage-track { flex: 0 0 72px; height: 6px; margin-right: 0.25rem; border-radius: 999px; background: color-mix(in srgb, var(--md-nav-on-surface) 15%, transparent); overflow: hidden; }
+.status-usage-track { flex: none; width: 72px; height: 6px; margin-right: 0.25rem; border-radius: 999px; background: color-mix(in srgb, var(--md-nav-on-surface) 15%, transparent); overflow: hidden; }
 .status-usage-fill { display: block; height: 100%; border-radius: 999px; background: color-mix(in srgb, var(--md-nav-on-surface) 55%, transparent); }
 .status-usage-track.is-high .status-usage-fill { background: var(--md-warning); }
 .status-usage-window.is-high { font-weight: 600; }
