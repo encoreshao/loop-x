@@ -351,6 +351,8 @@
     params.set('csrf_token', form.querySelector("input[name='csrf_token']").value);
     params.set('session', session);
     params.set('page', panel.getAttribute('data-page') || '');
+    var model = window.loopxChatModel && window.loopxChatModel();
+    if (model) { params.set('model', model.model); params.set('model_cli', model.cli); }
     fetch('/activity/chat', { method: 'POST', body: params })
       .then(function(response) { return response.json().then(function(data) { return { ok: response.ok, data: data }; }); })
       .then(function(result) {

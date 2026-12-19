@@ -47,7 +47,7 @@ async fn chat_start(
     let session = str_field(&body, "session").map(str::to_string);
     let ui = s.ui.clone();
     let result = tokio::task::spawn_blocking(move || {
-        chat::start_reply(&ui, Lang::En, &text, session.as_deref(), None)
+        chat::start_reply(&ui, Lang::En, &text, session.as_deref(), None, None)
     })
     .await
     .unwrap_or_else(|_| Err("internal error".into()));

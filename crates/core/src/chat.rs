@@ -130,6 +130,9 @@ pub struct ChatCommand {
     /// approval (topic/loop/inbox/issue enable and disable, project save), fail
     /// under Codex; its chat warning tells the user to use Settings instead.
     pub writable_roots: Vec<String>,
+    /// The model the chat turn asks for; `None` keeps the CLI's own default
+    /// (for Claude, [`crate::models::GENERAL`]).
+    pub model: Option<String>,
 }
 
 impl ChatCommand {
@@ -161,6 +164,7 @@ impl ChatCommand {
             wrapper,
             cli: chat_cli(&crate::ai_cli_config::selected_cli()).to_string(),
             writable_roots: Vec::new(),
+            model: None,
         }
     }
 
@@ -171,6 +175,7 @@ impl ChatCommand {
             wrapper: ["zsh", "-i", "-l", "-c"].map(String::from).to_vec(),
             cli: "claude".to_string(),
             writable_roots: Vec::new(),
+            model: None,
         }
     }
 
@@ -194,7 +199,13 @@ impl ChatCommand {
     pub fn build_command(&self, prompt: &str, tools_description: &str) -> Vec<String> {
         if !self.is_claude() {
             let prompt = format!("{}\n\n{prompt}", self.system_prompt(tools_description));
-            return self.wrap(CHAT_SUBPROCESS_TIMEOUT_SECONDS, &self.chat_args(&prompt));
+            let mut args = self.chat_args(&prompt);
+            if let Some(model) = &self.model {
+                // Codex's options follow its `exec` subcommand.
+                let at = usize::from(self.cli == "codex");
+                args.splice(at..at, crate::models::args(model));
+            }
+            return self.wrap(CHAT_SUBPROCESS_TIMEOUT_SECONDS, &args);
         }
         let allowed = format!("Bash({} *)", self.chat_tool);
         let disallowed = "Read Write Edit Grep Glob \
@@ -214,7 +225,7 @@ impl ChatCommand {
             "--disallowedTools",
             disallowed,
             "--model",
-            crate::models::GENERAL,
+            crate::models::pick(self.model.as_deref(), crate::models::GENERAL),
             "--append-system-prompt",
             &self.system_prompt(tools_description),
             // Ends the options: a message starting with "-" (a Slack bullet)
@@ -1813,6 +1824,28 @@ mod tests {
             let words = shlex::split(argv.last().unwrap()).unwrap();
             let i = words.iter().position(|a| a == "--model").unwrap();
             assert_eq!(words[i + 1], crate::models::GENERAL);
+        }
+    }
+
+    #[test]
+    fn a_chosen_model_reaches_every_cli_and_none_keeps_its_default() {
+        for cli in ["claude", "codex", "gemini", "grok", "kimi", "cursor"] {
+            let mut c = ChatCommand::new("loopx chat-tool");
+            c.cli = cli.into();
+            let model = |c: &ChatCommand| {
+                let words = shlex::split(c.build_command("hi", "T").last().unwrap()).unwrap();
+                let i = words.iter().position(|a| a == "--model")?;
+                // Codex's `exec` must come before its options.
+                assert!(
+                    words.iter().position(|a| a == "exec").is_none_or(|e| e < i),
+                    "{cli}"
+                );
+                Some(words[i + 1].clone())
+            };
+            let default = (cli == "claude").then(|| crate::models::GENERAL.to_string());
+            assert_eq!(model(&c), default, "{cli}");
+            c.model = Some("m-1".into());
+            assert_eq!(model(&c).as_deref(), Some("m-1"), "{cli}");
         }
     }
 

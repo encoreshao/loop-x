@@ -88,6 +88,41 @@
     });
     root.querySelector('.custom-select-value').textContent = label;
   };
+  // The chat's model pick, kept per browser for the CLI it was made for: the
+  // server ignores it once Settings selects another CLI.
+  var CHAT_MODEL_KEY = 'loopx-chat-model';
+  window.loopxChatModel = function() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(CHAT_MODEL_KEY) || 'null');
+      return saved && saved.cli && saved.model ? saved : null;
+    } catch (e) { return null; }
+  };
+  document.addEventListener('DOMContentLoaded', function() {
+    document.querySelectorAll('[data-chat-model]').forEach(function(picker) {
+      var cli = picker.getAttribute('data-cli');
+      var select = picker.querySelector('select');
+      var custom = picker.querySelector('input');
+      var saved = window.loopxChatModel();
+      if (saved && saved.cli === cli) {
+        var listed = Array.prototype.some.call(select.options, function(o) { return o.value === saved.model; });
+        select.value = listed ? saved.model : '__custom';
+        if (!listed) custom.value = saved.model;
+      }
+      function save() {
+        var model = select.value === '__custom' ? custom.value.trim() : select.value;
+        localStorage.setItem(CHAT_MODEL_KEY, JSON.stringify({ cli: cli, model: model }));
+      }
+      function showCustom() { custom.hidden = select.value !== '__custom'; }
+      showCustom();
+      window.loopxCustomSelect(select);
+      select.addEventListener('change', function() {
+        showCustom();
+        save();
+        if (!custom.hidden) custom.focus();
+      });
+      custom.addEventListener('input', save);
+    });
+  });
   // "Notify via": a pull-down that toggles each item's checkmark and stays
   // open, like a macOS menu with several checkable items.
   function toggleOption(root, option) {
@@ -776,6 +811,8 @@
       var body = new URLSearchParams();
       body.set('text', text);
       body.set('csrf_token', csrfToken);
+      var model = window.loopxChatModel();
+      if (model) { body.set('model', model.model); body.set('model_cli', model.cli); }
 
       // Checked by the auto-refresh timer (see refresh_schedule_script in
       // _render_shell) so a routine 30s page reload never tears down this

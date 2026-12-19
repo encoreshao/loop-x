@@ -652,6 +652,27 @@ const LIVE_LOOPS: [(&str, &str, &str); 2] = [
 ];
 
 /// `_overview_live_links_html`.
+/// The composer's model picker for the selected CLI; the page script keeps the
+/// pick in localStorage and sends it with each message (see `loopxChatModel`).
+fn model_picker_html(state: &UiState, lang: Lang) -> String {
+    let cli = chat::chat_cli(&ai_cli_config::get_selected_cli(&state.ai_cli_config_path()));
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let mut options = vec![(String::new(), t(lang, "Default"))];
+    options.extend(loopx_core::models::chat_choices(cli, &home));
+    options.push(("__custom".into(), t(lang, "Custom…")));
+    let option_tags: String = options
+        .iter()
+        .map(|(v, l)| format!("<option value='{}'>{}</option>", pyfmt::escape(v), pyfmt::escape(l)))
+        .collect();
+    format!(
+        "<div class='chat-model-picker' data-chat-model data-cli='{cli}'>\
+         <select class='chat-model-select' aria-label='{model}' title='{model}'>{option_tags}</select>\
+         <input type='text' class='chat-model-custom' maxlength='100' spellcheck='false' autocomplete='off' placeholder='{name}' aria-label='{name}' hidden></div>",
+        model = esc_t(lang, "Model"),
+        name = esc_t(lang, "Model name"),
+    )
+}
+
 fn live_links_html(state: &UiState, lang: Lang) -> String {
     let Ok(loops) = loopx_core::loops_config::list_loops(
         &state.loops_config_path(),
@@ -754,6 +775,7 @@ fn overview_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool, session: Opti
         .var("messages_html", messages_html)
         .var("session_input", session_input)
         .var("suggestions_html", suggestions)
+        .var("model_picker_html", model_picker_html(state, lang))
         .var("menu_label", pyfmt::escape(&t(lang, "More actions")))
         .set("_overview_live_links_html()", live_links_html(state, lang));
     Template::named("chat_overview_body")
@@ -1258,14 +1280,23 @@ fn page_context(page: Option<&str>) -> Option<(String, String)> {
     })
 }
 
+/// The picked model name when it was picked for `cli` and is safe to pass on.
+fn chosen_model(cli: &str, model: Option<(&str, &str)>) -> Option<String> {
+    model
+        .filter(|(for_cli, name)| *for_cli == cli && loopx_core::models::is_valid_name(name))
+        .map(|(_, name)| name.to_string())
+}
+
 /// Starts an assistant reply for `text`: stores the message, spawns the reply thread and returns
 /// `(reply_key, session_id)`. `Err` carries the user-facing message for a blank text.
+/// `model` is `(cli, name)`: a name picked for another CLI than the selected one is dropped.
 pub fn start_reply(
     state: &UiState,
     lang: Lang,
     text: &str,
     session: Option<&str>,
     page: Option<&str>,
+    model: Option<(&str, &str)>,
 ) -> Result<(String, String), String> {
     let store = store(state);
     let Some(session_id) = send_user_message(state, text, session) else {
@@ -1276,7 +1307,8 @@ pub fn start_reply(
     let start = upto.saturating_sub(chat::CHAT_MESSAGE_HISTORY_LIMIT);
     let recent = &all[start..upto];
     chat::append_unified_log(&state.repo_root, "chat-assistant", "question", Some(text.trim()));
-    let rt = chat_runtime(state);
+    let mut rt = chat_runtime(state);
+    rt.command.model = chosen_model(&rt.command.cli, model);
     let reply_key = rt.jobs.create();
     let context = page_context(page.filter(|p| !p.is_empty()));
     let prompt = chat::build_chat_prompt(
@@ -1300,7 +1332,8 @@ pub fn start_reply(
 
 fn post_chat(ctx: &UiCtx) -> UiResponse {
     let form = form_keep_blank(&ctx.req.body);
-    match start_reply(ctx.state, ctx.lang, field(&form, "text").unwrap_or(""), field(&form, "session"), field(&form, "page")) {
+    let model = field(&form, "model_cli").zip(field(&form, "model"));
+    match start_reply(ctx.state, ctx.lang, field(&form, "text").unwrap_or(""), field(&form, "session"), field(&form, "page"), model) {
         Ok((reply_key, session)) => UiResponse::json(200, &json!({"reply_key": reply_key, "session": session})),
         Err(message) => UiResponse::json(400, &json!({"error": message})),
     }
@@ -1374,6 +1407,24 @@ fn _paths(_: PathBuf) {}
 mod tests {
     use super::*;
     use crate::ui::routes::UiRequest;
+
+    #[test]
+    fn a_model_is_kept_only_for_the_cli_it_was_picked_for() {
+        assert_eq!(chosen_model("codex", Some(("codex", "gpt-5.5"))).as_deref(), Some("gpt-5.5"));
+        assert_eq!(chosen_model("claude", Some(("codex", "gpt-5.5"))), None);
+        assert_eq!(chosen_model("claude", Some(("claude", "--dangerously"))), None);
+        assert_eq!(chosen_model("claude", None), None);
+    }
+
+    #[test]
+    fn the_composer_offers_default_the_cli_models_and_custom() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = UiState::explicit(dir.path(), dir.path(), dir.path(), dir.path(), "tok", None);
+        let html = model_picker_html(&state, Lang::En);
+        assert!(html.contains("data-cli='claude'"));
+        let values: Vec<&str> = html.split("<option value='").skip(1).map(|o| &o[..o.find('\'').unwrap()]).collect();
+        assert_eq!(values, ["", "sonnet", "opus", "haiku", "__custom"]);
+    }
 
     #[test]
     fn every_chat_tool_has_a_chip_label() {

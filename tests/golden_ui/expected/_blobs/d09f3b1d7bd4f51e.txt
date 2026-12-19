@@ -1147,6 +1147,24 @@ html .chat-page.is-empty .activity-composer {
 .chat-send-btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .chat-send-btn .icon { font-size: 22px; }
 .chat-composer-actions { display: flex; align-items: center; gap: 0.5rem; }
+.chat-model-picker { display: flex; align-items: center; gap: 0.4rem; min-width: 0; }
+.chat-model-picker .custom-select { flex: 0 1 auto; min-width: 0; max-width: 12rem; }
+.chat-model-picker .custom-select-trigger {
+  height: 32px; padding: 0 0.75rem; border-radius: 999px; border: none;
+  background: transparent; color: var(--md-on-surface-variant); font-size: 0.82rem;
+}
+.chat-model-picker .custom-select-trigger:hover,
+.chat-model-picker .custom-select.is-open .custom-select-trigger { background: var(--md-surface-container-high); color: var(--md-on-surface); }
+/* The form's backdrop-filter is the containing block for fixed descendants,
+   so the shared fixed-position menu is anchored above the trigger instead. */
+.chat-model-picker .custom-select-menu { position: absolute; top: auto !important; left: auto !important; right: 0; bottom: calc(100% + 6px); }
+.chat-model-custom {
+  box-sizing: border-box; width: 10rem; height: 32px; padding: 0 0.75rem; border-radius: 999px;
+  border: 0.5px solid color-mix(in srgb, var(--md-outline) 50%, transparent);
+  background: var(--md-surface); color: var(--md-on-surface); font: inherit; font-size: 0.82rem;
+}
+.chat-model-custom:focus-visible { outline: none; border-color: var(--md-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 40%, transparent); }
+.chat-model-custom[hidden] { display: none; }
 .chat-voice-btn, .ai-panel-voice {
   flex: 0 0 auto; border: none; border-radius: 50%; cursor: pointer;
   display: inline-flex; align-items: center; justify-content: center;

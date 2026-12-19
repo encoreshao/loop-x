@@ -2689,5 +2689,7 @@
   "Reviewing presentation": "プレゼンテーションを確認中",
   "Setting reminder": "リマインダーを設定中",
   "Listing reminders": "リマインダーを一覧表示中",
-  "Cancelling reminder": "リマインダーを取り消し中"
+  "Cancelling reminder": "リマインダーを取り消し中",
+  "Custom…": "カスタム…",
+  "Model name": "モデル名"
 }

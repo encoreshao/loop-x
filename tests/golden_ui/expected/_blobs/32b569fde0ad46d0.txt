@@ -163,7 +163,7 @@
   // (meta row with "You" / the LoopX icon), so nothing jumps when the
   // thread is re-fetched once the reply is saved.
   var BRAND_ICON = "<img class='message-brand-icon' src='/brand/mark.png?v=e50e9808' width='20' height='20' alt='' aria-hidden='true'>";
-  var YOU_LABEL = "\u3042\u306a\u305f";
+  var YOU_LABEL = "Vous";
   function appendBubble(fromUser, text) {
     var row = document.createElement('li');
     row.className = 'message-row ' + (fromUser ? 'message-row-user' : 'message-row-loop');
@@ -197,7 +197,7 @@
     var row = document.createElement('li');
     row.className = 'message-row message-row-loop ai-thinking-row';
     row.innerHTML = "<div class='ai-thinking' role='status'><span class='ai-thinking-avatar'><svg class='icon' aria-hidden='true'><use href='#i-auto_awesome'/></svg></span><div class='ai-thinking-body'><span class='ai-thinking-label'></span><span class='ai-thinking-bar'></span><span class='ai-thinking-bar'></span><span class='ai-thinking-bar'></span></div></div>";
-    row.querySelector('.ai-thinking-label').textContent = "\u8003\u3048\u4e2d\u2026";
+    row.querySelector('.ai-thinking-label').textContent = "R\u00e9flexion\u2026";
     messageList().appendChild(row);
     scrollToBottom();
     return row;
@@ -265,7 +265,7 @@
   var sendIcon = sendBtn.querySelector('svg.icon use');
   var sendLabel = sendBtn.getAttribute('aria-label');
   function setSendMode(stop) {
-    var label = stop ? "\u505c\u6b62" : sendLabel;
+    var label = stop ? "Arr\u00eater" : sendLabel;
     sendBtn.setAttribute('aria-label', label);
     sendBtn.setAttribute('title', label);
     sendBtn.classList.toggle('is-stop', stop);
@@ -318,7 +318,7 @@
     function fail(message) {
       reveal.stop();
       stopReply = null;
-      showReply(message || "\u554f\u984c\u304c\u767a\u751f\u3057\u307e\u3057\u305f\u3002\u3082\u3046\u4e00\u5ea6\u304a\u8a66\u3057\u304f\u3060\u3055\u3044\u3002", false);
+      showReply(message || "Une erreur s'est produite - r\u00e9essayez.", false);
       setBusy(false);
     }
 
@@ -341,7 +341,7 @@
       if (source) source.close();
       if (replyKey) postStop(replyKey);
       reveal.stop();
-      showReply(accumulated ? accumulated + ' ' + "\uff08\u8fd4\u4fe1\u3092\u505c\u6b62\u3057\u307e\u3057\u305f\uff09" : "\uff08\u8fd4\u4fe1\u3092\u505c\u6b62\u3057\u307e\u3057\u305f\uff09", false);
+      showReply(accumulated ? accumulated + ' ' + "(r\u00e9ponse arr\u00eat\u00e9e)" : "(r\u00e9ponse arr\u00eat\u00e9e)", false);
       setBusy(false);
       input.focus();
     };
@@ -351,6 +351,8 @@
     params.set('csrf_token', form.querySelector("input[name='csrf_token']").value);
     params.set('session', session);
     params.set('page', panel.getAttribute('data-page') || '');
+    var model = window.loopxChatModel && window.loopxChatModel();
+    if (model) { params.set('model', model.model); params.set('model_cli', model.cli); }
     fetch('/activity/chat', { method: 'POST', body: params })
       .then(function(response) { return response.json().then(function(data) { return { ok: response.ok, data: data }; }); })
       .then(function(result) {
@@ -397,9 +399,9 @@
         source.addEventListener('error', function(ev) {
           if (aborted) return;
           source.close();
-          var message = "\u554f\u984c\u304c\u767a\u751f\u3057\u307e\u3057\u305f\u3002\u3082\u3046\u4e00\u5ea6\u304a\u8a66\u3057\u304f\u3060\u3055\u3044\u3002";
+          var message = "Une erreur s'est produite - r\u00e9essayez.";
           try { message = JSON.parse(ev.data) || message; } catch (e) {}
-          fail(accumulated ? accumulated + ' ' + "\uff08\u8fd4\u4fe1\u304c\u4e2d\u65ad\u3055\u308c\u307e\u3057\u305f\uff09" : message);
+          fail(accumulated ? accumulated + ' ' + "(r\u00e9ponse interrompue)" : message);
         });
       })
       .catch(function() { if (!aborted) fail(); });
