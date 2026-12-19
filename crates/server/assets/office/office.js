@@ -217,19 +217,20 @@ async function main() {
       signal: timeoutSignal(10000),
     });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const loops = (await r.json()).loops;
+    const { loops, names } = await r.json();
     // A 200 that is not a state feed counts as a failure: keep what is drawn.
     if (!Array.isArray(loops)) throw new Error("bad state feed");
-    return loops;
+    return { loops, names };
   }
   // Unchanged states are not redrawn: no panel flicker, nothing moves.
   let lastJson = null;
-  function onState(loops) {
+  function onState(state) {
     if (disposed) return;
-    const json = JSON.stringify(loops);
+    const json = JSON.stringify(state);
     if (json === lastJson) return;
     lastJson = json;
-    show(loops);
+    agents.rename(state.names);
+    show(state.loops);
   }
   /// After a panel action: refetch now, even if the state looks unchanged.
   const refresh = () => live.refresh();

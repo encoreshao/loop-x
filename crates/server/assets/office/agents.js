@@ -150,7 +150,7 @@ export function createAgents(ctx) {
     tex.needsUpdate = true;
     a.labelKey = labelKey(a);
   }
-  const labelKey = (a) => `${a.state}|${doing(a)}`;
+  const labelKey = (a) => `${a.state}|${doing(a)}|${a.title}`;
   function setGlyph(a, glyph) {
     if (a.glyph === glyph) return;
     a.glyph = glyph;
@@ -768,6 +768,14 @@ export function createAgents(ctx) {
       for (const a of people) a.stage = stageFor(a);
       refreshStates();
       for (const a of people) showStage(a);
+    },
+    /// Applies the user's names (`/office/state`'s `names`, by id); a missing one keeps the default.
+    rename(names) {
+      for (const a of people) {
+        const n = names && typeof names[a.name] === "string" ? names[a.name].trim() : "";
+        a.title = n || a.persona.name;
+        a.first = n ? n.split(/\s+/)[0] : a.persona.first;
+      }
     },
     tick(dt, tt) {
       clock += dt;

@@ -263,6 +263,7 @@ pub fn build_office_state(ctx: &UiCtx) -> Value {
     entries.extend(creator_entries(ctx));
     json!({
         "loops": entries,
+        "names": loopx_core::chat_tools::office::names(&state.home_dir),
         "pending_approvals": pending_total,
         "generated_at": now.to_rfc3339(),
     })

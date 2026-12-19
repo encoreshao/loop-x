@@ -19,6 +19,7 @@ pub mod github;
 pub mod gitlab;
 pub mod gsheets;
 pub mod mail;
+pub mod office;
 pub mod pending;
 pub mod private_ledger;
 pub mod profile;
@@ -492,6 +493,7 @@ pub fn tools() -> &'static [Tool] {
         all.extend(gitlab::tools());
         all.extend(gsheets::tools());
         all.extend(mail::tools());
+        all.extend(office::tools());
         all.extend(profile::tools());
         all.extend(rss::tools());
         all.extend(slides::tools());
@@ -1369,7 +1371,7 @@ mod tests {
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);
-        assert_eq!(names.len(), 43);
+        assert_eq!(names.len(), 44);
         assert!(text.contains(
             "calendar.create_event (write): Create a Google Calendar event (start/end: ISO date-time WITH a UTC offset; attendees: comma-separated emails who will be invited; needs the user's approval). Args: summary, start, end, attendees (optional), description (optional), location (optional)"
         ));

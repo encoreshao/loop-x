@@ -11,6 +11,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Office: rename a colleague from the chat ("call Maya Alice Wong"). The new name shows on their name tag and card at once and is kept in `office_names.json` for every later visit.
+
 ## [0.25.0] - 2026-12-19
 
 ### Added

@@ -72,6 +72,15 @@ with Chrome() as c:
     c.evaluate("window.__marker = 12345")
     settled(c)
 
+    # (k) A colleague renamed in chat (office_names.json) shows on their tag and card without a reload.
+    with open(f"{home}/office_names.json", "w") as f:
+        f.write('{"E1": "Alice Wong"}')
+    try:
+        c.wait_for("window.__office.debug().find(a => a.name === 'E1').title === 'Alice Wong'", timeout=10, interval=0.2)
+    except TimeoutError:
+        fails.append(f"(k) the saved name never showed: {by_name(c)['E1']['title']}")
+    os.remove(f"{home}/office_names.json")
+
     # (a) A status file changes: the loop's row updates, the page is not reloaded, card and camera stay.
     c.evaluate("window.__office.select('E2')")
     c.pump(1.5)
@@ -257,6 +266,6 @@ if fails:
     for f in fails:
         print("  - " + f)
     sys.exit(1)
-print("PASS: live status change, no camera/card reset, add a loop moves nobody, stale note and recovery, dispose, loop title")
+print("PASS: live status change, no camera/card reset, add a loop moves nobody, stale note and recovery, dispose, loop title, renamed colleague")
 PY
 echo "screenshots in $OUT"
