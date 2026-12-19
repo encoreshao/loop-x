@@ -11,6 +11,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-19
+
 ### Added
 
 - Meeting Prep summarises the Gemini notes of each finished meeting: once "Notes by Gemini" is attached to the event, it reads the Doc through a Google Docs connector and saves the summary, decisions, action items and open questions as Markdown under `outputs/loops/meeting-prep-loop/notes/`. The summary goes into that meeting's notes, where you can edit it, and the meeting gets a button that opens the Gemini Doc (Live and Content tabs and the notes sheet) instead of a separate row. The next brief of a recurring meeting follows up on those action items. New setting `notes_window_hours` (default 6; 0 turns it off).
@@ -978,7 +980,8 @@ later releases list only what changed since the previous one.
 - `install.sh`, `uninstall.sh` and `setup.sh` with launchd agents and an
   optional nginx front end.
 
-[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.24.0...HEAD
+[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.25.0...HEAD
+[0.25.0]: https://github.com/encoreshao/loop-x/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/encoreshao/loop-x/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/encoreshao/loop-x/compare/v0.22.0...v0.23.0
 [0.22.0]: https://github.com/encoreshao/loop-x/compare/v0.21.0...v0.22.0
