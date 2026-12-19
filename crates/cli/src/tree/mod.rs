@@ -47,6 +47,7 @@ pub const HELP_GROUPS: &[(&str, &[&str])] = &[
             "worktree", "memory", "event", "notify", "topic", "status", "message",
         ],
     ),
+    ("For your agents", &["agent"]),
 ];
 
 const ROOT_TEMPLATE: &str =
@@ -159,6 +160,11 @@ pub enum Command {
     /// The dashboard chat inbox: read|add
     #[command(subcommand)]
     Message(agent::MessageCmd),
+
+    // ---- For your agents ----
+    /// What the dashboard chat can do, from a terminal or another agent: tools|call|status|run-issue|...
+    #[command(disable_help_flag = true)]
+    Agent(Rest),
 
     // ---- Hidden plumbing ----
     /// Queue every loop that is due and start the queue worker (`[status [--json]]`)
@@ -344,6 +350,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Entry(r) => run_cmds::entry(&r.args),
         Command::App(r) => app_cmd::run(&r.args),
         Command::ChatTool(r) => chat_tool_cmd::run(&r.args),
+        Command::Agent(r) => chat_tool_cmd::agent(&r.args),
         Command::ChatEvalStub(r) => chat_tool_cmd::eval_stub(&r.args),
         Command::AgentHook(r) => {
             loopx_core::agent_activity::hook_main(&r.args, std::io::stdin());

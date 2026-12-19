@@ -128,7 +128,12 @@ fn top_help_lists_each_visible_command_once() {
             "hidden {name} listed in:\n{help}"
         );
     }
-    for group in ["Everyday:", "Connectors and setup:", "Used by loops:"] {
+    for group in [
+        "Everyday:",
+        "Connectors and setup:",
+        "Used by loops:",
+        "For your agents:",
+    ] {
         assert!(help.contains(group), "{group} missing in:\n{help}");
     }
 }

@@ -203,6 +203,17 @@ A connector is an account the loops can talk to: a GitLab or GitHub instance, a 
 - Everyday: `serve`, `doctor`, `update`, `watch`, `run <loop>`, `review`, `loop` (`list|get|init|validate|audit|inspect|replay|status|doctor|cost|eval|exec`), `report` (`metrics|cost|learning`), `config` (`get|set|list`), `project` (`list|get|hints|lesson list|lesson add`), `issue` (`list|assigned|get|comments|images|comment|stats|risk`), `mr` (`list|get|diff|comment|open|push|fix`), `approval`, `auth`.
 - Connectors and setup: `secret`, `mcp`, `slack`, `webhook`, `shared`, `timer`, `screenshot`, `gitlab` (`whoami|instances|projects|sync|cache`).
 - Used by loops: `worktree add`, `memory`, `event`, `notify`, `topic`, `status set`, `message`.
+- For your agents: `agent`. Everything the dashboard chat can do, as one JSON-printing command for a terminal, a script or another AI agent. `loopx agent --help` lists the actions and `loopx agent tools` the connector tools with their arguments:
+
+  ```bash
+  loopx agent status                                   # what every loop is doing
+  loopx agent run-issue https://gitlab.example.com/g/p/-/issues/42   # start a worker
+  loopx agent loop-disable inbox-triage
+  loopx agent call timer.remind '{"when":"2h","note":"check the deploy"}'
+  loopx agent call mail.search '{"query":"invoice","limit":5}'
+  ```
+
+  Combine it with `loopx worktree add`, `loopx run <loop>` and `loopx timer` for worktrees, workers and schedules. Write tools (`mail.send`, `gitlab.comment`, `calendar.create_event`, ...) still need your approval in the dashboard chat, so outside a chat session they run only when review is off for that tool in Settings.
 
 **Renamed in 0.25.** The old spellings still work in 0.25: they run the new command and print its name on stderr. They are removed in 0.26.
 
