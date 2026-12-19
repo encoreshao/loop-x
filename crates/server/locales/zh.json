@@ -893,6 +893,8 @@
   "Search recent mail with the attendees; 0 turns mail off": "搜索与参会者的近期邮件；0 表示关闭邮件",
   "Include solo events": "包括单人日程",
   "yes also briefs events with no other attendees": "填 yes 时也为没有其他参会者的日程生成摘要",
+  "Meeting notes (hours)": "会议纪要（小时）",
+  "Save a local summary of the Gemini notes of meetings that ended within this many hours (0-24); 0 turns it off": "在本地保存此小时数内结束的会议的 Gemini 纪要摘要（0-24）；0 表示关闭",
   "Release Notes": "发布说明",
   "When a tracked project gets a new tag, writes release notes from the MRs merged since the previous tag and sends a short summary.": "当跟踪的项目有新标签时，根据上一个标签以来合并的 MR 编写发布说明并发送简短摘要。",
   "Comma-separated project aliases to watch; empty watches every tracked project": "要监视的项目别名（逗号分隔）；留空则监视所有跟踪的项目",

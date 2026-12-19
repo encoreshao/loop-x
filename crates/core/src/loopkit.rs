@@ -234,6 +234,10 @@ pub trait LoopPlugin: Send + Sync {
     fn output_keys(&self) -> &[&'static str] {
         &[]
     }
+    /// The keys `item`'s answer must have, for a loop with more than one kind of item.
+    fn output_keys_for(&self, _item: &WorkItem) -> &[&'static str] {
+        self.output_keys()
+    }
     /// The settings form the dashboard renders for this loop.
     fn settings_fields(&self) -> &'static [Field] {
         &[]
@@ -278,11 +282,17 @@ pub fn default_build_prompt(
     item: &WorkItem,
     ctx: &LoopContext,
 ) -> Result<String, PluginError> {
-    let path = ctx
-        .repo_root
-        .join("loops")
-        .join(definition_dir)
-        .join("prompt.md");
+    build_prompt_from(definition_dir, "prompt.md", item, ctx)
+}
+
+/// Like `default_build_prompt`, from another template in the loop's definition dir.
+pub fn build_prompt_from(
+    definition_dir: &str,
+    file: &str,
+    item: &WorkItem,
+    ctx: &LoopContext,
+) -> Result<String, PluginError> {
+    let path = ctx.repo_root.join("loops").join(definition_dir).join(file);
     let template = std::fs::read_to_string(&path)
         .map_err(|e| PluginError::new("FileNotFoundError", format!("{}: {e}", path.display())))?;
     Ok(render_prompt(&template, item, &ctx.settings))
@@ -657,7 +667,7 @@ fn run_item(env: &ItemEnv, item: &WorkItem) -> Outcome {
     let holder = Arc::new(Mutex::new(Holder::default()));
     let max_cost = ctx.definition.stop_conditions.max_cost_usd;
     let spent = Arc::new(Mutex::new(0.0f64));
-    let keys: Vec<&'static str> = plugin.output_keys().to_vec();
+    let keys: Vec<&'static str> = plugin.output_keys_for(item).to_vec();
 
     let agent_fn = {
         let (plugin, ctx, item) = (plugin.clone(), ctx.clone(), item.clone());
@@ -1368,6 +1378,13 @@ retry: {enabled: true, max_attempts: 2}
         fn output_keys(&self) -> &[&'static str] {
             &["verdict"]
         }
+        fn output_keys_for(&self, item: &WorkItem) -> &[&'static str] {
+            if item.key.starts_with("note:") {
+                &["note"]
+            } else {
+                self.output_keys()
+            }
+        }
         fn discover(&self, _c: &LoopContext) -> Result<Vec<WorkItem>, PluginError> {
             if self.discover_error {
                 return Err(PluginError::new("RuntimeError", "api down"));
@@ -1669,6 +1686,14 @@ retry: {enabled: true, max_attempts: 2}
     fn contract_violation_retries_with_feedback() {
         let w = world();
         let p = Arc::new(Demo::new(vec![item("a")], &["not json", OK]));
+        assert_eq!(statuses(&run(&w, &p, "run_1")), ["done"]);
+        assert!(p.prompts()[1].contains("violated the output contract"));
+    }
+
+    #[test]
+    fn an_item_is_held_to_its_own_output_keys() {
+        let w = world();
+        let p = Arc::new(Demo::new(vec![item("note:1")], &[OK, r#"{"note": "n"}"#]));
         assert_eq!(statuses(&run(&w, &p, "run_1")), ["done"]);
         assert!(p.prompts()[1].contains("violated the output contract"));
     }

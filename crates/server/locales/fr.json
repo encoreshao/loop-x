@@ -893,6 +893,8 @@
   "Search recent mail with the attendees; 0 turns mail off": "Rechercher les e-mails récents avec les participants ; 0 désactive les e-mails",
   "Include solo events": "Inclure les événements solo",
   "yes also briefs events with no other attendees": "yes prépare aussi les événements sans autre participant",
+  "Meeting notes (hours)": "Notes de réunion (heures)",
+  "Save a local summary of the Gemini notes of meetings that ended within this many hours (0-24); 0 turns it off": "Enregistre localement un résumé des notes Gemini des réunions terminées depuis ce nombre d'heures (0-24) ; 0 désactive",
   "Release Notes": "Notes de version",
   "When a tracked project gets a new tag, writes release notes from the MRs merged since the previous tag and sends a short summary.": "Quand un projet suivi reçoit un nouveau tag, rédige les notes de version à partir des MR fusionnées depuis le tag précédent et envoie un court résumé.",
   "Comma-separated project aliases to watch; empty watches every tracked project": "Alias des projets à surveiller, séparés par des virgules ; vide = tous les projets suivis",

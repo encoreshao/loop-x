@@ -150,6 +150,20 @@ fn join_url(item: &Value) -> String {
         .unwrap_or_default()
 }
 
+/// Drive files attached to the event, such as the Gemini meeting notes.
+fn attachments(item: &Value) -> Vec<Value> {
+    item.get("attachments")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|a| a.is_object())
+        .map(|a| {
+            json!({"title": text_of(a.get("title")), "file_id": text_of(a.get("fileId")),
+                   "mime_type": text_of(a.get("mimeType")), "file_url": text_of(a.get("fileUrl"))})
+        })
+        .collect()
+}
+
 /// `str(value or "")` for a JSON field.
 fn text_of(v: Option<&Value>) -> String {
     match v {
@@ -286,6 +300,7 @@ impl Connector for GoogleCalendarConnector {
                 "organizer": organizer,
                 "attendees": people,
                 "self_response": self_response,
+                "attachments": attachments(item),
             }));
         }
         Ok(events)
@@ -645,6 +660,8 @@ mod tests {
              "conferenceData": {"entryPoints": [{"entryPointType": "phone", "uri": "tel:+1"},
                                                 {"entryPointType": "video", "uri": "https://zoom.us/j/1"}]},
              "organizer": {"email": "boss@example.com"},
+             "attachments": [{"title": "Notes by Gemini", "fileId": "doc1", "mimeType": "application/vnd.google-apps.document",
+                              "fileUrl": "https://docs.google.com/document/d/doc1/edit"}, "junk"],
              "attendees": [{"email": "me@example.com", "self": true, "responseStatus": "accepted"},
                            {"email": "ann@example.com", "displayName": "Ann", "responseStatus": "tentative"}]},
             {"id": "ev2", "summary": "Meet", "hangoutLink": "https://meet.google.com/abc",
@@ -670,6 +687,13 @@ mod tests {
                    {"name": "Ann", "email": "ann@example.com", "response": "tentative", "self": false}])
         );
         assert_eq!(first["self_response"], "accepted");
+        assert_eq!(
+            first["attachments"],
+            json!([{"title": "Notes by Gemini", "file_id": "doc1",
+                    "mime_type": "application/vnd.google-apps.document",
+                    "file_url": "https://docs.google.com/document/d/doc1/edit"}])
+        );
+        assert_eq!(second["attachments"], json!([]));
         assert_eq!(second["join_url"], "https://meet.google.com/abc");
         assert_eq!(
             (

@@ -893,6 +893,8 @@
   "Search recent mail with the attendees; 0 turns mail off": "参加者との最近のメールを検索します。0 でメールをオフにします",
   "Include solo events": "一人の予定も含める",
   "yes also briefs events with no other attendees": "yes にすると他の参加者がいない予定も対象にします",
+  "Meeting notes (hours)": "会議メモ（時間）",
+  "Save a local summary of the Gemini notes of meetings that ended within this many hours (0-24); 0 turns it off": "この時間以内に終了した会議の Gemini メモの要約をローカルに保存します（0〜24）。0 でオフにします",
   "Release Notes": "リリースノート",
   "When a tracked project gets a new tag, writes release notes from the MRs merged since the previous tag and sends a short summary.": "追跡中のプロジェクトに新しいタグが付くと、前回のタグ以降にマージされた MR からリリースノートを作成し、短い概要を送信します。",
   "Comma-separated project aliases to watch; empty watches every tracked project": "監視するプロジェクトのエイリアス（カンマ区切り）。空欄の場合は追跡中のすべてのプロジェクトを監視します",

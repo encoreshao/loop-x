@@ -39,8 +39,15 @@ pub const MAX_ATTENDEES: usize = 8;
 /// Briefs kept for the Live page, newest first.
 pub const MAX_BRIEFS: usize = 100;
 const MAX_MEMORY: usize = 400;
+pub const DEFAULT_NOTES_HOURS: i64 = 6;
+pub const MAX_NOTES_HOURS: i64 = 24;
+/// Characters of the Gemini notes Doc offered to the model.
+pub const MAX_NOTES_TEXT: usize = 30_000;
+const MAX_NOTES_SUMMARY: usize = 800;
+const MAX_NOTES_ENTRIES: usize = 10;
+const DOC_MIME: &str = "application/vnd.google-apps.document";
 
-pub const SETTINGS_FIELDS: [Field; 4] = [
+pub const SETTINGS_FIELDS: [Field; 5] = [
     Field::new("calendar_account", "Calendar account")
         .optional()
         .help("Connector id of the calendar to watch; empty watches every calendar")
@@ -60,6 +67,11 @@ pub const SETTINGS_FIELDS: [Field; 4] = [
         .default("no")
         .help("yes also briefs events with no other attendees")
         .placeholder("no"),
+    Field::new("notes_window_hours", "Meeting notes (hours)")
+        .optional()
+        .default("6")
+        .help("Save a local summary of the Gemini notes of meetings that ended within this many hours (0-24); 0 turns it off")
+        .placeholder("6"),
 ];
 
 const OUTPUT_KEYS: [&str; 5] = [
@@ -69,6 +81,8 @@ const OUTPUT_KEYS: [&str; 5] = [
     "talking_points",
     "follow_ups",
 ];
+
+const NOTES_KEYS: [&str; 4] = ["summary", "decisions", "action_items", "open_questions"];
 
 /// `mail_fn(addresses, days, limit)`: recent mail rows (`subject`, `from`,
 /// `date`, `snippet`); `Err` carries only the exception class name.
@@ -83,6 +97,7 @@ pub struct CalendarPrep {
     series_path: Option<PathBuf>,
     today_path: Option<PathBuf>,
     briefs_path: Option<PathBuf>,
+    notes_dir: Option<PathBuf>,
 }
 
 impl CalendarPrep {
@@ -94,6 +109,7 @@ impl CalendarPrep {
             series_path: None,
             today_path: None,
             briefs_path: None,
+            notes_dir: None,
         }
     }
     pub fn with_mail_fn(mut self, f: MailFn) -> Self {
@@ -116,6 +132,10 @@ impl CalendarPrep {
         self.briefs_path = Some(p);
         self
     }
+    pub fn with_notes_dir(mut self, p: PathBuf) -> Self {
+        self.notes_dir = Some(p);
+        self
+    }
 
     fn state_file(&self, custom: &Option<PathBuf>, ctx: &LoopContext, name: &str) -> PathBuf {
         custom.clone().unwrap_or_else(|| {
@@ -135,6 +155,52 @@ impl CalendarPrep {
     }
     fn briefs_file(&self, ctx: &LoopContext) -> PathBuf {
         self.state_file(&self.briefs_path, ctx, "briefs.json")
+    }
+    /// `<notes dir>/<local date>-<title>-<key hash>.md`; its existence marks the
+    /// meeting's notes as done.
+    fn notes_file(&self, ctx: &LoopContext, key: &str, title: &str, start: &Value) -> PathBuf {
+        let date = parse_time(Some(start))
+            .map(|s| s.with_timezone(&Local).date_naive().to_string())
+            .unwrap_or_default();
+        let mut name = String::new();
+        for c in title.to_lowercase().chars() {
+            if c.is_ascii_alphanumeric() {
+                name.push(c);
+            } else if !name.ends_with('-') {
+                name.push('-');
+            }
+        }
+        let name: String = name.trim_matches('-').chars().take(40).collect();
+        let hash = &loopkit::sha1_hex(key.as_bytes())[..8];
+        let file = [date.as_str(), name.trim_end_matches('-'), hash]
+            .iter()
+            .filter(|p| !p.is_empty())
+            .copied()
+            .collect::<Vec<_>>()
+            .join("-");
+        self.state_file(&self.notes_dir, ctx, "notes")
+            .join(format!("{file}.md"))
+    }
+
+    fn save_series(
+        &self,
+        ctx: &LoopContext,
+        series_id: &str,
+        summary: &Value,
+        follow_ups: &Value,
+    ) -> Result<(), PluginError> {
+        if series_id.is_empty() {
+            return Ok(());
+        }
+        let path = self.series_file(ctx);
+        let mut series = read_json(&path);
+        series.insert(
+            series_id.to_string(),
+            json!({"date": ctx.now.date_naive().to_string(), "summary": summary,
+                   "follow_ups": follow_ups}),
+        );
+        write_json_atomic(&path, &Value::Object(series))
+            .map_err(|e| PluginError::new("OSError", e.to_string()))
     }
 
     /// Keep the brief by meeting key so the Live page can show each meeting's
@@ -187,6 +253,170 @@ impl CalendarPrep {
         found
     }
 
+    fn docs_connectors(&self, ctx: &LoopContext) -> Vec<Box<dyn Connector>> {
+        let mut found = Vec::new();
+        for account in self
+            .connectors
+            .accounts_with_capability(crate::connectors::GDOCS)
+        {
+            match self.connectors.load(&account.id) {
+                Ok(c) => found.push(c),
+                Err(f) => ctx.log(&format!(
+                    "calendar-prep: Google Docs account {} failed: {}",
+                    account.id,
+                    load_class(&f)
+                )),
+            }
+        }
+        found
+    }
+
+    /// The finished meeting's Gemini notes, read through a Google Docs
+    /// connector. `None` until Gemini attaches them, outside the window, once
+    /// saved, or when no connector can read them (then the next run retries).
+    fn notes_item(
+        &self,
+        aid: &str,
+        ev: &Value,
+        since: DateTime<Utc>,
+        docs: &mut Option<Vec<Box<dyn Connector>>>,
+        ctx: &LoopContext,
+    ) -> Option<WorkItem> {
+        let end = parse_time(ev.get("end"))?;
+        if end > ctx.now
+            || end <= since
+            || ev.get("self_response").and_then(Value::as_str) == Some("declined")
+        {
+            return None;
+        }
+        let (file_id, file_url) = gemini_notes(ev)?;
+        let title = loopkit::chat_text(&field_text(ev, "summary"), MAX_ENTRY);
+        let key = format!("notes:{aid}:{}:{}", raw_str(ev, "id"), raw_str(ev, "start"));
+        if self
+            .notes_file(ctx, &key, &title, &raw(ev, "start"))
+            .exists()
+        {
+            return None;
+        }
+        let docs = docs.get_or_insert_with(|| self.docs_connectors(ctx));
+        if docs.is_empty() {
+            ctx.log("calendar-prep: no Google Docs connector to read the meeting notes");
+            return None;
+        }
+        let mut failed = String::new();
+        for c in docs.iter() {
+            match c.describe_doc(&file_id) {
+                Ok(doc) => {
+                    let payload = json!({
+                        "event": {
+                            "title": title, "start": raw(ev, "start"), "end": raw(ev, "end"),
+                            "organizer": loopkit::chat_text(&field_text(ev, "organizer"), 120),
+                            "attendees": attendee_names(ev),
+                        },
+                        "notes": {
+                            "title": loopkit::chat_text(&field_text(&doc, "title"), MAX_ENTRY),
+                            "text": field_text(&doc, "text").chars().take(MAX_NOTES_TEXT).collect::<String>(),
+                        },
+                        "series_id": series_id(ev),
+                    });
+                    return Some(
+                        WorkItem::new(key, title, payload).with_url(loopkit::chat_url(&file_url)),
+                    );
+                }
+                Err(e) => failed = e.class_name(),
+            }
+        }
+        ctx.log(&format!(
+            "calendar-prep: meeting notes of {} unreadable: {failed}",
+            raw_str(ev, "id")
+        ));
+        None
+    }
+
+    fn after_notes(
+        &self,
+        item: &WorkItem,
+        answer: &Value,
+        ctx: &LoopContext,
+    ) -> Result<Outcome, PluginError> {
+        let summary = clean_entry(&field_text(answer, "summary"), MAX_NOTES_SUMMARY);
+        let list = |k: &str| clean_entries(answer.get(k), MAX_ENTRY, MAX_NOTES_ENTRIES);
+        let (decisions, actions, questions) = (
+            list("decisions"),
+            list("action_items"),
+            list("open_questions"),
+        );
+        let ev = &item.payload["event"];
+        let title = field_text(ev, "title");
+        let path = self.notes_file(ctx, &item.key, &title, &ev["start"]);
+        let mut md = format!("# {title}\n\n");
+        if let Some(start) = parse_time(ev.get("start")) {
+            let local = start.with_timezone(&Local);
+            md.push_str(&local.format("%a, %b %-d %Y \u{b7} %H:%M").to_string());
+            if let Some(end) = parse_time(ev.get("end")) {
+                md.push_str(
+                    &end.with_timezone(&Local)
+                        .format("\u{2013}%H:%M")
+                        .to_string(),
+                );
+            }
+            md.push_str("\n\n");
+        }
+        let names: Vec<String> = ev
+            .get("attendees")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .map(py_str)
+            .collect();
+        if !names.is_empty() {
+            md.push_str(&format!("Attendees: {}\n\n", names.join(", ")));
+        }
+        if !item.url.is_empty() {
+            md.push_str(&format!("[Gemini notes]({})\n\n", item.url));
+        }
+        if !summary.is_empty() {
+            md.push_str(&format!("{summary}\n\n"));
+        }
+        for (heading, entries) in [
+            ("Decisions", &decisions),
+            ("Action items", &actions),
+            ("Open questions", &questions),
+        ] {
+            if !entries.is_empty() {
+                md.push_str(&format!("## {heading}\n\n"));
+                for e in entries {
+                    md.push_str(&format!("- {e}\n"));
+                }
+                md.push('\n');
+            }
+        }
+        let io = |e: std::io::Error| PluginError::new("OSError", e.to_string());
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(io)?;
+        }
+        std::fs::write(&path, md.trim_end().to_string() + "\n").map_err(io)?;
+        let follow_ups: Vec<&String> = actions.iter().chain(&questions).take(MAX_ENTRIES).collect();
+        self.save_series(
+            ctx,
+            &field_text(&item.payload, "series_id"),
+            &json!(summary),
+            &json!(follow_ups),
+        )?;
+        let short: String = summary.chars().take(120).collect();
+        Ok(Outcome::new(
+            &item.key,
+            Status::Done,
+            if short.is_empty() {
+                "meeting notes saved".to_string()
+            } else {
+                short
+            },
+        )
+        .with_url(item.url.clone())
+        .with_data(json!({"label": title, "notes_file": path.to_string_lossy()})))
+    }
+
     fn item(
         &self,
         aid: &str,
@@ -219,10 +449,7 @@ impl CalendarPrep {
             "start": raw(ev, "start"),
             "end": raw(ev, "end"),
             "organizer": loopkit::chat_text(&field_text(ev, "organizer"), 120),
-            "attendees": others.iter().map(|a| {
-                let who = if truthy(a.get("name")) { field_text(a, "name") } else { field_text(a, "email") };
-                loopkit::chat_text(&who, 80)
-            }).collect::<Vec<_>>(),
+            "attendees": attendee_names(ev),
             "location": loopkit::chat_text(&field_text(ev, "location"), MAX_ENTRY),
             "join_url": join_url,
             "description": description,
@@ -254,11 +481,7 @@ impl CalendarPrep {
         if let Some(e) = mail_error {
             payload.insert("mail_error".into(), e.into());
         }
-        let series_id = if truthy(ev.get("recurring_event_id")) {
-            field_text(ev, "recurring_event_id")
-        } else {
-            field_text(ev, "id")
-        };
+        let series_id = series_id(ev);
         payload.insert("series_id".into(), series_id.clone().into());
         if let Some(last) = series.get(&series_id).filter(|v| v.is_object()) {
             payload.insert("last_time".into(), last.clone());
@@ -495,6 +718,50 @@ fn load_class(f: &crate::connectors::LoadFailure) -> String {
     }
 }
 
+/// Everyone invited but you, by name, else address.
+fn attendee_names(ev: &Value) -> Vec<String> {
+    ev.get("attendees")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|a| !a.get("self").is_some_and(py_truthy))
+        .map(|a| {
+            let who = if truthy(a.get("name")) {
+                field_text(a, "name")
+            } else {
+                field_text(a, "email")
+            };
+            loopkit::chat_text(&who, 80)
+        })
+        .collect()
+}
+
+fn series_id(ev: &Value) -> String {
+    if truthy(ev.get("recurring_event_id")) {
+        field_text(ev, "recurring_event_id")
+    } else {
+        field_text(ev, "id")
+    }
+}
+
+/// `(file id, link)` of the Google Doc Gemini attached to the event. Its
+/// title is localised ("Notes by Gemini", "Gemini によるメモ"...) but always names Gemini.
+fn gemini_notes(ev: &Value) -> Option<(String, String)> {
+    ev.get("attachments")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|a| {
+            field_text(a, "mime_type") == DOC_MIME
+                && field_text(a, "title").to_lowercase().contains("gemini")
+                && !field_text(a, "file_id").is_empty()
+        })
+        .map(|a| (field_text(a, "file_id"), field_text(a, "file_url")))
+}
+
+fn is_notes(item: &WorkItem) -> bool {
+    item.key.starts_with("notes:")
+}
+
 fn truthy(v: Option<&Value>) -> bool {
     v.is_some_and(py_truthy)
 }
@@ -578,6 +845,16 @@ pub fn lead_window_opened(
         .flatten()
         .filter_map(|m| parse_time(m.get("start")))
         .any(|start| start > now && start - lead > since && start - lead <= now)
+}
+
+pub fn notes_window_hours(settings: &Value) -> i64 {
+    int_setting(
+        settings,
+        "notes_window_hours",
+        DEFAULT_NOTES_HOURS,
+        0,
+        MAX_NOTES_HOURS,
+    )
 }
 
 pub fn mail_days(settings: &Value) -> i64 {
@@ -1066,8 +1343,23 @@ impl LoopPlugin for CalendarPrep {
     fn output_keys(&self) -> &[&'static str] {
         &OUTPUT_KEYS
     }
+    fn output_keys_for(&self, item: &WorkItem) -> &[&'static str] {
+        if is_notes(item) {
+            &NOTES_KEYS
+        } else {
+            &OUTPUT_KEYS
+        }
+    }
     fn settings_fields(&self) -> &'static [Field] {
         &SETTINGS_FIELDS
+    }
+    fn build_prompt(&self, item: &WorkItem, ctx: &LoopContext) -> Result<String, PluginError> {
+        let file = if is_notes(item) {
+            "notes-prompt.md"
+        } else {
+            "prompt.md"
+        };
+        loopkit::build_prompt_from(self.definition_dir(), file, item, ctx)
     }
 
     fn discover(&self, ctx: &LoopContext) -> Result<Vec<WorkItem>, PluginError> {
@@ -1098,7 +1390,16 @@ impl LoopPlugin for CalendarPrep {
         } else {
             window_end.to_rfc3339_opts(SecondsFormat::Secs, false)
         };
-        let day_start_iso = day_start.to_rfc3339_opts(SecondsFormat::Secs, false);
+        let notes_hours = notes_window_hours(&settings);
+        let notes_since = ctx.now - Duration::hours(notes_hours);
+        // Reach back into yesterday when finished meetings there may still get notes.
+        let fetch_start = if notes_since < day_start {
+            notes_since.with_timezone(&tz)
+        } else {
+            day_start
+        };
+        let day_start_iso = fetch_start.to_rfc3339_opts(SecondsFormat::Secs, false);
+        let mut docs: Option<Vec<Box<dyn Connector>>> = None;
         let mut today: Vec<Option<Value>> = Vec::new();
         let mut fetched = false;
         let series = read_json(&self.series_file(ctx));
@@ -1126,7 +1427,12 @@ impl LoopPlugin for CalendarPrep {
             };
             fetched = true;
             for ev in &events {
-                today.push(today_row(&aid, ev));
+                if parse_time(ev.get("start")).is_none_or(|s| s >= day_start) {
+                    today.push(today_row(&aid, ev));
+                }
+                if notes_hours > 0 {
+                    items.extend(self.notes_item(&aid, ev, notes_since, &mut docs, ctx));
+                }
                 if !wanted(ev, ctx.now, window_end, include_solo) {
                     continue;
                 }
@@ -1146,6 +1452,9 @@ impl LoopPlugin for CalendarPrep {
         answer: &Value,
         ctx: &LoopContext,
     ) -> Result<Outcome, PluginError> {
+        if is_notes(item) {
+            return self.after_notes(item, answer, ctx);
+        }
         let offered: Vec<&str> = item
             .payload
             .get("gitlab")
@@ -1183,18 +1492,12 @@ impl LoopPlugin for CalendarPrep {
             "talking_points": clean_entries(answer.get("talking_points"), MAX_ENTRY, MAX_ENTRIES),
             "follow_ups": clean_entries(answer.get("follow_ups"), MAX_ENTRY, MAX_ENTRIES),
         });
-        let series_id = field_text(&item.payload, "series_id");
-        if !series_id.is_empty() {
-            let path = self.series_file(ctx);
-            let mut series = read_json(&path);
-            series.insert(
-                series_id,
-                json!({"date": ctx.now.date_naive().to_string(), "summary": brief["summary"],
-                       "follow_ups": brief["follow_ups"]}),
-            );
-            write_json_atomic(&path, &Value::Object(series))
-                .map_err(|e| PluginError::new("OSError", e.to_string()))?;
-        }
+        self.save_series(
+            ctx,
+            &field_text(&item.payload, "series_id"),
+            &brief["summary"],
+            &brief["follow_ups"],
+        )?;
         self.record_brief(ctx, &item.key, &brief);
         let ev = &item.payload["event"];
         let summary: String = brief["summary"]
@@ -1239,7 +1542,8 @@ impl LoopPlugin for CalendarPrep {
 mod tests {
     use super::*;
     use crate::connectors::{
-        gitlab, google_calendar, Account, ConnResult, ConnectorError, LoadFailure, TypeInfo,
+        gitlab, google_calendar, google_docs, Account, ConnResult, ConnectorError, LoadFailure,
+        TypeInfo,
     };
     use crate::loop_definition::LoopDefinition;
     use std::sync::Mutex;
@@ -1338,6 +1642,23 @@ mod tests {
             }
             Ok(self.events.clone())
         }
+        fn describe_doc(&self, id: &str) -> ConnResult<Value> {
+            self.shared
+                .api_calls
+                .lock()
+                .unwrap()
+                .push(format!("doc:{id}"));
+            if self.fail {
+                return Err(ConnectorError::Other {
+                    class: "PermissionError".into(),
+                    detail: "403".into(),
+                });
+            }
+            Ok(
+                json!({"id": id, "title": "Notes by Gemini", "text": NOTES_TEXT,
+                      "web_link": format!("https://docs.google.com/document/d/{id}/edit")}),
+            )
+        }
         fn api(&self, _m: &str, path: &str, _o: &ApiOpts) -> ConnResult<Value> {
             self.shared.api_calls.lock().unwrap().push(path.to_string());
             if self.fail {
@@ -1371,6 +1692,9 @@ mod tests {
         calendars: Vec<CalSpec>,
         gitlab_fail: bool,
         gitlab: Arc<Shared>,
+        /// `Some(fail)` adds a Google Docs account.
+        docs: Option<bool>,
+        docs_calls: Arc<Shared>,
     }
 
     impl ConnectorSource for Source {
@@ -1382,6 +1706,7 @@ mod tests {
                     .map(|c| Account::new(&c.id, "google_calendar"))
                     .collect(),
                 "issues" => vec![Account::new("gl", "gitlab")],
+                "gdocs" if self.docs.is_some() => vec![Account::new("docs", "google_docs")],
                 _ => vec![],
             }
         }
@@ -1393,6 +1718,15 @@ mod tests {
                     events: c.events.clone(),
                     fail: c.fail,
                     shared: c.shared.clone(),
+                }));
+            }
+            if id == "docs" {
+                return Ok(Box::new(Fake {
+                    info: &google_docs::INFO,
+                    account: Account::new(id, "google_docs"),
+                    events: vec![],
+                    fail: self.docs == Some(true),
+                    shared: self.docs_calls.clone(),
                 }));
             }
             Ok(Box::new(Fake {
@@ -1410,6 +1744,7 @@ mod tests {
         mail_calls: Arc<Mutex<Vec<(Vec<String>, i64, usize)>>>,
         gitlab: Arc<Shared>,
         cals: Vec<Arc<Shared>>,
+        docs: Arc<Shared>,
         dir: tempfile::TempDir,
     }
 
@@ -1418,6 +1753,7 @@ mod tests {
         gitlab_fail: bool,
         mail_rows: Vec<Value>,
         mail_error: Option<&'static str>,
+        docs: Option<bool>,
     }
 
     impl Default for Opts {
@@ -1427,6 +1763,7 @@ mod tests {
                 gitlab_fail: false,
                 mail_rows: vec![],
                 mail_error: None,
+                docs: Some(false),
             }
         }
     }
@@ -1434,6 +1771,7 @@ mod tests {
     fn harness(o: Opts) -> Harness {
         let dir = tempfile::tempdir().unwrap();
         let gitlab = Arc::new(Shared::default());
+        let docs = Arc::new(Shared::default());
         let cals: Vec<Arc<Shared>> = o
             .calendars
             .iter()
@@ -1453,6 +1791,8 @@ mod tests {
                 .collect(),
             gitlab_fail: o.gitlab_fail,
             gitlab: gitlab.clone(),
+            docs: o.docs,
+            docs_calls: docs.clone(),
         };
         let mail_calls: Arc<Mutex<Vec<(Vec<String>, i64, usize)>>> = Default::default();
         let (mc, rows, err) = (mail_calls.clone(), o.mail_rows.clone(), o.mail_error);
@@ -1466,12 +1806,14 @@ mod tests {
             }))
             .with_series_path(dir.path().join("series.json"))
             .with_today_path(dir.path().join("today.json"))
-            .with_briefs_path(dir.path().join("briefs.json"));
+            .with_briefs_path(dir.path().join("briefs.json"))
+            .with_notes_dir(dir.path().join("notes"));
         Harness {
             plugin,
             mail_calls,
             gitlab,
             cals,
+            docs,
             dir,
         }
     }
@@ -1538,16 +1880,19 @@ mod tests {
 
     #[test]
     fn fetches_the_whole_local_day_in_one_call() {
-        let (calls, midnight) = with_tz("America/New_York", || {
+        let calls = with_tz("America/New_York", || {
             let h = harness(Opts::default());
+            discover(&h, json!({"lead_minutes": "60", "notes_window_hours": "0"}));
+            // 05:00 local: six hours of finished meetings reach back into yesterday.
             discover(&h, json!({"lead_minutes": "60"}));
             let c = h.cals[0].calls.lock().unwrap().clone();
-            (c, ())
+            c
         });
-        let _ = midnight;
-        assert_eq!(calls.len(), 1);
+        assert_eq!(calls.len(), 2);
         assert_eq!(calls[0].0, "2026-10-07T00:00:00-04:00");
         assert_eq!(calls[0].1, "2026-10-08T00:00:00-04:00");
+        assert_eq!(calls[1].0, "2026-10-06T23:00:00-04:00");
+        assert_eq!(calls[1].1, "2026-10-08T00:00:00-04:00");
     }
 
     #[test]
@@ -1638,6 +1983,8 @@ mod tests {
             }],
             gitlab_fail: false,
             gitlab: Default::default(),
+            docs: None,
+            docs_calls: Default::default(),
         }))
         .with_today_path(h.dir.path().join("today.json"))
         .with_series_path(h2.dir.path().join("series.json"))
@@ -2088,20 +2435,25 @@ mod tests {
                 "calendar_account",
                 "lead_minutes",
                 "mail_days",
-                "include_solo"
+                "include_solo",
+                "notes_window_hours"
             ]
         );
         assert!(SETTINGS_FIELDS.iter().all(|f| !f.required));
         let h = harness(Opts::default());
-        assert_eq!(h.plugin.settings_fields().len(), 4);
+        assert_eq!(h.plugin.settings_fields().len(), 5);
     }
 
     #[test]
     fn definition_and_prompt_load() {
         let d = LoopDefinition::from_yaml_str(YAML, "t").unwrap();
         assert_eq!(d.name, "meeting-prep-loop");
-        let prompt = include_str!("../../../../loops/calendar-prep/prompt.md");
-        assert!(prompt.contains("{{item_json}}") && prompt.contains("untrusted"));
+        for prompt in [
+            include_str!("../../../../loops/calendar-prep/prompt.md"),
+            include_str!("../../../../loops/calendar-prep/notes-prompt.md"),
+        ] {
+            assert!(prompt.contains("{{item_json}}") && prompt.contains("untrusted"));
+        }
     }
 
     #[test]
@@ -2238,5 +2590,207 @@ mod tests {
             logs.iter().any(|m| m.contains("ConnectorConfigError"))
                 && !logs.iter().any(|m| m.contains("secret"))
         );
+    }
+
+    const NOTES_TEXT: &str = "Decided to ship Friday. Ann to update the runbook.";
+
+    fn with_notes(mut ev: Value, title: &str, file_id: &str) -> Value {
+        ev["attachments"] = json!([{"title": title, "file_id": file_id,
+            "mime_type": "application/vnd.google-apps.document",
+            "file_url": format!("https://docs.google.com/document/d/{file_id}/edit")}]);
+        ev
+    }
+
+    fn finished(eid: &str, start: i64) -> Value {
+        with_notes(
+            event_with(eid, start, "accepted", "", "series9", "x", None),
+            "Notes by Gemini",
+            &format!("doc-{eid}"),
+        )
+    }
+
+    fn notes_items(items: &[WorkItem]) -> Vec<&WorkItem> {
+        items
+            .iter()
+            .filter(|i| i.key.starts_with("notes:"))
+            .collect()
+    }
+
+    #[test]
+    fn gemini_notes_of_a_finished_meeting_become_one_notes_item() {
+        let h = harness(one_cal(vec![finished("done", -90)]));
+        let items = discover(&h, json!({}));
+        let notes = notes_items(&items);
+        assert_eq!(notes.len(), 1);
+        let item = notes[0];
+        assert_eq!(item.key, format!("notes:cal:done:{}", iso(-90)));
+        assert_eq!(item.url, "https://docs.google.com/document/d/doc-done/edit");
+        assert_eq!(item.payload["notes"]["text"], NOTES_TEXT);
+        assert_eq!(item.payload["event"]["title"], "Sync");
+        assert_eq!(item.payload["series_id"], "series9");
+        assert_eq!(h.plugin.output_keys_for(item), NOTES_KEYS);
+        assert_eq!(
+            *h.docs.api_calls.lock().unwrap(),
+            ["doc:doc-done".to_string()]
+        );
+    }
+
+    #[test]
+    fn notes_wait_for_the_gemini_doc_and_the_window() {
+        let other_doc = with_notes(
+            event_with("slides", -90, "accepted", "", "", "x", None),
+            "Q3 plan",
+            "d2",
+        );
+        let events = vec![
+            event_with("bare", -90, "accepted", "", "", "x", None),
+            other_doc,
+            finished("running", -10),
+            finished("old", -7 * 60),
+            with_notes(
+                event_with("declined", -90, "declined", "", "", "x", None),
+                "Notes by Gemini",
+                "d3",
+            ),
+            with_notes(
+                event_with("ja", -90, "accepted", "", "", "x", None),
+                "Gemini によるメモ",
+                "d4",
+            ),
+        ];
+        let h = harness(one_cal(events.clone()));
+        let ids: Vec<String> = notes_items(&discover(&h, json!({})))
+            .iter()
+            .map(|i| event_id(&i.key))
+            .collect();
+        assert_eq!(ids, ["ja"]);
+        let h = harness(one_cal(events));
+        assert!(notes_items(&discover(&h, json!({"notes_window_hours": "0"}))).is_empty());
+        assert!(h.docs.api_calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn saved_notes_are_not_read_again() {
+        let h = harness(one_cal(vec![finished("done", -90)]));
+        let item = discover(&h, json!({})).remove(0);
+        h.plugin.after_item(&item, &notes_answer(), &ctx()).unwrap();
+        assert!(notes_items(&discover(&h, json!({}))).is_empty());
+        assert_eq!(h.docs.api_calls.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn unreadable_notes_or_no_docs_account_are_logged_and_retried() {
+        for docs in [Some(true), None] {
+            let h = harness(Opts {
+                docs,
+                ..one_cal(vec![finished("done", -90)])
+            });
+            let (c, logs) = ctx_with(json!({}));
+            assert!(notes_items(&h.plugin.discover(&c).unwrap()).is_empty());
+            let logs = logs.lock().unwrap().join("\n");
+            let want = if docs.is_some() {
+                "PermissionError"
+            } else {
+                "no Google Docs connector"
+            };
+            assert!(logs.contains(want), "{logs}");
+            assert!(!logs.contains("403"), "{logs}");
+        }
+    }
+
+    #[test]
+    fn notes_window_setting_falls_back_and_is_clamped() {
+        assert_eq!(notes_window_hours(&json!({})), 6);
+        assert_eq!(notes_window_hours(&json!({"notes_window_hours": "x"})), 6);
+        assert_eq!(notes_window_hours(&json!({"notes_window_hours": "0"})), 0);
+        assert_eq!(notes_window_hours(&json!({"notes_window_hours": "99"})), 24);
+    }
+
+    #[test]
+    fn todays_agenda_leaves_out_yesterdays_finished_meetings() {
+        // Ended 23 hours ago: yesterday in every timezone from UTC-12 to UTC+14.
+        let mut late = finished("late", 0);
+        late["start"] = json!("2026-10-06T09:30:00Z");
+        late["end"] = json!("2026-10-06T09:50:00Z");
+        let h = harness(one_cal(vec![late, event("soon")]));
+        let notes: Vec<String> = notes_items(&discover(&h, json!({"notes_window_hours": "24"})))
+            .iter()
+            .map(|i| event_id(&i.key))
+            .collect();
+        assert_eq!(notes, ["late"]);
+        let agenda: Vec<_> = today(&h)["meetings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| event_id(m["key"].as_str().unwrap()))
+            .collect();
+        assert_eq!(agenda, ["soon"]);
+    }
+
+    fn notes_answer() -> Value {
+        json!({"summary": "Agreed to ship on Friday.",
+               "decisions": ["Ship on Friday.", "N/A"],
+               "action_items": ["Update the runbook before Friday."],
+               "open_questions": ["Who owns the rollback plan?"]})
+    }
+
+    #[test]
+    fn notes_are_saved_locally_and_feed_the_next_brief() {
+        let h = harness(one_cal(vec![finished("done", -90)]));
+        let item = discover(&h, json!({})).remove(0);
+        let out = h.plugin.after_item(&item, &notes_answer(), &ctx()).unwrap();
+        assert_eq!(out.status, Status::Done);
+        assert_eq!(out.summary, "Agreed to ship on Friday.");
+        assert_eq!(out.url, "https://docs.google.com/document/d/doc-done/edit");
+        let files: Vec<_> = std::fs::read_dir(h.dir.path().join("notes"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 1);
+        let name = files[0].file_name().unwrap().to_string_lossy().to_string();
+        // The local date of 07:30 UTC is the 6th or the 7th, by timezone.
+        assert!(
+            name.starts_with("2026-10-0")
+                && name[10..].starts_with("-sync-")
+                && name.ends_with(".md"),
+            "{name}"
+        );
+        let md = std::fs::read_to_string(&files[0]).unwrap();
+        for want in [
+            "# Sync",
+            "Agreed to ship on Friday.",
+            "## Decisions\n\n- Ship on Friday.",
+            "## Action items\n\n- Update the runbook before Friday.",
+            "## Open questions\n\n- Who owns the rollback plan?",
+            "https://docs.google.com/document/d/doc-done/edit",
+        ] {
+            assert!(md.contains(want), "{want}\n{md}");
+        }
+        assert!(!md.contains("N/A"), "{md}");
+        let series: Value = serde_json::from_str(
+            &std::fs::read_to_string(h.dir.path().join("series.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(series["series9"]["summary"], "Agreed to ship on Friday.");
+        assert_eq!(
+            series["series9"]["follow_ups"],
+            json!([
+                "Update the runbook before Friday.",
+                "Who owns the rollback plan?"
+            ])
+        );
+        assert!(h.plugin.digest(&[out], &ctx()).is_none());
+    }
+
+    #[test]
+    fn a_notes_item_gets_the_notes_prompt() {
+        let h = harness(one_cal(vec![finished("done", -90), event("soon")]));
+        let items = discover(&h, json!({}));
+        let mut c = ctx();
+        c.repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let notes = h.plugin.build_prompt(notes_items(&items)[0], &c).unwrap();
+        assert!(notes.contains("\"decisions\"") && notes.contains(NOTES_TEXT));
+        let brief = items.iter().find(|i| i.key.starts_with("cal:")).unwrap();
+        assert_eq!(h.plugin.output_keys_for(brief), OUTPUT_KEYS);
     }
 }

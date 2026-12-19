@@ -11,6 +11,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Meeting Prep summarises the Gemini notes of each finished meeting: once "Notes by Gemini" is attached to the event, it reads the Doc through a Google Docs connector and saves the summary, decisions, action items and open questions as Markdown under `outputs/loops/meeting-prep-loop/notes/`. The next brief of a recurring meeting follows up on those action items. New setting `notes_window_hours` (default 6; 0 turns it off).
+
 ### Changed
 
 - `loopx` commands are renamed to one noun/verb vocabulary (`loopx issue get web#42`, `loopx memory add`, `loopx report cost`, …) with real `--help` on every command; the old names still work in 0.25 and print the new name, and are removed in 0.26 (old → new table: "Renamed in 0.25" in [docs/reference.md](docs/reference.md)). A few malformed-input errors now exit 2 with clap's message, and the old project-lesson write `loopx memory add <instance> <project_id> <lesson>` has no alias: it prints where each store's write now lives (task memory `loopx memory add <alias>#<iid>`, project lessons `loopx project lesson add`) and exits 1.

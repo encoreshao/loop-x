@@ -51,6 +51,33 @@ per-meeting complement.
   **Meeting Link**, then the quoted summary, agenda, open items, talking points
   and follow-ups. Empty sections are omitted.
 
+## Meeting notes summary
+
+After a meeting ends, Gemini's "Take notes for me" attaches a Google Doc
+(titled "Notes by Gemini", localised but always naming Gemini) to the event,
+usually a few minutes later. Each run also looks at meetings that ended within
+the last `notes_window_hours` (default 6; the calendar fetch reaches back into
+yesterday when the window does):
+
+- Discovery: a meeting you did not decline whose attachments include a Google
+  Doc naming Gemini becomes one item, key `notes:<account>:<event id>:<start>`.
+  No notes attached yet means no item, so the next run looks again until the
+  window closes.
+- The Doc is read through a Google Docs connector (`describe_doc`; trimmed to
+  30000 characters). No Docs connector, or none that can open it (notes in an
+  organizer's Drive not shared with you), logs the error class and retries next
+  run.
+- Prompt `loops/calendar-prep/notes-prompt.md`; answer `{summary, decisions,
+  action_items, open_questions}`, cleaned like a brief (summary 800
+  characters, 10 entries of 200 per list).
+- Saved as Markdown in
+  `outputs/loops/meeting-prep-loop/notes/<local date>-<title>-<key hash>.md`
+  (gitignored). That file marks the meeting done, so its Doc is never read again.
+- The summary and the first 5 action items and open questions replace the
+  series' `last_time` in `series.json`, so the next brief of a recurring
+  meeting follows up on what the meeting actually decided.
+- Nothing is sent to Slack for notes.
+
 ## Settings
 
 | key | default | meaning |
@@ -59,14 +86,15 @@ per-meeting complement.
 | `lead_minutes` | 45 | how far ahead to look, 15-120 |
 | `mail_days` | 30 | mail lookback in days; 0 turns mail off |
 | `include_solo` | `no` | `yes` also briefs events with no other attendees |
+| `notes_window_hours` | 6 | summarise Gemini notes of meetings that ended this many hours ago at most, 0-24; 0 turns it off |
 
 Invalid numbers fall back to the default and are clamped to the range.
 
 ## Safety boundary
 
-- Read-only: reads calendar, GitLab and mail; writes only the notification
-  and its own `series.json`.
-- Invite text, GitLab titles and mail snippets are untrusted; the prompt says
+- Read-only: reads calendar, GitLab, mail and the Gemini notes Doc; writes only
+  the notification, its own `series.json` and the local notes summaries.
+- Invite text, GitLab titles, mail snippets and meeting notes are untrusted; the prompt says
   so, the model runs sealed, and notification text goes through the chat
   sanitizers.
 - Attendee addresses that are not plain email addresses never reach a mail
