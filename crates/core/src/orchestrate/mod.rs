@@ -4,7 +4,9 @@
 
 pub mod agent;
 pub mod config;
+pub mod control;
 pub mod coordinator;
+pub mod deliver;
 pub mod mr_body;
 pub mod plan;
 pub mod record;

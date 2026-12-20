@@ -2649,6 +2649,22 @@ pub(crate) fn real_pusher(local_path: &str, branch: &str) -> (bool, String) {
     }
 }
 
+/// Pushes `branch` with no push options (a connector-bound project's MR is opened
+/// through the API afterwards).
+pub fn push_branch(local_path: &str, branch: &str) -> (bool, String) {
+    real_pusher(local_path, branch)
+}
+
+/// Pushes `branch` and asks GitLab to open its merge request with push options.
+pub fn open_mr_by_push(
+    local_path: &str,
+    branch: &str,
+    target: &str,
+    title: &str,
+) -> (bool, String) {
+    real_opener(local_path, branch, target, title)
+}
+
 /// Screenshot uploads for a host with no image upload API (GitHub): every
 /// pair is dropped with a note in the description.
 struct NoUploads;

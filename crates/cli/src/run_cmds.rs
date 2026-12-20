@@ -76,6 +76,10 @@ pub fn scheduler(args: &[String]) -> ExitCode {
         );
     }
     loopx_core::run_control::settle_dead_runs(&loopx_core::config::home_dir());
+    loopx_core::orchestrate::control::settle_dead(
+        &loopx_core::orchestrate::control::runs_dir(),
+        &loopx_core::run_control::process_alive,
+    );
     // Near the AI subscription's usage limit: due loops stay due (and run once
     // it resets) instead of being queued now. Manual runs already queued still run.
     let cli = loopx_core::ai_cli_config::selected_cli();
