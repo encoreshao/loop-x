@@ -5,3 +5,4 @@
 pub mod config;
 pub mod plan;
 pub mod record;
+pub mod report;
