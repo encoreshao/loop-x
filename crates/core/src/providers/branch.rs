@@ -110,6 +110,13 @@ pub fn is_any_loop_branch(name: &str) -> bool {
     issue_of_branch(name).is_some()
 }
 
+/// An orchestration's integration branch, `loopx/orch-<run id>`: the only
+/// orchestration branch that is ever pushed (a worker's `-<sub>` branch is not).
+pub fn is_orchestration_branch(name: &str) -> bool {
+    name.strip_prefix("loopx/orch-")
+        .is_some_and(|id| crate::orchestrate::record::check_run_id(id).is_ok())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

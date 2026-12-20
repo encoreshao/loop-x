@@ -1386,6 +1386,121 @@ pub fn remove_mr_worktree(
     Ok(())
 }
 
+/// An orchestration worktree: `<root>/<repo>-orch-<name>`, where `name` is the run id
+/// (the integration worktree) or `<id>-<sub>` (a worker's).
+pub fn orch_worktree_path(repo_path: &str, worktree_root: &str, name: &str) -> String {
+    let repo = Path::new(repo_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("{}/{repo}-orch-{name}", worktree_root.trim_end_matches('/'))
+}
+
+/// Fetches `default_branch` from origin (fast-forwarding the local one when clean) and
+/// returns `origin/<default_branch>`'s commit: the base an orchestration starts from.
+pub fn fetch_orch_base(repo_path: &str, default_branch: &str) -> Result<String, Failure> {
+    if default_branch.trim().is_empty() {
+        return Err(Failure::new("No target branch configured for this project"));
+    }
+    usable_checkout(repo_path)?;
+    let _lock = checkout_lock(repo_path)?;
+    pull_target(repo_path, default_branch)?;
+    Ok(git_stdout(
+        repo_path,
+        &["rev-parse", &format!("origin/{default_branch}")],
+    )?
+    .trim()
+    .to_string())
+}
+
+/// Creates the worktree of `branch` at [`orch_worktree_path`], the branch new from
+/// `from_ref`, and prepares it like an issue worktree (`.worktreeinclude`, submodules).
+/// A worktree already on `branch` there is reused as it is (a resumed run).
+pub fn new_orch_worktree(
+    repo_path: &str,
+    worktree_root: &str,
+    name: &str,
+    branch: &str,
+    from_ref: &str,
+) -> Result<String, Failure> {
+    if !Path::new(worktree_root).is_absolute() {
+        return Err(Failure::new(format!(
+            "worktree_root must be an absolute path: {worktree_root}"
+        )));
+    }
+    usable_checkout(repo_path)?;
+    let _lock = checkout_lock(repo_path)?;
+    std::fs::create_dir_all(worktree_root)
+        .map_err(|e| Failure::new(format!("cannot create {worktree_root}: {e}")))?;
+    let wt = orch_worktree_path(repo_path, worktree_root, name);
+    let real = |p: &str| std::fs::canonicalize(p).unwrap_or_else(|_| p.into());
+    let on_branch = worktrees(repo_path)?
+        .into_iter()
+        .any(|(p, b)| b == branch && real(&p) == real(&wt));
+    if !on_branch {
+        if Path::new(&wt).exists() {
+            return Err(Failure::new(format!(
+                "{wt} exists and is not the worktree of {branch}"
+            )));
+        }
+        if git_succeeds(
+            repo_path,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ],
+        ) {
+            git_ok(repo_path, &["worktree", "add", &wt, branch])?;
+        } else {
+            git_ok(repo_path, &["worktree", "add", "-b", branch, &wt, from_ref])?;
+        }
+    }
+    prepare_worktree(repo_path, &wt)?;
+    Ok(wt)
+}
+
+/// Puts a worker's worktree back on `to_ref` for a retry: its commits, edits and
+/// untracked files go (ignored files such as `.env` and dependencies stay).
+pub fn reset_orch_worktree(wt: &str, to_ref: &str) -> Result<(), Failure> {
+    git_ok(wt, &["reset", "-q", "--hard", to_ref])?;
+    git_ok(wt, &["clean", "-q", "-fd"])?;
+    let _ = std::fs::remove_dir_all(Path::new(wt).join(".loopx"));
+    Ok(())
+}
+
+/// Removes an orchestration worktree and deletes its branch. A worktree with
+/// uncommitted changes is refused unless `force`.
+pub fn remove_orch_worktree(
+    repo_path: &str,
+    wt: &str,
+    branch: &str,
+    force: bool,
+) -> Result<(), Failure> {
+    let _lock = checkout_lock(repo_path)?;
+    if Path::new(wt).is_dir() {
+        if !force && is_dirty(wt)? {
+            return Err(Failure::new(format!(
+                "Worktree has uncommitted changes, refusing to remove: {wt}"
+            )));
+        }
+        git_ok(repo_path, &["worktree", "remove", "--force", wt])?;
+    }
+    if git_succeeds(
+        repo_path,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+    ) {
+        git_ok(repo_path, &["branch", "-D", branch])?;
+    }
+    Ok(())
+}
+
 /// `<git-dir>/loopx-restore-branch`: the branch to return an in-place checkout to.
 fn restore_marker(repo_path: &str) -> Result<std::path::PathBuf, Failure> {
     let git_dir = git_stdout(repo_path, &["rev-parse", "--absolute-git-dir"])?;
@@ -2806,5 +2921,66 @@ mod tests {
             err.message
         );
         assert!(err.message.contains("fatal:"), "{}", err.message);
+    }
+    #[test]
+    fn orchestration_worktrees_are_created_reused_reset_and_removed() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = clone_on_feature(d.path());
+        let root = d.path().join("wt").display().to_string();
+        assert_eq!(
+            orch_worktree_path("/src/app", "/wt/", "20261220-141503-a3f9"),
+            "/wt/app-orch-20261220-141503-a3f9"
+        );
+        let base = fetch_orch_base(&repo, "main").unwrap();
+        assert_eq!(base.len(), 40);
+
+        let integ = new_orch_worktree(&repo, &root, "id1", "loopx/orch-id1", &base).unwrap();
+        assert_eq!(head(&integ), "loopx/orch-id1");
+        std::fs::write(Path::new(&integ).join("b.txt"), "2").unwrap();
+        sh(Path::new(&integ), &["add", "."]);
+        sh(Path::new(&integ), &["commit", "-qm", "integrated"]);
+
+        let w = new_orch_worktree(
+            &repo,
+            &root,
+            "id1-api",
+            "loopx/orch-id1-api",
+            "loopx/orch-id1",
+        )
+        .unwrap();
+        assert!(
+            Path::new(&w).join("b.txt").is_file(),
+            "a worker starts from the integration branch"
+        );
+        assert_eq!(
+            new_orch_worktree(
+                &repo,
+                &root,
+                "id1-api",
+                "loopx/orch-id1-api",
+                "loopx/orch-id1"
+            )
+            .unwrap(),
+            w,
+            "reused on resume"
+        );
+        assert!(new_orch_worktree(&repo, &root, "id1-api", "loopx/orch-other", "main").is_err());
+
+        std::fs::write(Path::new(&w).join("c.txt"), "3").unwrap();
+        sh(Path::new(&w), &["add", "."]);
+        sh(Path::new(&w), &["commit", "-qm", "work"]);
+        std::fs::create_dir_all(Path::new(&w).join(".loopx")).unwrap();
+        std::fs::write(Path::new(&w).join("scratch.txt"), "x").unwrap();
+        reset_orch_worktree(&w, "loopx/orch-id1").unwrap();
+        assert!(!Path::new(&w).join("c.txt").exists());
+        assert!(!Path::new(&w).join("scratch.txt").exists());
+        assert!(!Path::new(&w).join(".loopx").exists());
+
+        std::fs::write(Path::new(&w).join("a.txt"), "dirty").unwrap();
+        assert!(remove_orch_worktree(&repo, &w, "loopx/orch-id1-api", false).is_err());
+        remove_orch_worktree(&repo, &w, "loopx/orch-id1-api", true).unwrap();
+        assert!(!Path::new(&w).exists());
+        assert!(!branches(&repo).contains("loopx/orch-id1-api"));
+        assert!(branches(&repo).contains("loopx/orch-id1"));
     }
 }

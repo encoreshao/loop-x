@@ -1,9 +1,12 @@
 //! Open a GitLab merge request by pushing with push options. Mirrors
 //! `bin/scripts/open_merge_request.sh`.
 
-/// The loop may only ever push its own issue branches.
+/// The loop may only ever push its own issue branches and orchestration
+/// integration branches.
 pub fn check_branch(branch: &str) -> Result<(), String> {
-    if crate::providers::branch::is_any_loop_branch(branch) {
+    if crate::providers::branch::is_any_loop_branch(branch)
+        || crate::providers::branch::is_orchestration_branch(branch)
+    {
         Ok(())
     } else {
         Err(format!("Refusing to push non-loop branch: {branch}"))
@@ -57,6 +60,7 @@ mod tests {
             "loop/issue-5",
             "feature#5-dark-mode",
             "bug#1303-dashboard-scrollbar",
+            "loopx/orch-20261220-141503-a3f9",
         ] {
             assert!(check_branch(good).is_ok(), "{good}");
         }
@@ -69,6 +73,9 @@ mod tests {
             "loop/issues-1",
             "xloop/issue-1",
             "loop-issue-1",
+            "loopx/orch-20261220-141503-a3f9-api",
+            "loopx/orch-main",
+            "loopx/orch-",
             "",
         ] {
             assert!(check_branch(bad).is_err(), "{bad}");
