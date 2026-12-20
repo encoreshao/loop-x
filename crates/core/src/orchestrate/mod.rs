@@ -2,6 +2,7 @@
 //! worker agents do in their own worktrees, merged into one integration branch and
 //! delivered as one draft MR. Spec: `docs/tasks/orchestration.md`.
 
+pub mod agent;
 pub mod config;
 pub mod plan;
 pub mod record;

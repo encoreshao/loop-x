@@ -47,6 +47,18 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../instructions/loopx/mr-feedback-validate.md"),
     ),
     (
+        "instructions/loopx/orchestrate-planner.md",
+        include_str!("../../../instructions/loopx/orchestrate-planner.md"),
+    ),
+    (
+        "instructions/loopx/orchestrate-worker.md",
+        include_str!("../../../instructions/loopx/orchestrate-worker.md"),
+    ),
+    (
+        "instructions/loopx/orchestrate-integrator.md",
+        include_str!("../../../instructions/loopx/orchestrate-integrator.md"),
+    ),
+    (
         "instructions/loopx/mr-fix.md",
         include_str!("../../../instructions/loopx/mr-fix.md"),
     ),

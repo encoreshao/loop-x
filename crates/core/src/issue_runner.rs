@@ -1218,6 +1218,40 @@ fn invoke_phase_cli(
     )
 }
 
+/// One orchestration agent call (planner, worker or integrator) with `phase`'s tool
+/// lists, writing only in `dirs`; not tied to an issue.
+pub fn invoke_orchestration_call(
+    ctx: &RunCtx,
+    phase: Phase,
+    prompt: &str,
+    max_budget_usd: Option<f64>,
+    timeout_seconds: f64,
+    dirs: &[String],
+) -> Result<AgentOutput, AgentError> {
+    let worktree_root = worktree_root()?;
+    let ai_cli = ai_cli_config::selected_cli();
+    let argv = phase_cli_command(
+        &ai_cli,
+        prompt,
+        &ctx.repo_root.display().to_string(),
+        &worktree_root,
+        &ctx.exe,
+        phase,
+        max_budget_usd,
+        None,
+        dirs,
+    );
+    run_cli(
+        ctx,
+        &ai_cli,
+        &argv,
+        timeout_seconds,
+        None,
+        &[hold_slack()],
+        max_budget_usd,
+    )
+}
+
 /// The wrap-up call for a scheduled batch ("End of run" only).
 pub fn invoke_batch_end_of_run(
     ctx: &RunCtx,

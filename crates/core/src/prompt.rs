@@ -296,6 +296,28 @@ pub fn mr_feedback(loop_dir: &Path, phase: crate::loop_definition::Phase) -> Str
         .unwrap_or_else(|_| bundled.to_string())
 }
 
+/// An orchestration agent's instructions: the file from the loop dir, else the copy
+/// embedded in the binary.
+pub fn orchestrate(loop_dir: &Path, role: crate::orchestrate::agent::Role) -> String {
+    use crate::orchestrate::agent::Role;
+    let (name, bundled) = match role {
+        Role::Planner => (
+            "orchestrate-planner.md",
+            include_str!("../../../instructions/loopx/orchestrate-planner.md"),
+        ),
+        Role::Worker => (
+            "orchestrate-worker.md",
+            include_str!("../../../instructions/loopx/orchestrate-worker.md"),
+        ),
+        Role::Integrator => (
+            "orchestrate-integrator.md",
+            include_str!("../../../instructions/loopx/orchestrate-integrator.md"),
+        ),
+    };
+    std::fs::read_to_string(loop_dir.join(INSTRUCTIONS_DIR).join(name))
+        .unwrap_or_else(|_| bundled.to_string())
+}
+
 /// A phased issue fix's instructions for `role`: the file from the loop dir,
 /// else the copy embedded in the binary.
 fn issue_phase_md(loop_dir: &Path, role: crate::loop_definition::IssueRole) -> String {
