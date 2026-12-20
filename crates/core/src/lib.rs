@@ -127,6 +127,7 @@ pub mod needs_you;
 pub mod node_env;
 pub mod oauth;
 pub mod office_stage;
+pub mod orchestrate;
 pub mod outbox;
 pub mod parallel;
 pub mod perf_check;
