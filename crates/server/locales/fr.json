@@ -2691,5 +2691,11 @@
   "Listing reminders": "Liste des rappels",
   "Cancelling reminder": "Annulation du rappel",
   "Custom…": "Personnalisé…",
-  "Model name": "Nom du modèle"
+  "Model name": "Nom du modèle",
+  "Starting orchestration": "Lancement de l’orchestration",
+  "Checking orchestration": "Vérification de l’orchestration",
+  "Listing orchestrations": "Liste des orchestrations",
+  "Approving plan": "Approbation du plan",
+  "Stopping orchestration": "Arrêt de l’orchestration",
+  "Resuming orchestration": "Reprise de l’orchestration"
 }

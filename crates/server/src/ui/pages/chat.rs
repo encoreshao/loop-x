@@ -132,6 +132,12 @@ pub const TOOL_LABELS: &[(&str, &str)] = &[
     ("creator.list_videos", "Listing videos"),
     ("creator.start_scout", "Starting scout"),
     ("creator.generate", "Making video"),
+    ("orchestrate.start", "Starting orchestration"),
+    ("orchestrate.status", "Checking orchestration"),
+    ("orchestrate.list", "Listing orchestrations"),
+    ("orchestrate.approve", "Approving plan"),
+    ("orchestrate.stop", "Stopping orchestration"),
+    ("orchestrate.resume", "Resuming orchestration"),
 ];
 
 /// `tool_label`: the translated label, or the tool name when it has none.
@@ -1164,7 +1170,9 @@ fn approval_text(lang: Lang, tool: &str, summary: &str, result: &Value) -> Strin
         return i18n::t(lang, "{tool} failed: {error}", &[("tool", tool), ("error", &pydumps::py_str(error))]);
     }
     // A Creator write only starts a background job; it is not done yet.
-    let mut text = if chat_tools::creator::ALWAYS_REVIEW.contains(&tool) {
+    let mut text = if chat_tools::creator::ALWAYS_REVIEW.contains(&tool)
+        || chat_tools::orchestrate::ALWAYS_REVIEW.contains(&tool)
+    {
         i18n::t(lang, "Approved, job started: {tool} {summary}", &[("tool", tool), ("summary", summary)])
     } else {
         i18n::t(lang, "Approved and done: {tool} {summary}", &[("tool", tool), ("summary", summary)])

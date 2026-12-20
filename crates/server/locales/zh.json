@@ -2691,5 +2691,11 @@
   "Listing reminders": "正在列出提醒",
   "Cancelling reminder": "正在取消提醒",
   "Custom…": "自定义…",
-  "Model name": "模型名称"
+  "Model name": "模型名称",
+  "Starting orchestration": "正在启动编排",
+  "Checking orchestration": "正在查看编排",
+  "Listing orchestrations": "正在列出编排",
+  "Approving plan": "正在批准计划",
+  "Stopping orchestration": "正在停止编排",
+  "Resuming orchestration": "正在恢复编排"
 }

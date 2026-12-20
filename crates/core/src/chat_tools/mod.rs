@@ -20,6 +20,7 @@ pub mod gitlab;
 pub mod gsheets;
 pub mod mail;
 pub mod office;
+pub mod orchestrate;
 pub mod pending;
 pub mod private_ledger;
 pub mod profile;
@@ -330,6 +331,9 @@ pub struct Env {
     /// Starts an approved Creator agent job; `None` (the default) means this
     /// process does not start agent jobs, like the dashboard's `spawn_processes`.
     pub creator_spawn: Option<Arc<creator::CreatorSpawn>>,
+    /// Starts an orchestration's coordinator; `None` (the default) means this process
+    /// does not start agent jobs.
+    pub orchestrate_launch: Option<Arc<orchestrate::OrchestrateLaunch>>,
 }
 
 impl Env {
@@ -352,6 +356,7 @@ impl Env {
             creator_videos_dir: crate::creator::videos::videos_root(&user_home),
             user_home,
             creator_spawn: None,
+            orchestrate_launch: None,
             provider: Arc::new(ConfigProvider::new(paths)),
             inbox_provider: Arc::new(move |id| {
                 crate::inbox_config::get_inbox(id, &inbox_path)
@@ -382,6 +387,15 @@ impl Env {
     /// Lets approved `creator.*` writes start agent jobs (`None`: they refuse).
     pub fn with_creator_spawn(mut self, spawn: Option<Arc<creator::CreatorSpawn>>) -> Self {
         self.creator_spawn = spawn;
+        self
+    }
+
+    /// Lets approved `orchestrate.*` writes start coordinators (`None`: they refuse).
+    pub fn with_orchestrate_launch(
+        mut self,
+        launch: Option<Arc<orchestrate::OrchestrateLaunch>>,
+    ) -> Self {
+        self.orchestrate_launch = launch;
         self
     }
 
@@ -494,6 +508,7 @@ pub fn tools() -> &'static [Tool] {
         all.extend(gsheets::tools());
         all.extend(mail::tools());
         all.extend(office::tools());
+        all.extend(orchestrate::tools());
         all.extend(profile::tools());
         all.extend(rss::tools());
         all.extend(slides::tools());
@@ -516,6 +531,7 @@ fn precheck(name: &str) -> Option<Check> {
             all.extend(creator::checks());
             all.extend(gitlab::checks());
             all.extend(gsheets::checks());
+            all.extend(orchestrate::checks());
             all.extend(slides::checks());
             all
         })
@@ -1371,7 +1387,7 @@ mod tests {
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);
-        assert_eq!(names.len(), 44);
+        assert_eq!(names.len(), 50);
         assert!(text.contains(
             "calendar.create_event (write): Create a Google Calendar event (start/end: ISO date-time WITH a UTC offset; attendees: comma-separated emails who will be invited; needs the user's approval). Args: summary, start, end, attendees (optional), description (optional), location (optional)"
         ));
@@ -1421,6 +1437,10 @@ mod tests {
                 "gsheets.create_from_template",
                 "gsheets.edit",
                 "mail.send",
+                "orchestrate.approve",
+                "orchestrate.resume",
+                "orchestrate.start",
+                "orchestrate.stop",
                 "project_profile.add_wiki",
                 "slides.create_deck",
                 "slides.edit_deck"

@@ -2691,5 +2691,11 @@
   "Listing reminders": "リマインダーを一覧表示中",
   "Cancelling reminder": "リマインダーを取り消し中",
   "Custom…": "カスタム…",
-  "Model name": "モデル名"
+  "Model name": "モデル名",
+  "Starting orchestration": "オーケストレーションを開始中",
+  "Checking orchestration": "オーケストレーションを確認中",
+  "Listing orchestrations": "オーケストレーションを一覧表示中",
+  "Approving plan": "計画を承認中",
+  "Stopping orchestration": "オーケストレーションを停止中",
+  "Resuming orchestration": "オーケストレーションを再開中"
 }

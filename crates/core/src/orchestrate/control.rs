@@ -23,13 +23,8 @@ pub struct StartRequest<'a> {
 /// Starts the coordinator for a run: `id` → its pid.
 pub type LaunchFn<'a> = dyn Fn(&str) -> Result<i64, String> + 'a;
 
-/// Checks the request against the project and writes a new run, phase `planning`.
-pub fn create(
-    runs_dir: &Path,
-    config: &Config,
-    req: &StartRequest,
-    cli: &str,
-) -> Result<Record, String> {
+/// The project's checkout and target branch when `req` can run, else why not.
+pub fn check(config: &Config, req: &StartRequest) -> Result<(String, String), String> {
     let task = req.task.trim();
     if task.is_empty() {
         return Err("Describe the task to orchestrate".into());
@@ -67,6 +62,18 @@ pub fn create(
             req.project
         ));
     }
+    Ok((repo_path, default_branch))
+}
+
+/// Checks the request against the project and writes a new run, phase `planning`.
+pub fn create(
+    runs_dir: &Path,
+    config: &Config,
+    req: &StartRequest,
+    cli: &str,
+) -> Result<Record, String> {
+    let (repo_path, default_branch) = check(config, req)?;
+    let task = req.task.trim();
     let id = record::new_id(chrono::Local::now());
     let now = record::now_stamp();
     let r = Record {

@@ -162,12 +162,19 @@ pub fn tools_env(state: &UiState) -> ToolsEnv {
                 .spawn_processes
                 .then(loopx_core::chat_tools::creator::real_spawn),
         )
+        .with_orchestrate_launch(
+            state
+                .spawn_processes
+                .then(loopx_core::chat_tools::orchestrate::real_launch),
+        )
 }
 
 /// The env for `loopx chat-tool call`: the model's own subprocess never starts
-/// a Creator job, only the dashboard's Approve route does.
+/// an agent job, only the dashboard's Approve route does.
 fn cli_env(state: &UiState) -> ToolsEnv {
-    tools_env(state).with_creator_spawn(None)
+    tools_env(state)
+        .with_creator_spawn(None)
+        .with_orchestrate_launch(None)
 }
 
 fn py_repr(s: &str) -> String {
