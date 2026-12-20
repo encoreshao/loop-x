@@ -3,3 +3,4 @@
 //! delivered as one draft MR. Spec: `docs/tasks/orchestration.md`.
 
 pub mod config;
+pub mod record;
