@@ -4,6 +4,8 @@
 
 pub mod agent;
 pub mod config;
+pub mod coordinator;
+pub mod mr_body;
 pub mod plan;
 pub mod record;
 pub mod report;
