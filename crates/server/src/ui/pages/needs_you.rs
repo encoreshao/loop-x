@@ -56,6 +56,7 @@ pub(crate) fn paths(state: &UiState) -> Paths {
         release_jobs_dir: loopx_core::release_mr::job::jobs_dir(&state.home_dir),
         mr_fix_jobs_dir: loopx_core::mr_fix::jobs::jobs_dir(&state.home_dir),
         loops_config: state.loops_config_path(),
+        orchestrations_dir: loopx_core::orchestrate::record::runs_dir(&state.home_dir),
         user_home: state.user_home.clone(),
         outputs,
     }
@@ -144,6 +145,10 @@ pub(crate) fn headline(ctx: &UiCtx, item: &Value) -> String {
             "{project} #{iid}: {reason}",
             &[("project", &f("project")), ("iid", &f("issue_iid")), ("reason", &watch_reason(ctx, &f("reason")))],
         ),
+        Some("orchestration") => ctx.tf(
+            "{project}: the worker on {subtask} needs you: {question}",
+            &[("project", &f("project")), ("subtask", &f("subtask_title")), ("question", &f("question"))],
+        ),
         _ => f("title"),
     }
 }
@@ -199,7 +204,7 @@ fn icon_for(kind: &str) -> &'static str {
         "sign_in" => "login",
         "mr_thread" | "slack_listener" => "forum",
         "spec" => "fact_check",
-        "mr_autofix" | "mr_watch" => "git_pull_request",
+        "mr_autofix" | "mr_watch" | "orchestration" => "git_pull_request",
         _ => "error",
     }
 }
@@ -222,7 +227,7 @@ fn link(ctx: &UiCtx, item: &Value) -> String {
             crate::ui::pages::memory::project_url(&text(item, "project"), None),
             ctx.t("Open the project's memory"),
         ),
-        Some("mr_autofix" | "mr_watch") => {
+        Some("mr_autofix" | "mr_watch" | "orchestration") => {
             let url = text(item, "mr_web_url");
             if !(url.starts_with("https://") || url.starts_with("http://")) {
                 return String::new();
@@ -757,7 +762,11 @@ pub(crate) fn resume_in_terminal(state: &UiState, id: &str) -> Result<std::path:
     let item = items(state).into_iter().find(|i| i["id"] == id).ok_or(ContinueError::Unavailable)?;
     let session = loopx_core::agent_session::AgentSession::from_event_data(&item["session"])
         .ok_or(ContinueError::Unavailable)?;
-    let name: String = format!("{}-{}", text(&item, "project"), text(&item, "issue_iid"))
+    let which = match text(&item, "subtask") {
+        sub if sub.is_empty() => text(&item, "issue_iid"),
+        sub => format!("{}-{sub}", text(&item, "orchestration")),
+    };
+    let name: String = format!("{}-{which}", text(&item, "project"))
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
@@ -1788,6 +1797,32 @@ mod tests {
         let file = d.path().join("resume/web_app-7.command");
         let body = std::fs::read_to_string(file).unwrap();
         assert!(body.contains("claude --resume abcdef-1234"), "{body}");
+    }
+
+    #[test]
+    fn an_orchestration_question_shows_the_mr_and_continues_in_terminal() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        let id = "20261220-141503-a3f9";
+        let r: loopx_core::orchestrate::record::Record = serde_json::from_value(serde_json::json!({
+            "id": id, "task": "t", "project": "web", "repo_path": "/r", "default_branch": "main",
+            "cli": "claude", "phase": "needs_you", "integration_branch": format!("loopx/orch-{id}"),
+            "mr_url": "https://git.example/mr/7", "created_at": "2026-12-20T14:15:03Z",
+            "updated_at": "2026-12-20T14:15:03Z",
+            "plan": [{"id": "ui", "title": "The <page>", "prompt": "p", "done_when": "d"}],
+            "subtasks": {"ui": {"status": "needs_human", "branch": "b",
+                "report": {"outcome": "needs_human", "summary": "s", "question": "Which format?"},
+                "session": {"cli": "claude", "session_id": "abcdef-1234", "cwd": "/tmp/work"}}}
+        }))
+        .unwrap();
+        loopx_core::orchestrate::record::create(&loopx_core::orchestrate::record::runs_dir(d.path()), &r).unwrap();
+        let html = get(&st, "/needs-you");
+        assert!(html.contains("web: the worker on The &lt;page&gt; needs you: Which format?"), "{html}");
+        assert!(html.contains("href='https://git.example/mr/7'"), "{html}");
+        assert!(html.contains("claude --resume abcdef-1234"), "{html}");
+        let item = format!("orchestration%3A{id}%3Aui");
+        assert_eq!(post(&st, "/needs-you/continue", &format!("csrf_token=tok&id={item}")).status, 303);
+        assert!(d.path().join(format!("resume/web-{id}-ui.command")).exists());
     }
 
     #[test]

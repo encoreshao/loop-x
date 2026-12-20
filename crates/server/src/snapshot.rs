@@ -51,6 +51,8 @@ pub struct Paths {
     pub user_home: PathBuf,
     /// The loops registry (`~/.loopx/loops.json`): a disabled loop is left out of the snapshot.
     pub loops_config: PathBuf,
+    /// Orchestration runs (`~/.loopx/orchestrations`), for workers that asked a question.
+    pub orchestrations_dir: PathBuf,
 }
 
 impl Paths {
@@ -68,6 +70,9 @@ impl Paths {
             mr_fix_jobs_dir: loopx_core::mr_fix::jobs::jobs_dir(&loopx_core::config::home_dir()),
             user_home: PathBuf::from(std::env::var_os("HOME").unwrap_or_default()),
             loops_config: loopx_core::config::home_dir().join("loops.json"),
+            orchestrations_dir: loopx_core::orchestrate::record::runs_dir(
+                &loopx_core::config::home_dir(),
+            ),
             outputs,
         }
     }
@@ -110,6 +115,7 @@ fn with_needs_you_sources<R>(
         dismissed: &paths.dismissed,
         memory_root: &paths.memory_root,
         slack_status: slack_status.as_deref(),
+        orchestrations: &paths.orchestrations_dir,
     })
 }
 
@@ -477,6 +483,7 @@ mod tests {
             mr_fix_jobs_dir: root.join("mr-fix/jobs"),
             user_home: root.join("home"),
             loops_config: root.join("loops.json"),
+            orchestrations_dir: root.join("orchestrations"),
         }
     }
 

@@ -46,6 +46,7 @@ pub fn register(r: &mut Registry) {
     r.post("/ai-cli/acp-agent", ai_cli_acp_agent);
     r.post("/ai-cli/utility-model", ai_cli_utility_model);
     r.post("/ai-cli/concurrency", ai_cli_concurrency);
+    r.post("/ai-cli/orchestration", ai_cli_orchestration);
     r.post("/ai-cli/auto-switch", ai_cli_auto_switch);
     r.post("/ai-cli/accounts/add", ai_cli_account_add);
     r.post("/ai-cli/accounts/enable", ai_cli_account_enable);
@@ -662,6 +663,38 @@ fn ai_cli_concurrency(ctx: &UiCtx) -> UiResponse {
     }
 }
 
+fn ai_cli_orchestration(ctx: &UiCtx) -> UiResponse {
+    use loopx_core::orchestrate::config::{save, Settings};
+    const BACK: &str = "/settings?tab=ai-cli";
+    let form = ctx.form();
+    let raw = |key: &str| form.first(key).unwrap_or("").trim().to_string();
+    let whole = |key: &str| raw(key).parse::<usize>().map_err(|_| ctx.tf("Not a whole number: {value}", &[("value", &raw(key))]));
+    let money = |key: &str| {
+        raw(key)
+            .parse::<f64>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| ctx.tf("Not a number: {value}", &[("value", &raw(key))]))
+    };
+    let settings = (|| -> Result<Settings, String> {
+        Ok(Settings {
+            ask_above_workers: whole("ask_above_workers")?,
+            ask_above_budget_usd: money("ask_above_budget_usd")?,
+            max_parallel_workers: whole("max_parallel_workers")?,
+            worker_budget_usd: money("worker_budget_usd")?,
+            max_subtasks: whole("max_subtasks")?,
+        })
+    })();
+    let settings = match settings {
+        Ok(s) => s,
+        Err(e) => return plain(false, e, BACK),
+    };
+    match save(&settings, &ctx.state.home_dir.join("orchestrate.json")) {
+        Ok(()) => plain(true, ctx.t("Saved. New orchestrations use these settings."), BACK),
+        Err(_) => plain(false, ctx.t("A value is out of range; nothing was saved."), BACK),
+    }
+}
+
 fn instructions(ctx: &UiCtx) -> UiResponse {
     let text = ctx.form().first("instructions").unwrap_or("").to_string();
     outcome(
@@ -1064,6 +1097,35 @@ mod tests {
             assert_eq!(post(&st, url, &format!("csrf_token=tok&{bad}")).status, 303);
         }
         assert_eq!(loopx_core::concurrency_config::load(&path).issues, 8);
+    }
+
+    #[test]
+    fn the_ai_cli_tab_sets_how_orchestrations_run() {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        let get = || st.registry.dispatch(&st, &UiRequest::get("/settings?tab=ai-cli")).unwrap().body_text();
+        let page = get();
+        assert!(page.contains("action='/ai-cli/orchestration'"), "{page}");
+        assert!(page.contains("name='ask_above_workers' value='3'"), "{page}");
+        assert!(page.contains("name='worker_budget_usd' value='2'"), "{page}");
+
+        let url = "/ai-cli/orchestration";
+        let form = "ask_above_workers=4&ask_above_budget_usd=7.5&max_parallel_workers=2&worker_budget_usd=1.5&max_subtasks=8";
+        assert_eq!(post(&st, url, form).status, 403);
+        let path = d.path().join("orchestrate.json");
+        assert!(!path.exists());
+        assert_eq!(post(&st, url, &format!("csrf_token=tok&{form}")).status, 303);
+        let saved = loopx_core::orchestrate::config::load(&path);
+        assert_eq!((saved.ask_above_workers, saved.ask_above_budget_usd, saved.max_parallel_workers), (4, 7.5, 2));
+        assert_eq!((saved.worker_budget_usd, saved.max_subtasks), (1.5, 8));
+        assert!(get().contains("name='ask_above_budget_usd' value='7.5'"));
+
+        for bad in ["ask_above_workers=4&ask_above_budget_usd=7.5&max_parallel_workers=0&worker_budget_usd=1.5&max_subtasks=8",
+                    "ask_above_workers=4&ask_above_budget_usd=NaN&max_parallel_workers=2&worker_budget_usd=1.5&max_subtasks=8",
+                    "ask_above_workers=x&ask_above_budget_usd=7.5&max_parallel_workers=2&worker_budget_usd=1.5&max_subtasks=8"] {
+            assert_eq!(post(&st, url, &format!("csrf_token=tok&{bad}")).status, 303);
+        }
+        assert_eq!(loopx_core::orchestrate::config::load(&path).max_parallel_workers, 2);
     }
 
     #[test]

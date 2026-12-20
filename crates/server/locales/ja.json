@@ -2697,5 +2697,16 @@
   "Listing orchestrations": "オーケストレーションを一覧表示中",
   "Approving plan": "計画を承認中",
   "Stopping orchestration": "オーケストレーションを停止中",
-  "Resuming orchestration": "オーケストレーションを再開中"
+  "Resuming orchestration": "オーケストレーションを再開中",
+  "Not a number: {value}": "数値ではありません: {value}",
+  "Saved. New orchestrations use these settings.": "保存しました。新しいオーケストレーションにはこの設定が使われます。",
+  "A value is out of range; nothing was saved.": "範囲外の値があります。何も保存されていません。",
+  "Orchestration": "オーケストレーション",
+  "A large coding task is split into subtasks that worker agents build in parallel, each in its own worktree. A plan with more subtasks, or a higher total budget, than set here waits for your approval.": "大きなコーディング作業をサブタスクに分け、ワーカーエージェントがそれぞれ専用のワークツリーで並行して作ります。ここで設定した数より多いサブタスク、またはこれより高い合計予算の計画は、あなたの承認を待ちます。",
+  "Ask above subtasks": "確認するサブタスク数の上限",
+  "Ask above total (USD)": "確認する合計金額の上限 (USD)",
+  "Workers at once": "同時に動くワーカー",
+  "Budget per agent (USD)": "エージェントごとの予算 (USD)",
+  "Most subtasks": "サブタスクの最大数",
+  "{project}: the worker on {subtask} needs you: {question}": "{project}: {subtask} のワーカーが確認を求めています: {question}"
 }

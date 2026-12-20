@@ -395,10 +395,11 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
         .var(
             "usage_pause_html",
             format!(
-                "{}{}{}",
+                "{}{}{}{}",
                 usage_pause_form(ctx, csrf, current),
                 fallback_form(ctx, csrf, current, &labels, &found),
-                concurrency_form(ctx, csrf)
+                concurrency_form(ctx, csrf),
+                orchestration_form(ctx, csrf)
             ),
         );
     scope.set("html.escape(cli_labels[current_cli])", pyfmt::escape(&current_label));
@@ -638,6 +639,31 @@ fn concurrency_form(ctx: &UiCtx, csrf: &str) -> String {
         field("max_parallel_issues", ctx.t("Issue loop"), limits.issues),
         field("max_parallel_topics", ctx.t("Topics"), limits.topics),
         field("max_parallel_loops", ctx.t("Loops"), limits.loops),
+        pyfmt::escape(&ctx.t("Save")),
+    )
+}
+
+/// Orchestration: when a plan waits for approval, how many workers run at once and
+/// what each may spend (see `loopx_core::orchestrate::config`).
+fn orchestration_form(ctx: &UiCtx, csrf: &str) -> String {
+    let s = loopx_core::orchestrate::config::load(&ctx.state.home_dir.join("orchestrate.json"));
+    let field = |name: &str, label: String, value: String, min: &str, max: &str, step: &str| {
+        format!(
+            "<label>{}<input type='number' name='{name}' value='{value}' min='{min}' max='{max}' step='{step}' required></label>",
+            pyfmt::escape(&label)
+        )
+    };
+    format!(
+        "<h3>{}</h3><p class='section-subtitle'>{}</p>\
+<form method='post' action='/ai-cli/orchestration' class='daemon-action-form concurrency-form'>{csrf}{}{}{}{}{}\
+<button type='submit' class='btn btn-neutral'>{}</button></form>",
+        pyfmt::escape(&ctx.t("Orchestration")),
+        pyfmt::escape(&ctx.t("A large coding task is split into subtasks that worker agents build in parallel, each in its own worktree. A plan with more subtasks, or a higher total budget, than set here waits for your approval.")),
+        field("ask_above_workers", ctx.t("Ask above subtasks"), s.ask_above_workers.to_string(), "0", "10", "1"),
+        field("ask_above_budget_usd", ctx.t("Ask above total (USD)"), s.ask_above_budget_usd.to_string(), "0", "100", "0.5"),
+        field("max_parallel_workers", ctx.t("Workers at once"), s.max_parallel_workers.to_string(), "1", "10", "1"),
+        field("worker_budget_usd", ctx.t("Budget per agent (USD)"), s.worker_budget_usd.to_string(), "0.5", "20", "0.5"),
+        field("max_subtasks", ctx.t("Most subtasks"), s.max_subtasks.to_string(), "1", "10", "1"),
         pyfmt::escape(&ctx.t("Save")),
     )
 }

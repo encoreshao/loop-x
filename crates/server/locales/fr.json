@@ -2697,5 +2697,16 @@
   "Listing orchestrations": "Liste des orchestrations",
   "Approving plan": "Approbation du plan",
   "Stopping orchestration": "Arrêt de l’orchestration",
-  "Resuming orchestration": "Reprise de l’orchestration"
+  "Resuming orchestration": "Reprise de l’orchestration",
+  "Not a number: {value}": "Ce n’est pas un nombre : {value}",
+  "Saved. New orchestrations use these settings.": "Enregistré. Les nouvelles orchestrations utilisent ces réglages.",
+  "A value is out of range; nothing was saved.": "Une valeur est hors limites ; rien n’a été enregistré.",
+  "Orchestration": "Orchestration",
+  "A large coding task is split into subtasks that worker agents build in parallel, each in its own worktree. A plan with more subtasks, or a higher total budget, than set here waits for your approval.": "Une grande tâche de code est découpée en sous-tâches que des agents réalisent en parallèle, chacun dans son propre worktree. Un plan avec plus de sous-tâches, ou un budget total plus élevé, que ce qui est réglé ici attend votre approbation.",
+  "Ask above subtasks": "Demander au-delà de (sous-tâches)",
+  "Ask above total (USD)": "Demander au-delà de (total USD)",
+  "Workers at once": "Agents en même temps",
+  "Budget per agent (USD)": "Budget par agent (USD)",
+  "Most subtasks": "Sous-tâches au maximum",
+  "{project}: the worker on {subtask} needs you: {question}": "{project} : l’agent chargé de {subtask} a besoin de vous : {question}"
 }

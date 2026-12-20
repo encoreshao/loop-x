@@ -2697,5 +2697,16 @@
   "Listing orchestrations": "正在列出编排",
   "Approving plan": "正在批准计划",
   "Stopping orchestration": "正在停止编排",
-  "Resuming orchestration": "正在恢复编排"
+  "Resuming orchestration": "正在恢复编排",
+  "Not a number: {value}": "不是数字：{value}",
+  "Saved. New orchestrations use these settings.": "已保存。新的编排将使用这些设置。",
+  "A value is out of range; nothing was saved.": "有值超出范围，未保存任何内容。",
+  "Orchestration": "编排",
+  "A large coding task is split into subtasks that worker agents build in parallel, each in its own worktree. A plan with more subtasks, or a higher total budget, than set here waits for your approval.": "大型编码任务会拆分为多个子任务，由工作代理在各自的工作树中并行完成。子任务数或总预算超过此处设置的计划，会等待你的批准。",
+  "Ask above subtasks": "超过此子任务数时询问",
+  "Ask above total (USD)": "超过此总额时询问 (USD)",
+  "Workers at once": "同时运行的工作代理",
+  "Budget per agent (USD)": "每个代理的预算 (USD)",
+  "Most subtasks": "最多子任务数",
+  "{project}: the worker on {subtask} needs you: {question}": "{project}：负责 {subtask} 的工作代理需要你：{question}"
 }

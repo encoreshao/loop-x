@@ -190,6 +190,7 @@ mod tests {
             dismissed: &dismissed,
             memory_root: &d.path().join("memory"),
             slack_status: None,
+            orchestrations: &d.path().join("orchestrations"),
         };
         let before = loopx_core::needs_you::collect(&src, now);
         assert_eq!(

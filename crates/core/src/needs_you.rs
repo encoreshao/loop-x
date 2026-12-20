@@ -61,6 +61,8 @@ pub struct Sources<'a> {
     /// The Slack listener's `status.json`, only while its launchd agent is
     /// installed (`None` otherwise, so a stale file after uninstall is ignored).
     pub slack_status: Option<&'a Path>,
+    /// Orchestration runs (`~/.loopx/orchestrations`): workers that asked for a person.
+    pub orchestrations: &'a Path,
 }
 
 /// An RFC 3339 time, or a naive one in local time (`auth_health`, run status).
@@ -112,6 +114,7 @@ fn item(id: String, kind: &str, title: String, since: Option<&str>, fields: Valu
                 | "slack_listener"
                 | "mr_autofix"
                 | "mr_watch"
+                | "orchestration"
         ),
     });
     if let (Some(v), Value::Object(f)) = (v.as_object_mut(), fields) {
@@ -557,6 +560,62 @@ fn slack_listener(src: &Sources, dismissed: &Value) -> Vec<Value> {
     )]
 }
 
+/// Orchestration workers that stopped with a question (`needs_human`): one item each,
+/// with the worker's conversation to continue in Terminal when it was kept.
+fn orchestration_questions(src: &Sources, dismissed: &Value) -> Vec<Value> {
+    use crate::orchestrate::record::{self, SubStatus};
+    record::list(src.orchestrations)
+        .into_iter()
+        .flat_map(|r| {
+            r.plan
+                .iter()
+                .filter_map(|s| {
+                    let st = r.subtasks.get(&s.id)?;
+                    if st.status != SubStatus::NeedsHuman {
+                        return None;
+                    }
+                    let id = format!("orchestration:{}:{}", r.id, s.id);
+                    if dismissed_since(dismissed, &id, Some(&r.updated_at)) {
+                        return None;
+                    }
+                    let said = |k: &str| {
+                        st.report
+                            .as_ref()
+                            .and_then(|v| v[k].as_str())
+                            .unwrap_or("")
+                            .to_string()
+                    };
+                    let question = Some(said("question"))
+                        .filter(|q| !q.is_empty())
+                        .unwrap_or_else(|| said("summary"));
+                    let mut fields = json!({
+                        "project": r.project, "orchestration": r.id, "subtask": s.id,
+                        "subtask_title": s.title, "question": question, "mr_web_url": r.mr_url,
+                    });
+                    if let Some(session) = st
+                        .session
+                        .as_ref()
+                        .and_then(crate::agent_session::AgentSession::from_event_data)
+                    {
+                        fields["session"] = session.to_event_data();
+                        fields["resume_command"] = json!(session.resume_command());
+                    }
+                    Some(item(
+                        id,
+                        "orchestration",
+                        format!(
+                            "{}: the worker on {} needs you: {question}",
+                            r.project, s.title
+                        ),
+                        Some(&r.updated_at),
+                        fields,
+                    ))
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 /// Everything waiting on a person, oldest first, without the snoozed ones.
 pub fn collect(src: &Sources, now: DateTime<Utc>) -> Vec<Value> {
     let snoozed = active_snoozes(&snoozed_path(src.dismissed), now);
@@ -602,6 +661,7 @@ fn gather(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Value> {
     items.extend(specs(src));
     items.extend(profile_sync_failures(src, dismissed));
     items.extend(slack_listener(src, dismissed));
+    items.extend(orchestration_questions(src, dismissed));
     // Oldest first; an item with no time goes last.
     items.sort_by_key(|i| {
         let since = i["since"].as_str().and_then(parse);
@@ -692,6 +752,7 @@ pub fn dismiss(path: &Path, id: &str, now: DateTime<Utc>) -> Result<(), String> 
         "slack_listener",
         "mr_autofix:",
         "mr_watch:",
+        "orchestration:",
     ]
     .iter()
     .any(|p| id.starts_with(p))
@@ -760,6 +821,7 @@ mod tests {
                     dismissed: &dismissed,
                     memory_root: &memory,
                     slack_status: self.slack_status.as_deref(),
+                    orchestrations: &self.p("orchestrations"),
                 },
                 now(),
             )
@@ -1331,6 +1393,7 @@ mod tests {
             dismissed: &dismissed,
             memory_root: &memory,
             slack_status: f.slack_status.as_deref(),
+            orchestrations: &f.p("orchestrations"),
         };
         hidden(&src, now())
             .iter()
@@ -1376,6 +1439,7 @@ mod tests {
                 dismissed: &dismissed,
                 memory_root: &memory,
                 slack_status: None,
+                orchestrations: &f.p("orchestrations"),
             },
             at,
         )
@@ -1568,6 +1632,67 @@ mod tests {
         // It recovered and then broke again later: back in the list.
         write("2026-10-31T13:00:00+00:00");
         assert_eq!(f.ids(), ["sign_in:mailbox:work"]);
+    }
+
+    #[test]
+    fn an_orchestration_worker_with_a_question_waits_until_dismissed() {
+        use crate::orchestrate::record::{self, SubState, SubStatus, Subtask};
+        let f = Fx::new();
+        let runs = f.p("orchestrations");
+        let id = "20261031-090000-a3f9";
+        let mut r = record::sample(id);
+        r.mr_url = Some("https://git.example/mr/7".into());
+        r.updated_at = "2026-10-31T09:00:00Z".into();
+        for (sub, status) in [("api", SubStatus::Succeeded), ("ui", SubStatus::NeedsHuman)] {
+            r.plan.push(Subtask {
+                id: sub.into(),
+                title: format!("The {sub}"),
+                prompt: "p".into(),
+                may_edit: vec![],
+                done_when: "d".into(),
+                depends_on: vec![],
+            });
+            r.subtasks.insert(
+                sub.into(),
+                SubState {
+                    status,
+                    attempts: 1,
+                    pid: None,
+                    branch: record::sub_branch(id, sub),
+                    worktree: None,
+                    cost_usd: 0.0,
+                    report: Some(json!({"outcome": "needs_human", "summary": "s",
+                                        "question": "Which date format?"})),
+                    session: Some(
+                        json!({"cli": "claude", "session_id": "abc12345-6789", "cwd": "/wt"}),
+                    ),
+                    out_of_scope: vec![],
+                    note: None,
+                },
+            );
+        }
+        record::create(&runs, &r).unwrap();
+        let items = f.collect();
+        assert_eq!(items.len(), 1, "{items:?}");
+        let it = &items[0];
+        assert_eq!(it["id"], format!("orchestration:{id}:ui"));
+        assert_eq!(it["question"], "Which date format?");
+        assert_eq!(it["mr_web_url"], "https://git.example/mr/7");
+        assert!(
+            it["resume_command"]
+                .as_str()
+                .unwrap()
+                .contains("abc12345-6789"),
+            "{it}"
+        );
+        assert_eq!(it["dismissable"], true);
+        dismiss(
+            &f.p("dismissed.json"),
+            &format!("orchestration:{id}:ui"),
+            now(),
+        )
+        .unwrap();
+        assert!(f.collect().is_empty());
     }
 
     #[test]
