@@ -547,6 +547,8 @@ pub struct RunCtx {
     /// The Claude account this run moved to after a usage limit, and how it
     /// picks the next one.
     pub claude_accounts: ClaudeAccounts,
+    /// Where the agent runs (default: this process's working directory).
+    pub work_dir: Option<PathBuf>,
 }
 
 pub type NextAccountFn =
@@ -650,6 +652,7 @@ impl RunCtx {
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
+            work_dir: None,
         }
     }
 
@@ -662,6 +665,12 @@ impl RunCtx {
     }
 
     /// This context for calls on one linked repository (`None`: the issue itself).
+    pub fn with_work_dir(&self, dir: Option<&Path>) -> RunCtx {
+        let mut ctx = self.clone();
+        ctx.work_dir = dir.map(Path::to_path_buf);
+        ctx
+    }
+
     pub fn with_repo_scope(&self, repo: Option<&str>) -> RunCtx {
         let mut ctx = self.clone();
         ctx.repo_scope = repo.map(str::to_owned);
@@ -1676,6 +1685,9 @@ fn run_cli_once(
         Some(program) => std::process::Command::new(program),
         None => std::process::Command::new(&argv[0]),
     };
+    if let Some(dir) = &ctx.work_dir {
+        command.current_dir(dir);
+    }
     // Claude reports each tool call through hooks, so the dashboard can say what
     // it is doing and a wedged call is stopped long before its timeout.
     let stall = (ai_cli == "claude").then(|| {
@@ -6834,6 +6846,7 @@ mod tests {
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
+            work_dir: None,
         };
         let notifier = |_: &str| {};
         let outcome = finalize_gated_issue(
@@ -6929,6 +6942,7 @@ mod tests {
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
+            work_dir: None,
         };
         let seen: Arc<Mutex<Vec<String>>> = Default::default();
         let chat: Box<dyn crate::connectors::Connector> = Box::new(AllowingChat(
@@ -7006,6 +7020,7 @@ mod tests {
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
+            work_dir: None,
         };
         let notifier = |_: &str| {};
         let outcome = finalize_gated_issue(
@@ -7081,6 +7096,7 @@ mod tests {
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
+            work_dir: None,
         };
         let slack = std::sync::Mutex::new(Vec::new());
         let notifier = |m: &str| slack.lock().unwrap().push(m.to_string());
@@ -7295,6 +7311,7 @@ mod tests {
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
+            work_dir: None,
         };
         LinkedFinalize { d, ctx, handoff }
     }
@@ -7615,6 +7632,7 @@ mod tests {
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
+            work_dir: None,
         };
         let notifier = |_: &str| {};
         let outcome = finalize_gated_issue(
@@ -8138,6 +8156,7 @@ mod tests {
                 stall_after: crate::agent_activity::STALL_AFTER,
                 claude_accounts: Default::default(),
                 mcp_env: None,
+                work_dir: None,
             };
             let me = Self {
                 d,
@@ -10419,6 +10438,28 @@ mod tests {
         ctx.exe = "/opt/loopx/bin/loopx".into();
         ctx.activity_file = dir.join("outputs/agent-activity.json");
         ctx
+    }
+
+    #[test]
+    fn a_call_with_a_work_dir_runs_the_agent_there() {
+        let d = tempfile::tempdir().unwrap();
+        let work = d.path().join("worktree");
+        std::fs::create_dir(&work).unwrap();
+        let ctx = claude_ctx(d.path()).with_work_dir(Some(&work));
+        let out = d.path().join("pwd.txt");
+        let argv = vec![
+            script_cli(
+                d.path(),
+                &format!("pwd -P > '{}'\necho '{{\"result\":\"ok\"}}'", out.display()),
+            ),
+            "-p".to_string(),
+            "P".to_string(),
+        ];
+        run_cli(&ctx, "claude", &argv, 30.0, None, &[], None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap().trim(),
+            work.canonicalize().unwrap().display().to_string()
+        );
     }
 
     #[test]

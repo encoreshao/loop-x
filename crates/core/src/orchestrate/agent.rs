@@ -44,7 +44,7 @@ pub type AgentFn = dyn Fn(&Call) -> Result<AgentOutput, AgentError> + Send + Syn
 pub fn real_agent(ctx: RunCtx) -> Box<AgentFn> {
     Box::new(move |call: &Call| {
         crate::issue_runner::invoke_orchestration_call(
-            &ctx,
+            &ctx.with_work_dir(Some(call.dir)),
             call.role.phase(),
             call.prompt,
             Some(call.max_budget_usd),

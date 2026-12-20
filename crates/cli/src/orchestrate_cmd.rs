@@ -2,9 +2,9 @@
 //! agents, get one draft merge request back.
 
 use clap::{Args, Subcommand};
+use loopx_core::orchestrate::config;
 use loopx_core::orchestrate::control::{self, StartRequest};
 use loopx_core::orchestrate::record::{self, Phase, Record};
-use loopx_core::orchestrate::{config, coordinator};
 use std::io::{BufRead, IsTerminal, Write};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -76,15 +76,9 @@ pub fn run(a: OrchestrateArgs) -> ExitCode {
     match a.cmd {
         None => start(&dir, a, &launch),
         Some(OrchestrateCmd::Run { id }) => {
-            let project = match record::load(&dir, &id) {
-                Ok(r) => r.project,
-                Err(e) => return fail(e),
-            };
-            let env = match control::real_env(dir.clone(), &project) {
-                Ok(e) => e,
-                Err(e) => return fail(e),
-            };
-            let phase = coordinator::run(&id, &env);
+            let phase = control::run_coordinator(&dir, &id, |project| {
+                control::real_env(dir.clone(), project)
+            });
             println!("{id}: {}", phase.as_str());
             if phase == Phase::Failed {
                 ExitCode::from(1)
@@ -211,6 +205,12 @@ fn start(
         std::thread::sleep(Duration::from_secs(2));
         match record::load(dir, &r.id) {
             Ok(r) if r.phase != Phase::Planning => break r,
+            Ok(r) if r.pid.is_some_and(|p| !control::group_alive(p)) => {
+                return fail(format!(
+                    "The coordinator of {} stopped while planning. See: loopx orchestrate status {}",
+                    r.id, r.id
+                ));
+            }
             Ok(_) => {}
             Err(e) => return fail(e),
         }

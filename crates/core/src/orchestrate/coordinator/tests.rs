@@ -718,3 +718,67 @@ fn a_worker_that_cannot_start_fails_only_its_subtask() {
         r.subtasks["b"]
     );
 }
+
+#[test]
+fn a_crash_after_planning_still_waits_for_approval() {
+    let f = fixture(
+        Script {
+            plans: vec![plan(&[sub("a", &[]), sub("b", &[]), sub("c", &[])])],
+            acts: acts(&[
+                ("a", Act::Commit("a.txt", "a")),
+                ("b", Act::Commit("b.txt", "b")),
+                ("c", Act::Commit("c.txt", "c")),
+            ]),
+            ..Default::default()
+        },
+        DEFAULTS,
+    );
+    record::update(&f.env.runs_dir, ID, |r| r.approved = false).unwrap();
+    assert_eq!(run(ID, &f.env), Phase::AwaitingApproval);
+    // The coordinator died after saving the plan but before recording the gate.
+    record::update(&f.env.runs_dir, ID, |r| r.phase = Phase::Interrupted).unwrap();
+    assert_eq!(run(ID, &f.env), Phase::AwaitingApproval);
+    let calls = f.log.lock().unwrap().calls.clone();
+    assert!(calls.iter().all(|c| c.0 == Role::Planner), "{calls:?}");
+}
+
+#[test]
+fn retries_share_one_budget_per_subtask() {
+    let f = fixture(
+        Script {
+            plans: vec![plan(&[sub("a", &[])])],
+            acts: acts(&[("a", Act::Crash)]),
+            ..Default::default()
+        },
+        Settings {
+            worker_budget_usd: 0.25,
+            ..DEFAULTS
+        },
+    );
+    let budgets = Arc::new(Mutex::new(Vec::<f64>::new()));
+    let seen = budgets.clone();
+    let real = f.env.agent;
+    let env = Env {
+        agent: Box::new(move |c: &Call| {
+            if c.role == Role::Worker {
+                seen.lock().unwrap().push(c.max_budget_usd);
+            }
+            real(c)
+        }),
+        ..f.env
+    };
+    assert_eq!(run(ID, &env), Phase::Failed, "nothing merged");
+    let budgets = budgets.lock().unwrap().clone();
+    assert_eq!(budgets.len(), 2, "{budgets:?}");
+    assert!((budgets[1] - 0.15).abs() < 1e-9, "{budgets:?}");
+    let r = record::load(&env.runs_dir, ID).unwrap();
+    assert!(
+        r.subtasks["a"]
+            .note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("budget"),
+        "{:?}",
+        r.subtasks["a"]
+    );
+}

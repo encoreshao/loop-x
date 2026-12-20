@@ -87,6 +87,9 @@ fn hold_run_lock(runs_dir: &Path, id: &str) -> Option<crate::loop_scheduler::Pol
     None
 }
 
+/// Below this, a retry could not do useful work.
+const MIN_RETRY_BUDGET_USD: f64 = 0.1;
+
 fn run_inner(id: &str, env: &Env) -> Result<Phase, String> {
     let r = record::load(&env.runs_dir, id).map_err(err)?;
     match r.phase {
@@ -110,17 +113,21 @@ fn run_inner(id: &str, env: &Env) -> Result<Phase, String> {
     .map_err(err)?;
     if r.plan.is_empty() {
         r = plan_run(&r, env)?;
-        if plan::gate_needed(r.plan.len(), &env.settings, r.ask, r.approved) {
-            let r = record::update(&env.runs_dir, id, |r| r.phase = Phase::AwaitingApproval)
-                .map_err(err)?;
-            record::emit(
-                "awaiting_approval",
-                &r,
-                json!({"subtasks": r.plan.len()}),
-                env.events_dir.as_deref(),
-            );
-            return Ok(Phase::AwaitingApproval);
-        }
+    }
+    // Checked on every start, not only after planning: a coordinator that died
+    // between saving the plan and recording the gate must not skip it.
+    if plan::gate_needed(r.plan.len(), &env.settings, r.ask, r.approved) {
+        let r = record::update(&env.runs_dir, id, |r| r.phase = Phase::AwaitingApproval)
+            .map_err(err)?;
+        record::emit(
+            "awaiting_approval",
+            &r,
+            json!({"subtasks": r.plan.len()}),
+            env.events_dir.as_deref(),
+        );
+        return Ok(Phase::AwaitingApproval);
+    }
+    if r.phase != Phase::Working {
         record::update(&env.runs_dir, id, |r| r.phase = Phase::Working).map_err(err)?;
     }
     work(id, env)?;
@@ -161,7 +168,14 @@ fn plan_run(r: &Record, env: &Env) -> Result<Record, String> {
     let mut subtasks = None;
     let mut problems = vec![];
     for _ in 0..2 {
-        let text = match call(env, &r.id, Role::Planner, &prompt, Path::new(&integ)) {
+        let text = match call(
+            env,
+            &r.id,
+            Role::Planner,
+            &prompt,
+            Path::new(&integ),
+            env.settings.worker_budget_usd,
+        ) {
             Ok(o) => o.text,
             Err(e) => return Err(format!("the planner failed: {}", e.message)),
         };
@@ -223,12 +237,13 @@ fn call(
     role: Role,
     prompt: &str,
     dir: &Path,
+    max_budget_usd: f64,
 ) -> Result<AgentOutput, AgentError> {
     let out = (env.agent)(&Call {
         role,
         prompt,
         dir,
-        max_budget_usd: env.settings.worker_budget_usd,
+        max_budget_usd,
     });
     let cost = match &out {
         Ok(o) => o.cost_usd,
@@ -271,10 +286,22 @@ fn work(id: &str, env: &Env) -> Result<(), String> {
             let r = record::load(&env.runs_dir, id).map_err(err)?;
             let room = env.settings.max_parallel_workers.saturating_sub(running);
             for sub in plan::ready(&r.plan, &r.subtasks).into_iter().take(room) {
+                // Retries share the subtask's one budget, so the approval estimate
+                // (subtasks × budget per agent) stays a ceiling.
+                let st = &r.subtasks[&sub];
+                let budget = env.settings.worker_budget_usd - st.cost_usd;
+                if st.attempts > 0 && budget < MIN_RETRY_BUDGET_USD {
+                    let note = format!(
+                        "spent its ${:.2} budget over {} attempts",
+                        env.settings.worker_budget_usd, st.attempts
+                    );
+                    fail_unstarted(env, id, &sub, &note)?;
+                    continue;
+                }
                 let (prompt, wt) = match start_worker(env, &r, &sub) {
                     Ok(started) => started,
                     Err(e) => {
-                        fail_unstarted(env, id, &sub, &e)?;
+                        fail_unstarted(env, id, &sub, &format!("the worker could not start: {e}"))?;
                         continue;
                     }
                 };
@@ -283,7 +310,7 @@ fn work(id: &str, env: &Env) -> Result<(), String> {
                 scope.spawn(move || {
                     // A panicking call must still report back, or `recv` below waits forever.
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        call(env, id, Role::Worker, &prompt, Path::new(&wt))
+                        call(env, id, Role::Worker, &prompt, Path::new(&wt), budget)
                     }))
                     .unwrap_or_else(|_| {
                         Err(AgentError {
@@ -304,13 +331,13 @@ fn work(id: &str, env: &Env) -> Result<(), String> {
     })
 }
 
-fn fail_unstarted(env: &Env, id: &str, sub: &str, why: &str) -> Result<(), String> {
+fn fail_unstarted(env: &Env, id: &str, sub: &str, note: &str) -> Result<(), String> {
     let r = record::load(&env.runs_dir, id).map_err(err)?;
     let skipped = plan::dependents(&r.plan, sub);
     record::update(&env.runs_dir, id, |r| {
         if let Some(st) = r.subtasks.get_mut(sub) {
             st.status = SubStatus::Failed;
-            st.note = Some(format!("the worker could not start: {why}"));
+            st.note = Some(note.to_string());
         }
         for d in &skipped {
             if let Some(dst) = r
@@ -531,7 +558,14 @@ fn merge_sub(
         return Err(format!("merging {branch} failed"));
     }
     let prompt = agent::integrator_prompt(&env.loop_dir, &r.task, s, Path::new(integ), &conflicts);
-    let resolved = call(env, &r.id, Role::Integrator, &prompt, Path::new(integ));
+    let resolved = call(
+        env,
+        &r.id,
+        Role::Integrator,
+        &prompt,
+        Path::new(integ),
+        env.settings.worker_budget_usd,
+    );
     let merging = || git(integ, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok();
     let merged = !merging()
         && git(integ, &["merge-base", "--is-ancestor", branch, "HEAD"]).is_ok()

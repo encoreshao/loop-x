@@ -52,7 +52,8 @@ always waits for your Approve.
 4. **Settle.** A worker's own report is final: a reported failure is never
    retried, and its dependents are skipped. A worker that crashed, or stopped
    without a report or a commit, is retried from a clean worktree, up to 3
-   attempts in all.
+   attempts in all. The attempts share the subtask's one *Budget per agent*,
+   so a plan never costs more than its approval estimate.
 5. **Merge.** Each finished branch is merged into the integration branch with
    `--no-ff`, one at a time. On a conflict an integrator agent gets one try to
    resolve it; if it can't, the merge is aborted, the subtask is marked
@@ -61,6 +62,8 @@ always waits for your Approve.
    integration branch. LoopX pushes it and opens a **draft** MR (title starts
    with `Draft: `) whose description lists each subtask's result, what did not
    merge and why, the check output and the cost. Merged worktrees are removed.
+   Delivery is safe to retry: a second attempt updates the MR the first one
+   opened instead of opening another.
 
 A worker that asked a question shows on **Needs you** with its question, the
 MR and **Continue in Terminal**, which reopens that worker's conversation.

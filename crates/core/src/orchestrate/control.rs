@@ -301,6 +301,43 @@ pub fn kill_group(pgid: i64) {
     kill_group_within(pgid, Duration::from_secs(5));
 }
 
+/// Runs the coordinator of `id` with the environment `make_env` builds for its
+/// project; a run whose environment cannot be built fails instead of staying in planning.
+pub fn run_coordinator(
+    runs_dir: &Path,
+    id: &str,
+    make_env: impl FnOnce(&str) -> Result<Env, String>,
+) -> Phase {
+    let project = match record::load(runs_dir, id) {
+        Ok(r) => r.project,
+        Err(_) => return Phase::Failed,
+    };
+    match make_env(&project) {
+        Ok(env) => super::coordinator::run(id, &env),
+        Err(e) => {
+            let failed = record::update(runs_dir, id, |r| {
+                if !finished(r.phase) {
+                    r.phase = Phase::Failed;
+                    r.error = Some(format!("the coordinator could not start: {e}"));
+                }
+            });
+            if let Ok(r) = failed {
+                record::emit("failed", &r, serde_json::json!({"error": e}), None);
+            }
+            Phase::Failed
+        }
+    }
+}
+
+pub fn verify_result(passed: bool, output: &str) -> Verify {
+    let output = match (output.trim().is_empty(), passed) {
+        (false, _) => output.to_string(),
+        (true, true) => "No test_cmd or lint_cmd is configured for this project.".into(),
+        (true, false) => "The project's checks failed without printing anything.".into(),
+    };
+    Verify { ok: passed, output }
+}
+
 /// Launches `loopx orchestrate run <id>` detached, its output in the run's log dir.
 pub fn real_launch(runs_dir: &Path, exe: &str) -> impl Fn(&str) -> Result<i64, String> {
     let (runs_dir, exe) = (runs_dir.to_path_buf(), exe.to_string());
@@ -347,14 +384,7 @@ pub fn real_env(runs_dir: PathBuf, project: &str) -> Result<Env, String> {
             )
             .with_work_dir(dir.to_path_buf())
             .check();
-            Verify {
-                ok: v.passed,
-                output: if v.output.trim().is_empty() {
-                    "No test_cmd or lint_cmd is configured for this project.".into()
-                } else {
-                    v.output
-                },
-            }
+            verify_result(v.passed, &v.output)
         }),
         deliver: Box::new(super::deliver::deliver),
     })
@@ -568,6 +598,37 @@ mod tests {
         );
         let e = create(&d.path().join("runs"), &c, &req("t"), "codex").unwrap_err();
         assert!(e.contains("Claude"), "{e}");
+    }
+
+    #[test]
+    fn a_coordinator_that_cannot_start_fails_its_run() {
+        let d = tempfile::tempdir().unwrap();
+        let id = "20261220-141503-a3f9";
+        put(d.path(), id, Phase::Planning, Some(4242));
+        let phase = run_coordinator(d.path(), id, |project| {
+            assert_eq!(project, "demo");
+            Err("No project config".into())
+        });
+        assert_eq!(phase, Phase::Failed);
+        let r = record::load(d.path(), id).unwrap();
+        assert_eq!(r.phase, Phase::Failed);
+        assert!(r
+            .error
+            .as_deref()
+            .unwrap_or_default()
+            .contains("No project config"));
+    }
+
+    #[test]
+    fn checks_that_fail_silently_are_not_reported_as_missing() {
+        assert!(verify_result(true, "").output.contains("No test_cmd"));
+        let failed = verify_result(false, " ");
+        assert!(
+            !failed.ok && failed.output.contains("failed"),
+            "{}",
+            failed.output
+        );
+        assert_eq!(verify_result(false, "boom").output, "boom");
     }
 
     #[test]
