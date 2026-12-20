@@ -24,8 +24,21 @@ pub const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
         "Everyday",
         &[
-            "serve", "doctor", "update", "watch", "run", "review", "loop", "report", "config",
-            "project", "issue", "mr", "approval", "auth",
+            "serve",
+            "doctor",
+            "update",
+            "watch",
+            "run",
+            "review",
+            "loop",
+            "report",
+            "config",
+            "project",
+            "issue",
+            "mr",
+            "approval",
+            "auth",
+            "orchestrate",
         ],
     ),
     (
@@ -115,6 +128,8 @@ pub enum Command {
     /// OAuth sign-ins: `<google|linkedin> login|status|refresh|logout`
     #[command(subcommand)]
     Auth(setup::AuthCmd),
+    /// Split a large coding task across worker agents and get one draft MR: `"<task>" --project P`, or status|list|approve|stop|resume|clean
+    Orchestrate(crate::orchestrate_cmd::OrchestrateArgs),
 
     // ---- Connectors and setup ----
     /// Secret store: list|set|remove|migrate
@@ -331,6 +346,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::Review(a) => setup::run_review(a),
         Command::Approval(a) => setup::run_approval(a),
         Command::Auth(a) => setup::run_auth(a),
+        Command::Orchestrate(a) => crate::orchestrate_cmd::run(a),
         Command::Secret(a) => setup::run_secret(a),
         Command::Mcp(a) => setup::run_mcp(a),
         Command::Slack(a) => setup::run_slack(a),

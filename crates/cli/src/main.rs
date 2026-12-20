@@ -19,6 +19,7 @@ mod messages_cmd;
 mod metrics_cmd;
 mod mr_fix_cmd;
 mod notify_cmd;
+mod orchestrate_cmd;
 mod release_mr_cmd;
 mod review_cmd;
 mod run_cmds;
