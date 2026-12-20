@@ -16,7 +16,7 @@ pub fn run(args: &[String]) -> ExitCode {
                 run_control::stop_all_runs(&config::home_dir(), &run_queue::default_queue_path())
                     + control::stop_all(
                         &control::runs_dir(),
-                        &control::process_alive,
+                        &control::group_alive,
                         &control::kill_group,
                     );
             if stopped > 0 {

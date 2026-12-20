@@ -173,7 +173,7 @@ fn stop(e: &Env, _c: Option<&dyn Connector>, args: &Map<String, Value>) -> ToolR
     let r = control::stop(
         &runs_dir(e),
         &id,
-        &control::process_alive,
+        &control::group_alive,
         &control::kill_group,
     )
     .map_err(ToolError::input)?;
@@ -186,7 +186,7 @@ fn resume(e: &Env, _c: Option<&dyn Connector>, args: &Map<String, Value>) -> Too
     let launch = launcher(e)?;
     let dir = runs_dir(e);
     let id = id_arg(args)?;
-    control::resume(&dir, &id, &control::process_alive)
+    control::resume(&dir, &id, &control::group_alive)
         .and_then(|_| control::launch(&dir, &id, &|id: &str| launch(&dir, id)))
         .map_err(ToolError::input)?;
     Ok(json!({"id": id, "message": "Resumed from where it stopped."}))

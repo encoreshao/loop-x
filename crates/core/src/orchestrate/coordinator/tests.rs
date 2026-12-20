@@ -601,3 +601,120 @@ fn a_resumed_run_settles_lost_workers_and_clears_a_half_merge() {
         "the lost worker's commits were settled, not redone"
     );
 }
+
+#[test]
+fn the_record_holds_the_coordinators_process_group() {
+    let f = fixture(
+        Script {
+            plans: vec![plan(&[sub("a", &[])])],
+            acts: acts(&[("a", Act::Commit("a.txt", "a"))]),
+            ..Default::default()
+        },
+        DEFAULTS,
+    );
+    assert_eq!(run(ID, &f.env), Phase::Delivered);
+    let pgid = i64::from(unsafe { libc::getpgrp() });
+    assert_eq!(record::load(&f.env.runs_dir, ID).unwrap().pid, Some(pgid));
+}
+
+#[test]
+fn a_merge_the_integrator_leaves_unclean_is_rolled_back() {
+    let f = fixture(
+        Script {
+            plans: vec![plan(&[sub("a", &[]), sub("b", &[])])],
+            acts: acts(&[
+                ("a", Act::Commit("shared.txt", "from a\n")),
+                ("b", Act::Commit("shared.txt", "from b\n")),
+            ]),
+            integrator_resolves: true,
+        },
+        DEFAULTS,
+    );
+    let real = f.env.agent;
+    let env = Env {
+        agent: Box::new(move |c: &Call| {
+            let out = real(c);
+            if c.role == Role::Integrator {
+                std::fs::write(c.dir.join("junk.txt"), "left behind").unwrap();
+            }
+            out
+        }),
+        ..f.env
+    };
+    assert_eq!(run(ID, &env), Phase::Delivered);
+    let st = statuses(&env);
+    let (won, lost) = if st["a"] == SubStatus::Succeeded {
+        ("a", "b")
+    } else {
+        ("b", "a")
+    };
+    assert_eq!(
+        (st[won], st[lost]),
+        (SubStatus::Succeeded, SubStatus::Conflict),
+        "{st:?}"
+    );
+    let wt = record::load(&env.runs_dir, ID)
+        .unwrap()
+        .integration_worktree
+        .unwrap();
+    let wt = Path::new(&wt);
+    assert_eq!(
+        std::fs::read_to_string(wt.join("shared.txt")).unwrap(),
+        format!("from {won}\n")
+    );
+    assert!(!sh(wt, &["log", "--oneline"]).contains(&format!("subtask {lost}")));
+    assert!(sh(wt, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn a_second_coordinator_for_the_same_run_does_nothing() {
+    let f = fixture(
+        Script {
+            plans: vec![plan(&[sub("a", &[])])],
+            acts: acts(&[("a", Act::Commit("a.txt", "a"))]),
+            ..Default::default()
+        },
+        DEFAULTS,
+    );
+    let held =
+        crate::loop_scheduler::try_lock_poll(&coordinator_lock_path(&f.env.runs_dir, ID)).unwrap();
+    assert_eq!(run(ID, &f.env), Phase::Planning);
+    assert!(f.log.lock().unwrap().calls.is_empty());
+    drop(held);
+    assert_eq!(run(ID, &f.env), Phase::Delivered);
+}
+
+#[test]
+fn a_worker_that_cannot_start_fails_only_its_subtask() {
+    let f = fixture(
+        Script {
+            plans: vec![plan(&[sub("a", &[]), sub("b", &[]), sub("c", &["b"])])],
+            acts: acts(&[
+                ("a", Act::Commit("a.txt", "a")),
+                ("b", Act::Commit("b.txt", "b")),
+                ("c", Act::Commit("c.txt", "c")),
+            ]),
+            ..Default::default()
+        },
+        DEFAULTS,
+    );
+    let blocked =
+        crate::worktree::orch_worktree_path(&f.repo, &f.env.worktree_root, &format!("{ID}-b"));
+    std::fs::create_dir_all(&blocked).unwrap();
+    std::fs::write(Path::new(&blocked).join("stray"), "x").unwrap();
+    assert_eq!(run(ID, &f.env), Phase::Delivered);
+    let st = statuses(&f.env);
+    assert_eq!(st["a"], SubStatus::Succeeded, "{st:?}");
+    assert_eq!(st["b"], SubStatus::Failed, "{st:?}");
+    assert_eq!(st["c"], SubStatus::Skipped, "{st:?}");
+    let r = record::load(&f.env.runs_dir, ID).unwrap();
+    assert!(
+        r.subtasks["b"]
+            .note
+            .as_deref()
+            .unwrap_or_default()
+            .contains("could not start"),
+        "{:?}",
+        r.subtasks["b"]
+    );
+}

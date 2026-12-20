@@ -71,7 +71,7 @@ fn exe() -> String {
 
 pub fn run(a: OrchestrateArgs) -> ExitCode {
     let dir = control::runs_dir();
-    let alive = control::process_alive;
+    let alive = control::group_alive;
     let launch = control::real_launch(&dir, &exe());
     match a.cmd {
         None => start(&dir, a, &launch),

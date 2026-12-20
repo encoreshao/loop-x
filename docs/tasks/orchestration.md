@@ -27,7 +27,9 @@ always waits for your Approve.
   worktrees (`use_worktree` is not `false`). Anything else is refused before a
   single agent runs.
 - `worktree_root` is set in `projects.json`. Each worker's worktree gets the
-  project's `.worktreeinclude` files and `setup_cmd`, like the issue loop's.
+  project's `.worktreeinclude` files, like the issue loop's.
+- The selected AI CLI is Claude Code. Its tool lists are what keep the planner
+  read-only and stop workers from pushing; other CLIs are refused for now.
 
 ## The flow
 

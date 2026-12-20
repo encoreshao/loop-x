@@ -43,6 +43,10 @@ const VERIFY_OUTPUT_CHARS: usize = 4_000;
 /// Runs (or resumes) orchestration `id` until it delivers, fails, or waits for
 /// approval, and returns the phase it ended in. Any error fails the run with its reason.
 pub fn run(id: &str, env: &Env) -> Phase {
+    // One coordinator per run: a double Approve or resume must not start the same workers twice.
+    let Some(_held) = hold_run_lock(&env.runs_dir, id) else {
+        return record::load(&env.runs_dir, id).map_or(Phase::Failed, |r| r.phase);
+    };
     match run_inner(id, env) {
         Ok(p) => p,
         Err(e) => {
@@ -66,6 +70,23 @@ fn wt_err(e: crate::worktree::Failure) -> String {
     e.message
 }
 
+pub fn coordinator_lock_path(runs_dir: &Path, id: &str) -> std::path::PathBuf {
+    runs_dir.join(format!("{id}.lock"))
+}
+
+/// A child forked by another thread holds a copy of a just-closed lock until it execs,
+/// so a free lock can look taken for a moment: try for a second before giving up.
+fn hold_run_lock(runs_dir: &Path, id: &str) -> Option<crate::loop_scheduler::PollLock> {
+    let path = coordinator_lock_path(runs_dir, id);
+    for _ in 0..20 {
+        if let Some(held) = crate::loop_scheduler::try_lock_poll(&path) {
+            return Some(held);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    None
+}
+
 fn run_inner(id: &str, env: &Env) -> Result<Phase, String> {
     let r = record::load(&env.runs_dir, id).map_err(err)?;
     match r.phase {
@@ -73,7 +94,8 @@ fn run_inner(id: &str, env: &Env) -> Result<Phase, String> {
         Phase::AwaitingApproval if !r.approved => return Ok(r.phase),
         _ => {}
     }
-    let pid = std::process::id() as i64;
+    // Stop kills the whole group: the detached wrapper's, which this process inherits.
+    let pid = i64::from(unsafe { libc::getpgrp() });
     let mut r = record::update(&env.runs_dir, id, |r| {
         r.pid = Some(pid);
         r.error = None;
@@ -249,7 +271,13 @@ fn work(id: &str, env: &Env) -> Result<(), String> {
             let r = record::load(&env.runs_dir, id).map_err(err)?;
             let room = env.settings.max_parallel_workers.saturating_sub(running);
             for sub in plan::ready(&r.plan, &r.subtasks).into_iter().take(room) {
-                let (prompt, wt) = start_worker(env, &r, &sub)?;
+                let (prompt, wt) = match start_worker(env, &r, &sub) {
+                    Ok(started) => started,
+                    Err(e) => {
+                        fail_unstarted(env, id, &sub, &e)?;
+                        continue;
+                    }
+                };
                 running += 1;
                 let tx = tx.clone();
                 scope.spawn(move || {
@@ -274,6 +302,29 @@ fn work(id: &str, env: &Env) -> Result<(), String> {
             settle_one(env, id, &integ, &done.sub, Some(done.result))?;
         }
     })
+}
+
+fn fail_unstarted(env: &Env, id: &str, sub: &str, why: &str) -> Result<(), String> {
+    let r = record::load(&env.runs_dir, id).map_err(err)?;
+    let skipped = plan::dependents(&r.plan, sub);
+    record::update(&env.runs_dir, id, |r| {
+        if let Some(st) = r.subtasks.get_mut(sub) {
+            st.status = SubStatus::Failed;
+            st.note = Some(format!("the worker could not start: {why}"));
+        }
+        for d in &skipped {
+            if let Some(dst) = r
+                .subtasks
+                .get_mut(d)
+                .filter(|d| d.status == SubStatus::Queued)
+            {
+                dst.status = SubStatus::Skipped;
+                dst.note = Some(format!("depends on `{sub}`, which did not merge"));
+            }
+        }
+    })
+    .map_err(err)?;
+    Ok(())
 }
 
 /// Creates (or resets, for a retry) the worker's worktree off the integration branch
@@ -452,6 +503,7 @@ fn merge_sub(
     branch: &str,
 ) -> Result<(), String> {
     let msg = format!("Merge subtask {}: {}", s.id, s.title);
+    let before = git(integ, &["rev-parse", "HEAD"])?.trim().to_string();
     if git(
         integ,
         &["merge", "--no-ff", "--no-edit", "-m", &msg, branch],
@@ -465,8 +517,17 @@ fn merge_sub(
         .lines()
         .map(str::to_string)
         .collect();
+    // Whatever a failed merge or the integrator left (a merge commit, stray files) must
+    // not ship in the merge request.
+    let roll_back = || {
+        if git(integ, &["rev-parse", "-q", "--verify", "MERGE_HEAD"]).is_ok() {
+            let _ = git(integ, &["merge", "--abort"]);
+        }
+        let _ = git(integ, &["reset", "-q", "--hard", &before]);
+        let _ = git(integ, &["clean", "-fdq"]);
+    };
     if conflicts.is_empty() {
-        let _ = git(integ, &["merge", "--abort"]);
+        roll_back();
         return Err(format!("merging {branch} failed"));
     }
     let prompt = agent::integrator_prompt(&env.loop_dir, &r.task, s, Path::new(integ), &conflicts);
@@ -478,9 +539,7 @@ fn merge_sub(
     if merged {
         return Ok(());
     }
-    if merging() {
-        let _ = git(integ, &["merge", "--abort"]);
-    }
+    roll_back();
     let why = match resolved {
         Err(e) => format!("the integrator failed: {}", e.message),
         Ok(_) => "the integrator could not resolve it".to_string(),

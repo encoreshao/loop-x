@@ -72,6 +72,12 @@ pub fn create(
     req: &StartRequest,
     cli: &str,
 ) -> Result<Record, String> {
+    // Only Claude's tool lists keep the planner read-only and workers from pushing.
+    if cli != "claude" {
+        return Err(
+            "Orchestration runs on Claude Code for now: select it under Settings → AI CLI".into(),
+        );
+    }
     let (repo_path, default_branch) = check(config, req)?;
     let task = req.task.trim();
     let id = record::new_id(chrono::Local::now());
@@ -148,8 +154,12 @@ pub fn stop(
             ));
         }
     }
-    let r =
-        record::update(runs_dir, id, |r| r.phase = Phase::Stopped).map_err(|e| e.to_string())?;
+    let r = record::update(runs_dir, id, |r| {
+        if !finished(r.phase) {
+            r.phase = Phase::Stopped;
+        }
+    })
+    .map_err(|e| e.to_string())?;
     record::emit("stopped", &r, serde_json::json!({}), None);
     Ok(r)
 }
@@ -178,7 +188,17 @@ pub fn settle_dead(runs_dir: &Path, alive: &dyn Fn(i64) -> bool) -> usize {
     record::list(runs_dir)
         .into_iter()
         .filter(|r| r.phase.is_active() && !r.pid.is_some_and(alive))
-        .filter(|r| record::update(runs_dir, &r.id, |r| r.phase = Phase::Interrupted).is_ok())
+        .filter(|r| {
+            // The coordinator may have finished since the list was read.
+            let mut settled = false;
+            let _ = record::update(runs_dir, &r.id, |r| {
+                if r.phase.is_active() {
+                    r.phase = Phase::Interrupted;
+                    settled = true;
+                }
+            });
+            settled
+        })
         .count()
 }
 
@@ -237,13 +257,48 @@ pub fn runs_dir() -> PathBuf {
     record::runs_dir(&crate::config::home_dir())
 }
 
-/// Real liveness and kill, for the CLI, the chat and the dashboard.
-pub fn process_alive(pid: i64) -> bool {
-    crate::run_control::process_alive(pid)
+/// Whether any process of group `pgid` (a coordinator and every agent it started) is alive.
+pub fn group_alive(pgid: i64) -> bool {
+    let Ok(pgid) = i32::try_from(pgid) else {
+        return false;
+    };
+    if pgid <= 1 {
+        return false;
+    }
+    // Our own exited children in the group (the dashboard launched it) are zombies until reaped.
+    let mut status = 0;
+    while unsafe { libc::waitpid(-pgid, &mut status, libc::WNOHANG) } > 0 {}
+    let rc = unsafe { libc::killpg(pgid, 0) };
+    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-pub fn kill_group(pid: i64) {
-    crate::run_control::kill_process_group(pid, Duration::from_secs(5), Duration::from_millis(100));
+/// SIGTERM to the whole group, then SIGKILL to whatever is left after `wait`.
+pub fn kill_group_within(pgid: i64, wait: Duration) {
+    let Ok(id) = i32::try_from(pgid) else {
+        return;
+    };
+    if id <= 1 {
+        return;
+    }
+    let gone_within = |limit: Duration| {
+        let deadline = std::time::Instant::now() + limit;
+        while std::time::Instant::now() < deadline {
+            if !group_alive(pgid) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        !group_alive(pgid)
+    };
+    unsafe { libc::killpg(id, libc::SIGTERM) };
+    if !gone_within(wait) {
+        unsafe { libc::killpg(id, libc::SIGKILL) };
+        gone_within(Duration::from_secs(1));
+    }
+}
+
+pub fn kill_group(pgid: i64) {
+    kill_group_within(pgid, Duration::from_secs(5));
 }
 
 /// Launches `loopx orchestrate run <id>` detached, its output in the run's log dir.
@@ -395,13 +450,13 @@ mod tests {
                 ask: true,
                 ..req(quoted)
             },
-            "codex",
+            "claude",
         )
         .unwrap();
         assert_eq!(r.task, quoted, "kept as data, verbatim");
         assert!(r.approved && !r.ask, "--yes wins over --ask");
         assert_eq!(r.default_branch, "main");
-        assert_eq!(r.cli, "codex");
+        assert_eq!(r.cli, "claude");
         let again = create(&runs, &c, &req("second run on the same project"), "claude").unwrap();
         assert_ne!(again.id, r.id);
         assert_ne!(again.integration_branch, r.integration_branch);
@@ -467,6 +522,52 @@ mod tests {
             1,
             "only the live integrating run"
         );
+    }
+
+    #[test]
+    fn stop_kills_a_real_detached_group_even_when_its_agent_ignores_term() {
+        let d = tempfile::tempdir().unwrap();
+        let id = "20261220-141503-a3f9";
+        let argv: Vec<String> = ["sh", "-c", "trap '' TERM; sleep 30"]
+            .map(String::from)
+            .into();
+        let pgid =
+            crate::creator::spawn::spawn_agent(&argv, d.path(), &d.path().join("log")).unwrap();
+        put(d.path(), id, Phase::Working, Some(pgid));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(group_alive(pgid));
+        let r = stop(d.path(), id, &group_alive, &|p| {
+            kill_group_within(p, Duration::from_millis(300))
+        })
+        .unwrap();
+        assert_eq!(r.phase, Phase::Stopped);
+        assert!(!group_alive(pgid));
+    }
+
+    #[test]
+    fn settling_never_overwrites_a_run_that_just_finished() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = d.path();
+        let id = "20261220-141503-a3f9";
+        put(runs, id, Phase::Integrating, Some(77));
+        let finishes = |_: i64| {
+            record::update(runs, id, |r| r.phase = Phase::Delivered).unwrap();
+            false
+        };
+        settle_dead(runs, &finishes);
+        assert_eq!(record::load(runs, id).unwrap().phase, Phase::Delivered);
+    }
+
+    #[test]
+    fn only_claude_runs_orchestrations_for_now() {
+        let d = tempfile::tempdir().unwrap();
+        let repo = checkout(d.path());
+        let c = config(
+            d.path(),
+            serde_json::json!({"local_path": repo, "target_branch": "main"}),
+        );
+        let e = create(&d.path().join("runs"), &c, &req("t"), "codex").unwrap_err();
+        assert!(e.contains("Claude"), "{e}");
     }
 
     #[test]
