@@ -55,6 +55,7 @@ A local app shows what it did, in two views you can switch between at any time: 
 | Meetings catch you unprepared | A prep brief before each meeting: agenda, related work, recent mail | **Meeting prep** |
 | Work goes quiet and gets forgotten | A weekly list of stale issues and merge requests | **Stale work sweeper** |
 | Release notes are tedious | Writes them from the merge requests since the last tag | **Release notes** |
+| A change is too big for one agent pass | Splits it into subtasks, builds them in parallel worktrees and brings back one draft merge request (`loopx orchestrate` or the chat) | **Orchestration** |
 | Feeds and social timelines are noisy | Ranks new items against your interests | **RSS watch**, **LinkedIn autopilot** |
 
 Only the GitLab issues and topic monitor loops are on by default. Turn on the rest from the dashboard under **Loops**. Each loop has its own spec in [`docs/tasks/`](docs/tasks/).

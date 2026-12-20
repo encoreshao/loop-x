@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Orchestration: hand a large coding task on a linked project to LoopX (`loopx orchestrate "<task>" --project <alias>`, or ask in the chat). A planner splits it into subtasks, worker agents build them in parallel in their own worktrees, and the results come back merged on one branch as a single draft merge request. A large or costly plan waits for your approval first. Set the limits under Settings → AI CLI → Orchestration. A worker's question shows on Needs you with Continue in Terminal.
 - `loopx agent`: everything the dashboard chat can do, from a terminal or another AI agent. Check status, start a worker on an issue, turn loops on and off, set reminders, search mail and calendars. `loopx agent tools` lists the connector tools, and write tools still need approval.
 - Chat: pick the model next to the send button (Claude's Sonnet, Opus or Haiku, Codex's current models, Gemini Pro or Flash, or any model name for every AI CLI). The pick is remembered per browser and also used by the side panel's chat.
 - Office: rename a colleague from the chat ("call Maya Alice Wong"). The new name shows on their name tag and card at once and is kept in `office_names.json` for every later visit.
