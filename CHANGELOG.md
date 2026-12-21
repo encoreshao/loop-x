@@ -20,6 +20,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Issue loop: an assigned issue with nothing new, or labelled Backlog, To Do, Icebox or On hold, is parked instead of being worked and listed under "Nothing new" every day. The daily report only counts parked issues, and lists one under "Reminders" once on its due date, or after a month without activity, and again a month later. A new comment wakes it; setting a later due date snoozes it. A project's `park_labels` in `projects.json` replaces the labels.
 - A status bar along the bottom of every page shows each AI CLI whose usage LoopX can read: its logo, a usage bar and every window's percentage with the time until it resets ("42% 2h 48m · 59% 4d 6h"), plus a refresh button. The AI CLI pill is gone from the top bar.
 
 ### Fixed

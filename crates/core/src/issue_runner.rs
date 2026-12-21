@@ -6145,6 +6145,7 @@ pub fn run_all_issues(
     sweep_finished_branches(ctx, &cfg, &aliases);
 
     let tracking = issue_tracking_config::default_tracking_path();
+    let today = chrono::Local::now().date_naive();
     let mut todo: Vec<(String, Value)> = Vec::new();
     let mut quiet: Vec<(String, String)> = Vec::new();
     for (alias, issues) in assigned {
@@ -6167,16 +6168,28 @@ pub fn run_all_issues(
                 crate::mr_quiet::Verdict::Escalated => ctx.log(&format!(
                     "{alias} #{iid_text}: waiting on a person, it is labelled {NEEDS_HUMAN_LABEL} and nobody else has commented since the loop's last note; only its review feedback is checked"
                 )),
-                crate::mr_quiet::Verdict::Run => {
-                    todo.push((alias.clone(), issue));
-                    continue;
-                }
+                crate::mr_quiet::Verdict::Run => match park_verdict(ctx, &alias, &iid_text, today) {
+                    // Parked: no agent session, but its MR's review threads
+                    // are still checked like a quiet issue's.
+                    Some((target, park)) => {
+                        record_park(ctx, run_id, &alias, &issue, &target, &park, today)
+                    }
+                    None => {
+                        todo.push((alias.clone(), issue));
+                        continue;
+                    }
+                },
             }
             quiet.push((alias.clone(), iid_text));
         }
     }
     let max_parallel = crate::concurrency_config::current().issues;
+    let worked: Vec<(String, String)> = todo
+        .iter()
+        .map(|(alias, issue)| (alias.clone(), value_text(&issue["iid"])))
+        .collect();
     let mut results = run_issue_batch(ctx, run_id, &cfg, todo, &definition, invoker, max_parallel)?;
+    record_checked(ctx, run_id, &worked, &results, today);
     results.extend(quiet.iter().filter_map(|(alias, iid)| {
         quiet_feedback_run_real(ctx, run_id, alias, iid, &definition, &InvokeMode::Batch)
     }));
@@ -6489,17 +6502,24 @@ pub(crate) fn quiet_verdict(
     quiet_verdict_inner(ctx, alias, issue_iid).unwrap_or(crate::mr_quiet::Verdict::Run)
 }
 
-fn quiet_verdict_inner(
-    ctx: &RunCtx,
-    alias: &str,
-    issue_iid: &str,
-) -> Option<crate::mr_quiet::Verdict> {
+/// Where a GitLab project's issues are read (`instance`) and cached
+/// (`cache_instance`), and whose they are. `None` for a connected (hosted)
+/// project, in tests with fakes, or when the configuration is incomplete.
+struct CacheTarget {
+    project: Value,
+    project_id: String,
+    instance: Option<String>,
+    cache_instance: String,
+    assignee: String,
+}
+
+fn cache_target(ctx: &RunCtx, alias: &str) -> Option<CacheTarget> {
     if ctx.fakes.is_some() {
         return None;
     }
     let config = Config::load(&project_config_path(ctx)).ok()?;
     let project = config.project(alias).ok()?;
-    if crate::hosted::is_hosted(&project) || !crate::config::changes_code(&project) {
+    if crate::hosted::is_hosted(&project) {
         return None;
     }
     let text = |k: &str| {
@@ -6517,13 +6537,153 @@ fn quiet_verdict_inner(
             .and_then(|c| c.get("default").and_then(Value::as_str).map(str::to_owned))
             .filter(|n| !n.is_empty())
     })?;
+    Some(CacheTarget {
+        project,
+        project_id,
+        instance,
+        cache_instance,
+        assignee,
+    })
+}
+
+fn quiet_verdict_inner(
+    ctx: &RunCtx,
+    alias: &str,
+    issue_iid: &str,
+) -> Option<crate::mr_quiet::Verdict> {
+    let t = cache_target(ctx, alias)?;
+    if !crate::config::changes_code(&t.project) {
+        return None;
+    }
     Some(crate::mr_quiet::check(
-        &project_id,
-        instance.as_deref(),
-        &cache_instance,
+        &t.project_id,
+        t.instance.as_deref(),
+        &t.cache_instance,
         issue_iid,
-        &assignee,
+        &t.assignee,
     ))
+}
+
+/// Whether the scheduled batch parks the issue (see [`crate::issue_park`])
+/// instead of working it. Reads the issue fresh, so a stale cache never hides
+/// a new comment; any error works the issue as usual.
+fn park_verdict(
+    ctx: &RunCtx,
+    alias: &str,
+    issue_iid: &str,
+    today: chrono::NaiveDate,
+) -> Option<(CacheTarget, crate::issue_park::Park)> {
+    let t = cache_target(ctx, alias)?;
+    let client = crate::gitlab::Client::from_config(
+        crate::gitlab::load_config().as_ref(),
+        t.instance.as_deref(),
+        None,
+    )
+    .ok()?;
+    let fresh = client
+        .get_issue(&t.project_id, issue_iid.parse().ok()?)
+        .ok()?;
+    let issue =
+        crate::gitlab_cache::sync_issue(&t.cache_instance, &t.project_id, issue_iid, &fresh)
+            .ok()?;
+    let labels = crate::issue_park::park_labels(&t.project);
+    let park = crate::issue_park::decide(&issue, &t.assignee, &labels, today)?;
+    Some((t, park))
+}
+
+/// Logs a parked issue, records how far its notes were seen, and on its
+/// reminder day records the reminder and emits `issue.reminded` (listed in the
+/// run's report) instead of `issue.parked` (only counted).
+fn record_park(
+    ctx: &RunCtx,
+    run_id: &str,
+    alias: &str,
+    issue: &Value,
+    target: &CacheTarget,
+    park: &crate::issue_park::Park,
+    today: chrono::NaiveDate,
+) {
+    use crate::issue_park::{Why, PARKED_NOTE_ID, REMINDED_ON};
+    let iid = value_text(&issue["iid"]);
+    let annotate = |key: &str, value: Value| {
+        if let Err(e) = crate::gitlab_cache::annotate_issue(
+            &target.cache_instance,
+            &target.project_id,
+            &iid,
+            key,
+            value,
+        ) {
+            ctx.log(&format!("{alias} #{iid}: could not record {key}: {e}"));
+        }
+    };
+    annotate(PARKED_NOTE_ID, json!(park.notes_through.to_string()));
+    let why = match &park.why {
+        Why::Label(l) => format!("labelled {l}"),
+        Why::Idle => "nothing new since the loop last checked it".to_string(),
+    };
+    let fields = |data: Value| EventFields {
+        project: Some(alias.to_string()),
+        issue_iid: iid.parse().ok(),
+        data: Some(data),
+        ..Default::default()
+    };
+    match &park.remind {
+        Some(reminder) => {
+            ctx.log(&format!(
+                "{alias} #{iid}: parked ({why}); reminding today: {reminder}"
+            ));
+            annotate(REMINDED_ON, json!(today.format("%Y-%m-%d").to_string()));
+            ctx.emit(
+                "issue.reminded",
+                Some(run_id),
+                fields(json!({
+                    "title": value_text_or_empty(&issue["title"]),
+                    "web_url": value_text_or_empty(&issue["web_url"]),
+                    "why": reminder,
+                })),
+            );
+        }
+        None => {
+            ctx.log(&format!(
+                "{alias} #{iid}: parked ({why}); not worked until {}, or a new comment",
+                park.remind_on
+            ));
+            ctx.emit(
+                "issue.parked",
+                Some(run_id),
+                fields(json!({"why": why, "remind_on": park.remind_on.to_string()})),
+            );
+        }
+    }
+}
+
+/// Records that the batch finished checking these issues, so from tomorrow
+/// one with nothing new is parked.
+fn record_checked(
+    ctx: &RunCtx,
+    run_id: &str,
+    worked: &[(String, String)],
+    runs: &[IssueRun],
+    today: chrono::NaiveDate,
+) {
+    for (alias, iid) in worked {
+        let issue_run_id = format!("{run_id}_{alias}_{iid}");
+        let completed = runs.iter().any(|r| {
+            r.result.run_id == issue_run_id && r.result.final_state == LoopState::Completed
+        });
+        let Some(t) = completed.then(|| cache_target(ctx, alias)).flatten() else {
+            continue;
+        };
+        if let Err(e) = crate::gitlab_cache::annotate_issue(
+            &t.cache_instance,
+            &t.project_id,
+            iid,
+            crate::issue_park::CHECKED_ON,
+            json!(today.format("%Y-%m-%d").to_string()),
+        ) {
+            ctx.log(&format!("{alias} #{iid}: could not record the check: {e}"));
+        }
+    }
 }
 
 /// The issue's state, title and link from its tracker, or `None` when they

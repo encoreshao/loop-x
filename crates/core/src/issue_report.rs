@@ -24,6 +24,10 @@ pub enum Outcome {
     Incomplete(String),
     /// Checked; nothing new to act on.
     Checked,
+    /// Parked (see [`crate::issue_park`]): not worked and only counted.
+    Parked,
+    /// Parked, and brought up today as a reminder; says why.
+    Reminder(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,9 +74,16 @@ pub fn issue_lines(
         .iter()
         .filter(|e| e["run_id"].as_str() == Some(run_id))
     {
-        let Some(key) = e["issue_run_id"].as_str() else {
-            continue;
+        let kind = e["event_type"].as_str().unwrap_or("");
+        // A parked issue is not a run, so it has no issue run id of its own.
+        let key = match e["issue_run_id"].as_str() {
+            Some(k) => k.to_string(),
+            None if matches!(kind, "issue.parked" | "issue.reminded") => {
+                format!("{run_id}_{}_{}", text(&e["project"]), text(&e["issue_iid"]))
+            }
+            None => continue,
         };
+        let key = key.as_str();
         let pos = match lines.iter().position(|(k, _)| k == key) {
             Some(p) => p,
             None => {
@@ -92,7 +103,16 @@ pub fn issue_lines(
         };
         let line = &mut lines[pos].1;
         let data = &e["data"];
-        match e["event_type"].as_str().unwrap_or("") {
+        match kind {
+            "issue.parked" => line.outcome = Outcome::Parked,
+            "issue.reminded" => {
+                line.title = text(&data["title"]);
+                line.web_url = data["web_url"]
+                    .as_str()
+                    .filter(|u| !u.is_empty())
+                    .map(str::to_owned);
+                line.outcome = Outcome::Reminder(text(&data["why"]));
+            }
             "issue.queued" => {
                 line.title = text(&data["title"]);
                 line.web_url = data["web_url"]
@@ -188,6 +208,16 @@ fn mr_item_text(l: &IssueLine) -> String {
 
 /// The report for `lines` (one bundle's share of the run).
 pub fn build(lines: &[IssueLine], facts: &RunFacts) -> Report {
+    let parked = lines
+        .iter()
+        .filter(|l| l.outcome == Outcome::Parked)
+        .count();
+    let shown: Vec<IssueLine> = lines
+        .iter()
+        .filter(|l| l.outcome != Outcome::Parked)
+        .cloned()
+        .collect();
+    let lines = shown.as_slice();
     let count = |f: fn(&Outcome) -> bool| lines.iter().filter(|l| f(&l.outcome)).count();
     let mrs = count(|o| matches!(o, Outcome::MrOpened(_)));
     let answered = count(|o| matches!(o, Outcome::Answered));
@@ -203,6 +233,10 @@ pub fn build(lines: &[IssueLine], facts: &RunFacts) -> Report {
             State::Done
         },
         text: match (problems, total) {
+            (false, 0) if parked > 0 => format!(
+                "Completed ({elapsed}, nothing new on {})",
+                plural(parked, "parked issue", "parked issues")
+            ),
             (false, 0) => format!("Completed ({elapsed}, no assigned issues)"),
             (false, _) => format!(
                 "Completed ({elapsed}, {}/{total} issues)",
@@ -214,16 +248,25 @@ pub fn build(lines: &[IssueLine], facts: &RunFacts) -> Report {
             ),
         },
     };
-    let summary = if total == 0 {
+    let summary = if total == 0 && parked > 0 {
+        format!(
+            "Nothing new on your {} - {} back on its due date, a month of silence, or a new comment.",
+            plural(parked, "parked issue", "parked issues"),
+            if parked == 1 { "it comes" } else { "each comes" },
+        )
+    } else if total == 0 {
         "No assigned issues today - nothing to do.".to_string()
     } else {
-        [
+        let mut parts = vec![
             plural(total, "issue checked", "issues checked"),
             plural(mrs, "MR opened", "MRs opened"),
             format!("{answered} answered directly"),
             format!("{escalated} escalated"),
-        ]
-        .join(" \u{b7} ")
+        ];
+        if parked > 0 {
+            parts.push(format!("{parked} parked"));
+        }
+        parts.join(" \u{b7} ")
     };
 
     let mut sections = Vec::new();
@@ -283,6 +326,16 @@ pub fn build(lines: &[IssueLine], facts: &RunFacts) -> Report {
                         l.title.clone()
                     },
                 )),
+                _ => None,
+            })
+            .collect(),
+    );
+    list(
+        "Reminders",
+        lines
+            .iter()
+            .filter_map(|l| match &l.outcome {
+                Outcome::Reminder(why) => Some(item(l, format!("{} - {why}", l.title))),
                 _ => None,
             })
             .collect(),
@@ -398,6 +451,7 @@ pub fn is_quiet(lines: &[IssueLine]) -> bool {
         matches!(
             l.outcome,
             Outcome::Checked
+                | Outcome::Parked
                 | Outcome::Waiting {
                     reminder_sent: false
                 }
@@ -737,6 +791,76 @@ mod tests {
         };
         assert_eq!(heading, "One thing needs you");
         assert!(items[0].text.contains("AgentError: boom"));
+    }
+
+    /// Parked issues are recorded without an issue run id: they are not runs.
+    fn parked(kind: &str, alias: &str, iid: i64, data: Value) -> Value {
+        json!({"event_type": kind, "run_id": "R", "project": alias, "issue_iid": iid, "data": data})
+    }
+
+    #[test]
+    fn parked_issues_are_only_counted_and_a_due_reminder_is_listed() {
+        let l = issue_lines(
+            "R",
+            &[
+                ev("issue.queued", "web", 12, json!({"title": "Login loop"})),
+                ev("issue.completed", "web", 12, json!({"action": "answer"})),
+                parked("issue.parked", "web", 3, json!({})),
+                parked("issue.parked", "api", 4, json!({})),
+                parked(
+                    "issue.reminded",
+                    "api",
+                    5,
+                    json!({"title": "Old idea", "web_url": "https://g/api/-/issues/5", "why": "due today, no activity for 40 days"}),
+                ),
+            ],
+            &[],
+        );
+        assert_eq!(l.len(), 4);
+        assert_eq!(l[1].outcome, Outcome::Parked);
+        assert_eq!(
+            l[3].outcome,
+            Outcome::Reminder("due today, no activity for 40 days".into())
+        );
+        assert_eq!(l[3].title, "Old idea");
+        assert_eq!(l[3].web_url.as_deref(), Some("https://g/api/-/issues/5"));
+        assert!(!is_quiet(&l));
+        assert!(is_quiet(&l[1..3]));
+
+        let r = build(&l, &RunFacts::default());
+        assert_eq!(
+            r.status.as_ref().unwrap().text,
+            "Completed (0.0s, 2/2 issues)"
+        );
+        assert_eq!(
+            r.summary.as_deref(),
+            Some(
+                "2 issues checked \u{b7} 0 MRs opened \u{b7} 1 answered directly \u{b7} 0 escalated \u{b7} 2 parked"
+            )
+        );
+        let text = crate::slack_report::plain_text(&r);
+        assert!(text.contains("Reminders"), "{text}");
+        assert!(
+            text.contains("Old idea - due today, no activity for 40 days"),
+            "{text}"
+        );
+        assert!(!text.contains("Nothing new"), "{text}");
+        assert!(!text.contains("#3 (web)"), "{text}");
+    }
+
+    #[test]
+    fn a_morning_with_every_issue_parked_says_so() {
+        let l = issue_lines("R", &[parked("issue.parked", "web", 3, json!({}))], &[]);
+        let r = build(&l, &RunFacts::default());
+        assert_eq!(
+            r.status.unwrap().text,
+            "Completed (0.0s, nothing new on 1 parked issue)"
+        );
+        assert_eq!(
+            r.summary.as_deref(),
+            Some("Nothing new on your 1 parked issue - it comes back on its due date, a month of silence, or a new comment.")
+        );
+        assert!(r.sections.is_empty());
     }
 
     #[test]
