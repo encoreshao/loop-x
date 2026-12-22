@@ -615,7 +615,8 @@ impl Workspace for GitWorkspace {
             Err(e) => return ReviewGate::Failed(e),
         };
         let costs = crate::pre_review::CostLedger::default();
-        let invoker = crate::pre_review::sealed_invoker(cli);
+        let (invoker, _) =
+            crate::pre_review::configured_reviewer(crate::pre_review::sealed_invoker);
         let tools: crate::pre_review::ToolsFn =
             std::sync::Arc::new(crate::review::local::tool_report);
         let req = crate::pre_review::EngineRequest {

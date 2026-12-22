@@ -4103,33 +4103,34 @@ fn review_invoker(
         });
         return (invoker, "claude".into());
     }
-    let (ctx, definition) = (ctx.clone(), definition.clone());
-    let (alias, issue_iid) = (alias.to_string(), issue_iid.to_string());
-    let cli = ai_cli_config::review_cli();
-    let reviewer = cli.clone();
-    let invoker: crate::pre_review::ReviewInvoker = Arc::new(
-        move |prompt: &str, model: Option<&str>, budget: Option<f64>| {
-            if cfg!(test) {
-                return Err(("no real review call from a unit test".to_string(), None));
-            }
-            invoke_phase_with(
-                &ctx,
-                &reviewer,
-                Phase::Validate,
-                model,
-                &definition,
-                prompt,
-                (&alias, &issue_iid),
-                budget,
-            )
-            .map(|out| crate::pre_review::ReviewReply {
-                text: out.text,
-                cost_usd: out.cost_usd,
-            })
-            .map_err(|e| (e.message, e.cost_usd))
-        },
-    );
-    (invoker, cli)
+    let call = |reviewer: String| -> crate::pre_review::ReviewInvoker {
+        let (ctx, definition) = (ctx.clone(), definition.clone());
+        let (alias, issue_iid) = (alias.to_string(), issue_iid.to_string());
+        Arc::new(
+            move |prompt: &str, model: Option<&str>, budget: Option<f64>| {
+                if cfg!(test) {
+                    return Err(("no real review call from a unit test".to_string(), None));
+                }
+                invoke_phase_with(
+                    &ctx,
+                    &reviewer,
+                    Phase::Validate,
+                    model,
+                    &definition,
+                    prompt,
+                    (&alias, &issue_iid),
+                    budget,
+                )
+                .map(|out| crate::pre_review::ReviewReply {
+                    text: out.text,
+                    cost_usd: out.cost_usd,
+                    cli: None,
+                })
+                .map_err(|e| (e.message, e.cost_usd))
+            },
+        )
+    };
+    crate::pre_review::configured_reviewer(call)
 }
 
 /// Where each repository of a linked issue is worked on, the home one first.
@@ -9110,6 +9111,7 @@ mod tests {
                     return Ok(crate::pre_review::ReviewReply {
                         text: json!({"decisions": []}).to_string(),
                         cost_usd: Some(0.01),
+                        cli: None,
                     });
                 }
                 let reply = reviews
@@ -9120,6 +9122,7 @@ mod tests {
                 Ok(crate::pre_review::ReviewReply {
                     text: reply.to_string(),
                     cost_usd: Some(0.1),
+                    cli: None,
                 })
             },
         ));
@@ -12396,6 +12399,7 @@ mod tests {
             Ok(crate::pre_review::ReviewReply {
                 text: json!({"summary": "s", "verdict": "approve", "findings": []}).to_string(),
                 cost_usd: Some(0.25),
+                cli: None,
             })
         }));
         let run = h.run(vec![Step::Main(h.fix())]);

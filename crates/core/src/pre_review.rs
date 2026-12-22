@@ -20,6 +20,50 @@ const PROMPT: &str = include_str!("../../../loops/mr-review/prompt.md");
 pub struct ReviewReply {
     pub text: String,
     pub cost_usd: Option<f64>,
+    /// The CLI that answered, when it is not the one configured.
+    pub cli: Option<String>,
+}
+
+/// The "Review with" CLI's invoker, falling back to the selected CLI when they differ.
+pub fn configured_reviewer(make: impl Fn(String) -> ReviewInvoker) -> (ReviewInvoker, String) {
+    let cli = crate::ai_cli_config::review_cli();
+    let selected = crate::ai_cli_config::selected_cli();
+    let invoker =
+        if selected != cli && crate::ai_cli_config::REVIEW_CLIS.contains(&selected.as_str()) {
+            with_fallback(make(cli.clone()), make(selected.clone()), selected)
+        } else {
+            make(cli.clone())
+        };
+    (invoker, cli)
+}
+
+/// `primary`, then `fallback` (named `fallback_cli`) when `primary` fails.
+pub fn with_fallback(
+    primary: ReviewInvoker,
+    fallback: ReviewInvoker,
+    fallback_cli: String,
+) -> ReviewInvoker {
+    Arc::new(
+        move |prompt: &str, model: Option<&str>, budget: Option<f64>| match primary(
+            prompt, model, budget,
+        ) {
+            Ok(r) => Ok(r),
+            Err((why, cost)) => {
+                let left = budget.map(|b| (b - cost.unwrap_or(0.0)).max(0.0));
+                fallback(prompt, model, left)
+                    .map(|r| ReviewReply {
+                        cli: r.cli.or_else(|| Some(fallback_cli.clone())),
+                        ..r
+                    })
+                    .map_err(|(e, c)| {
+                        (
+                            format!("{why}; then {fallback_cli}: {e}"),
+                            Some(cost.unwrap_or(0.0) + c.unwrap_or(0.0)),
+                        )
+                    })
+            }
+        },
+    )
 }
 
 /// (prompt, model, budget) → the model's reply, or why it failed and what it cost.
@@ -720,6 +764,8 @@ pub struct EngineResult {
     pub verification: Value,
     pub notes: Vec<String>,
     pub cost: Option<f64>,
+    /// Set when a fallback CLI answered instead of the configured one.
+    pub reviewer: Option<String>,
 }
 
 /// One review of `diff` with the shared review engine: the MR Review prompt with the
@@ -748,9 +794,8 @@ pub fn review_changes(req: &EngineRequest<'_>) -> Result<EngineResult, (String, 
         Err((_, c)) => *c,
     };
     req.costs.lock().unwrap().push(cost);
-    let text = reply
-        .map_err(|(e, _)| (format!("review call failed: {e}"), cost))?
-        .text;
+    let reply = reply.map_err(|(e, _)| (format!("review call failed: {e}"), cost))?;
+    let (text, reviewer) = (reply.text, reply.cli);
     let answer = crate::loopkit::parse_answer(Some(&text), &["verdict", "findings"])
         .map_err(|e| (format!("review output unusable: {e}"), cost))?;
     let changed: Vec<String> = changes
@@ -818,6 +863,7 @@ pub fn review_changes(req: &EngineRequest<'_>) -> Result<EngineResult, (String, 
         verification,
         notes,
         cost,
+        reviewer,
     })
 }
 
@@ -840,6 +886,7 @@ pub fn sealed_invoker(cli: String) -> ReviewInvoker {
                 .map(|r| ReviewReply {
                     text: r.text,
                     cost_usd: r.cost_usd,
+                    cli: None,
                 })
                 .map_err(|e| (e.0, None))
         },
@@ -947,6 +994,7 @@ impl Verifier for AgentReviewVerifier {
             Ok(d) => d,
             Err((e, cost)) => return self.error(e, cost, start),
         };
+        let done_reviewer = done.reviewer;
         let mut findings = done.findings;
         findings.splice(0..0, uncovered_criteria(&handoff));
         let review = Review {
@@ -987,7 +1035,7 @@ impl Verifier for AgentReviewVerifier {
             "notes": notes,
             "rules_from": base,
             "cost_usd": cost,
-            "cli": self.cli,
+            "cli": done_reviewer.unwrap_or_else(|| self.cli.clone()),
         });
         self.result(blocking.is_empty(), output, evidence, start)
     }
@@ -1092,6 +1140,7 @@ mod tests {
                     Ok(text) => Ok(ReviewReply {
                         text: text.clone(),
                         cost_usd: cost,
+                        cli: None,
                     }),
                     Err(e) => Err((e.clone(), cost)),
                 }
@@ -1269,11 +1318,13 @@ mod tests {
                     return Ok(ReviewReply {
                         text: json!({"decisions": [{"id": id, "decision": "drop"}]}).to_string(),
                         cost_usd: Some(0.01),
+                        cli: None,
                     });
                 }
                 Ok(ReviewReply {
                     text: main.clone(),
                     cost_usd: Some(0.1),
+                    cli: None,
                 })
             },
         );
@@ -1506,6 +1557,33 @@ mod tests {
             pre_review_section(&loop_result(vec![r])).unwrap(),
             "## Pre-review\n\n- Review by codex: approve — s"
         );
+    }
+
+    #[test]
+    fn a_failing_reviewer_falls_back_and_the_section_names_who_answered() {
+        let f = fixture("new\n");
+        let text = reply(vec![], "approve");
+        let failing: ReviewInvoker = Arc::new(|_: &str, _: Option<&str>, _: Option<f64>| {
+            Err(("model refused".into(), None))
+        });
+        let backup = invoker(Ok(&text), None, &Calls::default());
+        let r = run(&verifier(
+            &f,
+            with_fallback(failing.clone(), backup, "claude".into()),
+            &CostLedger::default(),
+            "codex",
+        ));
+        assert!(r.passed, "{}", r.output);
+        assert_eq!(r.evidence["cli"], "claude");
+        assert_eq!(
+            pre_review_section(&loop_result(vec![r])).unwrap(),
+            "## Pre-review\n\n- Review: approve — s"
+        );
+        let both = with_fallback(failing.clone(), failing, "claude".into());
+        let Err((why, _)) = both("p", None, Some(1.0)) else {
+            panic!("both failed")
+        };
+        assert_eq!(why, "model refused; then claude: model refused");
     }
 
     #[test]
