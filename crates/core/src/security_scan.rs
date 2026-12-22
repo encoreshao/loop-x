@@ -14,6 +14,8 @@ use std::time::Instant;
 const MAX_BLOCKING_LINES: usize = 10;
 const MAX_ADVISORY: usize = 20;
 
+const WEAKENED_TESTS: [&str; 3] = ["test_skipped", "test_deleted", "assertions_removed"];
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit {
     pub rule: &'static str,
@@ -335,7 +337,22 @@ impl Verifier for SecurityScanVerifier {
             Ok(changes) => changes,
             Err(e) => return error(e),
         };
-        scan_result(&self.name, &scan(&diff, &added), start)
+        let mut hits = scan(&diff, &added);
+        let strict = crate::loop_verifiers::diff_base(&dir, target)
+            .ok()
+            .and_then(|base| crate::review::local::repo_check_mode(&dir, &base, "weakened_tests"))
+            .is_some_and(|m| m == "error");
+        let mut weakened = hits
+            .iter_mut()
+            .filter(|h| WEAKENED_TESTS.contains(&h.rule))
+            .peekable();
+        if !strict || weakened.peek().is_none() {
+            return scan_result(&self.name, &hits, start);
+        }
+        weakened.for_each(|h| h.blocking = true);
+        let mut r = scan_result(&self.name, &hits, start);
+        r.output.push_str("\nThis project's .loopx/review.yaml sets checks.weakened_tests: error, so tests may not be skipped, deleted or lose assertions. Fix the code instead.");
+        r
     }
 
     fn skip_after_failure(&self) -> bool {
@@ -650,6 +667,45 @@ mod tests {
             r.evidence["blocking"][0]["path"],
             "dir with space/\u{fc}ber.rb"
         );
+    }
+
+    #[test]
+    fn weakened_tests_block_only_when_the_target_branch_opts_in() {
+        let skip = |repo: &Path| {
+            fs::create_dir_all(repo.join("spec")).unwrap();
+            fs::write(repo.join("spec/a_spec.rb"), "xit('works') { }\n").unwrap();
+        };
+        let opt_in = |repo: &Path| {
+            fs::create_dir_all(repo.join(".loopx")).unwrap();
+            fs::write(
+                repo.join(".loopx/review.yaml"),
+                "checks:\n  weakened_tests: error\n",
+            )
+            .unwrap();
+        };
+
+        let repo = base_repo();
+        skip(repo.path());
+        opt_in(repo.path());
+        git(repo.path(), &["add", "."]);
+        git(repo.path(), &["commit", "-qm", "the fix opts in by itself"]);
+        let r = scan_repo(repo.path());
+        assert!(r.passed, "{}", r.output);
+        assert_eq!(r.evidence["advisory"][0]["rule"], "test_skipped");
+
+        let repo = tempfile::tempdir().unwrap();
+        git(repo.path(), &["init", "-q", "-b", "main"]);
+        opt_in(repo.path());
+        git(repo.path(), &["add", "."]);
+        git(repo.path(), &["commit", "-qm", "init"]);
+        git(repo.path(), &["checkout", "-qb", "feature#7-x"]);
+        skip(repo.path());
+        git(repo.path(), &["add", "."]);
+        git(repo.path(), &["commit", "-qm", "c"]);
+        let r = scan_repo(repo.path());
+        assert!(!r.passed, "{}", r.output);
+        assert_eq!(r.evidence["blocking"][0]["rule"], "test_skipped");
+        assert!(r.output.contains("weakened_tests: error"), "{}", r.output);
     }
 
     #[test]

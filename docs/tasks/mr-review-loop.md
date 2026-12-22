@@ -145,6 +145,10 @@ scope**.
 - `issue_assessment`: the issues the description closes (`Closes #12`, issue
   URLs, at most 3) are fetched and sent as `linked_issues`. The model judges
   whether the change does what they ask, without unrelated changes.
+- `weakened_tests`: issue loop only, read only from `.loopx/review.yaml` on the
+  target branch. At `error`, the issue loop's security scan blocks a fix that
+  skips a test, deletes a test file or removes assertions, and sends it back to
+  the coder; otherwise those stay advisory notes.
 
 The summary draft shows a **Checks** table: ✅ passed, ⚠️ failed (warning),
 ⛔ failed (error), ❔ inconclusive. On others' merge requests checks are

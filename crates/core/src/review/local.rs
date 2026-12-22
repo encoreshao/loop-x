@@ -123,6 +123,24 @@ fn read_rule_file(opts: &Options, rel: &str, max: usize) -> Option<String> {
     }
 }
 
+/// A built-in check's mode in the repository's `.loopx/review.yaml` at `config_ref`.
+pub fn repo_check_mode(dir: &Path, config_ref: &str, check: &str) -> Option<String> {
+    let opts = Options {
+        dir: dir.to_path_buf(),
+        config_ref: Some(config_ref.to_string()),
+        ..Default::default()
+    };
+    let text = read_rule_file(
+        &opts,
+        review_config::REPO_FILE,
+        review_config::MAX_FILE_BYTES,
+    )?;
+    review_config::parse_repo_file(&text)
+        .ok()?
+        .checks?
+        .remove(check)
+}
+
 /// The checks in `.loopx/checks/*.md` (at `opts.config_ref` when set), with a note
 /// per ignored file.
 pub fn local_checks(opts: &Options) -> (Vec<checks::Check>, Vec<String>) {

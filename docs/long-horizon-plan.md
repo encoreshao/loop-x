@@ -145,7 +145,7 @@ Checked against the code. "Built" names the module that does it.
 - Independent verifier: built (`pre_review`, read-only; a blocking review sends the fix back to the coder).
 - Cross-model review: built (Settings → AI CLI → Review with; falls back to the selected CLI when it fails).
 - Approval queue priority: built (Needs you grouped into Decide, Fix, When you have a moment). The Daily digest is not grouped: a model writes it from a prompt, so changing it needs a paid golden eval.
-- Anti-gaming check: built as a warning (skip markers, deleted tests, lost assertions). Not blocking: there is no per-project opt-in yet.
+- Anti-gaming check: built (skip markers, deleted tests, lost assertions). A warning by default; a project makes it block with `checks: {weakened_tests: error}` in `.loopx/review.yaml`, read from the target branch so the fix cannot change it.
 - Round and retry caps: built (`max_iterations`, `max_attempts` in `loop_definition`).
 - Goal / hill-climb loop: deferred. It is a new loop type with a write-protected evaluator; revisit when a real use case appears.
 

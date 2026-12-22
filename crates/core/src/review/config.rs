@@ -105,7 +105,7 @@ pub struct ReviewLayer {
     /// Who may write `loopx <verb>` commands: `developers` (default) or `me`.
     pub command_authors: Option<String>,
     pub walkthrough: Option<bool>,
-    /// Built-in checks: `title`, `description`, `issue_assessment` -> off|warning|error.
+    /// Built-in checks: `title`, `description`, `issue_assessment`, `weakened_tests` -> off|warning|error.
     pub checks: Option<BTreeMap<String, String>>,
 }
 
@@ -124,7 +124,8 @@ impl ReviewLayer {
             ));
         }
         for (k, v) in self.checks.iter().flatten() {
-            if !["title", "description", "issue_assessment"].contains(&k.as_str()) {
+            if !["title", "description", "issue_assessment", "weakened_tests"].contains(&k.as_str())
+            {
                 return Err(format!("checks: unknown built-in check {k:?}"));
             }
             if !super::checks::MODES.contains(&v.as_str()) {
