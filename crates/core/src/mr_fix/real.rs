@@ -591,8 +591,11 @@ impl Workspace for GitWorkspace {
         if cfg!(test) {
             return ReviewGate::Skipped("unit test".into());
         }
-        if crate::ai_cli_config::selected_cli() != "claude" {
-            return ReviewGate::Skipped("the read-only review needs the claude CLI".into());
+        let cli = crate::ai_cli_config::review_cli();
+        if !crate::ai_cli_config::REVIEW_CLIS.contains(&cli.as_str()) {
+            return ReviewGate::Skipped(
+                "the read-only review needs the claude or codex CLI".into(),
+            );
         }
         let range = format!("{base}..HEAD");
         let diff = match self.git(
@@ -612,7 +615,7 @@ impl Workspace for GitWorkspace {
             Err(e) => return ReviewGate::Failed(e),
         };
         let costs = crate::pre_review::CostLedger::default();
-        let invoker = crate::pre_review::sealed_invoker();
+        let invoker = crate::pre_review::sealed_invoker(cli);
         let tools: crate::pre_review::ToolsFn =
             std::sync::Arc::new(crate::review::local::tool_report);
         let req = crate::pre_review::EngineRequest {

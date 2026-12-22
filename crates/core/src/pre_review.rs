@@ -821,24 +821,29 @@ pub fn review_changes(req: &EngineRequest<'_>) -> Result<EngineResult, (String, 
     })
 }
 
-/// A sealed, tool-less Claude call for reviews run outside the issue runner (Fix now).
-pub fn sealed_invoker() -> ReviewInvoker {
-    Arc::new(|prompt: &str, model: Option<&str>, budget: Option<f64>| {
-        if cfg!(test) {
-            return Err(("no real review call from a unit test".to_string(), None));
-        }
-        let hooks = crate::agents::sealed::SealedHooks {
-            model,
-            ..Default::default()
-        };
-        let mut sink = |_: &str| {};
-        crate::agents::sealed::sealed_call(prompt, 480.0, &mut sink, budget, &hooks)
-            .map(|r| ReviewReply {
-                text: r.text,
-                cost_usd: r.cost_usd,
-            })
-            .map_err(|e| (e.0, None))
-    })
+/// A sealed call on `cli` (Claude without tools, Codex in its read-only sandbox)
+/// for reviews run outside the issue runner (Fix now).
+pub fn sealed_invoker(cli: String) -> ReviewInvoker {
+    Arc::new(
+        move |prompt: &str, model: Option<&str>, budget: Option<f64>| {
+            if cfg!(test) {
+                return Err(("no real review call from a unit test".to_string(), None));
+            }
+            let cli_fn = || cli.clone();
+            let hooks = crate::agents::sealed::SealedHooks {
+                model,
+                cli_fn: Some(&cli_fn),
+                ..Default::default()
+            };
+            let mut sink = |_: &str| {};
+            crate::agents::sealed::sealed_call(prompt, 480.0, &mut sink, budget, &hooks)
+                .map(|r| ReviewReply {
+                    text: r.text,
+                    cost_usd: r.cost_usd,
+                })
+                .map_err(|e| (e.0, None))
+        },
+    )
 }
 
 /// One line per blocking finding, as the finish note and the retry prompt show them.
