@@ -255,7 +255,7 @@ pub fn parse_distilled(reply: &str) -> Vec<String> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
-        .filter(|s| !s.is_empty())
+        .filter(|s| !s.is_empty() && crate::project_profile::contains_secret(s).is_none())
         .map(|s| s.chars().take(MAX_PREFERENCE).collect())
         .take(MAX_PROPOSALS)
         .collect()
@@ -680,6 +680,16 @@ pub fn sealed_distill(notes: &[ReviewNote]) -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_distilled_preference_holding_a_secret_is_dropped() {
+        let token = ["glpat-", "abcDEF123456ghiJKL78"].concat();
+        let reply = json!([format!("Use {token} for the API"), "Prefer small MRs"]).to_string();
+        assert_eq!(
+            parse_distilled(&reply),
+            vec!["Prefer small MRs".to_string()]
+        );
+    }
 
     fn paths(d: &Path) -> Paths {
         Paths {

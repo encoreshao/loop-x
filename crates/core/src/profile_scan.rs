@@ -1503,15 +1503,11 @@ mod tests {
         );
         crate::memory_store::add_task_memory("p", 3, &"L".repeat(300), &[], None, Some(&mem))
             .unwrap();
-        crate::memory_store::add_task_memory(
-            "p",
-            4,
-            &format!("never {token}"),
-            &[],
-            None,
-            Some(&mem),
-        )
-        .unwrap();
+        let planted =
+            crate::memory_store::add_task_memory("p", 4, "never TOKEN", &[], None, Some(&mem))
+                .unwrap();
+        let text = std::fs::read_to_string(&planted.path).unwrap();
+        std::fs::write(&planted.path, text.replace("TOKEN", &token)).unwrap();
         for i in 10..40 {
             crate::memory_store::add_task_memory(
                 "p",

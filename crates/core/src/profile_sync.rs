@@ -2952,8 +2952,18 @@ mod tests {
             r,
         )
         .unwrap();
-        let secret = ["use glpat-", "abcDEF123456ghiJKL78 for the API"].concat();
-        crate::memory_store::add_task_memory(&f.alias, 8, &secret, &[], None, r).unwrap();
+        let planted = crate::memory_store::add_task_memory(
+            &f.alias,
+            8,
+            "use TOKEN for the API",
+            &[],
+            None,
+            r,
+        )
+        .unwrap();
+        let text = fs::read_to_string(&planted.path).unwrap();
+        let secret = ["glpat-", "abcDEF123456ghiJKL78"].concat();
+        fs::write(&planted.path, text.replace("TOKEN", &secret)).unwrap();
         let q = queue(&f.alias, "gotchas", now(), true);
         let res = run_queue(&f, &q, &agent);
         assert!(res.failures.is_empty(), "{:?}", res.failures);

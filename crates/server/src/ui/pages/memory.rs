@@ -4703,7 +4703,9 @@ mod tests {
     fn lessons_never_render_a_secret_value() {
         let sb = Sb::new(&[("alpha", true)]);
         let root = sb.root();
-        loopx_core::memory_store::add_task_memory("alpha", 5, "Use token glpat-abcdefghijklmnop1234 for the API.", &[], None, Some(&root)).unwrap();
+        let planted = loopx_core::memory_store::add_task_memory("alpha", 5, "Use token TOKEN for the API.", &[], None, Some(&root)).unwrap();
+        let text = std::fs::read_to_string(&planted.path).unwrap();
+        std::fs::write(&planted.path, text.replace("TOKEN", "glpat-abcdefghijklmnop1234")).unwrap();
         loopx_core::memory_store::add_task_memory("alpha", 6, "A clean lesson.", &[], None, Some(&root)).unwrap();
         let cache = sb.dir.path().join("userhome/.gitlab/cache/main/projects/group__alpha");
         std::fs::create_dir_all(&cache).unwrap();

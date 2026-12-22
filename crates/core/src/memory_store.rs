@@ -340,6 +340,17 @@ fn now_utc() -> String {
 /// the project's `MEMORY.md` index. A fresh `lesson_id`/`created_at` is only
 /// generated for a brand-new file or one whose frontmatter does not parse; on a
 /// later append the existing identity, category, score and flag are preserved.
+/// Memory is read back into later prompts, so a secret value never gets written.
+fn refuse_secret(text: &str) -> io::Result<()> {
+    match crate::project_profile::contains_secret(text) {
+        Some(kind) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("not saved: it looks like it holds a secret value ({kind}); keep secrets in the Keychain and write only their names"),
+        )),
+        None => Ok(()),
+    }
+}
+
 pub fn add_task_memory(
     alias: &str,
     issue_iid: i64,
@@ -350,6 +361,7 @@ pub fn add_task_memory(
 ) -> io::Result<AddResult> {
     // Parallel issues of one project share its MEMORY.md index (and may share
     // an issue file's slug), so the whole add runs under the project's lock.
+    refuse_secret(lesson)?;
     let dir = project_dir(alias, root);
     std::fs::create_dir_all(&dir)?;
     crate::file_lock::with_lock(&dir, || {
@@ -650,6 +662,7 @@ pub fn save_setup_knowledge(alias: &str, draft: &str, root: Option<&Path>) -> io
     if draft.trim().is_empty() || !draft.lines().any(|l| l.starts_with("# ")) {
         return Ok(false);
     }
+    refuse_secret(draft)?;
     let path = setup_knowledge_path(alias, root);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -699,6 +712,38 @@ pub fn task_memory_json(entry: Option<&TaskMemory>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lesson_or_setup_draft_holding_a_secret_is_refused_and_nothing_is_written() {
+        let d = tempfile::tempdir().unwrap();
+        let root = Some(d.path());
+        let token = ["glpat-", "abcDEF123456ghiJKL78"].concat();
+        let err = add_task_memory(
+            "web",
+            1,
+            &format!("use {token} for the API"),
+            &[],
+            None,
+            root,
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("GitLab token"), "{err}");
+        assert!(!err.to_string().contains("abcDEF"), "{err}");
+        assert!(list_task_memories("web", root).is_empty());
+        assert!(
+            save_setup_knowledge("web", &format!("# Setup\n\nexport T={token}\n"), root).is_err()
+        );
+        assert_eq!(read_setup_knowledge("web", root), None);
+        assert!(add_task_memory(
+            "web",
+            1,
+            "set GITLAB_TOKEN in the Keychain",
+            &[],
+            None,
+            root
+        )
+        .is_ok());
+    }
 
     fn tags(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
