@@ -13,6 +13,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Settings → AI CLI → Review with: run the read-only review of a fix before its merge request opens on a different CLI from the one that wrote it (Claude Code or Codex). A Codex review runs in Codex's read-only sandbox, so the review now also runs when Codex is the selected CLI. The merge request's Pre-review section names the reviewer when it is not Claude.
+- Pre-review warns when a fix weakens its tests: a skip marker added to a test (`#[ignore]`, `.skip(`, `xit(`, `@pytest.mark.skip`, `t.Skip(`, `pending`), a deleted test file, or a test file that loses assertions. The warning is advisory and does not block the merge request.
 - Orchestration: hand a large coding task on a linked project to LoopX (`loopx orchestrate "<task>" --project <alias>`, or ask in the chat). A planner splits it into subtasks, worker agents build them in parallel in their own worktrees, and the results come back merged on one branch as a single draft merge request. A large or costly plan waits for your approval first. Set the limits under Settings → AI CLI → Orchestration. A worker's question shows on Needs you with Continue in Terminal.
 - `loopx agent`: everything the dashboard chat can do, from a terminal or another AI agent. Check status, start a worker on an issue, turn loops on and off, set reminders, search mail and calendars. `loopx agent tools` lists the connector tools, and write tools still need approval.
 - Chat: pick the model next to the send button (Claude's Sonnet, Opus or Haiku, Codex's current models, Gemini Pro or Flash, or any model name for every AI CLI). The pick is remembered per browser and also used by the side panel's chat.
@@ -20,6 +22,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Needs you groups its items under Decide (approvals, escalations, review threads, specs, workers' questions), Fix (dead sign-ins, failed loops and syncs, stopped watches) and When you have a moment (proposed memory and guide updates), oldest first within each group.
 - Issue loop: an assigned issue with nothing new, or labelled Backlog, To Do, Icebox or On hold, is parked instead of being worked and listed under "Nothing new" every day. The daily report only counts parked issues, and lists one under "Reminders" once on its due date, or after a month without activity, and again a month later. A new comment wakes it; setting a later due date snoozes it. A project's `park_labels` in `projects.json` replaces the labels.
 - A status bar along the bottom of every page shows each AI CLI whose usage LoopX can read: its logo, a usage bar and every window's percentage with the time until it resets ("42% 2h 48m · 59% 4d 6h"), plus a refresh button. The AI CLI pill is gone from the top bar.
 

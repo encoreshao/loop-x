@@ -616,7 +616,7 @@ fn orchestration_questions(src: &Sources, dismissed: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Everything waiting on a person, oldest first, without the snoozed ones.
+/// Everything waiting on a person, by tier then oldest first, without the snoozed ones.
 pub fn collect(src: &Sources, now: DateTime<Utc>) -> Vec<Value> {
     let snoozed = active_snoozes(&snoozed_path(src.dismissed), now);
     let mut items = gather(src, &read_json(src.dismissed), now);
@@ -662,12 +662,39 @@ fn gather(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Value> {
     items.extend(profile_sync_failures(src, dismissed));
     items.extend(slack_listener(src, dismissed));
     items.extend(orchestration_questions(src, dismissed));
-    // Oldest first; an item with no time goes last.
+    sort_by_tier(&mut items);
+    items
+}
+
+/// Which group an item belongs to: a decision only you can make, something
+/// broken to fix, or a proposal that can wait.
+pub fn tier(item: &Value) -> &'static str {
+    match (item["kind"].as_str(), item["approval_kind"].as_str()) {
+        (Some("approval"), Some(k))
+            if k == crate::user_memory::KIND
+                || k == crate::guide_proposal::KIND
+                || k == crate::profile_sync::KIND =>
+        {
+            "info"
+        }
+        (Some("sign_in" | "loop_failed" | "profile_sync_failed" | "slack_listener"), _) => "fix",
+        (Some(k), _) if k == crate::mr_watch::KIND => "fix",
+        _ => "decide",
+    }
+}
+
+pub const TIERS: [&str; 3] = ["decide", "fix", "info"];
+
+/// Tier first, then oldest first; an item with no time goes last in its tier.
+fn sort_by_tier(items: &mut [Value]) {
+    for i in items.iter_mut() {
+        i["tier"] = json!(tier(i));
+    }
     items.sort_by_key(|i| {
         let since = i["since"].as_str().and_then(parse);
-        (since.is_none(), since)
+        let rank = TIERS.iter().position(|t| i["tier"] == *t);
+        (rank, since.is_none(), since)
     });
-    items
 }
 
 /// The snooze file beside the dismissed file: `{id: until}`.
@@ -870,6 +897,42 @@ mod tests {
             t.threads.insert((*id).into(), s);
         }
         t.save("web", 7, Some(&f.p("memory"))).unwrap();
+    }
+
+    #[test]
+    fn decisions_come_before_fixes_and_proposals_then_oldest_first() {
+        let it = |kind: &str, ak: Option<&str>, since: Option<&str>| json!({"kind": kind, "approval_kind": ak, "since": since});
+        let mut items = vec![
+            it(
+                "approval",
+                Some(crate::user_memory::KIND),
+                Some("2026-01-01T00:00:00Z"),
+            ),
+            it("sign_in", None, Some("2026-01-01T00:00:00Z")),
+            it("escalated", None, None),
+            it("escalated", None, Some("2026-03-01T00:00:00Z")),
+            it(
+                "approval",
+                Some("merge_request"),
+                Some("2026-02-01T00:00:00Z"),
+            ),
+        ];
+        sort_by_tier(&mut items);
+        let got: Vec<_> = items
+            .iter()
+            .map(|i| (i["kind"].as_str().unwrap(), i["tier"].as_str().unwrap()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("approval", "decide"),
+                ("escalated", "decide"),
+                ("escalated", "decide"),
+                ("sign_in", "fix"),
+                ("approval", "info"),
+            ]
+        );
+        assert!(items[2]["since"].is_null());
     }
 
     #[test]

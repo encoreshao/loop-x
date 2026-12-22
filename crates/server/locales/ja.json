@@ -2708,5 +2708,11 @@
   "Workers at once": "同時に動くワーカー",
   "Budget per agent (USD)": "エージェントごとの予算 (USD)",
   "Most subtasks": "サブタスクの最大数",
-  "{project}: the worker on {subtask} needs you: {question}": "{project}: {subtask} のワーカーが確認を求めています: {question}"
+  "{project}: the worker on {subtask} needs you: {question}": "{project}: {subtask} のワーカーが確認を求めています: {question}",
+  "Decide": "判断が必要",
+  "Fix": "修正が必要",
+  "When you have a moment": "時間のあるときに",
+  "Review with": "レビューに使う CLI",
+  "Same as the selected CLI": "選択中の CLI と同じ",
+  "The read-only review of a fix before its merge request opens. A different model from the one that wrote the fix catches different mistakes. Only Claude Code and Codex can review without editing files.": "マージリクエストを開く前に行う、修正の読み取り専用レビューです。修正を書いたモデルとは別のモデルを使うと、別の種類の誤りを見つけられます。ファイルを編集せずにレビューできるのは Claude Code と Codex だけです。"
 }

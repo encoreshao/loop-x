@@ -474,8 +474,9 @@ pub fn phase_disallowed_tools(repo_root: &str, exe: &str, phase: Phase) -> Strin
     parts.join(" ")
 }
 
-/// The agent argv for one MR-feedback phase. Only `claude` has tool lists;
-/// the other CLIs run as in gate mode, and for them the round's Rust guards
+/// The agent argv for one MR-feedback phase. Only `claude` has tool lists and
+/// only codex a read-only sandbox for the planner and validator; the other CLIs
+/// run as in gate mode, and for them the round's Rust guards
 /// (worktree pins, file rules, validated-HEAD push, quick-action filter) are
 /// the only backstop.
 #[allow(clippy::too_many_arguments)]
@@ -490,6 +491,19 @@ pub fn phase_cli_command(
     model: Option<&str>,
     extra_dirs: &[String],
 ) -> Vec<String> {
+    if ai_cli == "codex" && matches!(phase, Phase::Plan | Phase::Validate) {
+        return [
+            "codex",
+            "exec",
+            "--sandbox",
+            "read-only",
+            "-c",
+            "approval_policy=never",
+            prompt,
+        ]
+        .map(String::from)
+        .to_vec();
+    }
     if ai_cli != "claude" {
         return cli_command(
             ai_cli,
@@ -895,6 +909,7 @@ fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput
         let text = prompt::issue_tester(&ctx.repo_root, &req.issue_iid, &call.plan, &call.handoff);
         return invoke_phase_cli(
             ctx,
+            &ai_cli_config::selected_cli(),
             Phase::Execute,
             call.model.as_deref(),
             &text,
@@ -1141,8 +1156,10 @@ fn invoke_doctor(
 
 /// One MR-feedback phase (plan, execute or validate) as its own agent call,
 /// with that phase's model, tool lists and a per-call budget.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn invoke_phase_with(
     ctx: &RunCtx,
+    ai_cli: &str,
     phase: Phase,
     model: Option<&str>,
     definition: &LoopDefinition,
@@ -1152,6 +1169,7 @@ pub(crate) fn invoke_phase_with(
 ) -> Result<AgentOutput, AgentError> {
     invoke_phase_in(
         ctx,
+        ai_cli,
         phase,
         model,
         definition,
@@ -1166,6 +1184,7 @@ pub(crate) fn invoke_phase_with(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn invoke_phase_in(
     ctx: &RunCtx,
+    ai_cli: &str,
     phase: Phase,
     model: Option<&str>,
     definition: &LoopDefinition,
@@ -1176,6 +1195,7 @@ pub(crate) fn invoke_phase_in(
 ) -> Result<AgentOutput, AgentError> {
     invoke_phase_cli(
         ctx,
+        ai_cli,
         phase,
         model,
         prompt,
@@ -1189,6 +1209,7 @@ pub(crate) fn invoke_phase_in(
 #[allow(clippy::too_many_arguments)]
 fn invoke_phase_cli(
     ctx: &RunCtx,
+    ai_cli: &str,
     phase: Phase,
     model: Option<&str>,
     prompt: &str,
@@ -1198,7 +1219,6 @@ fn invoke_phase_cli(
     dirs: Option<Vec<String>>,
 ) -> Result<AgentOutput, AgentError> {
     let worktree_root = worktree_root()?;
-    let ai_cli = ai_cli_config::selected_cli();
     let repo_root = ctx.repo_root.display().to_string();
     let run_id = std::env::var("LOOP_RUN_ID").ok();
     let prompt =
@@ -1206,7 +1226,7 @@ fn invoke_phase_cli(
     let extra_dirs =
         dirs.unwrap_or_else(|| issue_dirs(&project_config_path(ctx), issue.0, issue.1));
     let argv = phase_cli_command(
-        &ai_cli,
+        ai_cli,
         &prompt,
         &repo_root,
         &worktree_root,
@@ -1218,7 +1238,7 @@ fn invoke_phase_cli(
     );
     run_cli(
         ctx,
-        &ai_cli,
+        ai_cli,
         &argv,
         timeout_seconds,
         Some(issue),
@@ -4085,6 +4105,8 @@ fn review_invoker(
     }
     let (ctx, definition) = (ctx.clone(), definition.clone());
     let (alias, issue_iid) = (alias.to_string(), issue_iid.to_string());
+    let cli = ai_cli_config::review_cli();
+    let reviewer = cli.clone();
     let invoker: crate::pre_review::ReviewInvoker = Arc::new(
         move |prompt: &str, model: Option<&str>, budget: Option<f64>| {
             if cfg!(test) {
@@ -4092,6 +4114,7 @@ fn review_invoker(
             }
             invoke_phase_with(
                 &ctx,
+                &reviewer,
                 Phase::Validate,
                 model,
                 &definition,
@@ -4106,7 +4129,7 @@ fn review_invoker(
             .map_err(|e| (e.message, e.cost_usd))
         },
     );
-    (invoker, ai_cli_config::selected_cli())
+    (invoker, cli)
 }
 
 /// Where each repository of a linked issue is worked on, the home one first.
@@ -4230,10 +4253,10 @@ fn run_pass(
     issue.repo_root = Some(ctx.repo_root.clone());
     let (review_invoker, review_cli) = review_invoker(ctx, definition, alias, issue_iid);
     issue.review_invoker = Some(review_invoker);
-    // The reviewer runs only on claude, and so do the phases.
-    let phases =
-        (gate && review_cli == "claude" && (definition.agent.phases.enabled || linked.is_some()))
-            .then(|| definition.agent.phases.clone());
+    // The phases run only on claude.
+    let on_claude = ctx.fakes.is_some() || ai_cli_config::selected_cli() == "claude";
+    let phases = (gate && on_claude && (definition.agent.phases.enabled || linked.is_some()))
+        .then(|| definition.agent.phases.clone());
     let linked: Option<Vec<String>> = linked.filter(|_| phases.is_some()).map(<[String]>::to_vec);
     if let (Some(linked), Some(home_handoff)) = (&linked, &handoff) {
         issue.linked = linked_work(ctx, run_id, alias, issue_iid, home_handoff, linked);
@@ -10342,6 +10365,38 @@ mod tests {
             npm.contains("exec '/opt/loopx/bin/loopx' _node-shim"),
             "{npm}"
         );
+    }
+
+    #[test]
+    fn a_codex_review_runs_in_the_read_only_sandbox() {
+        use crate::loop_definition::Phase;
+        let argv = |phase| {
+            phase_cli_command(
+                "codex",
+                "P",
+                "/r",
+                "/w",
+                "/x/loopx",
+                phase,
+                None,
+                Some("opus"),
+                &[],
+            )
+        };
+        let review = argv(Phase::Validate);
+        assert_eq!(
+            review,
+            [
+                "codex",
+                "exec",
+                "--sandbox",
+                "read-only",
+                "-c",
+                "approval_policy=never",
+                "P"
+            ]
+        );
+        assert!(argv(Phase::Execute).contains(&"workspace-write".to_string()));
     }
 
     #[test]

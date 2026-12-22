@@ -14,7 +14,7 @@ const MAX_BLOCKING_LINES: usize = 8;
 const MAX_LINE_CHARS: usize = 300;
 const MAX_EVIDENCE_FINDINGS: usize = 20;
 const MIN_BUDGET_USD: f64 = 0.05;
-const SKIP_NON_CLAUDE: &str = "review skipped: read-only review needs the claude CLI";
+const SKIP_NO_READ_ONLY: &str = "review skipped: read-only review needs the claude or codex CLI";
 const PROMPT: &str = include_str!("../../../loops/mr-review/prompt.md");
 
 pub struct ReviewReply {
@@ -134,10 +134,14 @@ fn review_lines(r: &VerificationResult) -> Vec<String> {
         ev.get("summary").and_then(Value::as_str).unwrap_or(""),
         MAX_LINE_CHARS,
     );
+    let label = match ev.get("cli").and_then(Value::as_str) {
+        Some(cli) if cli != "claude" => format!("Review by {}", one_line(cli)),
+        _ => "Review".to_string(),
+    };
     let mut lines = vec![if summary.is_empty() {
-        format!("- Review: {verdict}")
+        format!("- {label}: {verdict}")
     } else {
-        format!("- Review: {verdict} — {summary}")
+        format!("- {label}: {verdict} — {summary}")
     }];
     let mut findings: Vec<Finding> = ev
         .get("findings")
@@ -167,21 +171,43 @@ pub(crate) fn security_line(r: &VerificationResult) -> String {
     if blocking.is_empty() {
         return "- Security scan: clean".into();
     }
-    let hits: Vec<String> = blocking
-        .iter()
-        .map(|h| {
-            let s = |k: &str| h.get(k).and_then(Value::as_str).unwrap_or("");
-            match h.get("line").and_then(Value::as_i64) {
-                Some(l) => one_line(&format!("{} at {}:{l}", s("rule"), s("path"))),
-                None => one_line(&format!("{} at {}", s("rule"), s("path"))),
-            }
-        })
-        .collect();
+    let hits: Vec<String> = blocking.iter().map(hit_text).collect();
     format!(
         "- Security scan: {} finding(s): {}",
         hits.len(),
         hits.join(", ")
     )
+}
+
+fn hit_text(h: &Value) -> String {
+    let s = |k: &str| h.get(k).and_then(Value::as_str).unwrap_or("");
+    match h.get("line").and_then(Value::as_i64) {
+        Some(l) => one_line(&format!("{} at {}:{l}", s("rule"), s("path"))),
+        None => one_line(&format!("{} at {}", s("rule"), s("path"))),
+    }
+}
+
+/// The scan's advisory notes that a test was skipped, deleted or lost assertions.
+fn tests_line(r: &VerificationResult) -> Option<String> {
+    let hits: Vec<String> = r
+        .evidence
+        .get("advisory")
+        .and_then(Value::as_array)?
+        .iter()
+        .filter(|h| {
+            matches!(
+                h.get("rule").and_then(Value::as_str),
+                Some("test_skipped" | "test_deleted" | "assertions_removed")
+            )
+        })
+        .map(hit_text)
+        .collect();
+    (!hits.is_empty()).then(|| {
+        format!(
+            "- Tests weakened, check before merging: {}",
+            hits.join(", ")
+        )
+    })
 }
 
 const MAX_UI_ITEMS: usize = 5;
@@ -435,6 +461,7 @@ pub fn pre_review_section(result: &LoopResult) -> Option<String> {
     }
     if let Some(r) = security {
         lines.push(security_line(r));
+        lines.extend(tests_line(r));
     }
     Some(lines.join("\n"))
 }
@@ -832,8 +859,8 @@ impl Verifier for AgentReviewVerifier {
             Ok(WorkDir::Ready { dir, handoff, .. }) => (dir, handoff.unwrap_or(Value::Null)),
             Err(e) => return self.error(e, None, start),
         };
-        if self.cli != "claude" {
-            return self.vacuous(SKIP_NON_CLAUDE, start);
+        if !crate::ai_cli_config::REVIEW_CLIS.contains(&self.cli.as_str()) {
+            return self.vacuous(SKIP_NO_READ_ONLY, start);
         }
         let target = handoff
             .get("target_branch")
@@ -955,6 +982,7 @@ impl Verifier for AgentReviewVerifier {
             "notes": notes,
             "rules_from": base,
             "cost_usd": cost,
+            "cli": self.cli,
         });
         self.result(blocking.is_empty(), output, evidence, start)
     }
@@ -1366,19 +1394,19 @@ mod tests {
     }
 
     #[test]
-    fn non_claude_cli_is_vacuous() {
+    fn a_cli_without_a_read_only_mode_is_vacuous() {
         let f = fixture("new\n");
         let calls = Calls::default();
         let r = run(&verifier(
             &f,
             invoker(Ok("{}"), None, &calls),
             &CostLedger::default(),
-            "codex",
+            "gemini",
         ));
         assert!(r.passed);
         assert_eq!(
             r.output,
-            "review skipped: read-only review needs the claude CLI"
+            "review skipped: read-only review needs the claude or codex CLI"
         );
         assert_eq!(r.evidence["vacuous"], json!(true));
         assert!(calls.lock().unwrap().is_empty());
@@ -1453,6 +1481,26 @@ mod tests {
             }],
             "completed",
         )
+    }
+
+    #[test]
+    fn a_codex_review_runs_and_the_section_names_it() {
+        let f = fixture("new\n");
+        let calls = Calls::default();
+        let text = reply(vec![], "approve");
+        let r = run(&verifier(
+            &f,
+            invoker(Ok(&text), None, &calls),
+            &CostLedger::default(),
+            "codex",
+        ));
+        assert!(r.passed, "{}", r.output);
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert_eq!(r.evidence["cli"], "codex");
+        assert_eq!(
+            pre_review_section(&loop_result(vec![r])).unwrap(),
+            "## Pre-review\n\n- Review by codex: approve — s"
+        );
     }
 
     #[test]
@@ -1597,6 +1645,23 @@ mod tests {
             );
         }
         assert_eq!(section.lines().count(), 4, "{section}");
+    }
+
+    #[test]
+    fn pre_review_section_warns_about_weakened_tests() {
+        let scan = gate_result(
+            "security_scan",
+            "",
+            json!({"gate": "security", "blocking": [], "advisory": [
+                {"rule": "dynamic_eval", "path": "a.rb", "line": 3},
+                {"rule": "test_skipped", "path": "spec/a_spec.rb", "line": 9},
+                {"rule": "test_deleted", "path": "spec/b_spec.rb", "line": null},
+            ]}),
+        );
+        assert_eq!(
+            pre_review_section(&loop_result(vec![scan])).unwrap(),
+            "## Pre-review\n\n- Security scan: clean\n- Tests weakened, check before merging: test_skipped at spec/a_spec.rb:9, test_deleted at spec/b_spec.rb"
+        );
     }
 
     #[test]

@@ -2708,5 +2708,11 @@
   "Workers at once": "同时运行的工作代理",
   "Budget per agent (USD)": "每个代理的预算 (USD)",
   "Most subtasks": "最多子任务数",
-  "{project}: the worker on {subtask} needs you: {question}": "{project}：负责 {subtask} 的工作代理需要你：{question}"
+  "{project}: the worker on {subtask} needs you: {question}": "{project}：负责 {subtask} 的工作代理需要你：{question}",
+  "Decide": "需要决定",
+  "Fix": "需要修复",
+  "When you have a moment": "有空时处理",
+  "Review with": "用于审查的 CLI",
+  "Same as the selected CLI": "与所选 CLI 相同",
+  "The read-only review of a fix before its merge request opens. A different model from the one that wrote the fix catches different mistakes. Only Claude Code and Codex can review without editing files.": "在打开合并请求之前对修复进行的只读审查。换用与编写修复不同的模型，能发现不同类型的错误。只有 Claude Code 和 Codex 能在不编辑文件的情况下进行审查。"
 }

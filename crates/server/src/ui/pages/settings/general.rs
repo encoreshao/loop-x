@@ -395,9 +395,10 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
         .var(
             "usage_pause_html",
             format!(
-                "{}{}{}{}",
+                "{}{}{}{}{}",
                 usage_pause_form(ctx, csrf, current),
                 fallback_form(ctx, csrf, current, &labels, &found),
+                review_form(ctx, csrf, &labels, &found),
                 concurrency_form(ctx, csrf),
                 orchestration_form(ctx, csrf)
             ),
@@ -615,6 +616,29 @@ fn fallback_form(
 <button type='submit' class='btn btn-neutral'>{}</button></form>",
         pyfmt::escape(&ctx.t("Fallback CLI")),
         pyfmt::escape(&ctx.t("When the selected CLI is paused for its usage, scheduled runs use this one instead. A run that reaches the selected CLI's limit part way through is run again once on it, with a note on where it stopped; its worktrees are kept. Run now is unchanged.")),
+        pyfmt::escape(&ctx.t("Save")),
+    )
+}
+
+/// Which CLI reviews a fix before its merge request opens; another model family
+/// than the coder's catches different mistakes.
+fn review_form(ctx: &UiCtx, csrf: &str, labels: &[(String, String)], found: &dyn Fn(&str) -> Option<bool>) -> String {
+    let path = ctx.state.ai_cli_config_path();
+    let stored = ai_cli_config::load_config(&path).get("review_cli").and_then(|v| v.as_str()).map(str::to_owned);
+    let options: Vec<(String, String)> =
+        labels
+            .iter()
+            .filter(|(cli, _)| ai_cli_config::REVIEW_CLIS.contains(&cli.as_str()))
+            .filter(|(cli, _)| found(cli) == Some(true) || stored.as_deref() == Some(cli))
+            .cloned()
+            .collect();
+    let select = custom_select("review_cli", &options, stored.as_deref(), Some(&ctx.t("Same as the selected CLI")));
+    format!(
+        "<h3>{}</h3><p class='section-subtitle'>{}</p>\
+<form method='post' action='/ai-cli/review' class='daemon-action-form single-field'>{csrf}{select}\
+<button type='submit' class='btn btn-neutral'>{}</button></form>",
+        pyfmt::escape(&ctx.t("Review with")),
+        pyfmt::escape(&ctx.t("The read-only review of a fix before its merge request opens. A different model from the one that wrote the fix catches different mistakes. Only Claude Code and Codex can review without editing files.")),
         pyfmt::escape(&ctx.t("Save")),
     )
 }

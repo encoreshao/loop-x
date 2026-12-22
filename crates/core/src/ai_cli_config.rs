@@ -109,6 +109,42 @@ pub fn set_fallback_cli(cli: Option<&str>, path: &Path) -> Result<String, String
     }
 }
 
+/// The CLIs that can review a fix read-only: claude through its tool lists,
+/// codex through its read-only sandbox.
+pub const REVIEW_CLIS: [&str; 2] = ["claude", "codex"];
+
+/// The CLI that reviews a fix before its merge request opens: the stored
+/// `review_cli`, else the CLI the run uses.
+pub fn review_cli() -> String {
+    review_cli_with(&selected_cli(), &default_config_path())
+}
+
+pub fn review_cli_with(selected: &str, path: &Path) -> String {
+    load_config(path)
+        .get("review_cli")
+        .and_then(Value::as_str)
+        .filter(|cli| REVIEW_CLIS.contains(cli))
+        .unwrap_or(selected)
+        .to_string()
+}
+
+/// Stores the reviewer CLI (`None` reviews with the CLI the run uses).
+pub fn set_review_cli(cli: Option<&str>, path: &Path) -> Result<String, String> {
+    match cli {
+        Some(cli) if !REVIEW_CLIS.contains(&cli) => Err(format!(
+            "{cli} cannot review read-only; pick claude or codex"
+        )),
+        Some(cli) => {
+            update_config(path, "review_cli", Some(json!(cli)))?;
+            Ok(format!("Fixes are reviewed with {cli}"))
+        }
+        None => {
+            update_config(path, "review_cli", None)?;
+            Ok("Fixes are reviewed with the CLI the run uses".into())
+        }
+    }
+}
+
 /// The command that starts the agent the `acp` CLI talks to, one argument per
 /// element; empty when none is set.
 pub fn acp_agent_command(path: &Path) -> Vec<String> {
@@ -346,6 +382,23 @@ mod tests {
         set_fallback_cli(None, &p).unwrap();
         assert_eq!(fallback_cli(&p), None);
         assert!(!load_config(&p).contains_key("fallback_cli"));
+    }
+
+    #[test]
+    fn the_reviewer_is_the_selected_cli_unless_claude_or_codex_is_stored() {
+        let d = tempfile::tempdir().unwrap();
+        let p = write(d.path(), r#"{"cli": "gemini"}"#);
+        assert_eq!(review_cli_with("gemini", &p), "gemini");
+        assert!(
+            set_review_cli(Some("gemini"), &p).is_err(),
+            "no read-only mode"
+        );
+        set_review_cli(Some("codex"), &p).unwrap();
+        assert_eq!(review_cli_with("gemini", &p), "codex");
+        assert_eq!(review_cli_with("claude", &p), "codex");
+        set_review_cli(None, &p).unwrap();
+        assert_eq!(review_cli_with("claude", &p), "claude");
+        assert!(!load_config(&p).contains_key("review_cli"));
     }
 
     #[test]

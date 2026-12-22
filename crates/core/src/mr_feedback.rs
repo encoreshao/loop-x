@@ -197,6 +197,7 @@ fn round_invoker(
     Box::new(move |call: &PhaseCall<'_>| {
         crate::issue_runner::invoke_phase_in(
             &ctx,
+            &crate::ai_cli_config::selected_cli(),
             call.phase,
             call.model,
             &definition,

@@ -680,8 +680,20 @@ fn body_html(ctx: &UiCtx) -> String {
         } else {
             Default::default()
         };
-        let rows: String = items.iter().map(|i| row(ctx, i, &prefixes)).collect();
-        format!("<div class='card'><ul class='needs-you-list'>{rows}</ul></div>")
+        loopx_core::needs_you::TIERS
+            .iter()
+            .filter_map(|tier| {
+                let rows: String = items.iter().filter(|i| i["tier"] == *tier).map(|i| row(ctx, i, &prefixes)).collect();
+                let heading = match *tier {
+                    "decide" => ctx.t("Decide"),
+                    "fix" => ctx.t("Fix"),
+                    _ => ctx.t("When you have a moment"),
+                };
+                (!rows.is_empty()).then(|| {
+                    format!("<div class='card'><h2>{}</h2><ul class='needs-you-list'>{rows}</ul></div>", pyfmt::escape(&heading))
+                })
+            })
+            .collect()
     };
     let sheet = loop_log_sheet(ctx, &items);
     let hidden = hidden_html(ctx);
@@ -1752,6 +1764,25 @@ mod tests {
     }
 
     const ESCALATED_ID: &str = "escalated%3Aweb%2Fapp%237";
+
+    #[test]
+    fn decisions_and_fixes_are_grouped_under_their_own_headings() {
+        use loopx_core::profile_sync::{with_store, Outcome, ProjectSync};
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        escalated_with_session(d.path());
+        with_store(&d.path().join("profile_sync.json"), |s| {
+            s.status.per_project.insert("web".into(), ProjectSync { at: chrono::Utc::now(), outcome: Outcome::Failed("checkout not found".into()) });
+        })
+        .unwrap();
+        let html = get(&st, "/needs-you");
+        let decide = html.find("<h2>Decide</h2>").expect(&html);
+        let fix = html.find("<h2>Fix</h2>").expect(&html);
+        let escalated = html.find("value='escalated:web/app#7'").expect(&html);
+        let failed = html.find("Profile sync failed for web").expect(&html);
+        assert!(decide < escalated && escalated < fix && fix < failed, "{html}");
+        assert!(!html.contains("When you have a moment"), "an empty tier has no heading");
+    }
 
     #[test]
     fn escalated_item_shows_continue_and_the_command() {

@@ -2708,5 +2708,11 @@
   "Workers at once": "Agents en même temps",
   "Budget per agent (USD)": "Budget par agent (USD)",
   "Most subtasks": "Sous-tâches au maximum",
-  "{project}: the worker on {subtask} needs you: {question}": "{project} : l’agent chargé de {subtask} a besoin de vous : {question}"
+  "{project}: the worker on {subtask} needs you: {question}": "{project} : l’agent chargé de {subtask} a besoin de vous : {question}",
+  "Decide": "À décider",
+  "Fix": "À réparer",
+  "When you have a moment": "Quand vous aurez un moment",
+  "Review with": "Relire avec",
+  "Same as the selected CLI": "Le même que la CLI sélectionnée",
+  "The read-only review of a fix before its merge request opens. A different model from the one that wrote the fix catches different mistakes. Only Claude Code and Codex can review without editing files.": "La relecture en lecture seule d’un correctif avant l’ouverture de sa merge request. Un autre modèle que celui qui a écrit le correctif repère d’autres erreurs. Seuls Claude Code et Codex peuvent relire sans modifier de fichiers."
 }

@@ -73,6 +73,17 @@ static GENERIC_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     .expect("static pattern")
 });
 
+static TEST_SKIP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"#\[ignore\]|\.skip\(|\bx(it|describe|test)\(|@pytest\.mark\.(skip|xfail)|@unittest\.skip|\bt\.Skip\(|^\s*(pending|skip)\b",
+    )
+    .expect("static pattern")
+});
+
+static ASSERTION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(assert\w*|expect|refute\w*|should)\b").expect("static pattern")
+});
+
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:[xX*]+|<[^>]*>|\$\{[^}]*\}|ENV\[[^\]]*\])$").expect("static pattern")
 });
@@ -125,17 +136,35 @@ pub fn scan(diff: &str, added: &[String]) -> Vec<Hit> {
     let mut path: Option<String> = None;
     let mut line: i64 = 0;
     let mut in_hunk = false;
+    let mut old_path: Option<String> = None;
+    // Per test file: assertions on removed lines minus those on added lines.
+    let mut removed_asserts: Vec<(String, i64)> = Vec::new();
     for text in diff.lines() {
         if text.starts_with("diff --git ") {
             in_hunk = false;
             path = None;
+            old_path = None;
             continue;
         }
         if !in_hunk {
-            if let Some(p) = text.strip_prefix("+++ ") {
+            if let Some(p) = text.strip_prefix("--- ") {
+                old_path = p
+                    .strip_prefix("a/")
+                    .map(|p| p.trim_end_matches('\t').to_string());
+            } else if let Some(p) = text.strip_prefix("+++ ") {
                 path = p
                     .strip_prefix("b/")
                     .map(|p| p.trim_end_matches('\t').to_string());
+                if let (None, Some(old)) = (&path, &old_path) {
+                    if is_test_path(old) {
+                        hits.push(Hit {
+                            rule: "test_deleted",
+                            path: old.clone(),
+                            line: None,
+                            blocking: false,
+                        });
+                    }
+                }
             } else if text.starts_with("@@") {
                 in_hunk = true;
                 line = hunk_new_start(text).unwrap_or(1);
@@ -146,16 +175,33 @@ pub fn scan(diff: &str, added: &[String]) -> Vec<Hit> {
             line = hunk_new_start(text).unwrap_or(line);
             continue;
         }
+        let test_file = path.as_deref().filter(|p| is_test_path(p));
         match text.chars().next() {
             Some('+') => {
                 if let Some(p) = &path {
                     scan_line(&text[1..], p, line, &mut hits);
                 }
+                if let Some(p) = test_file {
+                    count_assertions(&mut removed_asserts, p, &text[1..], -1);
+                }
                 line += 1;
+            }
+            Some('-') => {
+                if let Some(p) = test_file {
+                    count_assertions(&mut removed_asserts, p, &text[1..], 1);
+                }
             }
             Some(' ') => line += 1,
             _ => {}
         }
+    }
+    for (file, _) in removed_asserts.into_iter().filter(|(_, n)| *n > 0) {
+        hits.push(Hit {
+            rule: "assertions_removed",
+            path: file,
+            line: None,
+            blocking: false,
+        });
     }
     for file in added.iter().filter(|f| is_sensitive_file(f)) {
         hits.push(Hit {
@@ -182,12 +228,26 @@ fn scan_line(text: &str, path: &str, line: i64, hits: &mut Vec<Hit>) {
             hit(r.id, r.blocking);
         }
     }
+    if is_test_path(path) && TEST_SKIP.is_match(text) {
+        hit("test_skipped", false);
+    }
     if !is_test_path(path)
         && GENERIC_SECRET
             .captures_iter(text)
             .any(|c| !PLACEHOLDER.is_match(&c[2]))
     {
         hit("generic_secret", true);
+    }
+}
+
+fn count_assertions(counts: &mut Vec<(String, i64)>, path: &str, text: &str, delta: i64) {
+    let n = ASSERTION.find_iter(text).count() as i64 * delta;
+    if n == 0 {
+        return;
+    }
+    match counts.iter_mut().find(|(p, _)| p == path) {
+        Some((_, c)) => *c += n,
+        None => counts.push((path.to_string(), n)),
     }
 }
 
@@ -410,6 +470,50 @@ mod tests {
         assert!(scan("", &["keys/id_rsa.pub".into()]).is_empty());
         assert_eq!(scan("", &["keys/id_ed25519".into()]).len(), 1);
         assert_eq!(scan("", &["certs/server.pem".into()]).len(), 1);
+    }
+
+    #[test]
+    fn a_skip_marker_added_to_a_test_is_an_advisory_note() {
+        for line in [
+            "#[ignore]",
+            "  it.skip('works', () => {})",
+            "xit('works')",
+            "@pytest.mark.skip",
+            "    t.Skip(\"flaky\")",
+            "    pending",
+        ] {
+            let hits = scan(&file_diff("tests/a_test.rs", &[line]), &[]);
+            assert_eq!(
+                hits.iter()
+                    .map(|h| (h.rule, h.blocking))
+                    .collect::<Vec<_>>(),
+                [("test_skipped", false)],
+                "{line}"
+            );
+        }
+        assert!(scan(&file_diff("app/a.rb", &["skip_callback :save"]), &[]).is_empty());
+    }
+
+    #[test]
+    fn a_deleted_test_file_or_net_removed_assertions_are_advisory_notes() {
+        let deleted = "diff --git a/spec/a_spec.rb b/spec/a_spec.rb\ndeleted file mode 100644\n--- a/spec/a_spec.rb\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-it 'x' do\n-  expect(1).to eq(1)\n";
+        let hits = scan(deleted, &[]);
+        assert_eq!(
+            hits.iter()
+                .map(|h| (h.rule, h.path.as_str(), h.line))
+                .collect::<Vec<_>>(),
+            [("test_deleted", "spec/a_spec.rb", None)]
+        );
+        let weakened = "diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,3 +1,2 @@\n def test_a():\n-    assert f() == 1\n-    assert g() == 2\n+    assert f() == 1 or True\n";
+        let hits = scan(weakened, &[]);
+        assert_eq!(
+            hits.iter()
+                .map(|h| (h.rule, h.path.as_str()))
+                .collect::<Vec<_>>(),
+            [("assertions_removed", "tests/test_a.py")]
+        );
+        let reworded = "diff --git a/tests/test_a.py b/tests/test_a.py\n--- a/tests/test_a.py\n+++ b/tests/test_a.py\n@@ -1,2 +1,2 @@\n def test_a():\n-    assert f() == 1\n+    assert f() == 2\n";
+        assert!(scan(reworded, &[]).is_empty());
     }
 
     #[test]

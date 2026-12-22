@@ -43,6 +43,7 @@ pub fn register(r: &mut Registry) {
     r.post("/ai-cli", ai_cli);
     r.post("/ai-cli/usage-pause", ai_cli_usage_pause);
     r.post("/ai-cli/fallback", ai_cli_fallback);
+    r.post("/ai-cli/review", ai_cli_review);
     r.post("/ai-cli/acp-agent", ai_cli_acp_agent);
     r.post("/ai-cli/utility-model", ai_cli_utility_model);
     r.post("/ai-cli/concurrency", ai_cli_concurrency);
@@ -555,6 +556,15 @@ fn ai_cli_fallback(ctx: &UiCtx) -> UiResponse {
     )
 }
 
+fn ai_cli_review(ctx: &UiCtx) -> UiResponse {
+    let raw = ctx.form().first("review_cli").unwrap_or("").trim().to_string();
+    let cli = (!raw.is_empty()).then_some(raw.as_str());
+    result(
+        ai_cli_config::set_review_cli(cli, &ctx.state.ai_cli_config_path()),
+        "/settings?tab=ai-cli",
+    )
+}
+
 fn ai_cli_acp_agent(ctx: &UiCtx) -> UiResponse {
     result(
         ai_cli_config::set_acp_agent_command(
@@ -822,6 +832,30 @@ mod tests {
         let body = "csrf_token=tok&time=08%3A00&frequency=Daily&max_late=&precheck=+";
         assert_eq!(post(&st, url, body).status, 303);
         assert_eq!(schedule(d.path()), json!({"frequency": "daily", "hour": 8, "minute": 0}));
+    }
+
+    #[test]
+    fn the_ai_cli_tab_picks_the_reviewer_from_the_read_only_clis() {
+        let d = tempfile::tempdir().unwrap();
+        let mut st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        st.cli_pinned = Some(vec!["claude".into(), "codex".into(), "gemini".into()]);
+        std::fs::write(d.path().join("ai_cli.json"), r#"{"cli": "claude"}"#).unwrap();
+        let page = st.registry.dispatch(&st, &UiRequest::get("/settings?tab=ai-cli")).unwrap().body_text();
+        let form = &page[page.find("action='/ai-cli/review'").unwrap()..];
+        let form = &form[..form.find("</form>").unwrap()];
+        assert!(form.contains("value='codex'"), "{form}");
+        assert!(form.contains("value='claude'"), "{form}");
+        assert!(!form.contains("value='gemini'"), "no read-only mode: {form}");
+
+        let url = "/ai-cli/review";
+        assert_eq!(post(&st, url, "review_cli=codex").status, 403);
+        assert_eq!(post(&st, url, "csrf_token=tok&review_cli=codex").status, 303);
+        let cfg = || -> Value { serde_json::from_str(&std::fs::read_to_string(d.path().join("ai_cli.json")).unwrap()).unwrap() };
+        assert_eq!(cfg(), json!({"cli": "claude", "review_cli": "codex"}));
+        let r = post(&st, url, "csrf_token=tok&review_cli=gemini");
+        assert!(r.header("location").unwrap_or_default().contains("ok=0"), "{:?}", r.header("location"));
+        assert_eq!(post(&st, url, "csrf_token=tok&review_cli=").status, 303);
+        assert_eq!(cfg(), json!({"cli": "claude"}));
     }
 
     #[test]
