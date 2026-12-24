@@ -92,6 +92,22 @@ pub fn resolve_project_alias(
 pub struct Client {
     api_url: String,
     token: String,
+    agent: ureq::Agent,
+}
+
+/// How long one GitLab request may wait to connect.
+const CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long one socket read or write may stall. ureq has no read timeout by
+/// default, so a GitLab (or a VPN in between) that accepts the connection and
+/// never answers would hang the issue loop forever, showing "Starting up".
+const IO_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+fn http_agent(io_timeout: std::time::Duration) -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout_connect(CONNECT_TIMEOUT)
+        .timeout_read(io_timeout)
+        .timeout_write(io_timeout)
+        .build()
 }
 
 /// A token as written in the config: plain, or a `keychain:` reference (see `secrets migrate`).
@@ -169,12 +185,19 @@ impl Client {
         Self {
             api_url: format!("{base_url}/api/v4"),
             token,
+            agent: http_agent(IO_TIMEOUT),
         }
+    }
+
+    #[cfg(test)]
+    fn with_io_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.agent = http_agent(timeout);
+        self
     }
 
     fn get(&self, endpoint: &str, params: &[(String, String)]) -> Result<Value, GitlabError> {
         let url = format!("{}/{endpoint}", self.api_url);
-        let mut req = ureq::get(&url).set("PRIVATE-TOKEN", &self.token);
+        let mut req = self.agent.get(&url).set("PRIVATE-TOKEN", &self.token);
         for (k, v) in params {
             req = req.query(k, v);
         }
@@ -209,7 +232,7 @@ impl Client {
                 "{url} is not on the GitLab instance"
             )));
         }
-        match ureq::get(url).set("PRIVATE-TOKEN", &self.token).call() {
+        match self.agent.get(url).set("PRIVATE-TOKEN", &self.token).call() {
             Ok(resp) => {
                 use std::io::Read;
                 let mut bytes = Vec::new();
@@ -342,7 +365,9 @@ impl Client {
     /// POST a JSON body and return the parsed response (`null` when empty).
     pub fn post_json(&self, endpoint: &str, body: &Value) -> Result<Value, GitlabError> {
         let url = format!("{}/{endpoint}", self.api_url);
-        let result = ureq::post(&url)
+        let result = self
+            .agent
+            .post(&url)
             .set("PRIVATE-TOKEN", &self.token)
             .set("Content-Type", "application/json")
             .send_string(&body.to_string());
@@ -376,7 +401,9 @@ impl Client {
         let boundary = format!("loopx-{}", uuid::Uuid::new_v4().simple());
         let body = multipart_body(&boundary, filename, &bytes);
         let url = format!("{}/projects/{}/uploads", self.api_url, quote(project_id));
-        let result = ureq::post(&url)
+        let result = self
+            .agent
+            .post(&url)
             .set("PRIVATE-TOKEN", &self.token)
             .set(
                 "Content-Type",
@@ -402,7 +429,9 @@ impl Client {
     /// PUT a JSON body (e.g. `{"add_labels": "..."}` on an issue).
     pub fn put_json(&self, endpoint: &str, body: &Value) -> Result<Value, GitlabError> {
         let url = format!("{}/{endpoint}", self.api_url);
-        let result = ureq::put(&url)
+        let result = self
+            .agent
+            .put(&url)
             .set("PRIVATE-TOKEN", &self.token)
             .set("Content-Type", "application/json")
             .send_string(&body.to_string());
@@ -977,6 +1006,32 @@ mod tests {
         assert!(matches!(err, GitlabError::BundleInstanceMismatch { .. }));
     }
     /// Answers each request from `reply(path_and_query)` until dropped.
+    #[test]
+    fn a_gitlab_that_never_answers_fails_the_request_instead_of_hanging() {
+        // Accepts the connection, reads the request, never replies.
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let held: Vec<_> = l.incoming().flatten().collect();
+            drop(held);
+        });
+        let client =
+            Client::new(&url, "t".into()).with_io_timeout(std::time::Duration::from_millis(300));
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send((
+                client.get_json("user").is_err(),
+                client.post_json("x", &serde_json::json!({})).is_err(),
+                client.put_json("x", &serde_json::json!({})).is_err(),
+                client.download(&format!("{url}/f"), 10).is_err(),
+            ));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("a GitLab request hung on a server that never answers");
+        assert_eq!(got, (true, true, true, true));
+    }
+
     fn stub(reply: fn(&str) -> &'static str) -> String {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());

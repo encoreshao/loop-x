@@ -29,6 +29,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- A GitLab server (or VPN) that accepts a connection and never answers no longer hangs the issue loop for hours on "Starting up": GitLab, Slack webhook and issue-image requests now give up after a stall.
 - The empty chat page leaves its intended space between "Into the Loop" and the message box, which sat almost against the title.
 - Chat and Slack progress lines name every tool in words ("Renaming colleague", "Setting reminder", "Reviewing presentation") instead of showing raw names like `office.rename_colleague`.
 

@@ -72,9 +72,13 @@ pub fn is_truthy(v: &Value) -> bool {
     }
 }
 
+/// How long [`post_message`] waits for Slack before giving up: ureq has no
+/// timeout by default, and a webhook that never answers would hang the loop.
+const POST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// POST `{text, blocks?}` to the webhook; returns the HTTP status.
 pub fn post_message(webhook_url: &str, text: &str, blocks: Option<&Value>) -> Result<u16, String> {
-    post_with(ureq::post(webhook_url), text, blocks)
+    post_message_bounded(webhook_url, text, blocks, POST_TIMEOUT)
 }
 
 /// [`post_message`] given up after `timeout` (connect, send and answer together).

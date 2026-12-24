@@ -222,8 +222,17 @@ pub fn download_all(
 /// GET `url` without credentials, at most [`MAX_BYTES`] + 1 bytes of it (so the
 /// caller can tell "too large" from "fits").
 pub fn fetch_plain(url: &str) -> Result<Vec<u8>, String> {
+    fetch_plain_within(url, std::time::Duration::from_secs(60))
+}
+
+/// [`fetch_plain`], giving up when connecting or any read stalls past `stall`.
+fn fetch_plain_within(url: &str, stall: std::time::Duration) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let resp = ureq::get(url).call().map_err(|e| e.to_string())?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(stall)
+        .timeout_read(stall)
+        .build();
+    let resp = agent.get(url).call().map_err(|e| e.to_string())?;
     let mut bytes = Vec::new();
     resp.into_reader()
         .take(MAX_BYTES as u64 + 1)
@@ -280,6 +289,27 @@ pub fn github_allowed(url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_host_that_never_answers_fails_the_fetch_instead_of_hanging() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a.png", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let held: Vec<_> = l.incoming().flatten().collect();
+            drop(held);
+        });
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(super::fetch_plain_within(
+                &url,
+                std::time::Duration::from_millis(300),
+            ));
+        });
+        let got = rx
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("fetch_plain hung on a host that never answers");
+        assert!(got.is_err());
+    }
+
     use super::*;
 
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
