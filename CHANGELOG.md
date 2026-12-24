@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Search: the search icon in the top bar, or ⌘K (Ctrl+K), opens a popup that finds any page, any view or tab inside one, and any enabled automation. Arrow keys and Enter open a result.
 - `.loopx/review.yaml` → `checks: {weakened_tests: error}` makes the issue loop block a fix that skips a test, deletes a test file or removes assertions, and send it back to the coder. Read from the target branch, so the fix cannot change it.
 - Settings → AI CLI → Review with: run the read-only review of a fix before its merge request opens on a different CLI from the one that wrote it (Claude Code or Codex). A Codex review runs in Codex's read-only sandbox, so the review now also runs when Codex is the selected CLI. The merge request's Pre-review section names the reviewer when it is not Claude. If that CLI fails (not installed, out of quota, model refused), the review falls back to the selected CLI and the section names the one that answered. The same CLI checks MR Autofix's changes and the validate step of answering review threads.
 - Pre-review warns when a fix weakens its tests: a skip marker added to a test (`#[ignore]`, `.skip(`, `xit(`, `@pytest.mark.skip`, `t.Skip(`, `pending`), a deleted test file, or a test file that loses assertions. The warning is advisory and does not block the merge request.
@@ -23,6 +24,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Loops are called automations throughout the dashboard (in all four languages) and the Mac app's menus, settings and island: "All loops" is "All automations", "Loop Runs" is "Automation Runs". `/loops/…` links, `loopx` commands and config files keep their names.
+- "Auto-refreshes every 30s" moved from the top bar to the right end of the status bar.
 - The Agents pill in the dashboard's top bar is centred in the space left of the right-hand controls, not across the whole bar.
 - Needs you groups its items under Decide (approvals, escalations, review threads, specs, workers' questions), Fix (dead sign-ins, failed loops and syncs, stopped watches) and When you have a moment (proposed memory and guide updates), oldest first within each group.
 - Issue loop: an assigned issue with nothing new, or labelled Backlog, To Do, Icebox or On hold, is parked instead of being worked and listed under "Nothing new" every day. The daily report only counts parked issues, and lists one under "Reminders" once on its due date, or after a month without activity, and again a month later. A new comment wakes it; setting a later due date snoozes it. A project's `park_labels` in `projects.json` replaces the labels.

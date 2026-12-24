@@ -191,7 +191,7 @@ fn encore_skills_row(ctx: &UiCtx, csrf: &str, installing: bool) -> String {
     };
     format!(
         "<tr><td><strong>encore-skills</strong><div class='plugin-source'>encoreshao/encore-skills</div></td><td>{}</td><td class='plugin-action-cell'>{action}</td></tr>",
-        pyfmt::escape(&ctx.t("GitLab issue workflow skills: write, triage, analyze and fix issues, review code and open merge requests. The issue loop's GitLab access (gitlab-config) comes from here.")),
+        pyfmt::escape(&ctx.t("GitLab issue workflow skills: write, triage, analyze and fix issues, review code and open merge requests. The issue automation's GitLab access (gitlab-config) comes from here.")),
     )
 }
 

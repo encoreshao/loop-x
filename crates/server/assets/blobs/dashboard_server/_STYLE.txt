@@ -470,7 +470,6 @@ button:focus-visible,
 .topbar-page-title.is-visible { opacity: 1; transform: translateY(0); }
 
 .header-right { display: flex; align-items: center; gap: 0.65rem; }
-.refresh-note { font-size: 0.75rem; color: var(--md-nav-on-surface); white-space: nowrap; }
 
 /* Topbar language switcher (see lang_switch_html in _render_shell): a
    translate-icon button opening a small menu of the languages bin/i18n.py
@@ -565,6 +564,7 @@ button:focus-visible,
 }
 .topbar-icon .icon { font-size: 22px; }
 .topbar-icon:hover { background: var(--md-nav-active-surface); text-decoration: none; }
+.topbar-search { padding: 0; border: 0; background: transparent; cursor: pointer; }
 .sidebar-nav a.nav-child { padding-left: 2.1rem; font-size: 0.8rem; }
 html.collapsed .sidebar-nav a.nav-child { padding-left: 0.9rem; }
 .ai-panel-trigger .icon { font-size: 22px; }
@@ -2289,8 +2289,11 @@ table.plugins td:first-child strong { white-space: nowrap; }
 .pill-red { background: var(--md-error-container); color: var(--md-on-error-container); }
 .pill-grey { background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
 /* The status bar under the main card: the selected AI CLI and how much of its plan is used. */
-.status-bar { flex: 0 0 var(--shell-bottom); min-width: 0; overflow: hidden; padding: 0 var(--shell-right) 0 0.5rem; font-size: 0.8rem; }
-#status-usage { display: flex; align-items: center; gap: 1rem; height: 100%; white-space: nowrap; }
+.status-bar { flex: 0 0 var(--shell-bottom); min-width: 0; overflow: hidden; padding: 0 var(--shell-right) 0 0.5rem; font-size: 0.8rem; display: flex; align-items: center; gap: 1rem; }
+/* How often this page reloads: at the right end of the status bar. */
+.refresh-note { flex: none; margin-left: auto; padding-right: 0.5rem; font-size: 0.75rem; color: var(--md-nav-on-surface); opacity: 0.75; white-space: nowrap; }
+.refresh-note::first-letter { text-transform: uppercase; }
+#status-usage { flex: 0 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; gap: 1rem; height: 100%; white-space: nowrap; }
 #status-usage > *, .status-usage > * { flex: none; }
 .status-usage { display: inline-flex; align-items: center; gap: 0.5rem; height: 24px; padding: 0 0.5rem; border-radius: 999px; color: var(--md-nav-on-surface); text-decoration: none; font-variant-numeric: tabular-nums; transition: background-color 200ms ease, color 200ms ease; }
 .status-usage:hover { background: var(--md-nav-active-surface); color: var(--md-nav-active-on-surface); text-decoration: none; }
@@ -2752,6 +2755,45 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .confirm-dialog-message { margin: 0 0 2rem; font-size: 1.1rem; line-height: 1.5; }
 .confirm-dialog-actions { display: flex; justify-content: flex-end; gap: 0.75rem; }
 .confirm-dialog-actions button { padding: 0.55rem 1.25rem; font-size: 0.9rem; }
+
+/* Search popup (ui/search.rs): opened by the topbar icon or Cmd+K. */
+.search-dialog {
+  width: min(600px, calc(100vw - 2rem));
+  max-width: none;
+  max-height: min(480px, calc(100vh - 2rem));
+  margin: min(14vh, 8rem) auto auto;
+  padding: 0;
+  border: 0.5px solid color-mix(in srgb, var(--md-outline) 40%, transparent);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--md-surface-container) 82%, transparent);
+  backdrop-filter: saturate(180%) blur(28px);
+  -webkit-backdrop-filter: saturate(180%) blur(28px);
+  color: var(--md-on-surface);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+.search-dialog[open] { display: flex; flex-direction: column; }
+.search-dialog::backdrop { background: rgba(0, 0, 0, 0.24); }
+.search-field { flex: none; display: flex; align-items: center; gap: 0.75rem; height: 56px; padding: 0 1rem; border-bottom: 0.5px solid color-mix(in srgb, var(--md-outline) 40%, transparent); }
+.search-field > .icon { flex: none; font-size: 20px; color: var(--md-on-surface-variant); }
+.search-input { flex: 1 1 auto; min-width: 0; height: 40px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--md-on-surface); font: inherit; font-size: 1.1rem; }
+.search-input::placeholder { color: var(--md-on-surface-variant); opacity: 0.8; }
+.search-close { flex: none; height: 24px; padding: 0 0.5rem; border: 0.5px solid color-mix(in srgb, var(--md-outline) 40%, transparent); border-radius: 6px; background: transparent; color: var(--md-on-surface-variant); font: inherit; font-size: 0.72rem; cursor: pointer; }
+.search-results { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0.5rem; }
+.search-results[hidden] { display: none; }
+.search-item { display: flex; align-items: center; gap: 0.75rem; height: 40px; padding: 0 0.75rem; border-radius: 10px; color: var(--md-on-surface); font-size: 0.92rem; text-decoration: none; }
+.search-item[hidden] { display: none; }
+.search-item:hover { color: var(--md-on-surface); text-decoration: none; }
+.search-item > .icon, .search-item > svg, .search-item > img { flex: none; width: 18px; height: 18px; font-size: 18px; color: var(--md-on-surface-variant); }
+.search-item-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-item-parent { flex: none; margin-left: auto; color: var(--md-on-surface-variant); font-size: 0.8rem; }
+.search-item[aria-selected='true'], .search-item[aria-selected='true']:hover { background: var(--md-primary); color: var(--md-on-primary); }
+.search-item[aria-selected='true'] > *, .search-item[aria-selected='true'] > .icon { color: inherit; }
+.search-empty { margin: 0; padding: 2rem 1rem; text-align: center; color: var(--md-on-surface-variant); }
+@media (prefers-reduced-motion: no-preference) {
+  .search-dialog[open] { animation: search-in 200ms cubic-bezier(0.32, 0.72, 0, 1); }
+  @keyframes search-in { from { opacity: 0; transform: translateY(-8px) scale(0.98); } }
+}
 
 .inline-error {
   display: flex;

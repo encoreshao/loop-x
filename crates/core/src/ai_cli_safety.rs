@@ -48,25 +48,25 @@ pub fn warning(cli: &str, site: CallSite) -> Option<&'static str> {
     }
     Some(match runs_on(cli, site) {
         "codex" if site == CallSite::Chat => {
-            "Codex gives the model a shell and records prompts, including email text, under ~/.codex/sessions. In chat, its sandbox also blocks actions that change loopx settings directly (enabling or disabling loops, saving projects): use the Settings pages or switch CLI for those."
+            "Codex gives the model a shell and records prompts, including email text, under ~/.codex/sessions. In chat, its sandbox also blocks actions that change loopx settings directly (enabling or disabling automations, saving projects): use the Settings pages or switch CLI for those."
         }
         "codex" => {
             "Codex gives the model a shell and records prompts, including email text, under ~/.codex/sessions."
         }
         "gemini" => {
-            "Gemini CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
+            "Gemini CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In automations, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
         }
         "kimi" => {
-            "Kimi CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
+            "Kimi CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In automations, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
         }
         "cursor" => {
-            "Cursor Agent cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
+            "Cursor Agent cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In automations, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
         }
         "grok" => {
-            "Grok CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
+            "Grok CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In automations, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
         }
         "acp" => {
-            "An ACP agent decides for itself which tool calls it asks about, so it cannot be limited to a fixed set of tools here. LoopX refuses the file changes it is asked about outside the run's folders. In loops, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys. Chat, Inbox Triage and plugins stay on Claude Code."
+            "An ACP agent decides for itself which tool calls it asks about, so it cannot be limited to a fixed set of tools here. LoopX refuses the file changes it is asked about outside the run's folders. In automations, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys. Chat, Inbox Triage and plugins stay on Claude Code."
         }
         _ => "This AI CLI cannot be limited to a fixed set of tools here.",
     })
@@ -141,7 +141,7 @@ mod tests {
         let chat = warning("codex", CallSite::Chat).unwrap();
         assert!(chat.contains("~/.codex/sessions"), "{chat}");
         assert!(
-            chat.contains("enabling or disabling loops, saving projects"),
+            chat.contains("enabling or disabling automations, saving projects"),
             "{chat}"
         );
         assert!(

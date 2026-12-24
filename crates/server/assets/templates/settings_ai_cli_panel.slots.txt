@@ -1,6 +1,6 @@
 _SECTION_ICON_AI_CLI
 html.escape(_t('Selected CLI'))
-html.escape(_t('Choose which AI CLI every loop, Inbox Triage and the dashboard chat use.'))
+html.escape(_t('Choose which AI CLI every automation, Inbox Triage and the dashboard chat use.'))
 html.escape(_t('Currently:'))
 html.escape(cli_labels[current_cli])
 warnings_html

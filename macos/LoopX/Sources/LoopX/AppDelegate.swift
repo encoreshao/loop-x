@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let previous = model.onNotchChange
         model.onNotchChange = { [weak self] old, new in
             previous(old, new)
-            // The Loops menu follows the sidebar's list: rebuild it when that list changes.
+            // The Automations menu follows the sidebar's list: rebuild it when that list changes.
             if old.enabledLoops != new.enabledLoops || old.sidebarLoops != new.sidebarLoops, let self {
                 NSApp.mainMenu = self.makeMainMenu()
             }
@@ -236,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showRunError(_ message: String) {
         let a = NSAlert()
         a.alertStyle = .warning
-        a.messageText = "Could not start the loop"
+        a.messageText = "Could not start the automation"
         a.informativeText = message
         a.runModal()
     }
@@ -273,7 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let a = NSAlert()
         a.messageText = "A newer loopx backend is bundled"
-        a.informativeText = "loopx \(offer.runningVersion) is already running, but this app includes \(offer.bundledVersion). Replace the running backend? Loops in progress will be interrupted."
+        a.informativeText = "loopx \(offer.runningVersion) is already running, but this app includes \(offer.bundledVersion). Replace the running backend? Automations in progress will be interrupted."
         a.addButton(withTitle: "Replace")
         a.addButton(withTitle: "Keep Running Version")
         if a.runModal() == .alertFirstButtonReturn { model.acceptTakeover() } else { model.declineTakeover() }

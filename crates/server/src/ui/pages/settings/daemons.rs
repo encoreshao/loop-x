@@ -228,7 +228,7 @@ fn loop_account_form(ctx: &UiCtx, entry: &Value, csrf: &str) -> String {
         pyfmt::escape(dir),
         loops_config::MAX_AI_CONFIG_DIR_CHARS,
         pyfmt::escape(&ctx.t("AI account folder (optional)")),
-        pyfmt::escape(&ctx.t("Run this loop on another Claude Code, Codex or Grok account: that account's config folder (CLAUDE_CONFIG_DIR, CODEX_HOME or GROK_HOME). Blank uses your default account.")),
+        pyfmt::escape(&ctx.t("Run this automation on another Claude Code, Codex or Grok account: that account's config folder (CLAUDE_CONFIG_DIR, CODEX_HOME or GROK_HOME). Blank uses your default account.")),
         pyfmt::escape(&ctx.t("Save account")),
     )
 }
@@ -261,7 +261,7 @@ aria-label='Enable {name}' title='Enable {name}'>\
 
 /// `_render_registered_loops_section`.
 fn registered_loops(ctx: &UiCtx) -> String {
-    let empty = "<p>No loops registered yet - see <code>config/loops.json.template</code>.</p>".to_string();
+    let empty = "<p>No automations registered yet - see <code>config/loops.json.template</code>.</p>".to_string();
     let Ok(loops) = loops_config::list_loops(
         &ctx.state.loops_config_path(),
         Some(&ctx.state.loops_template_path()),
@@ -293,7 +293,7 @@ fn registered_loops(ctx: &UiCtx) -> String {
     }
     format!(
         "<div class='table-wrap'><table class='daemons'>\
-<thead><tr><th>Loop</th><th>Schedule</th><th>Status</th><th>Last run</th><th>Action</th></tr></thead>\
+<thead><tr><th>Automation</th><th>Schedule</th><th>Status</th><th>Last run</th><th>Action</th></tr></thead>\
 <tbody>{rows}</tbody></table></div>"
     )
 }
@@ -375,7 +375,7 @@ pub fn body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     let csrf = ctx.csrf_input();
     let rows: String = daemons.iter().map(|d| daemon_row(ctx, d, &csrf)).collect();
     let daemons_html = if rows.is_empty() {
-        format!("<p>{}</p>", pyfmt::escape(&ctx.t("No launchd agents are installed. In the LoopX app, scheduled loops run from the app itself while it is open (LoopX Settings → Run scheduled loops while LoopX is open), checking every 15 minutes; the schedules are in Registered Loops below.")))
+        format!("<p>{}</p>", pyfmt::escape(&ctx.t("No launchd agents are installed. In the LoopX app, scheduled automations run from the app itself while it is open (LoopX Settings → Run scheduled automations while LoopX is open), checking every 15 minutes; the schedules are in Registered Automations below.")))
     } else {
         format!(
             "<div class='table-wrap'><table class='daemons'>\
@@ -390,7 +390,7 @@ pub fn body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
         )
     };
     let subtitle = ctx.tf(
-        "Every loop the com.hermes.loop-engineering scheduler above runs, one entry per {path} registration - enabling or disabling that one daemon enables or disables all of these together.",
+        "Every automation the com.hermes.loop-engineering scheduler above runs, one entry per {path} registration - enabling or disabling that one daemon enables or disables all of these together.",
         &[("path", "<code>~/.loopx/loops.json</code>")],
     );
     let mut scope = Scope::new(ctx.lang);

@@ -6,7 +6,7 @@ details are in [`contract/oauth.md`](contract/oauth.md).
 
 | What | Where you sign in | Needs |
 |---|---|---|
-| Gmail inbox (Inbox Triage) | **Loops → Inbox Triage → Setup → Inboxes → Connect** | A Google OAuth client (below) |
+| Gmail inbox (Inbox Triage) | **Automations → Inbox Triage → Setup → Inboxes → Connect** | A Google OAuth client (below) |
 | Google Calendar connector | **Connectors → Accounts → Connect with Google** | The same Google OAuth client |
 | Google Slides connector | **Connectors → Accounts → Connect with Google** | The same Google OAuth client (also enable the Google Slides and Google Drive APIs) |
 | Google Docs and Google Sheets connectors | **Connectors → Accounts → Connect with Google** | The same Google OAuth client (also enable the Google Docs, Google Sheets and Google Drive APIs) |
@@ -14,7 +14,7 @@ details are in [`contract/oauth.md`](contract/oauth.md).
 
 ## One-time setup: a Google OAuth client
 
-1. Open **Loops → Inbox Triage → Setup → Gmail app**. The page lists the steps.
+1. Open **Automations → Inbox Triage → Setup → Gmail app**. The page lists the steps.
 2. In Google Cloud, create a project and enable the **Gmail API**
    (and the **Google Calendar API** if you use the calendar connector).
 3. Configure the **OAuth consent screen**: user type **External**, add yourself as a test

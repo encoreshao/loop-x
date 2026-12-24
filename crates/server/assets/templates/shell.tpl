@@ -1616,7 +1616,6 @@
 <div class="header-right">
 ⟦update_chip_html⟧
 ⟦ai_trigger_html⟧
-⟦refresh_html⟧
 ⟦lang_switch_html⟧
 </div>
 </div>
@@ -1626,7 +1625,7 @@
 ⟦body_html⟧
 </div>
 </div>
-<footer class="status-bar"><div id="status-usage">⟦ai_cli_badge_html⟧</div></footer>
+<footer class="status-bar"><div id="status-usage">⟦ai_cli_badge_html⟧</div>⟦refresh_html⟧</footer>
 <script>
 (function() {
   var slot = document.getElementById('status-usage');
@@ -1649,6 +1648,7 @@
 </main>
 
 ⟦_ai_panel_html(active_page)⟧
+⟦search_dialog_html⟧
 <script>⟦ai_panel_script⟧</script>
 <script>⟦flash_toast_script⟧</script>
 <script>

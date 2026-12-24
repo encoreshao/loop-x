@@ -220,7 +220,7 @@ struct LoopGrid: View {
 
     var body: some View {
         if tasks.isEmpty {
-            Text("No loops or topics yet.").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+            Text("No automations or topics yet.").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
         } else {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
                 ForEach(tasks.prefix(Self.maxTiles)) { t in

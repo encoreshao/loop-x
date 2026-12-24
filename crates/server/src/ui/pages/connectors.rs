@@ -386,7 +386,7 @@ fn accounts_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
         "{}{}<p class='section-subtitle'>{}</p><div class='grid connector-accounts'>{}</div>",
         flash_html(flash, flash_ok),
         error_html,
-        h(&ctx.t("Accounts the loops can read from or notify through.")),
+        h(&ctx.t("Accounts the automations can read from or notify through.")),
         cards.join("")
     )
 }

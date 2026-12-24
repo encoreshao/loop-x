@@ -529,7 +529,7 @@ fn body_html(ctx: &UiCtx) -> String {
         "<h1>{}</h1><p>{} {}</p>{}<div id='queue-root' class='queue-root'>{}</div>{STYLE}{SCRIPT}",
         pyfmt::escape(&ctx.t("Agents")),
         pyfmt::escape(&ctx.t(
-            "Loops that are due wait here and run one at a time; a run you start by hand goes first."
+            "Automations that are due wait here and run one at a time; a run you start by hand goes first."
         )),
         pyfmt::escape(&ctx.t("Project profile builds show here too while they run.")),
         ctx.csrf_input(),

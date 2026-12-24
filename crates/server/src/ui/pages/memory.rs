@@ -2258,7 +2258,7 @@ label.memory-filter-chip { cursor: pointer; }\n\
          <div class=\"memory-list\">\n<div class='project-block'>{tasks_html}{legacy_html}</div>\n</div>\n</section>\n",
         ds_icon("_SECTION_ICON_MEMORY"),
         escape(&ctx.t("Lessons")),
-        escape(&ctx.t("Task memory recorded per project by the automated review loop.")),
+        escape(&ctx.t("Task memory recorded per project by the automated review.")),
         escape(&ctx.t("Needs review"))
     )
 }

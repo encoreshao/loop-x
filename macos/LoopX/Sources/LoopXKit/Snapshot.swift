@@ -325,9 +325,9 @@ public struct Snapshot: Codable, Equatable, Sendable {
     public var recentEvents: [RecentEvent]
     public var queue: QueueBlock
     public var needsYou: NeedsYouBlock = .init()
-    /// Loops the user turned off in the registry: hidden from the island's start buttons and the Loops menu.
+    /// Loops the user turned off in the registry: hidden from the island's start buttons and the Automations menu.
     public var disabledLoops: Set<String> = []
-    /// The enabled loops in the sidebar's order, for the Loops menu.
+    /// The enabled loops in the sidebar's order, for the Automations menu.
     public var enabledLoops: [LoopRef] = []
     /// The loops the sidebar lists (pinned, then any needing attention); nil from an older backend.
     public var sidebarLoops: [LoopRef]?

@@ -1,7 +1,7 @@
 import Foundation
 import LoopXKit
 
-/// The app-driven scheduler: while "Run scheduled loops" is on, `loopx scheduler` runs on launch and
+/// The app-driven scheduler: while "Run scheduled automations" is on, `loopx scheduler` runs on launch and
 /// every minute.
 @MainActor
 final class SchedulerRunner {

@@ -241,10 +241,10 @@ fn report_with_template(
 
     match tick["state"].as_str() {
         Some("never") => problems.push(
-            "The scheduler has never ticked: open the LoopX app and turn on \"Run scheduled loops while LoopX is open\".".into(),
+            "The scheduler has never ticked: open the LoopX app and turn on \"Run scheduled automations while LoopX is open\".".into(),
         ),
         Some("stale") => problems.push(format!(
-            "The scheduler last ticked {} min ago ({}): check that the LoopX app is open with \"Run scheduled loops\" on (it also skips ticks on low battery when that option is set).",
+            "The scheduler last ticked {} min ago ({}): check that the LoopX app is open with \"Run scheduled automations\" on (it also skips ticks on low battery when that option is set).",
             tick["age_seconds"].as_i64().unwrap_or(0) / 60,
             tick["last_tick_at"].as_str().unwrap_or_default()
         )),

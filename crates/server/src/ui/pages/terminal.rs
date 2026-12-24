@@ -52,7 +52,7 @@ fn page(ctx: &UiCtx) -> UiResponse {
     let running = running_lines(ctx);
     let body_lines: String = rows.iter().map(line_html).collect();
     let empty = if rows.is_empty() {
-        format!("<div class='term-empty'>{}</div>", pyfmt::escape(&ctx.t("No loop steps yet. They appear here as soon as a loop runs.")))
+        format!("<div class='term-empty'>{}</div>", pyfmt::escape(&ctx.t("No automation steps yet. They appear here as soon as an automation runs.")))
     } else {
         String::new()
     };
@@ -71,8 +71,8 @@ fn page(ctx: &UiCtx) -> UiResponse {
 <div class='term' id='term' role='log' aria-live='polite' data-after='{cursor}' data-pause='{pause}' data-resume='{resume}' data-idle='{idle}'>{empty}{lines}</div>\
 <div class='term-hint'>{hint}</div></div>{script}",
         ph = pyfmt::escape(&ctx.t("Filter steps")),
-        scope_l = pyfmt::escape(&ctx.t("Loop or issue")),
-        all_scopes = pyfmt::escape(&ctx.t("All loops and issues")),
+        scope_l = pyfmt::escape(&ctx.t("Automation or issue")),
+        all_scopes = pyfmt::escape(&ctx.t("All automations and issues")),
         src_l = pyfmt::escape(&ctx.t("Show")),
         all = pyfmt::escape(&ctx.t("All")),
         steps = pyfmt::escape(&ctx.t("Steps")),
@@ -249,6 +249,6 @@ mod tests {
         let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None)
             .with_events_dir(&d.path().join("events"));
         let page = st.registry.dispatch(&st, &UiRequest::get("/terminal")).unwrap();
-        assert!(page.body_text().contains("No loop steps yet"));
+        assert!(page.body_text().contains("No automation steps yet"));
     }
 }

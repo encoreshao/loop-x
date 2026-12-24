@@ -37,12 +37,13 @@ _sidebar_html(active_page)
 ' is-active' if 'md-spinner' in status_badge_html else ''
 update_chip_html
 ai_trigger_html
-ai_cli_badge_html
-refresh_html
 lang_switch_html
 update_banner_html
 body_html
+ai_cli_badge_html
+refresh_html
 _ai_panel_html(active_page)
+search_dialog_html
 ai_panel_script
 flash_toast_script
 i18n.COOKIE_NAME

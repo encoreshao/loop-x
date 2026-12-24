@@ -446,14 +446,14 @@ pub fn mrs_html(ctx: &UiCtx, listed: Result<Vec<AccountMrs>, String>) -> String 
         "{errors}<div class='grid mr-view'>{}{}</div>",
         mr_card(
             &ctx.t("Assigned to you"),
-            &ctx.t("Open merge requests where you are the assignee or a reviewer. These are the only ones the loop reviews; drafts are always skipped."),
+            &ctx.t("Open merge requests where you are the assignee or a reviewer. These are the only ones the automation reviews; drafts are always skipped."),
             &run_now,
             &assigned,
             &ctx.t("Nothing is assigned to you right now."),
         ),
         mr_card(
             &ctx.t("Created by you"),
-            &ctx.t("Your own open merge requests. The loop never reviews them on its own; use Review now for a self-review before a colleague looks."),
+            &ctx.t("Your own open merge requests. The automation never reviews them on its own; use Review now for a self-review before a colleague looks."),
             "",
             &created,
             &ctx.t("You have no open merge requests."),

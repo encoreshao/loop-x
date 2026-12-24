@@ -724,7 +724,7 @@ fn forget_preference(ctx: &UiCtx) -> UiResponse {
         loops_root: ctx.state.repo_root.join("outputs").join("loops"),
     };
     match loopx_core::user_memory::forget(&paths, &id) {
-        Ok(true) => plain(true, ctx.t("Preference removed. The loops stop following it from their next run."), "/settings?tab=instructions"),
+        Ok(true) => plain(true, ctx.t("Preference removed. The automations stop following it from their next run."), "/settings?tab=instructions"),
         Ok(false) => plain(false, ctx.t("That preference was already removed."), "/settings?tab=instructions"),
         Err(e) => plain(false, e, "/settings?tab=instructions"),
     }

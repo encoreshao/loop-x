@@ -8,48 +8,48 @@ import Testing
     @Test func theLoopsSectionListsEveryEnabledLoopInSidebarOrder() {
         let enabled = [LoopRef(name: "issue-loop", label: "Issues"), LoopRef(name: "mr-review-loop", label: "MR Review"),
                        LoopRef(name: "daily-digest-loop", label: "Daily Digest")]
-        let loops = DashboardMenu.sections(enabled: enabled).first { $0.title == "Loops" }!
-        #expect(loops.entries.map(\.title) == ["All Loops", "Issues", "MR Review", "Daily Digest"])
+        let loops = DashboardMenu.sections(enabled: enabled).first { $0.title == "Automations" }!
+        #expect(loops.entries.map(\.title) == ["All Automations", "Issues", "MR Review", "Daily Digest"])
         #expect(loops.entries.map(\.path) == ["/loops", "/loops/issue-loop", "/loops/mr-review-loop", "/loops/daily-digest-loop"])
         #expect(loops.entries.first?.shortcut == .init("1"))
-        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Loops", "Creator", "Observe", "System"])
+        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Automations", "Creator", "Observe", "System"])
     }
 
     @Test func loopsBeyondTheNinthShortcutStillGetAnEntry() {
         let many = (1...12).map { LoopRef(name: "l\($0)-loop", label: "L\($0)") }
-        let entries = DashboardMenu.sections(enabled: many).first { $0.title == "Loops" }!.entries
+        let entries = DashboardMenu.sections(enabled: many).first { $0.title == "Automations" }!.entries
         #expect(entries.count == 13)
         #expect(entries.last?.shortcut.key == "")
         #expect(entries[8].shortcut.key == "9")
     }
 
     @Test func aMenuWithoutTheEnabledListFallsBackToTheBuiltInLoops() {
-        let titles = DashboardMenu.sections(enabled: []).first { $0.title == "Loops" }?.entries.map(\.title)
-        #expect(titles == ["All Loops", "Issues", "Topic Monitor", "Inbox Triage"])
+        let titles = DashboardMenu.sections(enabled: []).first { $0.title == "Automations" }?.entries.map(\.title)
+        #expect(titles == ["All Automations", "Issues", "Topic Monitor", "Inbox Triage"])
     }
 
     @Test func theMenuFollowsTheSidebarLoopsWhenTheBackendSendsThem() {
         let enabled = [LoopRef(name: "issue-loop", label: "Issues"), LoopRef(name: "topic-loop", label: "Topic Monitor")]
         let sidebar = [LoopRef(name: "topic-loop", label: "Topic Monitor"), LoopRef(name: "mr-review-loop", label: "MR Review")]
-        let loops = DashboardMenu.sections(enabled: enabled, sidebar: sidebar).first { $0.title == "Loops" }!
-        #expect(loops.entries.map(\.title) == ["All Loops", "Topic Monitor", "MR Review"])
+        let loops = DashboardMenu.sections(enabled: enabled, sidebar: sidebar).first { $0.title == "Automations" }!
+        #expect(loops.entries.map(\.title) == ["All Automations", "Topic Monitor", "MR Review"])
         #expect(loops.entries.map(\.shortcut.key) == ["1", "2", "3"])
     }
 
     @Test func anEmptySidebarListShowsOnlyAllLoops() {
         let enabled = [LoopRef(name: "issue-loop", label: "Issues")]
-        let titles = DashboardMenu.sections(enabled: enabled, sidebar: []).first { $0.title == "Loops" }?.entries.map(\.title)
-        #expect(titles == ["All Loops"])
+        let titles = DashboardMenu.sections(enabled: enabled, sidebar: []).first { $0.title == "Automations" }?.entries.map(\.title)
+        #expect(titles == ["All Automations"])
     }
 
     @Test func withoutASidebarListTheEnabledLoopsStay() {
         let enabled = [LoopRef(name: "issue-loop", label: "Issues")]
-        let titles = DashboardMenu.sections(enabled: enabled, sidebar: nil).first { $0.title == "Loops" }?.entries.map(\.title)
-        #expect(titles == ["All Loops", "Issues"])
+        let titles = DashboardMenu.sections(enabled: enabled, sidebar: nil).first { $0.title == "Automations" }?.entries.map(\.title)
+        #expect(titles == ["All Automations", "Issues"])
     }
 
     @Test func sectionsFollowTheSidebarGroups() {
-        #expect(DashboardMenu.sections.map(\.title) == ["Loops", "Creator", "Observe", "System"])
+        #expect(DashboardMenu.sections.map(\.title) == ["Automations", "Creator", "Observe", "System"])
     }
 
     @Test func everySidebarPageHasAnEntry() {

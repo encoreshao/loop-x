@@ -47,11 +47,11 @@ public struct NotchState: Equatable, Sendable {
     public var tasks: [NotchTask] = []
     /// How many things wait on the user (the backend's `needs_you.count`).
     public var needsYou: Int = 0
-    /// Loops turned off in the registry; the island's start buttons and the Loops menu leave them out.
+    /// Loops turned off in the registry; the island's start buttons and the Automations menu leave them out.
     public var disabledLoops: Set<String> = []
-    /// The enabled loops in the sidebar's order; the Mac Loops menu lists exactly these.
+    /// The enabled loops in the sidebar's order; the Mac Automations menu lists exactly these.
     public var enabledLoops: [LoopRef] = []
-    /// The sidebar's loop list, when the backend sends one; the Loops menu follows it.
+    /// The sidebar's loop list, when the backend sends one; the Automations menu follows it.
     public var sidebarLoops: [LoopRef]?
 
     public static let alertWindow: TimeInterval = 120
@@ -114,7 +114,7 @@ public struct NotchState: Equatable, Sendable {
 
         if s.appState == .failed || s.loops.values.contains(where: \.isFailure) {
             let name = s.loops.filter { $0.value.isFailure }.keys.sorted().first
-            return NotchState(kind: .failed, title: "Loop failed", subtitle: name.map(LoopNames.display),
+            return NotchState(kind: .failed, title: "Automation failed", subtitle: name.map(LoopNames.display),
                               style: NotchStyle(accent: .red, symbol: "xmark.octagon.fill", pulses: false,
                                                 autoExpands: false, autoCollapseAfter: nil),
                               actions: [.openDashboard], approvals: [], alertKey: nil)

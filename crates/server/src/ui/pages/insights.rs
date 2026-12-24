@@ -211,7 +211,7 @@ fn utc_window(ctx: &UiCtx, days: i64) -> (chrono::NaiveDate, String, String) {
 const AUTONOMY_PLACEHOLDER_TOOLTIP: &str = "placeholder: currently identical to resolution rate";
 const ESCALATION_TOOLTIP: &str = "1 - (escalated / processed) - higher is healthier";
 const FIRST_PASS_VERIFICATION_TOOLTIP: &str =
-    "currently identical to Verification \u{2014} the loop has no retry behavior yet";
+    "currently identical to Verification \u{2014} the automation has no retry behavior yet";
 
 fn health_label(name: &str) -> String {
     match name {
@@ -288,7 +288,7 @@ fn health_section(ctx: &UiCtx, health: &Value, metrics_report: &Value) -> String
          <p class=\"analytics-health-score\">{score_text}</p>\n{partial_note}\n\
          <div class=\"dash-stats-grid\">{tiles}</div>\n</section>\n",
         icon("_SECTION_ICON_ANALYTICS"),
-        escape(&ctx.t("Loop Health"))
+        escape(&ctx.t("Automation Health"))
     )
 }
 
@@ -654,7 +654,7 @@ fn analytics_body(ctx: &UiCtx) -> String {
     format!(
         "\n{}\n<div class=\"analytics-days-selector\">{}</div>\n\n<div class=\"analytics-sections\">\n\
          {}\n{}\n{}\n{}\n{}\n{}\n{}\n</div>\n",
-        page_title(ctx, "Analytics", "How the loop is performing - no logs required."),
+        page_title(ctx, "Analytics", "How the automation is performing - no logs required."),
         days_selector(ctx, "", days),
         health_section(ctx, &health_report, &metrics_value),
         outcomes_section(ctx, &metrics_value),
@@ -748,11 +748,11 @@ fn cost_body(ctx: &UiCtx) -> String {
         "\n<section class=\"card\">\n<div class=\"section-header\">{}<h2>{}</h2></div>\n\
          <div class=\"dash-stats-grid\">{rt_tiles}</div>\n</section>\n",
         icon("_SECTION_ICON_COST"),
-        escape(&ctx.t("Loop Runtime Cost"))
+        escape(&ctx.t("Automation Runtime Cost"))
     );
     format!(
         "\n{}\n<div class=\"analytics-days-selector\">{}</div>\n\n<div class=\"analytics-sections\">\n{cost_section}\n{context_section}\n{runtime_section}\n</div>\n",
-        page_title(ctx, "Cost", "What the loop is spending, from both cost sources it tracks."),
+        page_title(ctx, "Cost", "What the automation is spending, from both cost sources it tracks."),
         days_selector(ctx, "view=cost&", days)
     )
 }
@@ -898,7 +898,7 @@ fn budget_body(ctx: &UiCtx) -> String {
             .collect()
     };
     let rollups = [
-        rollup_section(ctx, &ctx.t("By loop"), &ctx.t("Loop"), &by_loop),
+        rollup_section(ctx, &ctx.t("By automation"), &ctx.t("Automation"), &by_loop),
         rollup_section(ctx, &ctx.t("By day"), &ctx.t("Day"), &by_time("day", 14)),
         rollup_section(ctx, &ctx.t("By week"), &ctx.t("Week"), &by_time("week", 8)),
         rollup_section(ctx, &ctx.t("By month"), &ctx.t("Month"), &by_time("month", 6)),
@@ -1022,7 +1022,7 @@ fn gates_body(ctx: &UiCtx) -> String {
             &[("threshold", &threshold.to_string())],
         )
     } else {
-        ctx.t("Only measured while a loop runs in observe mode.")
+        ctx.t("Only measured while an automation runs in observe mode.")
     };
     let retried_label = ctx.t("Retried \u{2192} passed");
     let dependency_detail = ctx.t("A dependency has a known high or critical vulnerability.");
@@ -1191,7 +1191,7 @@ fn gates_body(ctx: &UiCtx) -> String {
         })
         .collect();
     let modes = if modes.is_empty() {
-        format!("<p>{}</p>", escape(&ctx.t("No loop declares verification checks.")))
+        format!("<p>{}</p>", escape(&ctx.t("No automation declares verification checks.")))
     } else {
         format!("<ul class='plain'>{modes}</ul>")
     };
@@ -1229,19 +1229,19 @@ fn gates_body(ctx: &UiCtx) -> String {
         escape(&ctx.t("By project")),
         escape(&ctx.t("The same counts for each project.")),
         escape(&ctx.t("Verification mode")),
-        escape(&ctx.t("Observe: the checks run and are recorded, nothing is blocked. Gate: a failed blocking check sends the fix back and stops the merge request. Set it with verification.mode in the loop's loop.yaml."))
+        escape(&ctx.t("Observe: the checks run and are recorded, nothing is blocked. Gate: a failed blocking check sends the fix back and stops the merge request. Set it with verification.mode in the automation's loop.yaml."))
     )
 }
 
 // --------------------------------------------------------------------- audit
 
 fn audit_body(ctx: &UiCtx) -> String {
-    let heading = page_title(ctx, "Audit", "Loop Ready Score for every loop definition under loops/.");
+    let heading = page_title(ctx, "Audit", "Automation Ready Score for every automation definition under loops/.");
     let paths = loop_yamls(&ctx.state.repo_root.join("loops"));
     if paths.is_empty() {
         return format!(
             "\n{heading}<div class=\"grid\"><section class=\"card\">\n<p>{}</p>\n</section></div>\n",
-            escape(&ctx.t("No loop definitions found under loops/."))
+            escape(&ctx.t("No automation definitions found under loops/."))
         );
     }
     let cards: String = paths
@@ -1281,7 +1281,7 @@ fn audit_body(ctx: &UiCtx) -> String {
                 icon("_SECTION_ICON_AUDIT"),
                 escape(&definition.name),
                 ctx.tf(
-                    "Loop Ready Score: {score}",
+                    "Automation Ready Score: {score}",
                     &[("score", &format!("<strong>{}</strong>", escape(&score_text)))]
                 )
             ))
@@ -1467,7 +1467,7 @@ mod tests {
         let html = gates_page(&[]);
         for needle in [
             "LoopX re-runs the project",
-            "Only measured while a loop runs in observe mode.",
+            "Only measured while an automation runs in observe mode.",
             "Fixes stopped because a blocking check failed.",
             "A second agent reviewed the diff and found a blocker",
             "Found a credential or key in the diff.",

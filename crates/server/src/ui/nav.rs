@@ -229,7 +229,7 @@ mod tests {
         let (_d, state) = sidebar_fixture(None);
         let html = sidebar_html(&state, Lang::En, "overview");
         assert!(
-            html.contains("<a href='/loops' title='All loops'"),
+            html.contains("<a href='/loops' title='All automations'"),
             "{html}"
         );
     }

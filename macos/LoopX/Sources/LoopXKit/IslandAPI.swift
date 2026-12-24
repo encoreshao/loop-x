@@ -17,7 +17,7 @@ public enum IslandAPIError: Error, Equatable, Sendable {
         switch self {
         case .blank: return "Type a message first."
         case .alreadyRunning: return "Already running."
-        case .unknownLoop: return "That loop isn't available."
+        case .unknownLoop: return "That automation isn't available."
         case .forbidden: return "The backend refused the token. Reconnecting may help."
         case .expired(let m): return m.isEmpty ? "This action expired or was already handled." : m
         case .server(let c): return "Backend error (HTTP \(c))."

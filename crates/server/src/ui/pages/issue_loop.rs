@@ -450,7 +450,7 @@ fn status_card(ctx: &UiCtx, status: &Value, activity: &Option<Activity>, csrf: &
         stop_action_html(
             ctx,
             "/gitlab/stop",
-            &ctx.t("Stop the running issue loop? The in-progress issue's work will be abandoned."),
+            &ctx.t("Stop the running issue automation? The in-progress issue's work will be abandoned."),
             csrf,
         )
     } else if !read_json_or_empty(&projects_path(ctx))
@@ -941,9 +941,9 @@ fn worktrees_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
         flash_html(flash, flash_ok),
         wt_snippet_card(ctx),
         esc_t(ctx, "Worktrees"),
-        esc_t(ctx, "The branches the loop started for issues, with their worktrees. Each loop run removes the clean ones whose issue is closed or merged. Removing one deletes the worktree folder and the local branch."),
+        esc_t(ctx, "The branches the automation started for issues, with their worktrees. Each automation run removes the clean ones whose issue is closed or merged. Removing one deletes the worktree folder and the local branch."),
         esc_t(ctx, "Merge request worktrees"),
-        esc_t(ctx, "Worktrees Fix now made to work on a merge request's branch. Each loop run removes the clean ones whose merge request is merged or closed."),
+        esc_t(ctx, "Worktrees Fix now made to work on a merge request's branch. Each automation run removes the clean ones whose merge request is merged or closed."),
     )
 }
 
@@ -1163,7 +1163,7 @@ fn remove_worktree(ctx: &UiCtx) -> UiResponse {
         .and_then(Value::as_str)
         == Some("running")
     {
-        (false, ctx.t("The issue loop is running - wait for it to finish or stop it before removing a worktree"))
+        (false, ctx.t("The issue automation is running - wait for it to finish or stop it before removing a worktree"))
     } else if let Some((_, local_path)) = tracked_checkouts(ctx).into_iter().find(|(a, _)| a == alias) {
         match worktree::remove_issue_branch(&local_path, &iid) {
             Ok(branch) => (
@@ -1457,7 +1457,7 @@ fn tracking_all_html(ctx: &UiCtx, groups: &[(String, Vec<&Value>)]) -> String {
 fn issue_run_html(ctx: &UiCtx, alias: &str, issue_iid: &Value) -> String {
     let safe_alias = pyfmt::quote(alias, "");
     let iid = pydumps::py_str(issue_iid);
-    let label = pyfmt::escape(&ctx.tf("Run the issue loop on #{iid} now", &[("iid", &iid)]));
+    let label = pyfmt::escape(&ctx.tf("Run the issue automation on #{iid} now", &[("iid", &iid)]));
     format!(
         "<form method='post' action='/gitlab/issues/{safe_alias}/{iid}/run' class='daemon-action-form issue-run-now'>{}<button type='submit' class='btn btn-tonal' aria-label='{label}' title='{label}'><svg class='icon' aria-hidden='true'><use href='#i-bolt'/></svg> {}</button></form>",
         ctx.csrf_input(),
@@ -1839,7 +1839,7 @@ fn instructions_form(ctx: &UiCtx, alias: &str, project: &Value, csrf: &str) -> S
         loopx_core::prompt::MAX_PROJECT_INSTRUCTIONS,
         esc_t(ctx, "Conventions, style, areas to avoid or extra checks for this project"),
         pyfmt::escape(&text(project, "custom_instructions")),
-        esc_t(ctx, "Guidance only: they never override the loop's safety rules."),
+        esc_t(ctx, "Guidance only: they never override the automation's safety rules."),
         esc_t(ctx, "Save instructions"),
     )
 }
@@ -2268,7 +2268,7 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
         "\n<form method='post' action='/settings/loop-config' class='stack-form'>\n{csrf}\n{}\n{}\n{}\n<div><button type='submit' class='btn btn-neutral'>{}</button></div>\n</form>\n",
         field(
             "Worktree folder",
-            "Where the loop makes a worktree for each issue it works on.",
+            "Where the automation makes a worktree for each issue it works on.",
             format!(
                 "<input type='text' name='worktree_root' value='{}' placeholder='/absolute/path/to/worktrees'>",
                 pyfmt::escape(&text(&loop_config, "worktree_root"))
@@ -2276,7 +2276,7 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
         ),
         field(
             "GitLab username",
-            "Whose assigned GitLab issues the loop works. Projects on other sources use the account's own login.",
+            "Whose assigned GitLab issues the automation works. Projects on other sources use the account's own login.",
             format!(
                 "<input type='text' name='assignee_username' value='{}' placeholder='{}'>",
                 pyfmt::escape(&text(&loop_config, "assignee_username")),
@@ -2360,7 +2360,7 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
             &ctx.tf("{provider} projects", &[("provider", Provider::Gitlab.label())]),
             format!(
                 "<p class='subtitle'>{}</p>{projects_html}{add_project_form}",
-                pyfmt::escape_text(&t("Turn on Track to let the issue loop work on a project. Leave the local checkout and target branch empty to track issues only: the loop reads, analyzes and replies, but never changes code. Give both to let it fix issues too; the agent works out each project's install, lint and test commands itself and logs what it used."))
+                pyfmt::escape_text(&t("Turn on Track to let the issue automation work on a project. Leave the local checkout and target branch empty to track issues only: the automation reads, analyzes and replies, but never changes code. Give both to let it fix issues too; the agent works out each project's install, lint and test commands itself and logs what it used."))
             )
         ),
         card(
@@ -2379,7 +2379,7 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
     let all_panel = format!(
         "{}{}",
         card(&t("All projects"), all_projects_table(ctx, projects, tracked, &csrf)),
-        card(&t("Loop settings"), loop_settings_form)
+        card(&t("Automation settings"), loop_settings_form)
     );
     let active = active_source(ctx);
     let mut panels: Vec<(String, String, usize)> = vec![
@@ -2557,7 +2557,7 @@ fn all_projects_table(ctx: &UiCtx, aliases: &Value, tracked: &Map<String, Value>
         .collect();
     let intro = format!(
         "<p class='subtitle'>{}</p>",
-        pyfmt::escape_text(&ctx.t("Every project the issue loop can work on, from every source. Add projects and change their settings on each source's tab."))
+        pyfmt::escape_text(&ctx.t("Every project the issue automation can work on, from every source. Add projects and change their settings on each source's tab."))
     );
     if rows.is_empty() {
         return format!("{intro}<p>{}</p>", et("No projects yet. Add one on a source's tab."));
@@ -3317,7 +3317,7 @@ fn connected_section(ctx: &UiCtx, tracked: &Map<String, Value>, csrf: &str, prov
     };
     format!(
         "<p class='subtitle'>{}{manage}</p>{list}{form}",
-        pyfmt::escape_text(&ctx.t("Projects on a connected account, such as GitHub. The loop works the issues assigned to you there and opens pull requests, the same way it works GitLab issues. The login defaults to the account's own; leave the checkout and target branch empty to track issues only."))
+        pyfmt::escape_text(&ctx.t("Projects on a connected account, such as GitHub. The automation works the issues assigned to you there and opens pull requests, the same way it works GitLab issues. The login defaults to the account's own; leave the checkout and target branch empty to track issues only."))
     )
 }
 

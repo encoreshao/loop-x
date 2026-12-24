@@ -82,7 +82,7 @@ pub fn hubs() -> Vec<Hub> {
             "Runs",
             "_SECTION_ICON_LOOP_RUNS",
             vec![
-                v("loop-runs", "Loop Runs"),
+                v("loop-runs", "Automation Runs"),
                 v("history", "Run History"),
                 v("logs", "Logs").refreshing(),
             ],

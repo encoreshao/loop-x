@@ -80,7 +80,7 @@ fn gitlab_status(ctx: &UiCtx, csrf: &str) -> LoopStatus {
             stop_action_html(
                 ctx,
                 "/gitlab/stop",
-                &ctx.t("Stop the running issue loop? The in-progress issue's work will be abandoned."),
+                &ctx.t("Stop the running issue automation? The in-progress issue's work will be abandoned."),
                 csrf,
             ),
         )
@@ -139,7 +139,7 @@ fn topic_status(ctx: &UiCtx, csrf: &str) -> LoopStatus {
             stop_action_html(
                 ctx,
                 "/topic-monitor/stop",
-                &ctx.t("Stop the running topic loop? The in-progress topic's work will be abandoned."),
+                &ctx.t("Stop the running topic automation? The in-progress topic's work will be abandoned."),
                 csrf,
             ),
         )
@@ -273,7 +273,7 @@ fn event_label(ctx: &UiCtx, ev: &Value) -> Option<String> {
             &data,
         ),
         "issue.deferred" => with_cli_said(ctx.t("Paused: the AI CLI hit its usage limit"), &data),
-        "loop.failed" => ctx.t("Loop failed"),
+        "loop.failed" => ctx.t("Automation failed"),
         _ => return None,
     })
 }
@@ -327,7 +327,7 @@ fn feed_html(ctx: &UiCtx, events: &[(Value, String)]) -> String {
     if events.is_empty() {
         return format!(
             "<p class='activity-feed-empty'>{}</p>",
-            pyfmt::escape(&ctx.t("No loop activity recorded yet today."))
+            pyfmt::escape(&ctx.t("No automation activity recorded yet today."))
         );
     }
     let now = ctx.state.now();
@@ -369,7 +369,7 @@ fn feed_html(ctx: &UiCtx, events: &[(Value, String)]) -> String {
 }
 
 /// The "Latest progress" card: the first running loop's progress line and its
-/// Stop button, or "All loops idle"; then the newest ledger steps; then today's
+/// Stop button, or "All automations idle"; then the newest ledger steps; then today's
 /// log tail while the GitLab loop runs.
 fn now_card_html(ctx: &UiCtx, loops: &[LoopStatus], log_tail: Option<&str>) -> String {
     let events = recent_events(ctx);
@@ -406,7 +406,7 @@ fn now_card_html(ctx: &UiCtx, loops: &[LoopStatus], log_tail: Option<&str>) -> S
             (
                 format!(
                     "<span class='pill pill-lg {class}'>{icon}{}</span>",
-                    pyfmt::escape(&ctx.t("All loops idle"))
+                    pyfmt::escape(&ctx.t("All automations idle"))
                 ),
                 meta,
                 String::new(),
@@ -555,7 +555,7 @@ mod tests {
             ),
         );
         let (now, _) = render(&state);
-        assert!(now.contains("All loops idle"), "{now}");
+        assert!(now.contains("All automations idle"), "{now}");
         assert!(now.contains("Last activity 2h ago"), "{now}");
         assert!(now.contains("Fix done, merge request opened"), "{now}");
         assert!(now.contains("href='https://gitlab.example.com/a/b/-/merge_requests/9'"), "{now}");
@@ -610,7 +610,7 @@ mod tests {
     fn an_empty_ledger_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let (now, _) = render(&state(dir.path()));
-        assert!(now.contains("No loop activity recorded yet today."), "{now}");
+        assert!(now.contains("No automation activity recorded yet today."), "{now}");
     }
 
     #[test]

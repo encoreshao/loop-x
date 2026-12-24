@@ -74,7 +74,7 @@ pub const RECOMMENDED: [Recommended; 10] = [
         name: "ponytail",
         marketplace: "ponytail",
         repo: "DietrichGebert/ponytail",
-        description: "Smallest complete change, then a quality review: the issue loop's coding agent uses it on every fix once installed.",
+        description: "Smallest complete change, then a quality review: the issue automation's coding agent uses it on every fix once installed.",
     },
     Recommended {
         name: "skill-creator",

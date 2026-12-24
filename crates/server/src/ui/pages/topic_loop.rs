@@ -65,7 +65,7 @@ fn live_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
         stop_action_html(
             ctx,
             "/topic-monitor/stop",
-            &ctx.t("Stop the running topic loop? The in-progress topic's work will be abandoned."),
+            &ctx.t("Stop the running topic automation? The in-progress topic's work will be abandoned."),
             &ctx.csrf_input(),
         )
     } else if topics.is_empty() {

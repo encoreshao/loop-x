@@ -629,8 +629,8 @@ pub fn history_fragment(state: &UiState, lang: Lang, active: Option<&str>) -> St
 
 /// (icon, label, hint, prompt) - the rows of the composer's "+" menu.
 const SUGGESTIONS: [(&str, &str, &str, &str); 6] = [
-    ("monitoring", "Loop status", "See what the loop is doing", "What is the loop doing right now?"),
-    ("history", "Latest run", "Summarize the last issue run", "Summarize the latest issue loop run."),
+    ("monitoring", "Automation status", "See what the automation is doing", "What is the automation doing right now?"),
+    ("history", "Latest run", "Summarize the last issue run", "Summarize the latest issue automation run."),
     ("bolt", "Run an issue", "Paste a GitLab or GitHub link", "Run this issue now (GitLab or GitHub link): "),
     (
         "email",
@@ -739,7 +739,7 @@ fn overview_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool, session: Opti
 
     let mut announce = i18n::t(
         lang,
-        "Issue loop: {state}",
+        "Issue automation: {state}",
         &[("state", &badge::state_label(lang, &status))],
     );
     if let Some(updated) = status.get("updated_at").filter(|v| loopx_core::loops_config::py_truthy(v)) {
@@ -915,7 +915,7 @@ fn activity_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
         .var(
             "activity_subtitle",
             pyfmt::escape_with(
-                &t(lang, "The latest progress first, then where every loop stands, then the most recent reports."),
+                &t(lang, "The latest progress first, then where every automation stands, then the most recent reports."),
                 false,
             ),
         )

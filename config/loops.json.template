@@ -72,7 +72,7 @@
     "name": "mr-autofix-loop",
     "label": "Pipeline Auto-fix",
     "entry_point": "bin.mr_autofix",
-    "description": "When Pipeline Doctor finds a test or lint failure on a merge request the issue loop opened, starts one Fix now run on it; anything more goes to Needs you.",
+    "description": "When Pipeline Doctor finds a test or lint failure on a merge request the issue automation opened, starts one Fix now run on it; anything more goes to Needs you.",
     "enabled": false,
     "timeout_seconds": 2700,
     "log_suffix": "-mr-autofix-loop",

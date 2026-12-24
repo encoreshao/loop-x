@@ -8,7 +8,7 @@
 use super::i18n::{self, Lang};
 use super::routes::UiCtx;
 use super::template::{Scope, Template};
-use super::{assets, badge, consts, csrf, icons, nav, pyfmt, update};
+use super::{assets, badge, consts, csrf, icons, nav, pyfmt, search, update};
 use serde_json::{json, Value};
 
 /// The auto-refresh switches of `_render_shell(refresh=, refresh_note=, lazy_refresh=)`.
@@ -336,7 +336,8 @@ pub fn render_shell(
     let office_label = escaped_t(lang, "Switch to Office");
     let agents_pill_html = super::pages::queue::pill_html(ctx);
     let ai_trigger_html = format!(
-        "{}<a class='topbar-icon' href='/office' aria-label='{office_label}' title='{office_label}'>{}</a>{}",
+        "{}{}<a class='topbar-icon' href='/office' aria-label='{office_label}' title='{office_label}'>{}</a>{}",
+        search::trigger_html(lang),
         super::pages::needs_you::bell_html(ctx),
         icons::icon(super::components::ICON_OFFICE),
         render("shell_ai_trigger", &scope)
@@ -380,6 +381,7 @@ pub fn render_shell(
         .var("ai_trigger_html", ai_trigger_html)
         .var("ai_cli_badge_html", ai_cli_badge_html)
         .var("refresh_html", refresh_html)
+        .var("search_dialog_html", search::dialog_html(state, lang))
         .var("lang_switch_html", lang_switch_html(lang))
         .var("refresh_schedule_script", refresh_schedule_script)
         .var("refresh_note_script", refresh_note_script)

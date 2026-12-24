@@ -233,7 +233,7 @@ pub fn check(env: &Env) -> Value {
     }
     if scheduler["state"] != "ok" {
         steps.push(
-            "The scheduler is not ticking, so no loop runs on its schedule: open the LoopX app and turn on \"Run scheduled loops while LoopX is open\". `loopx scheduler status` shows the details.".into(),
+            "The scheduler is not ticking, so no loop runs on its schedule: open the LoopX app and turn on \"Run scheduled automations while LoopX is open\". `loopx scheduler status` shows the details.".into(),
         );
     }
 

@@ -1,7 +1,7 @@
 
 <div class="page-title">
 <h1>⟦html.escape(_t('Projects'))⟧</h1>
-<p class="subtitle">⟦html.escape(_t('Every project the issue loop works on. Each source has its own tab with its projects and its connection settings.'))⟧</p>
+<p class="subtitle">⟦html.escape(_t('Every project the issue automation works on. Each source has its own tab with its projects and its connection settings.'))⟧</p>
 </div>
 
 ⟦flash_html⟧

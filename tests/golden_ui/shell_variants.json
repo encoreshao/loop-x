@@ -10,6 +10,6 @@
     {"id": "connectors", "title": "Connectors · LoopX Engineering", "active_page": "connectors", "status": {"state": "idle"}, "body": ""},
     {"id": "settings", "title": "Settings · LoopX Engineering", "active_page": "settings", "status": {"state": "weird_state"}, "body": ""},
     {"id": "generic-loop", "title": "RSS Watch · LoopX Engineering", "active_page": "loop:rss-watch-loop", "status": {"state": "idle"}, "body": ""},
-    {"id": "no-sep-title", "title": "Loops", "active_page": "loops", "status": {"state": "idle"}, "body": ""}
+    {"id": "no-sep-title", "title": "Automations", "active_page": "loops", "status": {"state": "idle"}, "body": ""}
   ]
 }

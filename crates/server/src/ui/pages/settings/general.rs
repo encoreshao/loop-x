@@ -130,7 +130,7 @@ fn notifications_panel(ctx: &UiCtx, csrf: &str) -> String {
         })
         .collect();
     let subtitle = ctx.tf(
-        "Compose a Slack Block Kit template, optionally bind it to a real loop alert, and preview the JSON that will be sent. \
+        "Compose a Slack Block Kit template, optionally bind it to a real automation alert, and preview the JSON that will be sent. \
 {token} in any text field is replaced with the real alert text when a bound template fires. \
 Templates marked \"(default)\" ship with the app - pick one, preview or send a test message freely, \
 and Save to make it your own (Delete is disabled until then).",
@@ -177,7 +177,7 @@ fn message_template_html(ctx: &UiCtx, csrf: &str, slack: &Value) -> String {
 <form method='post' action='/notifications/message-template/test' class='daemon-action-form'>\n{csrf}\n\
 <button type='submit' class='btn btn-neutral'>{sample}</button>\n</form>\n</div>",
         heading = pyfmt::escape(&ctx.t("Message template")),
-        subtitle = pyfmt::escape(&ctx.t("How each loop's end-of-run report looks in Slack.")),
+        subtitle = pyfmt::escape(&ctx.t("How each automation's end-of-run report looks in Slack.")),
         select = custom_select("message_template", &options, Some(current.id()), None),
         save = pyfmt::escape(&ctx.t("Save")),
         sample = pyfmt::escape(&ctx.t("Send a sample report")),
@@ -337,7 +337,7 @@ fn acp_agent_form(ctx: &UiCtx, csrf: &str, command: &[String]) -> String {
 <input type='text' name='command' value='{}' placeholder='npx @agentclientprotocol/claude-agent-acp' aria-label='{}' spellcheck='false' autocomplete='off'>\
 <button type='submit' class='btn btn-neutral'>{}</button></form>",
         pyfmt::escape(&ctx.t("ACP agent")),
-        pyfmt::escape(&ctx.t("The command that starts an agent speaking the Agent Client Protocol. Loop runs start it in the run's folder and send it one prompt. Chat, Inbox Triage and plugins stay on Claude Code. Leave it empty to remove it.")),
+        pyfmt::escape(&ctx.t("The command that starts an agent speaking the Agent Client Protocol. Automation runs start it in the run's folder and send it one prompt. Chat, Inbox Triage and plugins stay on Claude Code. Leave it empty to remove it.")),
         pyfmt::escape(&command.join(" ")),
         pyfmt::escape(&ctx.t("ACP agent command")),
         pyfmt::escape(&ctx.t("Save")),
@@ -535,7 +535,7 @@ fn claude_accounts_card(ctx: &UiCtx, csrf: &str) -> String {
 <button type='submit' class='btn btn-neutral'>{add}</button></form></section>",
         icon = consts::ds("_SECTION_ICON_AI_CLI"),
         title = pyfmt::escape(&ctx.t("Claude accounts")),
-        subtitle = pyfmt::escape(&ctx.t("When a run reaches its usage limit, continue it on another signed-in account instead of pausing, with a short note about where it stopped. A loop pinned to its own account never switches. Add each other account by the config folder you signed it in with (its CLAUDE_CONFIG_DIR); the folder needs a .credentials.json so its usage can be read.")),
+        subtitle = pyfmt::escape(&ctx.t("When a run reaches its usage limit, continue it on another signed-in account instead of pausing, with a short note about where it stopped. An automation pinned to its own account never switches. Add each other account by the config folder you signed it in with (its CLAUDE_CONFIG_DIR); the folder needs a .credentials.json so its usage can be read.")),
         start_label = pyfmt::escape(&ctx.t("Runs start on")),
         start_select = custom_select("primary_account", &start_options, primary.as_deref(), Some(&ctx.t("Default"))),
         switch_label = pyfmt::escape(&ctx.t("Switch accounts automatically")),
@@ -586,7 +586,7 @@ fn usage_pause_form(ctx: &UiCtx, csrf: &str, current: &str) -> String {
 <form method='post' action='/ai-cli/usage-pause' class='daemon-action-form single-field'>{csrf}{select}\
 <button type='submit' class='btn btn-neutral'>{}</button></form>",
         pyfmt::escape(&ctx.t("Subscription usage")),
-        pyfmt::escape(&ctx.t("Pause scheduled runs while your Claude or Codex subscription's usage is above this, and resume after it resets, so loops never use up the quota you need. A usage-limit error from any CLI also pauses them for an hour. Run now always runs.")),
+        pyfmt::escape(&ctx.t("Pause scheduled runs while your Claude or Codex subscription's usage is above this, and resume after it resets, so automations never use up the quota you need. A usage-limit error from any CLI also pauses them for an hour. Run now always runs.")),
         pyfmt::escape(&ctx.t("Save")),
     )
 }
@@ -660,9 +660,9 @@ fn concurrency_form(ctx: &UiCtx, csrf: &str) -> String {
 <button type='submit' class='btn btn-neutral'>{}</button></form>",
         pyfmt::escape(&ctx.t("Running at once")),
         pyfmt::escape(&ctx.t("How many agents may work side by side. The same issue or topic never runs twice at once, and issues of a project without worktrees always take turns. 1 runs them one by one.")),
-        field("max_parallel_issues", ctx.t("Issue loop"), limits.issues),
+        field("max_parallel_issues", ctx.t("Issue automation"), limits.issues),
         field("max_parallel_topics", ctx.t("Topics"), limits.topics),
-        field("max_parallel_loops", ctx.t("Loops"), limits.loops),
+        field("max_parallel_loops", ctx.t("Automations"), limits.loops),
         pyfmt::escape(&ctx.t("Save")),
     )
 }
@@ -783,9 +783,9 @@ fn appearance_panel(ctx: &UiCtx) -> String {
 fn instructions_panel(ctx: &UiCtx, csrf: &str, current_cli: &str) -> String {
     let text = store::read_custom_instructions(&ctx.state.home_dir.join("instructions.md"));
     let subtitle = ctx.tf(
-        "Include specific instructions in {cli}'s system prompt whenever the loop runs. \
+        "Include specific instructions in {cli}'s system prompt whenever the automation runs. \
 Saved to {path} - read at the start of every run, on top of everything already in {spec}. \
-For one loop only, add a file under {per_loop} (gitlab-issue.md, topic-monitor.md or inbox-triage.md).",
+For one automation only, add a file under {per_loop} (gitlab-issue.md, topic-monitor.md or inbox-triage.md).",
         &[
             ("cli", &pyfmt::escape(&ai_cli::display_name(current_cli))),
             ("path", "<code>~/.loopx/instructions.md</code>"),
@@ -834,7 +834,7 @@ fn learned_preferences_card(ctx: &UiCtx, csrf: &str) -> String {
 <p class='section-subtitle'>{}</p>{list}</section>",
         pyfmt::escape(&ctx.t("Learned preferences")),
         ctx.tf(
-            "Once a week LoopX reads your review notes and proposes lasting preferences under Needs you. The ones you accept are kept in {path} with your projects and a record of past runs, and the loops read it with your instructions.",
+            "Once a week LoopX reads your review notes and proposes lasting preferences under Needs you. The ones you accept are kept in {path} with your projects and a record of past runs, and the automations read it with your instructions.",
             &[("path", "<code>~/.loopx/you/you.md</code>")]
         ),
     )
@@ -1010,7 +1010,7 @@ mod tests {
             .unwrap_or_else(|| panic!("no visible gemini warning: {html}"));
         let shown = &html[start..start + html[start..].find("</div>").unwrap()];
         assert!(shown.contains("full tool access"), "{shown}");
-        for feature in ["Issue loop", "Topic Monitor", "Inbox Triage", "Dashboard chat"] {
+        for feature in ["Issue automation", "Topic Monitor", "Inbox Triage", "Dashboard chat"] {
             assert!(shown.contains(feature), "{feature}: {shown}");
         }
         // The other unrestricted CLIs' warnings are present but hidden, for the

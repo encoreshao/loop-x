@@ -4,7 +4,7 @@ import Testing
 @Suite struct IslandStartsTests {
     @Test func offersTheThreeBuiltInLoops() {
         #expect(IslandStarts.all.map(\.loop) == ["topic-loop", "issue-loop", "inbox-triage-loop"])
-        #expect(IslandStarts.all.map(\.title) == ["Run Topic Monitor", "Run issue loop", "Triage inbox"])
+        #expect(IslandStarts.all.map(\.title) == ["Run Topic Monitor", "Run issue automation", "Triage inbox"])
     }
 
     @Test func runningLoopsAreNotOffered() {

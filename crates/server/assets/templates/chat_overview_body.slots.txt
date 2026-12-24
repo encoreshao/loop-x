@@ -19,11 +19,11 @@ html.escape(_t('File preview'))
 html.escape(_t('Files in this chat'))
 html.escape(_t('Close preview'))
 session_input
-html.escape(_t('Ask the loop anything, or paste a GitLab or GitHub issue link'))
-html.escape(_t('Message the loop'))
+html.escape(_t('Ask the automation anything, or paste a GitLab or GitHub issue link'))
+html.escape(_t('Message the automation'))
 suggestions_html
 model_picker_html
 html.escape(_t('Send'))
-html.escape(_t('Loop activity'))
+html.escape(_t('Automation activity'))
 html.escape(_t('Live GitLab'))
 _overview_live_links_html()

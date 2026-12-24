@@ -1,7 +1,7 @@
 
 <section class="card">
 <div class="section-header">⟦_SECTION_ICON_SLACK⟧<h2>Slack</h2></div>
-<p class="section-subtitle">⟦html.escape(_t('View and manage where this loop sends run notifications. Slack is currently the only channel.'))⟧</p>
+<p class="section-subtitle">⟦html.escape(_t('View and manage where this automation sends run notifications. Slack is currently the only channel.'))⟧</p>
 <p><strong>⟦html.escape(_t('Default webhook:'))⟧</strong> ⟦webhook_display⟧</p>
 <form method='post' action='/notifications/webhook' class='daemon-action-form single-field'>
 ⟦csrf_input⟧

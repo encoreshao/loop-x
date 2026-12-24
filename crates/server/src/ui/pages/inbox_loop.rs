@@ -813,7 +813,7 @@ fn setup_body(ctx: &UiCtx, config: &Value, requested_tab: Option<&str>) -> Strin
     format!(
         "<div class='page-title'><h1>{}</h1><p class='subtitle'>{}</p></div><div data-tabs><div class='tab-list' role='tablist'>{tab_buttons}</div>{tab_panels}</div>",
         e(&ctx.t("Inbox Setup")),
-        e(&ctx.t("Connect a Gmail or Outlook inbox for the loop to triage. Nothing is ever sent, archived, or deleted automatically.")),
+        e(&ctx.t("Connect a Gmail or Outlook inbox for the automation to triage. Nothing is ever sent, archived, or deleted automatically.")),
     )
 }
 

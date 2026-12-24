@@ -2917,7 +2917,7 @@ printf '{{"tool": "gitlab.comment", "args": {{"body": "hi"}}, "session": "%s", "
     fn the_codex_chat_warning_says_settings_actions_are_unavailable() {
         let rec = ChatJobRecord::for_cli("codex");
         let w = rec.warning.unwrap();
-        assert!(w.contains("enabling or disabling loops"), "{w}");
+        assert!(w.contains("enabling or disabling automations"), "{w}");
         assert!(w.contains("Settings"), "{w}");
     }
 

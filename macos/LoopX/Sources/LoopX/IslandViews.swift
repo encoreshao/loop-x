@@ -87,7 +87,7 @@ struct HomeView: View {
         let tasks = model.notch.tasks
         VStack(alignment: .leading, spacing: 6) {
             if tasks.isEmpty {
-                Text("No loops or topics have run yet.").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                Text("No automations or topics have run yet.").font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
             }
             ForEach(tasks) { t in
                 Button { island.open(t.id) } label: { card(t) }.buttonStyle(.plain)

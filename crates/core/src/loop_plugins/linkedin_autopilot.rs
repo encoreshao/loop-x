@@ -48,9 +48,9 @@ pub const PROBLEMS: [(&str, &str); 8] = [
     ("browser_unavailable", "Google Chrome was not found - see the Connectors page"),
     ("not_connected", "LinkedIn is not connected - press Connect LinkedIn on the Connectors page"),
     ("page_timeout", "LinkedIn did not respond or render within 10 minutes - the run was stopped, try again later"),
-    ("page_changed", "LinkedIn's page layout was not recognised - no feed posts found, the loop may need an update"),
-    ("schedule_outside_hours", "The loop's schedule hour is outside its active hours - change one of them on the loop's page"),
-    ("error", "LinkedIn could not be read - check the loop log"),
+    ("page_changed", "LinkedIn's page layout was not recognised - no feed posts found, the automation may need an update"),
+    ("schedule_outside_hours", "The automation's schedule hour is outside its active hours - change one of them on the automation's page"),
+    ("error", "LinkedIn could not be read - check the automation log"),
 ];
 
 fn problem_text(key: &str) -> &'static str {
@@ -64,12 +64,12 @@ pub static SETTINGS_FIELDS: [Field; 5] = [
         .optional()
         .default("no")
         .options(&["no", "yes"])
-        .help("Off opens a visible Chrome window while the loop runs (looks most like a real user). On is invisible but easier for LinkedIn to detect."),
+        .help("Off opens a visible Chrome window while the automation runs (looks most like a real user). On is invisible but easier for LinkedIn to detect."),
     Field::new("active_hours", "Active hours")
         .optional()
         .default("9-21")
         .placeholder("9-21")
-        .help("Hours (24h clock) in which the loop may browse, e.g. 9-21"),
+        .help("Hours (24h clock) in which the automation may browse, e.g. 9-21"),
     Field::new("people_query", "People search")
         .optional()
         .default(DEFAULT_PEOPLE_QUERY)
@@ -83,7 +83,7 @@ pub static SETTINGS_FIELDS: [Field; 5] = [
     Field::new("topics", "Topics you care about")
         .kind("textarea")
         .optional()
-        .help("Comma-separated topics the loop looks for")
+        .help("Comma-separated topics the automation looks for")
         .placeholder("Rails, AI coding agents, hiring"),
 ];
 
@@ -910,7 +910,7 @@ impl LoopPlugin for LinkedInAutopilot {
                     let text = if problem {
                         o.summary.as_str()
                     } else {
-                        "the run failed - check the loop log"
+                        "the run failed - check the automation log"
                     };
                     lines.extend([String::new(), SEPARATOR.to_string()]);
                     lines.push(format!(":warning: LinkedIn needs attention: {text}"));
@@ -1746,7 +1746,9 @@ mod tests {
         let (p, _) = plugin(d.path(), &world());
         let crashed = Outcome::new("k", Status::Failed, "TypeError: secret");
         let text = p.digest(&[crashed], &ctx()).unwrap();
-        assert!(text.contains("LinkedIn needs attention: the run failed - check the loop log"));
+        assert!(
+            text.contains("LinkedIn needs attention: the run failed - check the automation log")
+        );
         assert!(!text.contains("secret"));
     }
 

@@ -6,7 +6,7 @@
 
 <div class="grid">
 <section class="card">
-<div class="section-header">⟦_SECTION_ICON_HISTORY⟧<h2>⟦html.escape(_t('Issue Loop'))⟧</h2>⟦gitlab_clear⟧</div>
+<div class="section-header">⟦_SECTION_ICON_HISTORY⟧<h2>⟦html.escape(_t('Issue Automation'))⟧</h2>⟦gitlab_clear⟧</div>
 ⟦gitlab_items⟧
 </section>
 </div>

@@ -34,8 +34,8 @@ public enum DashboardMenu {
     public static let home = Entry("Dashboard", "/", Shortcut("0"))
 
     public static let sections: [Section] = [
-        Section(title: "Loops", entries: [
-            Entry("All Loops", "/loops", Shortcut("1", [.command])),
+        Section(title: "Automations", entries: [
+            Entry("All Automations", "/loops", Shortcut("1", [.command])),
             Entry("Issues", "/loops/issue-loop", Shortcut("2", [.command])),
             Entry("Topic Monitor", "/loops/topic-loop", Shortcut("3", [.command])),
             Entry("Inbox Triage", "/loops/inbox-triage-loop", Shortcut("4", [.command])),
@@ -66,18 +66,18 @@ public enum DashboardMenu {
         ]),
     ]
 
-    /// The sections with the Loops section built like the sidebar: All Loops (⌘1), then `sidebar` (⌘2...⌘9 for the
+    /// The sections with the Automations section built like the sidebar: All Automations (⌘1), then `sidebar` (⌘2...⌘9 for the
     /// first eight, the rest without a shortcut). An older backend sends no `sidebar`: the enabled loops are listed
     /// instead, and with neither the built-in loops stay.
     public static func sections(enabled: [LoopRef], sidebar: [LoopRef]? = nil) -> [Section] {
         let listed: [LoopRef]
         if let sidebar { listed = sidebar } else if !enabled.isEmpty { listed = enabled } else { return sections }
-        var entries = [Entry("All Loops", "/loops", Shortcut("1"))]
+        var entries = [Entry("All Automations", "/loops", Shortcut("1"))]
         for (i, l) in listed.enumerated() {
             let key = i < 8 ? String(i + 2) : ""
             entries.append(Entry(l.label, "/loops/\(l.name)", Shortcut(key)))
         }
-        return sections.map { $0.title == "Loops" ? Section(title: "Loops", entries: entries) : $0 }
+        return sections.map { $0.title == "Automations" ? Section(title: "Automations", entries: entries) : $0 }
     }
 
     /// External links shown in the app's menus; they open in the default browser.

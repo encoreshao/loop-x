@@ -12,7 +12,7 @@
 ⟦daemons_html⟧
 </section>
 <section class="card">
-<div class="section-header">⟦_SECTION_ICON_DAEMONS⟧<h2>⟦html.escape(_t('Registered Loops'))⟧</h2></div>
+<div class="section-header">⟦_SECTION_ICON_DAEMONS⟧<h2>⟦html.escape(_t('Registered Automations'))⟧</h2></div>
 <p class="subtitle">⟦registered_loops_subtitle⟧</p>
 ⟦registered_loops_html⟧
 </section>

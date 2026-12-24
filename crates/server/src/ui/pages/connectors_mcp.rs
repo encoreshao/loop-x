@@ -268,7 +268,7 @@ fn server_card(
                 .collect();
             ctx.tf("Used by {loops}", &[("loops", &names.join(", "))])
         }
-        None => ctx.t("Not used by any loop"),
+        None => ctx.t("Not used by any automation"),
     };
     rows.push(format!("<p class='mcp-hint'>{}</p>", h(&used)));
     let test = action_form(
@@ -330,7 +330,7 @@ pub fn body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     if servers.is_empty() && error_html.is_empty() {
         cards.push(format!(
             "<div class='card'><p class='section-subtitle'>{}</p></div>",
-            h(&ctx.t("No MCP servers yet. Servers are listed in ~/.loopx/mcp.json; loops opt in with mcp_servers in loop.yaml."))
+            h(&ctx.t("No MCP servers yet. Servers are listed in ~/.loopx/mcp.json; automations opt in with mcp_servers in loop.yaml."))
         ));
     }
     if !servers.contains_key("playwright") {
@@ -339,7 +339,7 @@ pub fn body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     format!(
         "{}{error_html}<p class='section-subtitle'>{}</p><div class='grid connector-accounts'>{}</div>",
         flash_html(flash, flash_ok),
-        h(&ctx.t("Tools a loop's Claude runs can use. Only the servers a loop declares attach, and only to that run.")),
+        h(&ctx.t("Tools an automation's Claude runs can use. Only the servers an automation declares attach, and only to that run.")),
         cards.join("")
     )
 }
@@ -617,7 +617,7 @@ mod tests {
         let html = t.page();
         let issue = loopx_core::loops_config::display_name("gitlab-issue-loop");
         assert!(html.contains(&format!("Used by {issue}, Fix now")), "{html}");
-        assert!(html.contains("Not used by any loop"), "{html}");
+        assert!(html.contains("Not used by any automation"), "{html}");
     }
 
     #[test]

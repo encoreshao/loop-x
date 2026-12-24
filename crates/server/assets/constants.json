@@ -251,7 +251,7 @@
    [
     "loops",
     "/loops",
-    "All loops",
+    "All automations",
     "<svg class='icon' aria-hidden='true'><use href='#i-workflow'/></svg>"
    ],
    [
@@ -305,7 +305,7 @@
     ]
    ],
    [
-    "Loops",
+    "Automations",
     [
      "loops"
     ]
@@ -354,14 +354,14 @@
   ],
   "_AI_PROMPT_STATUS": [
    "monitoring",
-   "Loop status",
-   "What is the loop doing right now?",
+   "Automation status",
+   "What is the automation doing right now?",
    true
   ],
   "_AI_PROMPT_LATEST": [
    "history",
    "Latest run",
-   "Summarize the latest issue loop run.",
+   "Summarize the latest issue automation run.",
    true
   ],
   "_AI_PROMPT_ERRORS": [
@@ -391,13 +391,13 @@
   "_AI_PROMPT_PROGRESS": [
    "speed",
    "Performance",
-   "How has the loop been performing lately?",
+   "How has the automation been performing lately?",
    true
   ],
   "_AI_PROMPT_MEMORY": [
    "lightbulb",
    "Learnings",
-   "What has the loop learned so far?",
+   "What has the automation learned so far?",
    true
   ],
   "_AI_PROMPT_DAEMONS": [
@@ -427,7 +427,7 @@
   "_AI_PROMPT_ADD_PROJECT": [
    "add",
    "Add a GitLab project",
-   "Set up a new GitLab project for the loop: ",
+   "Set up a new GitLab project for the automation: ",
    false
   ],
   "_AI_THINKING_HTML": "<div class='ai-thinking' role='status'><span class='ai-thinking-avatar'><svg class='icon' aria-hidden='true'><use href='#i-auto_awesome'/></svg></span><div class='ai-thinking-body'><span class='ai-thinking-label'></span><span class='ai-thinking-bar'></span><span class='ai-thinking-bar'></span><span class='ai-thinking-bar'></span></div></div>",
@@ -440,8 +440,8 @@
   "_AI_PANEL_DEFAULT_PROMPTS": [
    [
     "monitoring",
-    "Loop status",
-    "What is the loop doing right now?",
+    "Automation status",
+    "What is the automation doing right now?",
     true
    ],
    [
@@ -455,14 +455,14 @@
    "overview": [
     [
      "monitoring",
-     "Loop status",
-     "What is the loop doing right now?",
+     "Automation status",
+     "What is the automation doing right now?",
      true
     ],
     [
      "history",
      "Latest run",
-     "Summarize the latest issue loop run.",
+     "Summarize the latest issue automation run.",
      true
     ],
     [
@@ -514,7 +514,7 @@
     [
      "history",
      "Latest run",
-     "Summarize the latest issue loop run.",
+     "Summarize the latest issue automation run.",
      true
     ],
     [
@@ -525,8 +525,8 @@
     ],
     [
      "monitoring",
-     "Loop status",
-     "What is the loop doing right now?",
+     "Automation status",
+     "What is the automation doing right now?",
      true
     ]
    ],
@@ -540,19 +540,19 @@
     [
      "speed",
      "Performance",
-     "How has the loop been performing lately?",
+     "How has the automation been performing lately?",
      true
     ],
     [
      "lightbulb",
      "Learnings",
-     "What has the loop learned so far?",
+     "What has the automation learned so far?",
      true
     ],
     [
      "history",
      "Latest run",
-     "Summarize the latest issue loop run.",
+     "Summarize the latest issue automation run.",
      true
     ]
    ],
@@ -600,7 +600,7 @@
     [
      "add",
      "Add a GitLab project",
-     "Set up a new GitLab project for the loop: ",
+     "Set up a new GitLab project for the automation: ",
      false
     ],
     [
@@ -621,13 +621,13 @@
   "_CHAT_SUGGESTIONS": [
    [
     "monitoring",
-    "Loop status",
-    "What is the loop doing right now?"
+    "Automation status",
+    "What is the automation doing right now?"
    ],
    [
     "history",
     "Latest run",
-    "Summarize the latest issue loop run."
+    "Summarize the latest issue automation run."
    ],
    [
     "bolt",
@@ -769,7 +769,7 @@
   },
   "_ESCALATION_TOOLTIP": "1 - (escalated / processed) - higher is healthier",
   "_AUTONOMY_PLACEHOLDER_TOOLTIP": "placeholder: currently identical to resolution rate",
-  "_FIRST_PASS_VERIFICATION_TOOLTIP": "currently identical to Verification — the loop has no retry behavior yet",
+  "_FIRST_PASS_VERIFICATION_TOOLTIP": "currently identical to Verification — the automation has no retry behavior yet",
   "_RISK_LEVELS": [
    "LOW",
    "MEDIUM",

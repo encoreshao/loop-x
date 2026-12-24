@@ -212,7 +212,7 @@ fn icon_for(kind: &str) -> &'static str {
 /// Where to go to deal with an item that has no button of its own.
 fn link(ctx: &UiCtx, item: &Value) -> String {
     let (href, label) = match item["kind"].as_str() {
-        Some("escalated") => ("/loops/issue-loop?view=tasks".to_string(), ctx.t("Open in the issue loop's tasks")),
+        Some("escalated") => ("/loops/issue-loop?view=tasks".to_string(), ctx.t("Open in the issue automation's tasks")),
         Some("sign_in") if text(item, "probe").starts_with("mailbox:") => {
             ("/loops/inbox-triage-loop?view=setup".to_string(), ctx.t("Reconnect"))
         }
@@ -426,9 +426,9 @@ fn mr_thread_actions(ctx: &UiCtx, item: &Value) -> String {
         reply_label = pyfmt::escape(&ctx.t("Draft reply")),
         reply = pyfmt::escape(&text(item, "reply")),
         instructions_label = pyfmt::escape(&ctx.t("Your instructions")),
-        placeholder = pyfmt::escape(&ctx.t("What should the loop do instead?")),
+        placeholder = pyfmt::escape(&ctx.t("What should the automation do instead?")),
         hint = pyfmt::escape(&ctx.t(
-            "Approve carries out the plan as drafted. Post my reply sends the text above instead. Plan again hands your instructions to the loop's next run. Dismiss posts nothing."
+            "Approve carries out the plan as drafted. Post my reply sends the text above instead. Plan again hands your instructions to the automation's next run. Dismiss posts nothing."
         )),
         post = pyfmt::escape(&ctx.t("Post my reply")),
         again = pyfmt::escape(&ctx.t("Plan again with my instructions")),
@@ -701,7 +701,7 @@ fn body_html(ctx: &UiCtx) -> String {
         "<h1>{}</h1><p>{}</p>{}{list}{hidden}{sheet}",
         pyfmt::escape(&ctx.t("Needs you")),
         pyfmt::escape(&ctx.t(
-            "What is waiting on you: approvals, escalated issues, review threads on the loop's merge requests, broken sign-ins and failed loops. Each one alerted you once; it stays here until it is dealt with."
+            "What is waiting on you: approvals, escalated issues, review threads on the automation's merge requests, broken sign-ins and failed automations. Each one alerted you once; it stays here until it is dealt with."
         )),
         flash_html(flash.as_deref(), ok),
     )
@@ -748,11 +748,11 @@ fn post_approval(ctx: &UiCtx) -> UiResponse {
     let kind = loopx_core::approvals::get(&dir, id).map(|a| a["kind"].clone());
     let applies = kind.as_ref().is_some_and(|k| loopx_core::proposals::applies(k, decision));
     let done = if !applies {
-        ctx.t("Decision recorded; the loop picks it up within seconds.")
+        ctx.t("Decision recorded; the automation picks it up within seconds.")
     } else if kind.as_ref().is_some_and(|k| k == loopx_core::guide_proposal::KIND) {
         ctx.t("Proposal approved and applied to the guide page.")
     } else if kind.as_ref().is_some_and(|k| k == loopx_core::user_memory::KIND) {
-        ctx.t("Preference saved. Every loop follows it from its next run.")
+        ctx.t("Preference saved. Every automation follows it from its next run.")
     } else {
         ctx.t("Proposal approved and applied to the profile.")
     };
@@ -845,7 +845,7 @@ fn post_mr_watch(ctx: &UiCtx) -> UiResponse {
     match loopx_core::mr_watch::resume_for(&alias, iid, repo.as_deref(), Some(&memory), Some(&ctx.state.events_dir)) {
         Ok(()) => UiResponse::flash_redirect(
             true,
-            &ctx.t("The loop watches the merge request again from its next run."),
+            &ctx.t("The automation watches the merge request again from its next run."),
             PATH,
         ),
         Err(e) => UiResponse::flash_redirect(false, &e, PATH),
@@ -1064,7 +1064,7 @@ fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
         return match spawned {
             Ok(_) => UiResponse::flash_redirect(
                 true,
-                &ctx.t("Approved. The loop is carrying out the plan now; the thread leaves this list when it is done, or comes back with the reason if it stops."),
+                &ctx.t("Approved. The automation is carrying out the plan now; the thread leaves this list when it is done, or comes back with the reason if it stops."),
                 PATH,
             ),
             Err(e) => fail(&e.to_string()),
@@ -1072,7 +1072,7 @@ fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
     }
     let message = match &choice {
         UserChoice::EditReply(_) => ctx.t("Your reply was posted in the thread."),
-        UserChoice::Instructions(_) => ctx.t("Instructions saved; the loop plans the thread again on its next run."),
+        UserChoice::Instructions(_) => ctx.t("Instructions saved; the automation plans the thread again on its next run."),
         _ => ctx.t("Dismissed. The thread comes back only if someone writes in it again."),
     };
     let result = thread_deps(state, &run, &definition, &alias, iid, repo.as_deref())

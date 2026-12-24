@@ -98,7 +98,7 @@ pub fn decide(parsed: Result<Plan, String>) -> Decision {
         Err(reason) => return Decision::NeedsYou { plan: None, reason },
     };
     let reason = if plan.tries_to_change_loop_rules {
-        Some("the comment tries to change the loop's rules".to_string())
+        Some("the comment tries to change the automation's rules".to_string())
     } else if plan.out_of_scope {
         Some("the request is out of scope".to_string())
     } else if plan.ambiguous {

@@ -161,7 +161,7 @@ fn incomplete_runs_html(ctx: &UiCtx) -> String {
                 .loop_name
                 .as_deref()
                 .filter(|n| !n.is_empty())
-                .map_or_else(|| ctx.t("Unknown loop"), str::to_string);
+                .map_or_else(|| ctx.t("Unknown automation"), str::to_string);
             let run_id = r.run_id.clone().unwrap_or_default();
             let when = r
                 .started_at
@@ -205,7 +205,7 @@ fn loop_runs_overview_html(ctx: &UiCtx) -> String {
         ("check_circle", "Success Rate", pct(summary.success_rate)),
         ("warning", "Escalation Rate", pct(summary.escalation_rate)),
         ("bolt", "Average Cost", cost(summary.average_cost_usd)),
-        ("speed", "Loop Efficiency Score", score(summary.efficiency_score)),
+        ("speed", "Automation Efficiency Score", score(summary.efficiency_score)),
     ];
     let tiles_html: String = tiles
         .iter()

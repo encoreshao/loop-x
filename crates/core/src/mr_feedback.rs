@@ -801,7 +801,7 @@ impl Round<'_> {
                 &mut state,
                 id,
                 None,
-                "the loop stopped twice while handling this thread",
+                "the automation stopped twice while handling this thread",
                 *latest,
             );
             needs_you += 1;
@@ -900,7 +900,7 @@ impl Round<'_> {
             UserChoice::Instructions(text) => {
                 let text = text.trim();
                 if text.is_empty() {
-                    return Err("write what the loop should do with the thread".into());
+                    return Err("write what the automation should do with the thread".into());
                 }
                 let entry = state.threads.get_mut(id).expect("checked above");
                 entry.status = ThreadStatus::New;
@@ -1005,7 +1005,7 @@ impl Round<'_> {
             .any(|n| crate::mr_precheck::is_human(n, state) && note_id(n) > t.last_note_id)
         {
             return Err(
-                "someone replied in the thread after this plan was made; the loop plans it again on its next run"
+                "someone replied in the thread after this plan was made; the automation plans it again on its next run"
                     .into(),
             );
         }
@@ -1646,13 +1646,13 @@ impl Round<'_> {
             Ok(Branch::Diverged) => {
                 return refuse(
                     state,
-                    &format!("someone else pushed to {branch}; the loop does not build on commits it has not seen"),
+                    &format!("someone else pushed to {branch}; the automation does not build on commits it has not seen"),
                 )
             }
             Ok(Branch::Ahead(_)) => {
                 return refuse(
                     state,
-                    &format!("{branch} has unpushed commits; the loop only pushes commits it validated in this round"),
+                    &format!("{branch} has unpushed commits; the automation only pushes commits it validated in this round"),
                 )
             }
             Err(e) => {

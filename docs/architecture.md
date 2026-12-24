@@ -74,7 +74,7 @@ metrics/cost/learning.
   best-effort, once per process start of the dashboard and of the scheduler
   (`ledger.run_startup_backfill`), as well as from `install-loopx.sh --upgrade`.
 - **Readers** — `health.rs` (its retry-rate and cost-efficiency components)
-  and `budget.rs`/`loop_serialize`'s `summarize_*` (Runs → Loop Runs,
+  and `budget.rs`/`loop_serialize`'s `summarize_*` (Runs → Automation Runs,
   Insights → Budget, Harness → Audit) read through the ledger. `metrics.rs`,
   `cost.rs`, `learning.rs` and `risk.rs` (Insights Analytics/Cost/Memory, and
   Health's other five components) read the event log directly with
@@ -249,7 +249,7 @@ failure never crashes the runtime — same `|| true` philosophy as
   plan's experimental §17 metric: verified-successful runs / (total
   cost_usd × total duration_hours × total iterations), summed across all
   persisted `LoopRuntime` runs. Shown as one tile among several on the
-  Runs → Loop Runs view, deliberately not a standalone KPI.
+  Runs → Automation Runs view, deliberately not a standalone KPI.
 - **External GitLab issue verification** (`loop_verifiers.ProjectCommandsVerifier`,
   run inside `LoopRuntime` by `gitlab_loop_runner._run_one_issue`)
   — independently re-runs a project's real `test_cmd`/`lint_cmd` against

@@ -1,5 +1,5 @@
 _SECTION_ICON_SLACK
-html.escape(_t('View and manage where this loop sends run notifications. Slack is currently the only channel.'))
+html.escape(_t('View and manage where this automation sends run notifications. Slack is currently the only channel.'))
 html.escape(_t('Default webhook:'))
 webhook_display
 csrf_input

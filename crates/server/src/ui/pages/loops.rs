@@ -278,6 +278,11 @@ fn loop_settings_fields(loop_: Option<&Value>) -> &'static [Field] {
     plugin_settings_fields(loop_.and_then(|l| l.get("entry_point")))
 }
 
+/// The page of any registered loop, built in or plugin.
+pub fn page_of(name: &str, loop_: &Value) -> Hub {
+    hub::builtin_loop_page(name).unwrap_or_else(|| generic_page(name, loop_))
+}
+
 fn generic_page(name: &str, loop_: &Value) -> Hub {
     hub::generic_loop_page(name, Some(loop_), !loop_settings_fields(Some(loop_)).is_empty())
 }
@@ -1053,7 +1058,7 @@ pub(super) fn clear_history_form(ctx: &UiCtx, action: &str, count: usize) -> Str
 <svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg>{}</button></form>",
         h(action),
         ctx.csrf_input(),
-        h(&ctx.tf("Delete all {count} run reports of this loop? This can't be undone.", &[("count", &count.to_string())])),
+        h(&ctx.tf("Delete all {count} run reports of this automation? This can't be undone.", &[("count", &count.to_string())])),
         h(&ctx.t("Clear history"))
     )
 }
@@ -1087,7 +1092,7 @@ fn delete_history_run(ctx: &UiCtx) -> UiResponse {
     let (name, fname) = (ctx.param("name"), ctx.param("file"));
     let back = history_back(name);
     let Some(dir) = history_dir_of(ctx, name) else {
-        return UiResponse::flash_redirect(false, &ctx.tf("Unknown loop {name}", &[("name", name)]), "/loops");
+        return UiResponse::flash_redirect(false, &ctx.tf("Unknown automation {name}", &[("name", name)]), "/loops");
     };
     let message = |n: &str| ctx.tf("{name} not found", &[("name", n)]);
     if !valid_history_name(fname) {
@@ -1103,7 +1108,7 @@ fn clear_history(ctx: &UiCtx) -> UiResponse {
     let name = ctx.param("name");
     let back = history_back(name);
     let Some(dir) = history_dir_of(ctx, name) else {
-        return UiResponse::flash_redirect(false, &ctx.tf("Unknown loop {name}", &[("name", name)]), "/loops");
+        return UiResponse::flash_redirect(false, &ctx.tf("Unknown automation {name}", &[("name", name)]), "/loops");
     };
     clear_reports(ctx, &dir, &history_files(ctx.state, name), &back)
 }
@@ -1166,7 +1171,7 @@ fn settings_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> Stri
     }
     let safe_name = h(&pyfmt::quote(name, ""));
     let form = if rows.is_empty() {
-        format!("<p>{}</p>", h(&ctx.t("This loop has no settings.")))
+        format!("<p>{}</p>", h(&ctx.t("This automation has no settings.")))
     } else {
         format!(
             "<form method='post' action='/loops/{safe_name}/settings' class='stack-form'>{csrf}\
@@ -1269,7 +1274,7 @@ pub(crate) fn schedule_summary(ctx: &UiCtx, loop_: &Value) -> String {
         let name = loop_.get("name").and_then(Value::as_str).unwrap_or_default();
         return match loopx_core::event_triggers::subscription_for(name, &ctx.state.repo_root) {
             Some(sub) if sub.on == "pipeline_doctor.diagnosed" => {
-                ctx.t("Runs when Pipeline Doctor diagnoses a failure on a loop merge request")
+                ctx.t("Runs when Pipeline Doctor diagnoses a failure on an automation merge request")
             }
             Some(_) => ctx.t("Runs when a matching event happens"),
             None => ctx.t("No schedule"),
@@ -1693,7 +1698,7 @@ fn catalog_tile(ctx: &UiCtx, loop_: &Value, csrf: &str, notify: &[Account], acco
         format!(
             "<div class='loop-needs'>{}<span class='loop-needs-hint'>{}</span></div>",
             p.missing_html,
-            h(&ctx.t("Add the connector to enable this loop."))
+            h(&ctx.t("Add the connector to enable this automation."))
         )
     };
     format!(
@@ -1717,7 +1722,7 @@ fn catalog_body(ctx: &UiCtx, flash: Option<&str>, ok: bool) -> String {
     let attention = crate::ui::sidebar_loops::attention_loops(&super::needs_you::items(ctx.state));
     let section = |title: &str, hint: &str, count: usize, inner: String, attrs: &str| {
         let inner = if count == 0 {
-            format!("<p class='loop-empty'>{}</p>", h(&ctx.t("No loops here.")))
+            format!("<p class='loop-empty'>{}</p>", h(&ctx.t("No automations here.")))
         } else {
             inner
         };
@@ -1747,21 +1752,21 @@ fn catalog_body(ctx: &UiCtx, flash: Option<&str>, ok: bool) -> String {
     let tiles: String = available.iter().map(|l| catalog_tile(ctx, l, &csrf, &notify, &accounts)).collect();
     let head = format!(
         "<div class='page-title'><h1>{}</h1></div>{}",
-        h(&ctx.t("Loops")),
+        h(&ctx.t("Automations")),
         flash_html(flash, ok)
     );
     let list = format!(
         "{}{}",
         section(
-            "Active loops",
-            "Loops that are on or have run. Turn them off, change when they run, or open one for details.",
+            "Active automations",
+            "Automations that are on or have run. Turn them off, change when they run, or open one for details.",
             active.len(),
             grouped,
             ""
         ),
         section(
-            "Available loops",
-            "Loops you can add. Turn one on to start it on its schedule.",
+            "Available automations",
+            "Automations you can add. Turn one on to start it on its schedule.",
             available.len(),
             format!("<ul class='loop-gallery'>{tiles}</ul>"),
             " data-section='available'"
@@ -1775,7 +1780,7 @@ fn catalog_page(ctx: &UiCtx) -> UiResponse {
     let body = catalog_body(ctx, flash.as_deref(), ok);
     UiResponse::html(render_shell(
         ctx,
-        "Loops · LoopX Engineering",
+        "Automations · LoopX Engineering",
         "loops",
         &default_badge(ctx),
         &body,
@@ -1798,7 +1803,7 @@ fn settings(ctx: &UiCtx) -> UiResponse {
     });
     let fields = loop_settings_fields(loop_.as_ref());
     let (ok, message) = if loop_.is_none() || is_builtin(&name) {
-        (false, ctx.tf("Unknown loop {name}", &[("name", &name)]))
+        (false, ctx.tf("Unknown automation {name}", &[("name", &name)]))
     } else if fields.is_empty() {
         (false, ctx.tf("{name} has no settings", &[("name", &name)]))
     } else {
@@ -1835,7 +1840,7 @@ fn pin(ctx: &UiCtx) -> UiResponse {
         registry.iter().find(|l| l.get("name").and_then(Value::as_str) == Some(name.as_str())),
     );
     if !registry.iter().any(|l| l.get("name").and_then(Value::as_str) == Some(name.as_str())) {
-        return UiResponse::flash_redirect(false, &ctx.tf("Unknown loop {name}", &[("name", &name)]), &back);
+        return UiResponse::flash_redirect(false, &ctx.tf("Unknown automation {name}", &[("name", &name)]), &back);
     }
     let pinned = form.first("pinned") == Some("1");
     let path = loopx_core::sidebar_pins::pins_path(&ctx.state.loops_config_path());
@@ -1872,7 +1877,7 @@ fn notify(ctx: &UiCtx) -> UiResponse {
         }
     }
     let (ok, message) = match &loop_ {
-        None => (false, ctx.tf("Unknown loop {name}", &[("name", &name)])),
+        None => (false, ctx.tf("Unknown automation {name}", &[("name", &name)])),
         Some(l) if !ids.is_empty() && l.get("routes_notifications") != Some(&Value::Bool(true)) => (
             false,
             ctx.tf("{name} does not route notifications through connectors", &[("name", &name)]),
@@ -2056,7 +2061,7 @@ mod event_trigger_tests {
         let autofix = json!({"name": "mr-autofix-loop", "enabled": false});
         assert_eq!(
             schedule_summary(&ctx, &autofix),
-            "Runs when Pipeline Doctor diagnoses a failure on a loop merge request"
+            "Runs when Pipeline Doctor diagnoses a failure on an automation merge request"
         );
         assert_eq!(schedule_summary(&ctx, &json!({"name": "rss-watch-loop"})), "No schedule");
         let ja_req = UiRequest::get("/").with_header("cookie", "loop_lang=ja");
