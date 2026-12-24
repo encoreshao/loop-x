@@ -11,6 +11,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-25
+
 ### Added
 
 - "Check for Updates…" in the LoopX menu, the menu bar icon and Settings → About downloads the newest release, verifies it, replaces the app and reopens it. If an automation or orchestration is running, LoopX asks whether to restart now or when it finishes. Version 0.25.0 and older have no updater: install this release by hand once.
@@ -1021,7 +1023,8 @@ later releases list only what changed since the previous one.
 - `install.sh`, `uninstall.sh` and `setup.sh` with launchd agents and an
   optional nginx front end.
 
-[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.25.0...HEAD
+[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.26.0...HEAD
+[0.26.0]: https://github.com/encoreshao/loop-x/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/encoreshao/loop-x/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/encoreshao/loop-x/compare/v0.23.0...v0.24.0
 [0.23.0]: https://github.com/encoreshao/loop-x/compare/v0.22.0...v0.23.0
