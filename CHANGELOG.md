@@ -34,12 +34,14 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Codex in chat can now change LoopX settings (turn automations on and off, save topics and projects): it reaches the chat tools directly instead of through its sandboxed shell. Needs a current Codex; Settings → AI CLI says when the installed one is too old.
 - A GitLab server (or VPN) that accepts a connection and never answers no longer hangs the issue loop for hours on "Starting up": GitLab, Slack webhook and issue-image requests now give up after a stall.
 - The empty chat page leaves its intended space between "Into the Loop" and the message box, which sat almost against the title.
 - Chat and Slack progress lines name every tool in words ("Renaming colleague", "Setting reminder", "Reviewing presentation") instead of showing raw names like `office.rename_colleague`.
 
 ### Security
 
+- Codex runs without a shell, file writes, ChatGPT apps, plugins or the user's MCP servers in chat, web search, Inbox Triage, calendar prep, plugins, LinkedIn extraction and pre-review, and keeps no session file there. These calls no longer read `~/.codex/config.toml`.
 - Memory never saves a secret value: a lesson or setup note holding one is refused, and a learned preference holding one is dropped before it reaches Needs you.
 
 ## [0.25.0] - 2026-12-19

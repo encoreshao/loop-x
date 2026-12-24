@@ -475,8 +475,8 @@ definition's `prompt.md`, and `call_model` defaults to the sealed call.
 
 **Sealed model calls.** `crates/core/src/agents/sealed.rs` is the one hardened model call
 every plugin uses on untrusted content, run on the selected AI CLI: on Claude, no tools, no MCP
-servers, prompt on stdin, no session persistence, hooks disabled. CLIs that cannot be locked
-down that far (Codex, Gemini, Kimi, Cursor, Grok) still run, with a warning (`ai_cli_safety.rs`).
+servers, prompt on stdin, no session persistence, hooks disabled. Codex is held to the same
+(`agents/codex.rs::locked_args`). CLIs that cannot be locked down that far (Gemini, Kimi, Cursor, Grok) still run, with a warning (`ai_cli_safety.rs`).
 
 **`chat_*` helpers.** `chat_text`, `chat_url` and `chat_link` sanitize
 untrusted text before it goes into any chat message (control characters

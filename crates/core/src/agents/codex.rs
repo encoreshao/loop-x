@@ -20,6 +20,54 @@ impl Default for CodexAgent {
     }
 }
 
+/// Codex features that hand the model a tool or run the user's own hooks.
+const TOOL_FEATURES: [&str; 11] = [
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "multi_agent",
+    "hooks",
+    "view_image",
+    "image_generation",
+    "browser_use",
+    "computer_use",
+    "goals",
+];
+
+/// What [`locked_args`] needs `codex exec --help` to list.
+pub const LOCKED_FLAGS: [&str; 5] = [
+    "--sandbox",
+    "--ephemeral",
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--web-search",
+];
+
+/// `exec` with no shell, file writes, apps, plugins or user MCP servers, and no
+/// session file. `web_search` is Codex's mode: `disabled` or `live`.
+pub fn locked_args(web_search: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "exec",
+        "--ephemeral",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--skip-git-repo-check",
+        "--sandbox",
+        "read-only",
+        "-c",
+        "approval_policy=never",
+        "--web-search",
+        web_search,
+    ]
+    .map(String::from)
+    .to_vec();
+    for feature in TOOL_FEATURES {
+        args.extend(["--disable".to_string(), feature.to_string()]);
+    }
+    args
+}
+
 /// The argv after the program name.
 pub fn codex_args(prompt: &str, opts: &RunOptions) -> Vec<String> {
     let mut args: Vec<String> = ["exec", "--sandbox", "workspace-write"]

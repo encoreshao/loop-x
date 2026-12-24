@@ -34,7 +34,7 @@ fn required_flags(cli: &str) -> Option<(&'static [&'static str], &'static [&'sta
                 "--settings",
             ],
         )),
-        "codex" => Some((&["exec", "--help"], &["--sandbox"])),
+        "codex" => Some((&["exec", "--help"], &crate::agents::codex::LOCKED_FLAGS)),
         _ => None,
     }
 }
@@ -275,12 +275,28 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_without_the_lock_down_flags_is_too_old() {
+        let d = tempfile::tempdir().unwrap();
+        script(
+            d.path(),
+            "codex",
+            "case \"$1\" in\n--version) echo 'codex-cli 0.46.0';;\nexec) echo '--sandbox';;\nesac",
+        );
+        let (ok, message) = check("codex", &d.path().display().to_string()).unwrap();
+        assert!(!ok);
+        assert!(
+            message.starts_with("codex-cli 0.46.0 is too old"),
+            "{message}"
+        );
+    }
+
+    #[test]
     fn codex_sign_in_is_its_login_status_exit_code() {
         let d = tempfile::tempdir().unwrap();
         script(
             d.path(),
             "codex",
-            "case \"$1\" in\n--version) echo 'codex-cli 0.46.0';;\nexec) echo '--sandbox';;\nlogin) echo 'Not logged in'; exit 1;;\nesac",
+            "case \"$1\" in\n--version) echo 'codex-cli 0.46.0';;\nexec) echo '--sandbox --ephemeral --ignore-user-config --ignore-rules --web-search';;\nlogin) echo 'Not logged in'; exit 1;;\nesac",
         );
         match check("codex", &d.path().display().to_string()) {
             Err(ProbeFailure::Hard(m)) => assert!(m.contains("`codex login`"), "{m}"),

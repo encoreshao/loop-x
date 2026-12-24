@@ -1742,12 +1742,13 @@ mod tests {
     }
 
     #[test]
-    fn an_unrestricted_cli_gets_a_warning_banner_and_claude_none() {
-        let codex = overview_for("codex", None);
-        let warning = loopx_core::ai_cli_safety::warning("codex", loopx_core::ai_cli_safety::CallSite::Chat).unwrap();
-        assert!(codex.contains("flash flash-warning"), "{codex}");
-        assert!(codex.contains(&pyfmt::escape(warning)), "{codex}");
-        assert!(codex.contains("href='/settings?tab=ai-cli'"), "{codex}");
+    fn an_unrestricted_cli_gets_a_warning_banner_and_a_locked_one_none() {
+        let gemini = overview_for("gemini", None);
+        let warning = loopx_core::ai_cli_safety::warning("gemini", loopx_core::ai_cli_safety::CallSite::Chat).unwrap();
+        assert!(gemini.contains("flash flash-warning"), "{gemini}");
+        assert!(gemini.contains(&pyfmt::escape(warning)), "{gemini}");
+        assert!(gemini.contains("href='/settings?tab=ai-cli'"), "{gemini}");
+        assert!(!overview_for("codex", None).contains("~/.codex/sessions"));
         let claude = overview_for("claude", None);
         assert!(!claude.contains("flash-warning"), "{claude}");
     }

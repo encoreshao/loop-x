@@ -1195,7 +1195,7 @@ mod tests {
     fn a_run_on_an_unrestricted_cli_shows_its_stored_warning() {
         let (_dir, state) = sandbox();
         let inbox = json!({"name": "work", "label": "Work", "provider": "gmail", "account": "me@example.com"});
-        let english = loopx_core::ai_cli_safety::warning("codex", loopx_core::ai_cli_safety::CallSite::InboxTriage).unwrap();
+        let english = loopx_core::ai_cli_safety::warning("gemini", loopx_core::ai_cli_safety::CallSite::InboxTriage).unwrap();
         let entry = json!({"state": "idle", "ai_cli_warning": english});
         let req = UiRequest::get("/");
         let en = status_card(&UiCtx::new(&state, &req), &inbox, &entry, "", None);
@@ -1204,8 +1204,8 @@ mod tests {
         assert!(en.contains("href='/settings?tab=ai-cli'"), "{en}");
         let req = UiRequest::get("/").with_header("cookie", "loop_lang=ja");
         let ja = status_card(&UiCtx::new(&state, &req), &inbox, &entry, "", None);
-        assert!(ja.contains("~/.codex/sessions"), "{ja}");
-        assert!(!ja.contains("Codex gives the model a shell"), "{ja}");
+        assert!(ja.contains("Gemini CLI"), "{ja}");
+        assert!(!ja.contains("cannot be limited"), "{ja}");
         let clean = status_card(&UiCtx::new(&state, &req), &inbox, &json!({"state": "idle", "ai_cli_warning": null}), "", None);
         assert!(!clean.contains("flash-warning"), "{clean}");
     }

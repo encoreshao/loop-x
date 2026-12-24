@@ -41,9 +41,10 @@ const SWITCH_HINT: &str = "Switch CLI in Settings -> AI CLI.";
 /// allows the chat-tool command and denies file reads and writes.
 pub const CURSOR_CHAT_WORKSPACE: &str = "outputs/chat-cursor";
 /// Codex's working root for the chat, relative to the repo root: an empty
-/// scratch dir, so `workspace-write` makes nothing but it and the repo's
-/// `outputs/` writable (the repo root may be the loopx home itself).
+/// scratch dir, so no project's AGENTS.md is loaded.
 pub const CODEX_CHAT_WORKSPACE: &str = "outputs/chat-codex";
+/// Put ahead of the shared system prompt, which describes a shell command.
+const CODEX_TOOL_NOTE: &str = "You have no shell. Wherever the instructions below say to run the chat-tool command, call the MCP tool `chat_tool` of the `loopx` server instead: pass the words after `chat-tool` as `args`, one array item per word, without shell quoting.";
 /// The machine-readable streaming format of Cursor Agent and Kimi CLI.
 const STREAM_JSON: &str = "stream-json";
 /// Gemini CLI's list of tools that may run without a confirmation; in headless
@@ -121,15 +122,9 @@ pub struct ChatCommand {
     pub wrapper: Vec<String>,
     /// The AI CLI that answers (`ai_cli_config::VALID_CLIS`).
     pub cli: String,
-    /// Directories besides its scratch workspace that Codex's sandbox may
-    /// write; [`run_chat_job`] sets it to the repo's `outputs/` (pending
-    /// approvals, chat docs). Deliberately never the loopx home: the model must
-    /// not be able to edit `chat_tools.json` (auto-approve), `projects.json` or
-    /// `ai_cli.json`. The `loopx chat-tool` it runs inherits the sandbox, so the
-    /// chat-tool actions that write the loopx home directly, without an
-    /// approval (topic/loop/inbox/issue enable and disable, project save), fail
-    /// under Codex; its chat warning tells the user to use Settings instead.
-    pub writable_roots: Vec<String>,
+    /// Environment variables Codex hands on to the chat-tool MCP server, which
+    /// otherwise starts with only a basic environment; set by [`turn_command`].
+    pub mcp_env: Vec<String>,
     /// The model the chat turn asks for; `None` keeps the CLI's own default
     /// (for Claude, [`crate::models::GENERAL`]).
     pub model: Option<String>,
@@ -163,7 +158,7 @@ impl ChatCommand {
             chat_tool,
             wrapper,
             cli: chat_cli(&crate::ai_cli_config::selected_cli()).to_string(),
-            writable_roots: Vec::new(),
+            mcp_env: Vec::new(),
             model: None,
         }
     }
@@ -174,7 +169,7 @@ impl ChatCommand {
             chat_tool: chat_tool.to_string(),
             wrapper: ["zsh", "-i", "-l", "-c"].map(String::from).to_vec(),
             cli: "claude".to_string(),
-            writable_roots: Vec::new(),
+            mcp_env: Vec::new(),
             model: None,
         }
     }
@@ -352,29 +347,28 @@ impl ChatCommand {
                 CURSOR_CHAT_WORKSPACE,
                 prompt,
             ]),
-            // The sandbox lets the model write only its scratch workspace and
-            // `writable_roots` (the repo's outputs/).
+            // No shell at all: the chat tool is an MCP server Codex starts
+            // outside its sandbox, so settings actions work as with Claude.
             _ => {
-                let mut args = strs(&[
-                    "exec",
-                    "--cd",
-                    CODEX_CHAT_WORKSPACE,
-                    "--sandbox",
-                    "workspace-write",
-                    "--skip-git-repo-check",
-                    "-c",
-                    "approval_policy=never",
-                    "-c",
-                    "sandbox_workspace_write.network_access=true",
-                ]);
-                if !self.writable_roots.is_empty() {
+                let words = shlex::split(&self.chat_tool).unwrap_or_default();
+                let (program, rest) = words
+                    .split_first()
+                    .map_or(("loopx", &[][..]), |(p, r)| (p, r));
+                let server_args: Vec<&str> =
+                    rest.iter().map(String::as_str).chain(["mcp"]).collect();
+                let mut args = crate::agents::codex::locked_args("disabled");
+                args.extend(strs(&["--cd", CODEX_CHAT_WORKSPACE]));
+                for (key, value) in [
+                    ("command", json!(program)),
+                    ("args", json!(server_args)),
+                    ("env_vars", json!(self.mcp_env)),
+                    ("default_tools_approval_mode", json!("approve")),
+                    ("tool_timeout_sec", json!(CHAT_SUBPROCESS_TIMEOUT_SECONDS)),
+                ] {
                     args.push("-c".into());
-                    args.push(format!(
-                        "sandbox_workspace_write.writable_roots={}",
-                        json!(self.writable_roots)
-                    ));
+                    args.push(format!("mcp_servers.loopx.{key}={value}"));
                 }
-                args.push(prompt.to_string());
+                args.push(format!("{CODEX_TOOL_NOTE}\n\n{prompt}"));
                 args
             }
         }
@@ -420,15 +414,11 @@ impl ChatCommand {
                 cursor::CURSOR_OUTPUT_FORMAT,
                 prompt,
             ]),
-            _ => strs(&[
-                "exec",
-                "--sandbox",
-                "read-only",
-                "--skip-git-repo-check",
-                "-c",
-                "approval_policy=never",
-                prompt,
-            ]),
+            _ => {
+                let mut args = crate::agents::codex::locked_args("disabled");
+                args.push(prompt.to_string());
+                args
+            }
         }
     }
 
@@ -500,12 +490,19 @@ fn real_workspace_dir(root: &Path, rel: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// The command for one turn: Codex gets the repo's `outputs/` as its only
-/// writable root besides its workspace.
+/// The command for one turn: Codex's chat-tool server gets LoopX's own variables
+/// (which home and session it works on).
 fn turn_command(rt: &ChatRuntime) -> ChatCommand {
     let mut command = rt.command.clone();
     if chat_cli(&command.cli) == "codex" {
-        command.writable_roots = vec![rt.repo_root.join("outputs").display().to_string()];
+        command.mcp_env = std::env::vars_os()
+            .filter_map(|(k, _)| k.into_string().ok())
+            .chain(rt.env.iter().map(|(k, _)| k.to_string()))
+            .filter(|k| k.starts_with("LOOP"))
+            .chain(["LOOP_CHAT_SESSION", "CODEX_HOME", "CLAUDE_CONFIG_DIR"].map(String::from))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect();
     }
     command
 }
@@ -2185,7 +2182,12 @@ mod tests {
             assert_eq!(&argv[..4], ["zsh", "-i", "-l", "-c"], "{cli}");
             let words = inner_argv(&argv);
             let prompt = words.last().unwrap();
-            assert!(prompt.starts_with(&c.system_prompt("T")), "{cli}: {prompt}");
+            let system = c.system_prompt("T");
+            if cli == "codex" {
+                assert!(prompt.starts_with(CODEX_TOOL_NOTE) && prompt.contains(&system));
+            } else {
+                assert!(prompt.starts_with(&system), "{cli}: {prompt}");
+            }
             assert!(prompt.ends_with("it's me"), "{cli}");
             for unsafe_flag in [
                 "--yolo",
@@ -2197,8 +2199,10 @@ mod tests {
                 assert!(!words.iter().any(|w| w == unsafe_flag), "{cli}");
             }
             assert!(!words.iter().any(|w| w == "--allowedTools"), "{cli}");
-            // None of them can be held to the one command the way claude is.
-            assert_eq!(restriction(cli, CallSite::Chat), Restriction::Unrestricted);
+            assert_eq!(
+                restriction(cli, CallSite::Chat) == Restriction::Restricted,
+                cli == "codex"
+            );
         }
     }
 
@@ -2207,7 +2211,7 @@ mod tests {
         let cmd = |cli: &str| {
             let mut c = ChatCommand::new("loopx chat-tool");
             c.cli = cli.into();
-            c.writable_roots = vec!["/r/outputs".into()];
+            c.mcp_env = vec!["LOOP_CHAT_SESSION".into()];
             inner_argv(&c.build_command("hi", "T"))
         };
         let g = cmd("gemini");
@@ -2258,24 +2262,21 @@ mod tests {
             ]
         );
         let x = cmd("codex");
-        assert_eq!(
-            &x[..13],
+        for pair in [
+            ["--sandbox", "read-only"],
+            ["--disable", "shell_tool"],
+            ["--disable", "unified_exec"],
+            ["--cd", CODEX_CHAT_WORKSPACE],
+            ["-c", r#"mcp_servers.loopx.command="loopx""#],
+            ["-c", r#"mcp_servers.loopx.args=["chat-tool","mcp"]"#],
+            ["-c", r#"mcp_servers.loopx.env_vars=["LOOP_CHAT_SESSION"]"#],
             [
-                "codex",
-                "exec",
-                "--cd",
-                CODEX_CHAT_WORKSPACE,
-                "--sandbox",
-                "workspace-write",
-                "--skip-git-repo-check",
                 "-c",
-                "approval_policy=never",
-                "-c",
-                "sandbox_workspace_write.network_access=true",
-                "-c",
-                r#"sandbox_workspace_write.writable_roots=["/r/outputs"]"#
-            ]
-        );
+                r#"mcp_servers.loopx.default_tools_approval_mode="approve""#,
+            ],
+        ] {
+            assert!(x.windows(2).any(|w| w == pair), "{pair:?}: {x:?}");
+        }
     }
 
     #[test]
@@ -2283,7 +2284,7 @@ mod tests {
         let mut c = ChatCommand::new("loopx chat-tool");
         let default = c.build_command("q", "T");
         c.cli = "claude".into();
-        c.writable_roots = vec!["/x".into()];
+        c.mcp_env = vec!["X".into()];
         assert_eq!(c.build_command("q", "T"), default);
         assert_eq!(
             c.build_title_command("u", "r"),
@@ -2630,25 +2631,17 @@ echo '{"role":"assistant","content":"All green."}'"#,
     }
 
     #[test]
-    fn codex_may_write_only_the_outputs_dir_never_the_loopx_home() {
+    fn codex_hands_its_chat_tool_server_the_session_and_loopx_home() {
         let d = tempfile::tempdir().unwrap();
         let mut rt = runtime(d.path(), d.path());
         rt.command.cli = "codex".into();
-        rt.command.writable_roots = vec!["/somewhere/else".into()];
-        let c = turn_command(&rt);
-        let outputs = d.path().join("outputs").display().to_string();
-        assert_eq!(c.writable_roots, [outputs.as_str()]);
-        let words = inner_argv(&c.build_command("hi", "T"));
-        assert!(!words.iter().any(|w| w.contains(".loopx")), "{words:?}");
-        assert!(words.contains(&format!(
-            "sandbox_workspace_write.writable_roots={}",
-            json!([outputs])
-        )));
-        let i = words.iter().position(|w| w == "--cd").unwrap();
-        assert_eq!(words[i + 1], CODEX_CHAT_WORKSPACE);
-        // Other CLIs keep the command as configured.
+        rt.env.push(("LOOP_ENGINEERING_HOME".into(), "/h".into()));
+        let env = turn_command(&rt).mcp_env;
+        for name in ["LOOP_CHAT_SESSION", "LOOP_ENGINEERING_HOME"] {
+            assert!(env.iter().any(|k| k == name), "{name}: {env:?}");
+        }
         rt.command.cli = "gemini".into();
-        assert_eq!(turn_command(&rt).writable_roots, ["/somewhere/else"]);
+        assert!(turn_command(&rt).mcp_env.is_empty());
     }
 
     #[test]
@@ -2911,14 +2904,6 @@ printf '{{"tool": "gitlab.comment", "args": {{"body": "hi"}}, "session": "%s", "
         assert!(real_workspace_dir(d.path(), CODEX_CHAT_WORKSPACE).is_ok());
         let e = real_workspace_dir(d.path(), "logs/elsewhere").unwrap_err();
         assert!(e.to_string().contains("outside"), "{e}");
-    }
-
-    #[test]
-    fn the_codex_chat_warning_says_settings_actions_are_unavailable() {
-        let rec = ChatJobRecord::for_cli("codex");
-        let w = rec.warning.unwrap();
-        assert!(w.contains("enabling or disabling automations"), "{w}");
-        assert!(w.contains("Settings"), "{w}");
     }
 
     #[test]

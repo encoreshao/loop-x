@@ -1,7 +1,8 @@
 //! How much each AI CLI can be fenced in at each place loopx calls one.
 //!
 //! `claude` takes a per-tool allowlist, so every call site is `Restricted`.
-//! The other CLIs have no equivalent, so they run `Unrestricted` and the
+//! Codex runs without a shell (`agents::codex::locked_args`) everywhere but the
+//! issue loop and Topic Monitor. The rest have no equivalent, so they run `Unrestricted` and the
 //! dashboard shows [`warning`] before the user picks one.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +35,10 @@ fn runs_on(cli: &str, site: CallSite) -> &str {
 }
 
 pub fn restriction(cli: &str, site: CallSite) -> Restriction {
-    if crate::agents::capabilities(runs_on(cli, site)).tool_allowlist {
+    let cli = runs_on(cli, site);
+    let locked_codex =
+        cli == "codex" && !matches!(site, CallSite::GitlabLoop | CallSite::TopicMonitor);
+    if locked_codex || crate::agents::capabilities(cli).tool_allowlist {
         Restriction::Restricted
     } else {
         Restriction::Unrestricted
@@ -47,11 +51,8 @@ pub fn warning(cli: &str, site: CallSite) -> Option<&'static str> {
         return None;
     }
     Some(match runs_on(cli, site) {
-        "codex" if site == CallSite::Chat => {
-            "Codex gives the model a shell and records prompts, including email text, under ~/.codex/sessions. In chat, its sandbox also blocks actions that change loopx settings directly (enabling or disabling automations, saving projects): use the Settings pages or switch CLI for those."
-        }
         "codex" => {
-            "Codex gives the model a shell and records prompts, including email text, under ~/.codex/sessions."
+            "In these automations Codex runs commands in its own sandbox and records its sessions under ~/.codex/sessions. The sandbox blocks writes to LoopX's own data and to a worktree's git folder, so a run may not be able to commit its work."
         }
         "gemini" => {
             "Gemini CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In automations, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
@@ -100,16 +101,12 @@ mod tests {
 
     #[test]
     fn other_clis_are_unrestricted_and_warn() {
-        for cli in ["codex", "gemini", "kimi", "cursor", "grok"] {
+        for cli in ["gemini", "kimi", "cursor", "grok"] {
             for site in SITES {
                 assert_eq!(restriction(cli, site), Restriction::Unrestricted);
                 assert!(warning(cli, site).is_some(), "{cli}");
             }
         }
-        assert_eq!(
-            restriction("codex", CallSite::InboxTriage),
-            Restriction::Unrestricted
-        );
     }
 
     #[test]
@@ -130,26 +127,14 @@ mod tests {
     }
 
     #[test]
-    fn codex_warning_names_where_prompts_are_recorded() {
-        assert!(warning("codex", CallSite::InboxTriage)
+    fn codex_warns_only_in_the_loops_that_need_a_shell() {
+        for site in SITES {
+            let loops = matches!(site, CallSite::GitlabLoop | CallSite::TopicMonitor);
+            assert_eq!(warning("codex", site).is_some(), loops, "{site:?}");
+        }
+        assert!(warning("codex", CallSite::GitlabLoop)
             .unwrap()
             .contains("~/.codex/sessions"));
-    }
-
-    #[test]
-    fn codex_chat_warning_names_the_settings_actions_its_sandbox_blocks() {
-        let chat = warning("codex", CallSite::Chat).unwrap();
-        assert!(chat.contains("~/.codex/sessions"), "{chat}");
-        assert!(
-            chat.contains("enabling or disabling automations, saving projects"),
-            "{chat}"
-        );
-        assert!(
-            chat.contains("use the Settings pages or switch CLI"),
-            "{chat}"
-        );
-        let inbox = warning("codex", CallSite::InboxTriage).unwrap();
-        assert!(!inbox.contains("Settings pages"), "{inbox}");
     }
 
     #[test]

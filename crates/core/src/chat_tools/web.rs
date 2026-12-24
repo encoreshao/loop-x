@@ -49,15 +49,7 @@ pub(crate) fn search_command(cli: &str, prompt: &str) -> Option<(String, Vec<Str
             "--disallowedTools",
             "Bash Read Write Edit Grep Glob",
         ]),
-        "codex" => strs(&[
-            "--search",
-            "exec",
-            "--sandbox",
-            "read-only",
-            "--skip-git-repo-check",
-            "-c",
-            "approval_policy=never",
-        ]),
+        "codex" => crate::agents::codex::locked_args("live"),
         "gemini" => strs(&[
             gemini::GEMINI_OUTPUT_FORMAT_FLAG,
             gemini::GEMINI_OUTPUT_FORMAT,
@@ -232,7 +224,7 @@ mod tests {
     #[test]
     fn codex_searches_read_only_and_gemini_stays_unapproved() {
         let (_, codex) = search_command("codex", "P").unwrap();
-        assert_eq!(codex[..2], ["--search", "exec"]);
+        assert!(codex.windows(2).any(|w| w == ["--web-search", "live"]));
         assert!(codex.contains(&"read-only".to_string()));
         let (_, gemini) = search_command("gemini", "P").unwrap();
         assert!(!gemini.contains(&"--yolo".to_string()));

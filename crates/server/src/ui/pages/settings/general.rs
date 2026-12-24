@@ -290,9 +290,6 @@ fn ai_cli_warning(ctx: &UiCtx, cli: &str, visible: bool) -> Option<String> {
     if features.is_empty() {
         return None;
     }
-    // Codex's chat text extends its general one: say it once.
-    let longer = texts.clone();
-    texts.retain(|w| !longer.iter().any(|o| o != w && o.contains(w)));
     let affected = ctx.tf(
         "{cli} runs without a tool allowlist in: {features}.",
         &[("cli", &ai_cli::display_name(cli)), ("features", &features.join(", "))],
@@ -1059,9 +1056,11 @@ mod tests {
         let ctx = UiCtx::new(&state, &req);
         let html = ai_cli_panel(&ctx, "", "codex");
         assert!(html.contains("~/.codex/sessions"), "{html}");
-        assert!(!html.contains("Codex gives the model a shell"), "{html}");
+        assert!(!html.contains("Codex runs commands"), "{html}");
         let en = ai_panel_for("codex", &["claude"]);
-        assert_eq!(en.matches("Codex gives the model a shell").count(), 1, "{en}");
-        assert!(en.contains("saving projects"), "{en}");
+        assert!(
+            en.contains("without a tool allowlist in: Issue automation, Topic Monitor."),
+            "{en}"
+        );
     }
 }

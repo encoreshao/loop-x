@@ -1,6 +1,6 @@
 //! The hardened one-shot AI call shared by every loop that feeds untrusted
-//! content to the model (mirrors `bin/agents/sealed.py`). Claude gets no tools,
-//! no MCP servers and no session record. The other CLIs (codex, gemini, kimi,
+//! content to the model (mirrors `bin/agents/sealed.py`). Claude and Codex get no
+//! shell, no MCP servers and no session record. The other CLIs (gemini, kimi,
 //! cursor) get the most restrictive headless invocation each offers, but none can
 //! be locked down that far, so [`crate::ai_cli_safety`] classes them
 //! `Unrestricted` and callers surface its warning instead of refusing.
@@ -142,19 +142,13 @@ pub fn sealed_command_for(cli: &str, max_budget_usd: Option<f64>) -> Vec<String>
             cmd.push(grok::GROK_PROMPT_FLAG.into());
             cmd
         }
-        // `-` makes `codex exec` read the prompt from stdin; the scratch dir is
-        // not a repo. Codex records the prompt under ~/.codex/sessions (the
-        // safety warning says so); this Codex has no flag to stop that.
-        "codex" => strs(&[
-            "codex",
-            "exec",
-            "--sandbox",
-            "read-only",
-            "--skip-git-repo-check",
-            "-c",
-            "approval_policy=never",
-            "-",
-        ]),
+        // `-` makes `codex exec` read the prompt from stdin.
+        "codex" => {
+            let mut cmd = strs(&["codex"]);
+            cmd.extend(super::codex::locked_args("disabled"));
+            cmd.push("-".into());
+            cmd
+        }
         _ => claude_command(max_budget_usd),
     }
 }
@@ -381,7 +375,7 @@ pub fn sealed_call(
 
 #[cfg(test)]
 mod tests {
-    use super::super::testutil::script;
+    use super::super::{codex, testutil::script};
     use super::*;
     use serde_json::json;
 
@@ -766,24 +760,31 @@ mod tests {
         assert_eq!(k.last().unwrap(), "-p", "the prompt follows -p in argv");
         let x = sealed_command_for("codex", None);
         assert!(x.contains(&"read-only".to_string()));
-        assert!(!x.contains(&"--ephemeral".to_string()));
+        for flag in codex::LOCKED_FLAGS {
+            assert!(x.contains(&flag.to_string()), "{flag}: {x:?}");
+        }
+        for feature in ["shell_tool", "unified_exec", "apps", "plugins"] {
+            assert!(x.windows(2).any(|w| w == ["--disable", feature]), "{x:?}");
+        }
         assert_eq!(x.last().unwrap(), "-");
     }
 
     #[test]
-    fn no_codex_argv_uses_the_flag_codex_does_not_have() {
-        use crate::agents::{codex, RunOptions};
-        let opts = RunOptions::new(std::path::Path::new("/x"), 5.0);
+    fn every_locked_codex_call_keeps_no_session_and_has_no_shell() {
         let mut all = vec![
             sealed_command_for("codex", None),
-            codex::codex_args("p", &opts),
+            crate::chat_tools::web::search_command("codex", "p")
+                .unwrap()
+                .1,
         ];
         let mut c = crate::chat::ChatCommand::new("loopx chat-tool");
         c.cli = "codex".into();
         all.push(c.build_command("q", "T"));
         all.push(c.build_title_command("u", "r"));
         for argv in all {
-            assert!(!argv.iter().any(|a| a.contains("--ephemeral")), "{argv:?}");
+            let line = argv.join(" ");
+            assert!(line.contains("--ephemeral"), "{line}");
+            assert!(line.contains("--disable shell_tool"), "{line}");
         }
     }
 
@@ -957,7 +958,7 @@ mod tests {
     fn warn_if_unrestricted_logs_for_other_clis_only() {
         for (cli, want) in [
             ("claude", false),
-            ("codex", true),
+            ("codex", false),
             ("gemini", true),
             ("kimi", true),
             ("cursor", true),

@@ -12,6 +12,14 @@ pub fn run(args: &[String]) -> ExitCode {
     };
     let state = state();
     let session = std::env::var("LOOP_CHAT_SESSION").unwrap_or_default();
+    if action == "mcp" {
+        let served = loopx_server::chat_tool_mcp::serve(
+            std::io::stdin().lock(),
+            std::io::stdout().lock(),
+            &|action, rest| chat_tool::run(&state, action, rest, &session),
+        );
+        return ExitCode::from(u8::from(served.is_err()));
+    }
     match chat_tool::run(&state, action, rest, &session) {
         Ok(result) => {
             println!("{}", chat_tool::render(&result));

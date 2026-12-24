@@ -347,19 +347,19 @@ fn happy_path_labels_drafts_and_records_seen() {
 }
 
 #[test]
-fn codex_inboxes_are_processed_and_carry_the_safety_warning() {
+fn inboxes_on_an_unrestricted_cli_are_processed_and_carry_the_safety_warning() {
     let d = tempdir().unwrap();
     let (fake, log) = Fake::new(vec![m(1, 1)]);
     let mut deps = deps_for(fake, replies(vec![decision("m1", "fyi", None)]));
-    deps.cli_fn = Arc::new(|| "codex".into());
+    deps.cli_fn = Arc::new(|| "gemini".into());
     let o = run(&deps, d.path());
     assert_eq!(o.status, "ok", "{:?}", o.error);
     assert!(log.lock().unwrap().fetch_args.is_some(), "mail was fetched");
     assert_eq!(
         o.ai_cli_warning.as_deref(),
-        ai_cli_safety::warning("codex", CallSite::InboxTriage)
+        ai_cli_safety::warning("gemini", CallSite::InboxTriage)
     );
-    assert!(o.ai_cli_warning.unwrap().contains("~/.codex/sessions"));
+    assert!(o.ai_cli_warning.is_some());
 }
 
 #[test]
