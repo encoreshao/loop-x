@@ -33,8 +33,9 @@ outputs/agent-trace.jsonl
 # project source.
 /logs/
 
-# Claude Code / superpowers runtime state - session-local, not project source
+# Claude Code / Codex / superpowers runtime state - session-local, not project source
 .claude/
+.codex/
 .superpowers/
 .impeccable/
 

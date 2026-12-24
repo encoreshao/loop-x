@@ -119,7 +119,7 @@ The app's version keys come from `build_loopx_app.sh`; never hand-edit them:
 
 ## Git hygiene for this repo
 
-- `outputs/` (`daily-review.md`, `messages.json`, `history/*.md`), `.claude/`,
+- `outputs/` (`daily-review.md`, `messages.json`, `history/*.md`), `.claude/`, `.codex/`,
   and `.superpowers/` are gitignored — they're personal/live/session state,
   never project source. If you find real GitLab issue content or internal
   project names about to be committed, stop and ask; this repo has already
