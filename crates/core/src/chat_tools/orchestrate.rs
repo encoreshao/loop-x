@@ -151,8 +151,8 @@ fn start(e: &Env, _c: Option<&dyn Connector>, args: &Map<String, Value>) -> Tool
         "id": r.id,
         "phase": "planning",
         "message": format!(
-            "Started orchestration {} on {}: a planner is splitting the task. Each agent may spend up to ${:.2}. A plan of more than {} subtasks, or over ${:.2} in total, waits for approval. Follow it with orchestrate.status.",
-            r.id, r.project, s.worker_budget_usd, s.ask_above_workers, s.ask_above_budget_usd
+            "Started orchestration {} on {}: a planner is splitting the task. {} A plan of more than {} subtasks, or over ${:.2} in total, waits for approval. Follow it with orchestrate.status.",
+            r.id, r.project, control::spend_limit(&cli, s.worker_budget_usd), s.ask_above_workers, s.ask_above_budget_usd
         ),
     }))
 }

@@ -106,7 +106,7 @@ pub fn cli_command(
         return crate::agent_sandbox::wrap_live(argv, &[]);
     }
     if ai_cli == "codex" {
-        return crate::agents::codex::loop_command("codex", prompt, &[], true);
+        return crate::agents::codex::loop_command("codex", prompt, &[], true, &[]);
     }
     let mut cmd = vec![
         s("claude"),

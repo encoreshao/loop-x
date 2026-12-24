@@ -315,7 +315,7 @@ pub fn child_main(argv: &[String]) -> i32 {
     let (argv_scratch, argv_exe) = (scratch.clone(), exe.clone());
     let argv = Box::new(move |prompt: &str| {
         crate::mr_fix::agent::fix_argv(
-            "claude",
+            &crate::ai_cli_config::selected_cli(),
             prompt,
             &crate::creator::spawn::Fence {
                 cwd: &worktree,

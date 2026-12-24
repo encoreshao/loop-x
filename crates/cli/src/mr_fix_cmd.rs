@@ -344,7 +344,7 @@ fn fix(
     );
     let jobs_dir = jobs::jobs_dir(home);
     let job_id = job.map(|j| j.id.clone());
-    let declared = if cli == "claude" {
+    let declared = if matches!(cli.as_str(), "claude" | "codex") {
         loopx_core::mr_fix::declared_servers(&loopx_core::runner_util::repo_root())
     } else {
         Vec::new()

@@ -96,8 +96,8 @@ is refused before anything is recorded.
   worktree path in the message; push or discard it by hand. If the author
   rebased or force-pushed and nothing local is unpushed, the worktree follows
   the new branch.
-- The agent runs under Claude permission rules (an allow/deny fence), not a
-  sandbox: `git push`, the GitLab, Slack and dashboard helpers and credential
+- On Codex the agent runs in LoopX's job sandbox (`docs/reference.md`). On
+  Claude it runs under permission rules (an allow/deny fence), not a sandbox: `git push`, the GitLab, Slack and dashboard helpers and credential
   files are denied, but the lint, test and install commands it may run
   execute the repository's own code. The runner's push and gate ignore repo
   hooks, but worktree setup (checkout, merge, submodules) runs plain git, so a

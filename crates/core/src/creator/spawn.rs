@@ -1,6 +1,7 @@
 //! Launching Creator jobs: the detached agent process and the per-skill argv.
 //!
-//! Only Claude can be fenced to a fixed tool set. The video jobs (Generate, Showcase) also
+//! Claude is fenced to a fixed tool set and Codex to LoopX's job sandbox
+//! (`agents::codex::job_command`). The video jobs (Generate, Showcase) also
 //! run on Cursor Agent, unfenced: its permission rules name a command, not its arguments,
 //! and the `python3` the skill needs can then read, write and reach the network freely
 //! (Settings warns about this when Cursor is picked). Find videos and every other CLI are
@@ -314,12 +315,39 @@ fn cursor_argv(prompt: &str, cwd: &Path) -> Vec<String> {
     argv
 }
 
+/// A Codex job writing in `roots` except `read_only`, one JSON event per step (see `logfmt`).
+fn codex_argv(prompt: &str, roots: &[PathBuf], read_only: &[PathBuf], web: bool) -> Vec<String> {
+    let extra = strs(&[
+        "--ephemeral",
+        "--json",
+        "--web-search",
+        if web { "live" } else { "disabled" },
+    ]);
+    let prompt = format!("{prompt}\n{CODEX_TOOLS_NOTE}\n");
+    crate::agents::codex::job_command(&prompt, roots, read_only, &extra)
+}
+
+/// The prompts name Claude's tools and its rules for them.
+const CODEX_TOOLS_NOTE: &str = "You run unattended: never ask, decide and go on. Where these \
+    instructions name the Read tool use `cat` or `sed -n`, and for the Write and Edit tools use \
+    `apply_patch`; those are allowed besides the commands listed above.";
+
+/// Chrome cannot start its own sandbox inside the job's, and the skill's page
+/// capture does not turn it off.
+const CODEX_CHROME_NOTE: &str = "Chrome only starts in this session with `--no-sandbox`. If the \
+    skill's own page capture fails for that reason, take the page screenshots yourself, one \
+    command each: `\"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome\" \
+    --headless=new --no-sandbox --disable-gpu --hide-scrollbars --user-data-dir=$(mktemp -d) \
+    --window-size=1440,900 --virtual-time-budget=8000 --screenshot=<absolute path>.png <page>` \
+    (390,844 for the phone size) into a folder under output/, and pass that folder with \
+    `--screenshots`.";
+
 fn require_claude(cli: &str) -> Result<(), String> {
     if cli == "claude" {
         Ok(())
     } else {
         Err(format!(
-            "Creator jobs need the Claude CLI: the selected AI CLI ({cli}) cannot be \
+            "Creator jobs need the Claude CLI or Codex: the selected AI CLI ({cli}) cannot be \
              limited to a fixed set of tools. Switch CLI in Settings -> AI CLI."
         ))
     }
@@ -347,6 +375,22 @@ pub fn video_argv(
 ) -> Result<Vec<String>, String> {
     if cli == "cursor" {
         return Ok(cursor_argv(prompt, f.cwd));
+    }
+    if cli == "codex" {
+        let code = [
+            "scripts",
+            "skills",
+            "src",
+            "video/src",
+            "SKILL.md",
+            ".claude",
+        ];
+        return Ok(codex_argv(
+            &format!("{prompt}\n{CODEX_CHROME_NOTE}\n"),
+            &[f.cwd.to_path_buf(), data.to_path_buf()],
+            &code.map(|p| f.cwd.join(p)),
+            false,
+        ));
     }
     require_claude(cli)?;
     let c = f.cwd.display();
@@ -408,6 +452,9 @@ pub fn scout_argv(
     f: &Fence<'_>,
     skill_dir: &Path,
 ) -> Result<Vec<String>, String> {
+    if cli == "codex" {
+        return Ok(codex_argv(prompt, &[f.cwd.to_path_buf()], &[], true));
+    }
     require_claude(cli)?;
     let c = f.cwd.display();
     let mut allowed = strs(&["WebSearch", "WebFetch"]);
@@ -1127,16 +1174,32 @@ mod tests {
     #[test]
     fn other_clis_are_refused_rather_than_run_unrestricted() {
         let home = Path::new(HOME);
-        for cli in ["codex", "gemini", "kimi", "grok", "nope"] {
+        for cli in ["gemini", "kimi", "grok", "nope"] {
             let gd = generate_dir(home);
             let e = video_argv(cli, "p", &fence(&gd), &gd).unwrap_err();
             assert!(e.contains("Claude"), "{cli}: {e}");
         }
-        // Scout (web search and fetch) stays Claude-only, Cursor included.
-        for cli in ["codex", "gemini", "kimi", "cursor", "grok", "nope"] {
+        // Scout (web search and fetch) refuses Cursor too.
+        for cli in ["gemini", "kimi", "cursor", "grok", "nope"] {
             let sd = scout_dir(home);
             assert!(scout_argv(cli, "p", &fence(&sd), Path::new(SCOUT_SKILL)).is_err());
         }
+    }
+
+    #[test]
+    fn codex_runs_every_job_in_the_job_sandbox_with_a_json_stream() {
+        let home = Path::new(HOME);
+        let (gd, sd) = (generate_dir(home), scout_dir(home));
+        let video = video_argv("codex", "P", &fence(&gd), &gd).unwrap();
+        let scout = scout_argv("codex", "P", &fence(&sd), Path::new(SCOUT_SKILL)).unwrap();
+        for (argv, web) in [(&video, "disabled"), (&scout, "live")] {
+            assert_eq!(flag(argv, "--web-search"), web);
+            for want in ["--json", "--ephemeral", "--ignore-user-config"] {
+                assert!(argv.contains(&want.to_string()), "{want}: {argv:?}");
+            }
+        }
+        assert!(scout.last().unwrap().contains("`apply_patch`"));
+        assert!(video.last().unwrap().contains("--no-sandbox"));
     }
 
     #[test]
@@ -1936,7 +1999,7 @@ mod tests {
         let jobs_dir = d.path().join("jobs");
         let calls = Calls::default();
         let spawn = recorder(&calls);
-        assert!(start_scout_with(&jobs_dir, &env("codex", &home), "q", &spawn).is_err());
+        assert!(start_scout_with(&jobs_dir, &env("cursor", &home), "q", &spawn).is_err());
         assert!(start_generate_with(
             &jobs_dir,
             &env("gemini", &home),

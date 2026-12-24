@@ -177,6 +177,75 @@ fn cursor_result(body: &Value) -> Result<String, String> {
         .unwrap_or_default())
 }
 
+/// The command inside Codex's `/bin/zsh -c '…'`.
+fn codex_command(command: &str) -> &str {
+    let Some((_, inner)) = command
+        .split_once(" -c ")
+        .or_else(|| command.split_once(" -lc "))
+        .filter(|(shell, _)| shell.ends_with("sh"))
+    else {
+        return command;
+    };
+    let quoted = |q: char| inner.strip_prefix(q).and_then(|s| s.strip_suffix(q));
+    quoted('\'').or_else(|| quoted('"')).unwrap_or(inner)
+}
+
+/// The lines for one item of `codex exec --json`, named like Claude's tools.
+fn codex_item(item: &Value, done: bool, step: &mut usize, out: &mut Vec<String>) {
+    let text = |key: &str| item.get(key).and_then(Value::as_str).unwrap_or("");
+    let mut tool = |name: &str, arg: &str| {
+        *step += 1;
+        out.push(format!(
+            "Step {step} · {name}: {}",
+            one_line(arg, LINE_CHARS)
+        ));
+    };
+    match (text("type"), done) {
+        ("command_execution", false) => tool("Bash", codex_command(text("command"))),
+        ("command_execution", true) => {
+            let result = one_line(
+                &result_text(item.get("aggregated_output").unwrap_or(&Value::Null)),
+                LINE_CHARS,
+            );
+            let failed = item.get("exit_code").and_then(Value::as_i64) != Some(0);
+            out.push(match (failed, result.is_empty()) {
+                (true, true) => "    ↳ error".to_string(),
+                (true, false) => format!("    ↳ error: {result}"),
+                (false, true) => "    ↳ done".to_string(),
+                (false, false) => format!("    ↳ {result}"),
+            });
+        }
+        ("file_change", true) => {
+            for change in item
+                .get("changes")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let field = |k: &str| change.get(k).and_then(Value::as_str).unwrap_or("");
+                let name = if field("kind") == "add" {
+                    "Write"
+                } else {
+                    "Edit"
+                };
+                tool(name, field("path"));
+            }
+        }
+        ("web_search", true) => match item.pointer("/action/url").and_then(Value::as_str) {
+            Some(url) => tool("WebFetch", url),
+            None => tool("WebSearch", text("query")),
+        },
+        ("agent_message", true) => {
+            let said = block(text("text"), SAID_CHARS);
+            if !said.is_empty() {
+                let last = text("phase") == "final_answer";
+                md_block(out, if last { RESULT_LABEL } else { CLAUDE_LABEL }, &said);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The lines for one stream event; `None` when `line` is not a stream event.
 fn event_lines(line: &str, step: &mut usize) -> Option<Vec<String>> {
     let v: Value = serde_json::from_str(line.trim()).ok()?;
@@ -273,6 +342,18 @@ fn event_lines(line: &str, step: &mut usize) -> Option<Vec<String>> {
                     _ => {}
                 }
             }
+        }
+        "thread.started" => out.push("Started · Codex".to_string()),
+        "item.started" | "item.completed" => {
+            if let Some(item) = v.get("item") {
+                codex_item(item, kind == "item.completed", step, &mut out);
+            }
+        }
+        "turn.completed" => out.push("Finished".to_string()),
+        "turn.failed" => {
+            let why = v.pointer("/error/message").and_then(Value::as_str);
+            let why = one_line(why.unwrap_or(""), LINE_CHARS);
+            out.push(format!("Stopped with an error · {why}"));
         }
         "result" => {
             let failed = v.get("is_error").and_then(Value::as_bool) == Some(true)
@@ -384,6 +465,28 @@ mod tests {
              \n\
              \n\
              loopx-exit=0\n"
+        );
+    }
+
+    #[test]
+    fn a_codex_run_reads_like_a_claude_run() {
+        let item = |kind: &str, item: Value| ev(json!({"type": kind, "item": item}));
+        let log = [
+            ev(json!({"type": "thread.started", "thread_id": "x"})),
+            ev(json!({"type": "turn.started"})),
+            item("item.completed", json!({"type": "agent_message", "text": "Fetching.", "phase": "commentary"})),
+            item("item.started", json!({"type": "command_execution", "command": "/bin/zsh -c 'python scripts/fetch.py u'"})),
+            item("item.completed", json!({"type": "command_execution", "command": "x", "aggregated_output": "ok\n", "exit_code": 0})),
+            item("item.completed", json!({"type": "file_change", "changes": [{"path": "output/copy.json", "kind": "add"}]})),
+            item("item.completed", json!({"type": "web_search", "query": "talks"})),
+            item("item.completed", json!({"type": "agent_message", "text": "Done.", "phase": "final_answer"})),
+            ev(json!({"type": "turn.completed", "usage": {}})),
+        ]
+        .concat();
+        assert_eq!(
+            render(&log),
+            "Started · Codex\n\nClaude:\nFetching.\n\n\nStep 1 · Bash: python scripts/fetch.py u\n    ↳ ok\n\
+             Step 2 · Write: output/copy.json\nStep 3 · WebSearch: talks\n\nResult:\nDone.\n\n\nFinished\n"
         );
     }
 

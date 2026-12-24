@@ -27,8 +27,8 @@ agent:
   # acceptance criteria, the coder implements it test-first, and the tester
   # proves each criterion, adding tests only; its failures go back to the
   # coder once. The agent_review verifier below is the reviewer. Answers,
-  # escalations, waits and specs finish in the planner. Claude only; other
-  # CLIs and observe mode run the single session.
+  # escalations, waits and specs finish in the planner. Claude and Codex
+  # (on its default model); other CLIs and observe mode run the single session.
   phases:
     enabled: true
     planner: opus
@@ -36,7 +36,7 @@ agent:
     tester: sonnet
 
 # Attaches only when registered in ~/.loopx/mcp.json and installed globally
-# (Settings -> Connectors -> MCP servers), and only to Claude runs.
+# (Settings -> Connectors -> MCP servers), and only to Claude and Codex runs.
 # Fix now and the pipeline auto-fix read this same list.
 mcp_servers: [playwright]
 

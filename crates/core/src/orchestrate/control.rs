@@ -65,6 +65,16 @@ pub fn check(config: &Config, req: &StartRequest) -> Result<(String, String), St
     Ok((repo_path, default_branch))
 }
 
+/// What one agent may spend: only Claude reports its cost and takes a cap.
+pub fn spend_limit(cli: &str, budget_usd: f64) -> String {
+    if cli == "claude" {
+        format!("Each agent may spend up to ${budget_usd:.2}.")
+    } else {
+        "The budget per agent is not enforced on this AI CLI; each agent stops after an hour."
+            .into()
+    }
+}
+
 /// Checks the request against the project and writes a new run, phase `planning`.
 pub fn create(
     runs_dir: &Path,
@@ -72,10 +82,10 @@ pub fn create(
     req: &StartRequest,
     cli: &str,
 ) -> Result<Record, String> {
-    // Only Claude's tool lists keep the planner read-only and workers from pushing.
-    if cli != "claude" {
+    // The others can neither keep the planner read-only nor workers from pushing.
+    if !matches!(cli, "claude" | "codex") {
         return Err(
-            "Orchestration runs on Claude Code for now: select it under Settings → AI CLI".into(),
+            "Orchestration runs on Claude Code or Codex: select one under Settings → AI CLI".into(),
         );
     }
     let (repo_path, default_branch) = check(config, req)?;
@@ -589,15 +599,17 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_runs_orchestrations_for_now() {
+    fn claude_and_codex_run_orchestrations() {
         let d = tempfile::tempdir().unwrap();
         let repo = checkout(d.path());
         let c = config(
             d.path(),
             serde_json::json!({"local_path": repo, "target_branch": "main"}),
         );
-        let e = create(&d.path().join("runs"), &c, &req("t"), "codex").unwrap_err();
+        let runs = d.path().join("runs");
+        let e = create(&runs, &c, &req("t"), "gemini").unwrap_err();
         assert!(e.contains("Claude"), "{e}");
+        assert_eq!(create(&runs, &c, &req("t"), "codex").unwrap().cli, "codex");
     }
 
     #[test]

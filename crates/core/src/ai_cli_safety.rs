@@ -1,8 +1,8 @@
 //! How much each AI CLI can be fenced in at each place loopx calls one.
 //!
 //! `claude` takes a per-tool allowlist, so every call site is `Restricted`.
-//! Codex runs without a shell (`agents::codex::locked_args`) everywhere but the
-//! issue loop and Topic Monitor. The rest have no equivalent, so they run `Unrestricted` and the
+//! Codex runs without a shell (`agents::codex::locked_args`), or where the work
+//! needs one, inside LoopX's sandbox (`loop_command`, `job_command`). The rest have no equivalent, so they run `Unrestricted` and the
 //! dashboard shows [`warning`] before the user picks one.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,9 +36,7 @@ fn runs_on(cli: &str, site: CallSite) -> &str {
 
 pub fn restriction(cli: &str, site: CallSite) -> Restriction {
     let cli = runs_on(cli, site);
-    let locked_codex =
-        cli == "codex" && !matches!(site, CallSite::GitlabLoop | CallSite::TopicMonitor);
-    if locked_codex || crate::agents::capabilities(cli).tool_allowlist {
+    if cli == "codex" || crate::agents::capabilities(cli).tool_allowlist {
         Restriction::Restricted
     } else {
         Restriction::Unrestricted
@@ -51,9 +49,6 @@ pub fn warning(cli: &str, site: CallSite) -> Option<&'static str> {
         return None;
     }
     Some(match runs_on(cli, site) {
-        "codex" => {
-            "In these automations Codex works with a shell, like a developer, so LoopX runs it in a macOS sandbox instead of a fixed list of tools: it can write only to its work folders and LoopX's own data, and cannot read credential files such as SSH keys. Sessions are recorded under ~/.codex/sessions."
-        }
         "gemini" => {
             "Gemini CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In automations, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."
         }
@@ -127,14 +122,11 @@ mod tests {
     }
 
     #[test]
-    fn codex_warns_only_in_the_loops_that_need_a_shell() {
+    fn codex_is_restricted_everywhere_and_needs_no_warning() {
         for site in SITES {
-            let loops = matches!(site, CallSite::GitlabLoop | CallSite::TopicMonitor);
-            assert_eq!(warning("codex", site).is_some(), loops, "{site:?}");
+            assert_eq!(restriction("codex", site), Restriction::Restricted);
+            assert_eq!(warning("codex", site), None, "{site:?}");
         }
-        assert!(warning("codex", CallSite::GitlabLoop)
-            .unwrap()
-            .contains("~/.codex/sessions"));
     }
 
     #[test]

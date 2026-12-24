@@ -293,7 +293,8 @@ pub fn cli_command(
 }
 
 /// [`cli_command`] with MCP servers attached and `skill_rules` (the installed code
-/// skills' `Skill(...)` rules) allowed; only a claude argv uses either.
+/// skills' `Skill(...)` rules) allowed; only claude takes the rules, only claude
+/// and codex the servers.
 #[allow(clippy::too_many_arguments)]
 pub fn cli_command_with_mcp(
     ai_cli: &str,
@@ -327,7 +328,14 @@ pub fn cli_command_with_mcp(
     if ai_cli == "codex" {
         let mut dirs: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
         dirs.extend(crate::agent_sandbox::project_git_dirs());
-        return crate::agents::codex::loop_command("codex", prompt, &dirs, false);
+        let mcp = mcp.map(|m| crate::mcp_run::codex_args(&m.config, &m.denied));
+        return crate::agents::codex::loop_command(
+            "codex",
+            &codex_coder_prompt(prompt),
+            &dirs,
+            false,
+            &mcp.unwrap_or_default(),
+        );
     }
     let mut allowed = allowed_tools(repo_root, exe, gate, offline);
     for rule in skill_rules {
@@ -342,6 +350,16 @@ pub fn cli_command_with_mcp(
         max_budget_usd,
         model,
         mcp,
+    )
+}
+
+/// Codex tends to rewrite the tests it finds, which the test-weakening checks
+/// and reviewers cannot tell from hiding a failure.
+fn codex_coder_prompt(prompt: &str) -> String {
+    format!(
+        "{prompt}\n\nLeave existing tests exactly as they are, formatting included, and add new \
+         tests below them. Change an existing test only when the task changes the behaviour it \
+         asserts."
     )
 }
 
@@ -462,8 +480,9 @@ pub fn phase_disallowed_tools(repo_root: &str, exe: &str, phase: Phase) -> Strin
     parts.join(" ")
 }
 
-/// The agent argv for one MR-feedback phase. Only `claude` has tool lists and
-/// only codex a read-only sandbox for the planner and validator; the other CLIs
+/// The agent argv for one MR-feedback phase. Only `claude` has tool lists;
+/// codex plans and validates in its read-only sandbox and executes in LoopX's
+/// job sandbox (no push, no LoopX data); the other CLIs
 /// run as in gate mode, and for them the round's Rust guards
 /// (worktree pins, file rules, validated-HEAD push, quick-action filter) are
 /// the only backstop.
@@ -487,10 +506,31 @@ pub fn phase_cli_command(
             "read-only",
             "-c",
             "approval_policy=never",
+            "--skip-git-repo-check",
             prompt,
         ]
         .map(String::from)
         .to_vec();
+    }
+    if ai_cli == "codex" {
+        let dirs = if extra_dirs.is_empty() {
+            &[worktree_root.to_string()]
+        } else {
+            extra_dirs
+        };
+        let (mut roots, mut read_only) = (Vec::new(), Vec::new());
+        for dir in dirs.iter().map(PathBuf::from) {
+            let (git, closed) = crate::agents::codex::git_access(&dir);
+            roots.push(dir);
+            roots.extend(git);
+            read_only.extend(closed);
+        }
+        return crate::agents::codex::job_command(
+            &codex_coder_prompt(prompt),
+            &roots,
+            &read_only,
+            &[],
+        );
     }
     if ai_cli != "claude" {
         return cli_command(
@@ -1022,7 +1062,7 @@ fn invoke_request_inner(ctx: &RunCtx, req: &InvokeRequest) -> Result<AgentOutput
     )
 }
 
-/// Runs `call` with the declared MCP servers attached (Claude, online runs
+/// Runs `call` with the declared MCP servers attached (Claude and Codex, online runs
 /// only); the run config is removed when `call` returns or unwinds.
 fn with_mcp<T>(
     ctx: &RunCtx,
@@ -1045,14 +1085,19 @@ fn with_mcp<T>(
             })
             .collect()
     };
-    let result = if ai_cli == "claude" {
+    let result = if matches!(ai_cli, "claude" | "codex") {
         let env = match &ctx.mcp_env {
             Some(hook) => (hook.0)(),
             None => crate::mcp_run::Env::real(&crate::config::home_dir()),
         };
         let screens = ctx.repo_root.join("outputs/screens");
         let _ = std::fs::create_dir_all(&screens);
-        crate::mcp_run::attach(declared, &env, Some(&screens))
+        if ai_cli == "claude" {
+            crate::mcp_run::attach(declared, &env, Some(&screens))
+        } else {
+            // Codex starts its servers inside the sandbox, where the Keychain is closed.
+            crate::mcp_run::attach_without_secrets(declared, &env, Some(&screens))
+        }
     } else {
         Err(skip_all("cli_unsupported"))
     };
@@ -2946,6 +2991,11 @@ enum LinkedDecision {
 }
 
 /// The AI CLI this run's agents use (Claude under test fakes).
+/// The CLIs a fix runs on as separate planner, coder and tester sessions.
+fn runs_phases(ai_cli: &str) -> bool {
+    matches!(ai_cli, "claude" | "codex")
+}
+
 fn issue_cli(ctx: &RunCtx) -> String {
     if ctx.fakes.is_some() {
         "claude".into()
@@ -2985,8 +3035,8 @@ fn linked_gate(ctx: &RunCtx, alias: &str, issue_iid: &str, gate: bool) -> Option
                     .map(|l| l.alias.as_str())
                     .collect::<Vec<_>>()
                     .join(", ");
-                let blocker = if !(gate && issue_cli(ctx) == "claude") {
-                    Some("only in gate mode with Claude")
+                let blocker = if !(gate && runs_phases(&issue_cli(ctx))) {
+                    Some("only in gate mode with Claude or Codex")
                 } else if !crate::config::use_worktree(&project) {
                     Some("only for a project that works in a worktree (use_worktree)")
                 } else {
@@ -4242,10 +4292,23 @@ fn run_pass(
     issue.repo_root = Some(ctx.repo_root.clone());
     let (review_invoker, review_cli) = review_invoker(ctx, definition, alias, issue_iid);
     issue.review_invoker = Some(review_invoker);
-    // The phases run only on claude.
-    let on_claude = ctx.fakes.is_some() || ai_cli_config::selected_cli() == "claude";
-    let phases = (gate && on_claude && (definition.agent.phases.enabled || linked.is_some()))
-        .then(|| definition.agent.phases.clone());
+    let cli = issue_cli(ctx);
+    let phases = (gate
+        && runs_phases(&cli)
+        && (definition.agent.phases.enabled || linked.is_some()))
+    .then(|| {
+        let phases = definition.agent.phases.clone();
+        if cli == "claude" {
+            return phases;
+        }
+        // The definition names Claude's models.
+        crate::loop_definition::IssuePhases {
+            planner: None,
+            coder: None,
+            tester: None,
+            ..phases
+        }
+    });
     let linked: Option<Vec<String>> = linked.filter(|_| phases.is_some()).map(<[String]>::to_vec);
     if let (Some(linked), Some(home_handoff)) = (&linked, &handoff) {
         issue.linked = linked_work(ctx, run_id, alias, issue_iid, home_handoff, linked);
@@ -10227,7 +10290,7 @@ mod tests {
             line.contains("codex exec ") && line.contains("/wt"),
             "{line}"
         );
-        assert_eq!(c.last().unwrap(), "P");
+        assert!(c.last().unwrap().starts_with("P\n"));
     }
 
     #[test]
@@ -10385,10 +10448,12 @@ mod tests {
                 "read-only",
                 "-c",
                 "approval_policy=never",
+                "--skip-git-repo-check",
                 "P"
             ]
         );
         assert!(!argv(Phase::Execute).contains(&"read-only".to_string()));
+        assert!(argv(Phase::Execute).contains(&"--ignore-user-config".to_string()));
     }
 
     #[test]
@@ -13419,10 +13484,33 @@ mod mcp_tests {
     }
 
     #[test]
-    fn non_claude_clis_and_side_calls_get_no_mcp() {
+    fn codex_gets_the_attached_servers_as_config_overrides() {
         let f = Arc::new(Fixture::new());
         let a = attach(&f, &["playwright"]);
-        for cli in ["codex", "gemini", "kimi"] {
+        let c = argv("codex", true, false, Some(&a));
+        let has = |start: &str| c.iter().any(|x| x.starts_with(start));
+        assert!(has("mcp_servers.playwright.command=\""), "{c:?}");
+        assert!(has("mcp_servers.playwright.env.PATH=\""), "{c:?}");
+        let args = c
+            .iter()
+            .find(|x| x.starts_with("mcp_servers.playwright.args="))
+            .unwrap();
+        assert!(args.contains("--no-sandbox"), "{args}");
+        let disabled = c
+            .iter()
+            .find(|x| x.starts_with("mcp_servers.playwright.disabled_tools="))
+            .unwrap();
+        for t in PLAYWRIGHT_DENY {
+            assert!(disabled.contains(&format!("\"{t}\"")), "{t}: {disabled}");
+        }
+        assert!(c.last().unwrap().starts_with("P\n"));
+    }
+
+    #[test]
+    fn other_clis_and_side_calls_get_no_mcp() {
+        let f = Arc::new(Fixture::new());
+        let a = attach(&f, &["playwright"]);
+        for cli in ["gemini", "kimi"] {
             let c = argv(cli, true, false, Some(&a)).join(" ");
             assert!(!c.contains("mcp-config"), "{cli}: {c}");
             assert!(!c.contains("mcp__playwright"), "{cli}: {c}");
@@ -13458,7 +13546,7 @@ mod mcp_tests {
             &InvokeMode::Batch,
             ("web", "3"),
             Some("r1"),
-            "codex",
+            "gemini",
             &declared,
             |m| m.is_none(),
         );

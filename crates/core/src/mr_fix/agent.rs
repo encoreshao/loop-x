@@ -148,6 +148,32 @@ pub fn announce_command(exe: &str, scratch: &Path) -> String {
     format!("{exe} {ANNOUNCE} {}", plan_draft_path(scratch).display())
 }
 
+/// Claude's tool rules only let it run checks LoopX will accept; Codex is told.
+const CODEX_CHECKS_NOTE: &str = "Run the project's lint and test commands in their plain form \
+    and hand off exactly those: LoopX refuses a command with extra interpreter flags or \
+    variables (`python3 -m pytest -q` is accepted, `python3 -B -m pytest -q` is not).";
+
+/// The Codex fix session: LoopX's job sandbox in place of the tool rules. It writes
+/// in the worktree, its git folder and `scratch`, and cannot push, post or read
+/// LoopX's data; CI config stays read-only as on Claude.
+fn codex_fix_argv(
+    prompt: &str,
+    worktree: &Path,
+    scratch: &Path,
+    mcp: Option<&McpArgs>,
+) -> Vec<String> {
+    let (git, mut read_only) = crate::agents::codex::git_access(worktree);
+    read_only.extend([".gitlab-ci.yml", ".github"].map(|p| worktree.join(p)));
+    let mut roots = vec![worktree.to_path_buf(), scratch.to_path_buf()];
+    roots.extend(git);
+    let mut extra = vec!["--ephemeral".to_string(), "--json".to_string()];
+    if let Some(m) = mcp {
+        extra.extend(crate::mcp_run::codex_args(&m.config, &m.denied));
+    }
+    let prompt = format!("{prompt}\n\n{CODEX_CHECKS_NOTE}\n");
+    crate::agents::codex::job_command(&prompt, &roots, &read_only, &extra)
+}
+
 /// `claude -p` for one fix session, sealed like the Creator jobs (no MCP, no
 /// user settings, hooks off, spend cap), with:
 /// - reads and edits only in the worktree (`f.cwd`) and the job's `scratch` dir;
@@ -164,9 +190,9 @@ pub fn fix_argv(
     scratch: &Path,
     mcp: Option<&McpArgs>,
 ) -> Result<Vec<String>, String> {
-    if cli != "claude" {
+    if !matches!(cli, "claude" | "codex") {
         return Err(format!(
-            "Fix now needs the Claude CLI: the selected AI CLI ({cli}) cannot be \
+            "Fix now needs the Claude CLI or Codex: the selected AI CLI ({cli}) cannot be \
              limited to a fixed set of tools. Switch CLI in Settings -> AI CLI."
         ));
     }
@@ -180,6 +206,9 @@ pub fn fix_argv(
         loopx_home: f.loopx_home,
         exe: f.exe,
     };
+    if cli == "codex" {
+        return Ok(codex_fix_argv(prompt, f.cwd, scratch, mcp));
+    }
     let c = f.cwd.display();
     let sc = scratch.display();
     let mut allowed = strs(&GIT_ALLOWED);
@@ -967,8 +996,28 @@ mod tests {
     }
 
     #[test]
-    fn fix_argv_refuses_a_non_claude_cli() {
-        for cli in ["codex", "cursor", "gemini", ""] {
+    fn codex_fixes_in_the_job_sandbox() {
+        let a = fix_argv(
+            "codex",
+            "P",
+            &fence(Path::new("/wt")),
+            Path::new("/s"),
+            None,
+        )
+        .unwrap();
+        assert!(a.contains(&"--ignore-user-config".to_string()), "{a:?}");
+        assert!(a.last().unwrap().starts_with("P\n"));
+        if a[0] == crate::agent_sandbox::SANDBOX_EXEC {
+            assert!(
+                a.iter().any(|x| x.ends_with("=/wt/.gitlab-ci.yml")),
+                "{a:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn fix_argv_refuses_a_cli_it_cannot_limit() {
+        for cli in ["cursor", "gemini", ""] {
             let e =
                 fix_argv(cli, "p", &fence(Path::new("/wt")), Path::new("/s"), None).unwrap_err();
             assert!(e.contains("Claude CLI"), "{e}");

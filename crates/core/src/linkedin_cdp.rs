@@ -275,6 +275,9 @@ impl Chrome {
         if headless {
             cmd.arg("--headless=new");
         }
+        if crate::agent_sandbox::inside() {
+            cmd.arg("--no-sandbox");
+        }
         cmd.arg("about:blank");
         let mut child = cmd
             .spawn()

@@ -21,6 +21,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - `loopx agent`: everything the dashboard chat can do, from a terminal or another AI agent. Check status, start a worker on an issue, turn loops on and off, set reminders, search mail and calendars. `loopx agent tools` lists the connector tools, and write tools still need approval.
 - Chat: pick the model next to the send button (Claude's Sonnet, Opus or Haiku, Codex's current models, Gemini Pro or Flash, or any model name for every AI CLI). The pick is remembered per browser and also used by the side panel's chat.
 - Office: rename a colleague from the chat ("call Maya Alice Wong"). The new name shows on their name tag and card at once and is kept in `office_names.json` for every later visit.
+- Codex runs everything Claude does: orchestrations, Fix now on merge requests, and Creator's Find videos, Generate and Showcase jobs. They run in a stricter macOS sandbox that cannot push, read LoopX's data or credentials, or reach the dashboard. Codex reports no cost, so spend limits do not stop these runs; time limits do.
+- Issue automation on Codex plans, codes and tests a fix in separate sessions, handles issues that span linked projects, and gets the automation's MCP servers (those without Keychain secrets).
 
 ### Changed
 
@@ -34,6 +36,9 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Settings → AI CLI no longer shows a warning for Codex.
+- The Playwright MCP server can open local pages again: LoopX's proxy setting blocked them along with the internet.
+- `loopx screenshot` works for agents running in the macOS sandbox, where Chrome could not start.
 - Issue automation, Topic Monitor and the setup check work on Codex: it runs in LoopX's macOS sandbox instead of its own, which blocked commits in a worktree and writes to LoopX's data. `LOOPX_AGENT_SANDBOX=off` goes back to Codex's own.
 - Issue automation on Gemini, Kimi, Grok and Cursor can commit in a worktree and fetch over SSH from inside the sandbox.
 - Codex in chat can now change LoopX settings (turn automations on and off, save topics and projects): it reaches the chat tools directly instead of through its sandboxed shell. Needs a current Codex; Settings → AI CLI says when the installed one is too old.

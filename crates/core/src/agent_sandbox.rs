@@ -84,6 +84,54 @@ pub struct Fence {
     pub read_only: Vec<PathBuf>,
     /// Inside `secret`, but readable: what `git` over SSH needs besides the agent.
     pub public: Vec<PathBuf>,
+    /// For a job that may not push, post or act as the user: the ssh-agent, the
+    /// dashboard and the programs that hand out credentials are closed too.
+    pub job: bool,
+}
+
+/// Files and folders under `$HOME`, besides [`SECRET_PATHS`], a job may not read.
+const JOB_SECRET_PATHS: &[&str] = &[
+    ".gitlab",
+    ".slack",
+    ".loop-engineering",
+    ".gitlab-daily-digest.json",
+    ".claude.json",
+    ".config/glab-cli",
+    ".config/git/credentials",
+    ".pgpass",
+    "Library/Cookies",
+];
+
+/// Where the dashboard listens: it acts as the user.
+const DASHBOARD_PORT: u16 = 8420;
+
+/// The programs a job may not start, by the end of their path.
+const JOB_DENIED_PROGRAMS: &str =
+    "/(git-credential-[^/]*|gh|glab|security|osascript|launchctl|open)$";
+
+/// Everything in `dir` except what `keep` needs.
+fn all_but(dir: &Path, keep: &[PathBuf]) -> Vec<PathBuf> {
+    let mut closed = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if keep.iter().any(|k| p.starts_with(k)) {
+            continue;
+        }
+        if keep.iter().any(|k| k.starts_with(&p)) {
+            closed.extend(all_but(&p, keep));
+        } else {
+            closed.push(p);
+        }
+    }
+    closed
+}
+
+fn codex_settings() -> Vec<PathBuf> {
+    let codex = real(&crate::codex_usage::default_codex_home());
+    ["config.toml", "hooks.json", "rules", "AGENTS.md"]
+        .iter()
+        .map(|p| real(&codex.join(p)))
+        .collect()
 }
 
 /// The files under `~/.ssh` that hold no secret.
@@ -115,20 +163,7 @@ fn git_dirs(config_path: &Path) -> Vec<PathBuf> {
         .unwrap_or_default();
     paths
         .iter()
-        .filter_map(|p| {
-            let out = std::process::Command::new("git")
-                .args([
-                    "-C",
-                    p,
-                    "rev-parse",
-                    "--path-format=absolute",
-                    "--git-common-dir",
-                ])
-                .output()
-                .ok()?;
-            let dir = String::from_utf8(out.stdout).ok()?;
-            (out.status.success() && !dir.trim().is_empty()).then(|| PathBuf::from(dir.trim()))
-        })
+        .filter_map(|p| git_dir_of(Path::new(p)))
         .collect()
 }
 
@@ -145,7 +180,29 @@ impl Fence {
             secret: dedup(SECRET_PATHS.iter().map(|p| real(&home.join(p))).collect()),
             read_only: Vec::new(),
             public: dedup(public_ssh_files(home).iter().map(|p| real(p)).collect()),
+            job: false,
         }
+    }
+
+    /// The fence for a job Claude would hold to a tool list: only `roots`, the
+    /// temp folders and the tools' own state are writable, and LoopX's homes
+    /// (`loopx`) are closed but for `roots` and the Node shims.
+    pub fn for_job(roots: &[PathBuf], home: &Path, loopx: &[PathBuf], temp: &[PathBuf]) -> Self {
+        let mut fence = Self::for_run(roots, home, temp);
+        let mut keep: Vec<PathBuf> = roots.iter().map(|p| real(p)).collect();
+        for dir in loopx {
+            keep.extend(["outputs/node-shims", "bin"].map(|p| real(&dir.join(p))));
+        }
+        for dir in loopx {
+            fence.secret.extend(all_but(&real(dir), &keep));
+        }
+        fence
+            .secret
+            .extend(JOB_SECRET_PATHS.iter().map(|p| real(&home.join(p))));
+        fence.secret = dedup(fence.secret);
+        fence.public = Vec::new();
+        fence.job = true;
+        fence
     }
 
     /// The production fence: LoopX's home and the outputs checkout as well.
@@ -164,11 +221,25 @@ impl Fence {
                 crate::runner_util::repo_root(),
             ],
         );
-        let codex = real(&crate::codex_usage::default_codex_home());
-        fence.read_only = ["config.toml", "hooks.json", "rules", "AGENTS.md"]
-            .iter()
-            .map(|p| real(&codex.join(p)))
-            .collect();
+        fence.read_only = codex_settings();
+        fence
+    }
+
+    /// [`Self::for_job`] on this machine; `read_only` stays unchanged inside `roots`.
+    pub fn live_job(roots: &[PathBuf], read_only: &[PathBuf]) -> Self {
+        let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+        let mut fence = Self::for_job(
+            roots,
+            &home,
+            &[crate::config::home_dir(), crate::runner_util::repo_root()],
+            &[
+                std::env::temp_dir(),
+                PathBuf::from("/private/tmp"),
+                PathBuf::from("/private/var/folders"),
+            ],
+        );
+        fence.read_only = codex_settings();
+        fence.read_only.extend(read_only.iter().map(|p| real(p)));
         fence
     }
 
@@ -224,8 +295,46 @@ impl Fence {
                 params("P", self.public.len())
             ));
         }
+        if self.job {
+            p.push_str(&format!(
+                "(deny process-exec* (regex #\"{JOB_DENIED_PROGRAMS}\"))\n\
+                 (deny network-outbound (remote tcp \"localhost:{DASHBOARD_PORT}\") \
+                 (regex #\"/(Listeners|agent\\.[^/]*)$\"))\n"
+            ));
+        }
         p
     }
+}
+
+/// Whether this process already runs in a macOS sandbox, where Chrome cannot
+/// start its own.
+pub fn inside() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn sandbox_check(
+                pid: libc::pid_t,
+                operation: *const libc::c_char,
+                filter: libc::c_int,
+            ) -> libc::c_int;
+        }
+        // SAFETY: a null operation only asks whether the process is sandboxed.
+        unsafe { sandbox_check(libc::getpid(), std::ptr::null(), 0) != 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+/// The shared git folder of the checkout or worktree at `path`.
+pub fn git_dir_of(path: &Path) -> Option<PathBuf> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .ok()?;
+    let dir = String::from_utf8(out.stdout).ok()?;
+    (out.status.success() && !dir.trim().is_empty()).then(|| PathBuf::from(dir.trim()))
 }
 
 /// Whether LoopX fences the unrestricted CLIs on this machine.
@@ -236,7 +345,16 @@ pub fn enabled() -> bool {
 /// `argv` wrapped in the live fence for `roots`, its program resolved on `PATH`;
 /// unchanged when the sandbox is off or unavailable, or the program is not
 /// installed (so the caller's own "could not start" message still applies).
-pub fn wrap_live(mut argv: Vec<String>, roots: &[PathBuf]) -> Vec<String> {
+pub fn wrap_live(argv: Vec<String>, roots: &[PathBuf]) -> Vec<String> {
+    wrap_in(argv, || Fence::live(roots))
+}
+
+/// [`wrap_live`] in the stricter [`Fence::live_job`].
+pub fn wrap_job(argv: Vec<String>, roots: &[PathBuf], read_only: &[PathBuf]) -> Vec<String> {
+    wrap_in(argv, || Fence::live_job(roots, read_only))
+}
+
+fn wrap_in(mut argv: Vec<String>, fence: impl FnOnce() -> Fence) -> Vec<String> {
     if !enabled() || argv.is_empty() {
         return argv;
     }
@@ -247,7 +365,7 @@ pub fn wrap_live(mut argv: Vec<String>, roots: &[PathBuf]) -> Vec<String> {
             None => return argv,
         }
     }
-    Fence::live(roots).wrap(argv)
+    fence().wrap(argv)
 }
 
 /// The command a wrapped `argv` runs (`argv` itself when it is not wrapped).
@@ -375,6 +493,52 @@ mod tests {
         b.fence.read_only = vec![f.clone()];
         assert!(!sh(&b, &format!("echo x > '{}'", f.display())).0);
         assert!(sh(&b, &format!("cat '{}'", f.display())).0);
+    }
+
+    #[test]
+    fn a_job_works_in_its_folders_but_cannot_read_loopx_or_reach_credentials() {
+        let b = sandbox();
+        let lx = b.home.join(".loopx");
+        let wt = lx.join("worktrees/a");
+        for p in ["worktrees/a", "worktrees/b", "outputs/node-shims", "memory"] {
+            std::fs::create_dir_all(lx.join(p)).unwrap();
+            std::fs::write(lx.join(p).join("f"), "text").unwrap();
+        }
+        std::fs::write(lx.join("projects.json"), "{}").unwrap();
+        let job = Scene {
+            fence: Fence::for_job(
+                std::slice::from_ref(&wt),
+                &b.home,
+                std::slice::from_ref(&lx),
+                &[],
+            ),
+            ..b
+        };
+        let can = |script: String| sh(&job, &script).0;
+        let read = |p: &str| can(format!("cat '{}'", lx.join(p).display()));
+        assert!(read("worktrees/a/f") && read("outputs/node-shims/f"));
+        for closed in ["projects.json", "memory/f", "worktrees/b/f"] {
+            assert!(!read(closed), "{closed}");
+        }
+        assert!(can(format!(
+            "cd '{0}' && echo x > new && pwd",
+            wt.display()
+        )));
+        assert!(!can(format!("echo x > '{}/new'", lx.display())));
+        assert!(!can(format!(
+            "cat '{}/.ssh/known_hosts'",
+            job.home.display()
+        )));
+        assert!(!can("/usr/bin/security help".into()));
+        assert!(can("/usr/bin/true".into()));
+    }
+
+    #[test]
+    fn inside_tells_a_sandboxed_process() {
+        assert_eq!(
+            inside(),
+            std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some()
+        );
     }
 
     #[test]

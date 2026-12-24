@@ -192,8 +192,9 @@ fn start(
     };
     let s = config::current();
     println!(
-        "Started {} on {project}: planning with {cli}. Each agent may spend up to ${:.2}.",
-        r.id, s.worker_budget_usd
+        "Started {} on {project}: planning with {cli}. {}",
+        r.id,
+        control::spend_limit(&cli, s.worker_budget_usd)
     );
     let stdin = std::io::stdin();
     if a.yes || !stdin.is_terminal() {

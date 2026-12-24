@@ -215,7 +215,7 @@ pub fn doctor_cli_command(
     if ai_cli == "codex" {
         let mut dirs: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
         dirs.extend(crate::agent_sandbox::project_git_dirs());
-        return crate::agents::codex::loop_command("codex", prompt, &dirs, false);
+        return crate::agents::codex::loop_command("codex", prompt, &dirs, false, &[]);
     }
     let mut cmd = vec![s("claude"), s("-p")];
     for root in &roots {

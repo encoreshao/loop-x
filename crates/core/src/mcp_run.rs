@@ -134,6 +134,48 @@ pub fn redact(text: &str, secrets: &[String]) -> String {
         .fold(text.to_string(), |t, s| t.replace(s.as_str(), REDACTED))
 }
 
+/// The servers of a run's config file as `codex exec` overrides; `denied` holds
+/// the `mcp__<server>__<tool>` rules.
+pub fn codex_args(config: &Path, denied: &[String]) -> Vec<String> {
+    let body: serde_json::Value = std::fs::read_to_string(config)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let mut out = Vec::new();
+    for (name, server) in body["mcpServers"].as_object().into_iter().flatten() {
+        let mut args: Vec<&str> = server["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.as_str())
+            .collect();
+        // Only Playwright gets the dead proxy, and Chrome cannot nest sandboxes.
+        if args.contains(&DEAD_PROXY) {
+            args.push("--no-sandbox");
+        }
+        let prefix = format!("mcp__{name}__");
+        let disabled: Vec<&str> = denied
+            .iter()
+            .filter_map(|r| r.strip_prefix(&prefix))
+            .collect();
+        let mut set = |key: &str, value: serde_json::Value| {
+            out.extend([
+                "-c".to_string(),
+                format!("mcp_servers.{name}.{key}={value}"),
+            ]);
+        };
+        set("command", server["command"].clone());
+        set("args", json!(args));
+        set("disabled_tools", json!(disabled));
+        set("default_tools_approval_mode", json!("approve"));
+        set("startup_timeout_sec", json!(60));
+        for (var, value) in server["env"].as_object().into_iter().flatten() {
+            set(&format!("env.{var}"), value.clone());
+        }
+    }
+    out
+}
+
 /// `MCP: attached playwright; skipped sentry (secret_missing)`.
 pub fn summary(servers: &[String], skipped: &[Skip]) -> String {
     let attached = if servers.is_empty() {
@@ -346,6 +388,11 @@ fn attach_inner(
                 if playwright && !l.args.iter().any(|a| a.starts_with("--proxy-server")) {
                     l.args.push("--proxy-server".into());
                     l.args.push(DEAD_PROXY.into());
+                    // Playwright otherwise sends loopback through the proxy too.
+                    l.env.insert(
+                        "PLAYWRIGHT_DISABLE_FORCED_CHROMIUM_PROXIED_LOOPBACK".into(),
+                        "1".into(),
+                    );
                 }
                 ready.push((name.clone(), l));
             }

@@ -471,8 +471,14 @@ pub fn incomplete_reason(rec: &JobRecord) -> Option<String> {
         .rev()
         .filter(|l| l.trim_start().starts_with('{'))
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .find(|v| v.get("type").and_then(Value::as_str) == Some("result"))?;
-    let text = result.get("result").and_then(Value::as_str)?;
+        .find(|v| {
+            v.get("type").and_then(Value::as_str) == Some("result")
+                || v.pointer("/item/type").and_then(Value::as_str) == Some("agent_message")
+        })?;
+    let text = result
+        .get("result")
+        .or_else(|| result.pointer("/item/text"))
+        .and_then(Value::as_str)?;
     let line = text.lines().rev().map(str::trim).find(|l| !l.is_empty())?;
     let rest = line
         .get(..7)

@@ -1011,11 +1011,13 @@ mod tests {
             assert!(shown.contains(feature), "{feature}: {shown}");
         }
         // The other unrestricted CLIs' warnings are present but hidden, for the
-        // picker's script to reveal; claude has none.
-        for cli in ["codex", "kimi", "cursor"] {
+        // picker's script to reveal; claude and codex have none.
+        for cli in ["kimi", "cursor"] {
             assert!(html.contains(&format!("data-ai-cli-warning='{cli}' hidden>")), "{cli}: {html}");
         }
-        assert!(!html.contains("data-ai-cli-warning='claude'"), "{html}");
+        for cli in ["claude", "codex"] {
+            assert!(!html.contains(&format!("data-ai-cli-warning='{cli}'")), "{cli}: {html}");
+        }
     }
 
     #[test]
@@ -1039,28 +1041,12 @@ mod tests {
     }
 
     #[test]
-    fn claude_shows_no_warning() {
+    fn claude_and_codex_show_no_warning() {
+        assert!(!ai_panel_for("codex", &["codex"]).contains("data-ai-cli-warning='codex'"));
         let html = ai_panel_for("claude", &["claude"]);
         for cli in loopx_core::ai_cli_config::VALID_CLIS {
             assert!(!html.contains(&format!("data-ai-cli-warning='{cli}'>")), "{cli}: {html}");
         }
-        assert!(html.contains("data-ai-cli-warning='codex' hidden>"), "{html}");
-    }
-
-    #[test]
-    fn the_codex_warning_is_translated_and_names_its_session_log() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("ai_cli.json"), r#"{"cli": "codex"}"#).unwrap();
-        let state = crate::ui::UiState::explicit(dir.path(), dir.path(), dir.path(), dir.path(), "tok", None);
-        let req = crate::ui::UiRequest::get("/settings").with_header("cookie", "loop_lang=fr");
-        let ctx = UiCtx::new(&state, &req);
-        let html = ai_cli_panel(&ctx, "", "codex");
-        assert!(html.contains("~/.codex/sessions"), "{html}");
-        assert!(!html.contains("Codex runs commands"), "{html}");
-        let en = ai_panel_for("codex", &["claude"]);
-        assert!(
-            en.contains("without a tool allowlist in: Issue automation, Topic Monitor."),
-            "{en}"
-        );
+        assert!(html.contains("data-ai-cli-warning='gemini' hidden>"), "{html}");
     }
 }
