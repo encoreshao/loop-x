@@ -1609,7 +1609,10 @@
 <main class="content-area">
 <div class="topbar">
 <div class="topbar-progress-bar⟦' is-active' if 'md-spinner' in status_badge_html else ''⟧"></div>
+<div class="topbar-lead">
 <span class="topbar-page-title" id="topbar-page-title"></span>
+⟦agents_pill_html⟧
+</div>
 <div class="header-right">
 ⟦update_chip_html⟧
 ⟦ai_trigger_html⟧

@@ -446,6 +446,10 @@ button:focus-visible,
 }
 @supports not (backdrop-filter: blur(1px)) { .sidebar, .topbar { background: var(--md-nav-surface); } }
 .topbar .header-right { justify-content: flex-end; flex-shrink: 0; }
+/* Everything left of the right-hand controls: the page title, with the Agents
+   pill centred in this space (not the whole topbar), so it sits midway
+   between the sidebar and the controls whatever their width. */
+.topbar-lead { position: relative; flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; align-items: center; }
 
 /* Shown once the page's own <h1> has scrolled out of the main card below this
    topbar (see the IntersectionObserver script in _render_shell), so
@@ -2303,8 +2307,8 @@ table.plugins td:first-child strong { white-space: nowrap; }
 /* In the topbar's right group the pills match the AI button and the
    language switcher (all 40px tall), so the row reads as one set of
    controls rather than small badges next to big buttons. */
-.topbar .header-right .pill { height: 40px; padding: 0 1rem; font-size: 0.8rem; gap: 0.45rem; }
-.topbar .header-right .pill .icon { font-size: 18px; }
+.topbar .header-right .pill, .topbar-lead .pill { height: 40px; padding: 0 1rem; font-size: 0.8rem; gap: 0.45rem; }
+.topbar .header-right .pill .icon, .topbar-lead .pill .icon { font-size: 18px; }
 @media (max-width: 720px) { /* narrow topbar */
   /* A phone leaves the topbar ~330px: let its controls shrink and scroll
      sideways instead of being clipped off the right edge. */
@@ -2316,7 +2320,7 @@ table.plugins td:first-child strong { white-space: nowrap; }
   .topbar .header-right > :first-child { margin-left: auto; }
   .topbar .header-right::-webkit-scrollbar { display: none; }
   .topbar .header-right > * { flex-shrink: 0; }
-  .topbar .header-right .pill { padding: 0 0.7rem; }
+  .topbar .header-right .pill, .topbar-lead .pill { padding: 0 0.7rem; }
 }
 /* Overview page's status-hero pill: the same state pill shown small in
    the topbar on every page, sized up since here it's the Latest Run
@@ -3364,10 +3368,10 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .queue-root { display: flex; flex-direction: column; gap: 1.25rem; }
 .queue-root > .card { margin: 0; }
 .pill-outline { background: transparent; color: var(--md-primary); }
-.topbar #queue-pill { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); }
+.topbar #queue-pill { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 100%; }
 /* Centred, so a long progress label is cut short rather than running under the
    page title or the controls on the right; the full text is the title. */
-.topbar #queue-pill span { max-width: min(36vw, 28rem); overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
+.topbar #queue-pill span { min-width: 0; max-width: min(36vw, 28rem); overflow: hidden; text-overflow: ellipsis; line-height: 1.3; }
 .topbar #queue-pill.pill-outline { color: var(--md-nav-accent); }
 .topbar #queue-pill.pill-outline:hover { background: var(--md-nav-active-surface); }
 .topbar #queue-pill.is-active { background: var(--md-nav-active-surface); color: var(--md-nav-active-on-surface); }

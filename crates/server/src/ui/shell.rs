@@ -334,9 +334,9 @@ pub fn render_shell(
         .var("ai_label", escaped_t(lang, "Ask LoopX"))
         .var("chat_icon", icons::icon("chat"));
     let office_label = escaped_t(lang, "Switch to Office");
+    let agents_pill_html = super::pages::queue::pill_html(ctx);
     let ai_trigger_html = format!(
-        "{}{}<a class='topbar-icon' href='/office' aria-label='{office_label}' title='{office_label}'>{}</a>{}",
-        super::pages::queue::pill_html(ctx),
+        "{}<a class='topbar-icon' href='/office' aria-label='{office_label}' title='{office_label}'>{}</a>{}",
         super::pages::needs_you::bell_html(ctx),
         icons::icon(super::components::ICON_OFFICE),
         render("shell_ai_trigger", &scope)
@@ -376,6 +376,7 @@ pub fn render_shell(
         .var("body_html", body_html)
         .var("update_chip_html", update_chip_html)
         .var("update_banner_html", update_banner_html)
+        .var("agents_pill_html", agents_pill_html)
         .var("ai_trigger_html", ai_trigger_html)
         .var("ai_cli_badge_html", ai_cli_badge_html)
         .var("refresh_html", refresh_html)
