@@ -662,9 +662,8 @@ const LIVE_LOOPS: [(&str, &str, &str); 2] = [
 /// pick in localStorage and sends it with each message (see `loopxChatModel`).
 fn model_picker_html(state: &UiState, lang: Lang) -> String {
     let cli = chat::chat_cli(&ai_cli_config::get_selected_cli(&state.ai_cli_config_path()));
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
     let mut options = vec![(String::new(), t(lang, "Default"))];
-    options.extend(loopx_core::models::chat_choices(cli, &home));
+    options.extend(loopx_core::models::chat_choices(cli, &state.user_home));
     options.push(("__custom".into(), t(lang, "Custom…")));
     let option_tags: String = options
         .iter()
@@ -1422,6 +1421,21 @@ mod tests {
         assert_eq!(chosen_model("claude", Some(("codex", "gpt-5.5"))), None);
         assert_eq!(chosen_model("claude", Some(("claude", "--dangerously"))), None);
         assert_eq!(chosen_model("claude", None), None);
+    }
+
+    #[test]
+    fn the_model_picker_reads_codex_models_from_the_pages_own_home() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join(".codex")).unwrap();
+        std::fs::write(
+            d.path().join(".codex/models_cache.json"),
+            r#"{"models": [{"slug": "test-only-model", "display_name": "Test Only", "visibility": "list"}]}"#,
+        )
+        .unwrap();
+        let state = UiState::explicit(d.path(), d.path(), d.path(), d.path(), "tok", None);
+        ai_cli_config::set_selected_cli("codex", &state.ai_cli_config_path()).unwrap();
+        let html = model_picker_html(&state, Lang::En);
+        assert!(html.contains("<option value='test-only-model'>Test Only</option>"), "{html}");
     }
 
     #[test]
