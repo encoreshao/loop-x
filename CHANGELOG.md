@@ -24,7 +24,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
-- Loops are called automations throughout the dashboard (in all four languages) and the Mac app's menus, settings and island: "All loops" is "All automations", "Loop Runs" is "Automation Runs". `/loops/…` links, `loopx` commands and config files keep their names.
+- Loops are called automations throughout the dashboard (in all four languages) and the Mac app's menus, settings and island: "Loop Runs" is "Automation Runs". `/loops/…` links, `loopx` commands and config files keep their names.
+- Sidebar: the "Automations" heading opens the full list, replacing the "All loops" row under it; its automations line up with the other pages, and there is more space between the logo and Dashboard.
 - "Auto-refreshes every 30s" moved from the top bar to the right end of the status bar.
 - The Agents pill in the dashboard's top bar is centred in the space left of the right-hand controls, not across the whole bar.
 - Needs you groups its items under Decide (approvals, escalations, review threads, specs, workers' questions), Fix (dead sign-ins, failed loops and syncs, stopped watches) and When you have a moment (proposed memory and guide updates), oldest first within each group.

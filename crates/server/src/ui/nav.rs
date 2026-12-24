@@ -101,7 +101,9 @@ pub fn sidebar_html(state: &UiState, lang: Lang, active_page: &str) -> String {
     let mut nav_html = String::new();
     for group in consts::list("dashboard_server", "_NAV_GROUPS") {
         let group = group.as_array().expect("nav group");
-        if let Some(label) = group[0].as_str() {
+        // The Automations heading is itself the link to the full list.
+        let heads_itself = group[1][0].as_str() == Some("loops");
+        if let Some(label) = group[0].as_str().filter(|_| !heads_itself) {
             nav_html.push_str(&format!(
                 "<p class='sidebar-group-label'>{}</p>",
                 pyfmt::escape(&i18n::t(lang, label, &[]))
@@ -120,7 +122,7 @@ pub fn sidebar_html(state: &UiState, lang: Lang, active_page: &str) -> String {
                 item[2].as_str().unwrap_or(""),
                 item[3].as_str().unwrap_or(""),
                 &nav_active,
-                "",
+                if key == "loops" { "nav-group" } else { "" },
                 "",
             ));
             if key == "loops" {
@@ -225,11 +227,16 @@ mod tests {
     }
 
     #[test]
-    fn the_loops_link_reads_all_loops() {
+    fn the_automations_heading_is_the_link_to_the_list() {
         let (_d, state) = sidebar_fixture(None);
         let html = sidebar_html(&state, Lang::En, "overview");
         assert!(
-            html.contains("<a href='/loops' title='All automations'"),
+            html.contains("<a href='/loops' title='Automations' class='nav-group'"),
+            "{html}"
+        );
+        assert!(!html.contains("All automations"), "{html}");
+        assert!(
+            !html.contains("<p class='sidebar-group-label'>Automations"),
             "{html}"
         );
     }

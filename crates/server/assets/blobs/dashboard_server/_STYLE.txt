@@ -373,7 +373,7 @@ button:focus-visible,
 .sidebar-toggle:hover { background: var(--md-nav-active-surface); color: var(--md-nav-active-on-surface); }
 .sidebar-toggle .icon { transition: transform 150ms ease; font-size: 18px; }
 
-.sidebar-nav { display: flex; flex-direction: column; gap: 0.15rem; padding: 0.5rem; overflow-y: auto; }
+.sidebar-nav { display: flex; flex-direction: column; gap: 0.15rem; padding: 1.5rem 0.5rem 0.5rem; overflow-y: auto; }
 .sidebar-nav a {
   display: flex;
   align-items: center;
@@ -410,6 +410,23 @@ button:focus-visible,
   opacity: 0.6;
 }
 .sidebar-group-label:first-child { margin-top: 0.25rem; }
+/* One highlight at a time: an open automation's own row, not the heading too. */
+.sidebar-nav a.nav-group.active:not(:hover):has(~ a.nav-child.active) { background: none; color: var(--md-nav-on-surface); }
+/* A group heading that is also a link (Automations). In the icon rail it is a
+   plain icon like its neighbours, so the page stays reachable there. */
+@media (min-width: 721px) {
+  html:not(.collapsed) .sidebar-nav a.nav-group {
+    flex-shrink: 0;
+    margin: 0.65rem 0 0;
+    padding: 0.25rem 0.9rem;
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  html:not(.collapsed) .sidebar-nav a.nav-group .nav-icon { display: none; }
+  html:not(.collapsed) .sidebar-nav a.nav-group:not(:hover, :focus-visible):is(:not(.active), :has(~ a.nav-child.active)) .nav-label { opacity: 0.6; }
+}
 
 .content-area {
   margin-left: var(--shell-left);
@@ -565,8 +582,6 @@ button:focus-visible,
 .topbar-icon .icon { font-size: 22px; }
 .topbar-icon:hover { background: var(--md-nav-active-surface); text-decoration: none; }
 .topbar-search { padding: 0; border: 0; background: transparent; cursor: pointer; }
-.sidebar-nav a.nav-child { padding-left: 2.1rem; font-size: 0.8rem; }
-html.collapsed .sidebar-nav a.nav-child { padding-left: 0.9rem; }
 .ai-panel-trigger .icon { font-size: 22px; }
 .ai-panel-trigger:hover { background: var(--md-nav-active-surface); }
 html.ai-panel-open .ai-panel-trigger {
