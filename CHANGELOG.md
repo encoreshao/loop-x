@@ -34,6 +34,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Issue automation, Topic Monitor and the setup check work on Codex: it runs in LoopX's macOS sandbox instead of its own, which blocked commits in a worktree and writes to LoopX's data. `LOOPX_AGENT_SANDBOX=off` goes back to Codex's own.
+- Issue automation on Gemini, Kimi, Grok and Cursor can commit in a worktree and fetch over SSH from inside the sandbox.
 - Codex in chat can now change LoopX settings (turn automations on and off, save topics and projects): it reaches the chat tools directly instead of through its sandboxed shell. Needs a current Codex; Settings → AI CLI says when the installed one is too old.
 - A GitLab server (or VPN) that accepts a connection and never answers no longer hangs the issue loop for hours on "Starting up": GitLab, Slack webhook and issue-image requests now give up after a stall.
 - The empty chat page leaves its intended space between "Into the Loop" and the message box, which sat almost against the title.

@@ -106,19 +106,7 @@ pub fn cli_command(
         return crate::agent_sandbox::wrap_live(argv, &[]);
     }
     if ai_cli == "codex" {
-        return vec![
-            s("codex"),
-            s("exec"),
-            s("--sandbox"),
-            s("workspace-write"),
-            s("-c"),
-            s("approval_policy=never"),
-            s("-c"),
-            s("sandbox_workspace_write.network_access=true"),
-            s("-c"),
-            s("tools.web_search=true"),
-            s(prompt),
-        ];
+        return crate::agents::codex::loop_command("codex", prompt, &[], true);
     }
     let mut cmd = vec![
         s("claude"),
@@ -657,7 +645,7 @@ mod tests {
             .any(|w| w[0] == "--max-budget-usd" && w[1] == "2.00"));
         assert_eq!(c.last().unwrap(), "P");
         let x = cli_command("codex", "P", "x", "/h", None);
-        assert!(x.contains(&"tools.web_search=true".to_string()));
+        assert!(x.windows(2).any(|w| w == ["--web-search", "live"]));
     }
 
     #[test]

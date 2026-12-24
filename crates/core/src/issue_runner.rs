@@ -320,26 +320,14 @@ pub fn cli_command_with_mcp(
         let argv = std::iter::once(resolved_program(ai_cli))
             .chain(args)
             .collect();
-        return crate::agent_sandbox::wrap_live(argv, &opts.add_dirs);
+        let mut dirs = opts.add_dirs;
+        dirs.extend(crate::agent_sandbox::project_git_dirs());
+        return crate::agent_sandbox::wrap_live(argv, &dirs);
     }
     if ai_cli == "codex" {
-        // `codex exec` has no --add-dir/--ask-for-approval; the two roots become
-        // a writable_roots override, and network access is needed for git push
-        // and GitLab calls.
-        let roots = serde_json::to_string(&roots).expect("serialisable");
-        return vec![
-            s("codex"),
-            s("exec"),
-            s("--sandbox"),
-            s("workspace-write"),
-            s("-c"),
-            s("approval_policy=never"),
-            s("-c"),
-            format!("sandbox_workspace_write.writable_roots={roots}"),
-            s("-c"),
-            s("sandbox_workspace_write.network_access=true"),
-            s(prompt),
-        ];
+        let mut dirs: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+        dirs.extend(crate::agent_sandbox::project_git_dirs());
+        return crate::agents::codex::loop_command("codex", prompt, &dirs, false);
     }
     let mut allowed = allowed_tools(repo_root, exe, gate, offline);
     for rule in skill_rules {
@@ -10167,9 +10155,7 @@ mod tests {
         let x = cli_command(
             "codex", "P", "/r", "/wt", "x", true, None, false, &extra, None,
         );
-        assert!(
-            x.contains(&r#"sandbox_workspace_write.writable_roots=["/r","/wt","/co"]"#.to_string())
-        );
+        assert!(x.join(" ").contains("/co"), "{x:?}");
     }
 
     #[test]
@@ -10223,7 +10209,7 @@ mod tests {
     }
 
     #[test]
-    fn codex_command_uses_compact_writable_roots() {
+    fn codex_command_may_write_the_worktrees() {
         let c = cli_command(
             "codex",
             "P",
@@ -10236,8 +10222,11 @@ mod tests {
             &[],
             None,
         );
-        assert_eq!(&c[..4], ["codex", "exec", "--sandbox", "workspace-write"]);
-        assert!(c.contains(&r#"sandbox_workspace_write.writable_roots=["/r","/wt"]"#.to_string()));
+        let line = c.join(" ");
+        assert!(
+            line.contains("codex exec ") && line.contains("/wt"),
+            "{line}"
+        );
         assert_eq!(c.last().unwrap(), "P");
     }
 
@@ -10399,7 +10388,7 @@ mod tests {
                 "P"
             ]
         );
-        assert!(argv(Phase::Execute).contains(&"workspace-write".to_string()));
+        assert!(!argv(Phase::Execute).contains(&"read-only".to_string()));
     }
 
     #[test]

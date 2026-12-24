@@ -1,10 +1,11 @@
-//! `CodexAgent`: `codex exec --sandbox workspace-write ...` (mirrors
+//! `CodexAgent`: `codex exec` in LoopX's sandbox, see [`loop_command`] (mirrors
 //! `bin/agents/codex.py`). `estimated_cost_usd` is always `None`: the Codex CLI
 //! emits no structured cost.
 
 use super::{ascii_json, failure_result, Agent, AgentResult, AgentStatus, RunOptions};
 use crate::proc;
 use serde_json::json;
+use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -68,40 +69,77 @@ pub fn locked_args(web_search: &str) -> Vec<String> {
     args
 }
 
-/// The argv after the program name.
-pub fn codex_args(prompt: &str, opts: &RunOptions) -> Vec<String> {
-    let mut args: Vec<String> = ["exec", "--sandbox", "workspace-write"]
-        .map(String::from)
-        .to_vec();
-    if !opts.add_dirs.is_empty() {
-        let roots: Vec<String> = opts
-            .add_dirs
-            .iter()
-            .map(|d| d.display().to_string())
-            .collect();
+/// Tells Codex that something outside it is the sandbox; only ever used inside
+/// LoopX's ([`loop_command`]).
+const EXTERNAL_SANDBOX_FLAG: &str = "--dangerously-bypass-approvals-and-sandbox";
+
+/// The model's commands see the environment LoopX prepared (run id, home, PATH),
+/// whatever `~/.codex/config.toml` filters or a login shell reorders.
+const LOOP_SHELL: [&str; 4] = [
+    "-c",
+    "shell_environment_policy.inherit=all",
+    "-c",
+    "allow_login_shell=false",
+];
+
+/// The command (program first) of an unattended loop call that may write in
+/// `roots`. It runs in LoopX's sandbox, since Codex's own always closes a
+/// worktree's git folder; without one it falls back to Codex's.
+pub fn loop_command(
+    program: &str,
+    prompt: &str,
+    roots: &[PathBuf],
+    web_search: bool,
+) -> Vec<String> {
+    let argv = |sandbox: Vec<String>| {
+        let mut argv = vec![program.to_string(), "exec".into()];
+        argv.extend(sandbox);
+        argv.push("--skip-git-repo-check".into());
+        argv.extend(LOOP_SHELL.map(String::from));
+        if web_search {
+            argv.extend(["--web-search".to_string(), "live".to_string()]);
+        }
+        argv.push(prompt.to_string());
+        argv
+    };
+    let mut writable = roots.to_vec();
+    writable.push(crate::codex_usage::default_codex_home());
+    let wrapped =
+        crate::agent_sandbox::wrap_live(argv(vec![EXTERNAL_SANDBOX_FLAG.into()]), &writable);
+    if wrapped[0] == crate::agent_sandbox::SANDBOX_EXEC {
+        return wrapped;
+    }
+    argv(own_sandbox_args(roots))
+}
+
+fn own_sandbox_args(roots: &[PathBuf]) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--sandbox",
+        "workspace-write",
+        "-c",
+        "approval_policy=never",
+        "-c",
+        "sandbox_workspace_write.network_access=true",
+    ]
+    .map(String::from)
+    .to_vec();
+    if !roots.is_empty() {
         args.push("-c".into());
         args.push(format!(
             "sandbox_workspace_write.writable_roots={}",
             ascii_json(&json!(roots))
         ));
     }
-    args.extend(
-        [
-            "-c",
-            "approval_policy=never",
-            "-c",
-            "sandbox_workspace_write.network_access=true",
-        ]
-        .map(String::from),
-    );
-    args.push(prompt.to_string());
     args
 }
 
 impl Agent for CodexAgent {
     fn run(&self, prompt: &str, opts: &RunOptions) -> AgentResult {
-        let mut cmd = Command::new(&self.program);
-        cmd.args(codex_args(prompt, opts)).current_dir(&opts.cwd);
+        let mut roots = vec![opts.cwd.clone()];
+        roots.extend(opts.add_dirs.iter().cloned());
+        let argv = loop_command(&self.program, prompt, &roots, false);
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..]).current_dir(&opts.cwd);
         let start = Instant::now();
         let ms = |s: Instant| i64::try_from(s.elapsed().as_millis()).unwrap_or(i64::MAX);
         let out = match proc::run(
@@ -137,33 +175,23 @@ impl Agent for CodexAgent {
 mod tests {
     use super::super::testutil::script;
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
-    fn command_without_and_with_writable_roots() {
-        let o = RunOptions::new(std::path::Path::new("."), 5.0);
-        assert_eq!(
-            codex_args("go", &o),
-            [
-                "exec",
-                "--sandbox",
-                "workspace-write",
-                "-c",
-                "approval_policy=never",
-                "-c",
-                "sandbox_workspace_write.network_access=true",
-                "go"
-            ]
-        );
-        let mut o = o;
-        o.add_dirs = vec![PathBuf::from("/r"), PathBuf::from("/w")];
-        let args = codex_args("go", &o);
-        assert_eq!(args[3], "-c");
-        assert_eq!(
-            args[4],
-            r#"sandbox_workspace_write.writable_roots=["/r","/w"]"#
-        );
-        assert_eq!(args.last().unwrap(), "go");
+    fn a_loop_call_is_always_in_exactly_one_sandbox() {
+        let roots = [PathBuf::from("/r"), PathBuf::from("/w")];
+        // `/bin/echo` is installed everywhere, `no-such-codex` nowhere.
+        for program in ["/bin/echo", "no-such-codex"] {
+            let argv = loop_command(program, "go", &roots, true);
+            let fenced = argv[0] == crate::agent_sandbox::SANDBOX_EXEC;
+            let has = |a: &str| argv.iter().any(|x| x == a);
+            assert_eq!(has(EXTERNAL_SANDBOX_FLAG), fenced, "{argv:?}");
+            assert_eq!(has("workspace-write"), !fenced, "{argv:?}");
+            assert!(has("live"));
+            assert!(has("shell_environment_policy.inherit=all"), "{argv:?}");
+            assert_eq!(argv.last().unwrap(), "go");
+        }
+        assert!(own_sandbox_args(&roots)
+            .contains(&r#"sandbox_workspace_write.writable_roots=["/r","/w"]"#.to_string()));
     }
 
     #[test]

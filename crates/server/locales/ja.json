@@ -1065,7 +1065,7 @@
   "Posts a comment on a GitLab issue.": "GitLab の issue にコメントを投稿します。",
   "Send email": "メールを送信",
   "Sends a plain-text email from your Gmail mailbox, to at most 10 recipients.": "Gmail のメールボックスからプレーンテキストのメールを送信します(宛先は最大 10 件)。",
-  "In these automations Codex runs commands in its own sandbox and records its sessions under ~/.codex/sessions. The sandbox blocks writes to LoopX's own data and to a worktree's git folder, so a run may not be able to commit its work.": "これらの自動化では、Codex は自身のサンドボックス内でコマンドを実行し、セッションを ~/.codex/sessions に記録します。サンドボックスは LoopX のデータと worktree の git フォルダーへの書き込みを禁止するため、実行結果をコミットできないことがあります。",
+  "In these automations Codex works with a shell, like a developer, so LoopX runs it in a macOS sandbox instead of a fixed list of tools: it can write only to its work folders and LoopX's own data, and cannot read credential files such as SSH keys. Sessions are recorded under ~/.codex/sessions.": "これらの自動化では、Codex は開発者のようにシェルを使って作業します。そのため LoopX は、固定のツール一覧の代わりに macOS のサンドボックス内で実行します。書き込めるのは作業フォルダーと LoopX 自身のデータだけで、SSH 鍵などの認証情報ファイルは読み取れません。セッションは ~/.codex/sessions に記録されます。",
   "This AI CLI cannot be limited to a fixed set of tools here.": "この AI CLI は、ここでは使えるツールを固定の範囲に制限できません。",
   "Calendar prep": "カレンダー準備",
   "Dashboard chat": "ダッシュボードのチャット",

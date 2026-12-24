@@ -208,24 +208,14 @@ pub fn doctor_cli_command(
         let argv = std::iter::once(resolved_program(ai_cli))
             .chain(args)
             .collect();
-        return crate::agent_sandbox::wrap_live(argv, &opts.add_dirs);
+        let mut dirs = opts.add_dirs;
+        dirs.extend(crate::agent_sandbox::project_git_dirs());
+        return crate::agent_sandbox::wrap_live(argv, &dirs);
     }
     if ai_cli == "codex" {
-        // Network access: toolchain installs and web research need it.
-        let roots = serde_json::to_string(&roots).expect("serialisable");
-        return vec![
-            s("codex"),
-            s("exec"),
-            s("--sandbox"),
-            s("workspace-write"),
-            s("-c"),
-            s("approval_policy=never"),
-            s("-c"),
-            format!("sandbox_workspace_write.writable_roots={roots}"),
-            s("-c"),
-            s("sandbox_workspace_write.network_access=true"),
-            s(prompt),
-        ];
+        let mut dirs: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+        dirs.extend(crate::agent_sandbox::project_git_dirs());
+        return crate::agents::codex::loop_command("codex", prompt, &dirs, false);
     }
     let mut cmd = vec![s("claude"), s("-p")];
     for root in &roots {
@@ -425,11 +415,9 @@ mod tests {
     #[test]
     fn codex_doctor_command_writes_only_the_worktree_and_handoffs() {
         let c = doctor_command("codex");
-        assert_eq!(&c[..2], ["codex", "exec"]);
-        assert!(c.contains(
-            &r#"sandbox_workspace_write.writable_roots=["/wt/web-issue-7","/r/outputs/handoffs"]"#
-                .to_string()
-        ));
+        let line = c.join(" ");
+        assert!(line.contains("codex exec "), "{line}");
+        assert!(line.contains("/wt/web-issue-7") && line.contains("/r/outputs/handoffs"));
         assert_eq!(c.last().unwrap(), "PROMPT");
     }
 

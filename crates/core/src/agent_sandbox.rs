@@ -1,5 +1,5 @@
 //! A macOS sandbox (`sandbox-exec`) around the AI CLIs that run with every tool
-//! call approved (Gemini, Kimi, Grok, Cursor). Inside it the agent may write only
+//! call approved (Codex, Gemini, Kimi, Grok, Cursor). Inside it the agent may write only
 //! to its work folders, temp folders, LoopX's own state and the CLIs' own state,
 //! and may not read or write credential files (SSH keys, cloud and package
 //! registry tokens, gh and git credentials). Network and everything else stay
@@ -79,6 +79,57 @@ pub const SYSTEM_TOOL_PATHS: &[&str] = &["/opt/homebrew", "/usr/local"];
 pub struct Fence {
     pub writable: Vec<PathBuf>,
     pub secret: Vec<PathBuf>,
+    /// Inside `writable`, but not to be changed: Codex's own settings, which
+    /// its next run outside the sandbox would obey.
+    pub read_only: Vec<PathBuf>,
+    /// Inside `secret`, but readable: what `git` over SSH needs besides the agent.
+    pub public: Vec<PathBuf>,
+}
+
+/// The files under `~/.ssh` that hold no secret.
+fn public_ssh_files(home: &Path) -> Vec<PathBuf> {
+    std::fs::read_dir(home.join(".ssh"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            matches!(&*name, "known_hosts" | "known_hosts2" | "config") || name.ends_with(".pub")
+        })
+        .collect()
+}
+
+/// The git folder of every configured project: an issue worktree's commits,
+/// refs and index live there, outside the worktree itself.
+pub fn project_git_dirs() -> Vec<PathBuf> {
+    if cfg!(test) {
+        return Vec::new();
+    }
+    git_dirs(&crate::config::default_config_path())
+}
+
+fn git_dirs(config_path: &Path) -> Vec<PathBuf> {
+    let paths = crate::config::Config::load(config_path)
+        .and_then(|c| c.local_paths())
+        .unwrap_or_default();
+    paths
+        .iter()
+        .filter_map(|p| {
+            let out = std::process::Command::new("git")
+                .args([
+                    "-C",
+                    p,
+                    "rev-parse",
+                    "--path-format=absolute",
+                    "--git-common-dir",
+                ])
+                .output()
+                .ok()?;
+            let dir = String::from_utf8(out.stdout).ok()?;
+            (out.status.success() && !dir.trim().is_empty()).then(|| PathBuf::from(dir.trim()))
+        })
+        .collect()
 }
 
 impl Fence {
@@ -92,13 +143,15 @@ impl Fence {
         Self {
             writable: dedup(writable.iter().map(|p| real(p)).collect()),
             secret: dedup(SECRET_PATHS.iter().map(|p| real(&home.join(p))).collect()),
+            read_only: Vec::new(),
+            public: dedup(public_ssh_files(home).iter().map(|p| real(p)).collect()),
         }
     }
 
     /// The production fence: LoopX's home and the outputs checkout as well.
     pub fn live(roots: &[PathBuf]) -> Self {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-        Self::for_run(
+        let mut fence = Self::for_run(
             roots,
             &home,
             &[
@@ -110,7 +163,13 @@ impl Fence {
                 crate::config::home_dir(),
                 crate::runner_util::repo_root(),
             ],
-        )
+        );
+        let codex = real(&crate::codex_usage::default_codex_home());
+        fence.read_only = ["config.toml", "hooks.json", "rules", "AGENTS.md"]
+            .iter()
+            .map(|p| real(&codex.join(p)))
+            .collect();
+        fence
     }
 
     /// `sandbox-exec -D W0=… -D S0=… -p <profile> <argv…>`.
@@ -122,6 +181,12 @@ impl Fence {
         for (i, p) in self.secret.iter().enumerate() {
             out.extend(["-D".into(), format!("S{i}={}", p.display())]);
         }
+        for (i, p) in self.read_only.iter().enumerate() {
+            out.extend(["-D".into(), format!("R{i}={}", p.display())]);
+        }
+        for (i, p) in self.public.iter().enumerate() {
+            out.extend(["-D".into(), format!("P{i}={}", p.display())]);
+        }
         out.extend(["-p".into(), self.profile()]);
         out.extend(argv);
         out
@@ -129,7 +194,7 @@ impl Fence {
 
     /// Later rules win: everything is allowed, then every write is denied, then
     /// the writable folders are allowed again, and the credential paths are
-    /// closed last so nothing above reopens them.
+    /// closed after them, all but the reading of `public`.
     pub fn profile(&self) -> String {
         let params = |prefix: &str, n: usize| -> String {
             (0..n)
@@ -141,10 +206,22 @@ impl Fence {
             "(allow file-write*{} (literal \"/dev/null\") (literal \"/dev/zero\") (literal \"/dev/dtracehelper\") (regex #\"^/dev/(tty|fd/|ttys|pty)\"))\n",
             params("W", self.writable.len())
         ));
+        if !self.read_only.is_empty() {
+            p.push_str(&format!(
+                "(deny file-write*{})\n",
+                params("R", self.read_only.len())
+            ));
+        }
         if !self.secret.is_empty() {
             p.push_str(&format!(
                 "(deny file-read* file-write*{})\n",
                 params("S", self.secret.len())
+            ));
+        }
+        if !self.public.is_empty() {
+            p.push_str(&format!(
+                "(allow file-read*{})\n",
+                params("P", self.public.len())
             ));
         }
         p
@@ -223,6 +300,7 @@ mod tests {
         }
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(home.join(".ssh/id_ed25519"), "PRIVATE KEY").unwrap();
+        std::fs::write(home.join(".ssh/known_hosts"), "host key").unwrap();
         std::fs::write(home.join(".config/gh/hosts.yml"), "oauth_token: gho_x").unwrap();
         std::fs::write(home.join(".netrc"), "password p").unwrap();
         let fence = Fence::for_run(std::slice::from_ref(&work), &home, &[]);
@@ -279,6 +357,67 @@ mod tests {
             );
             assert!(!ok && !p.exists(), "{target} was written");
         }
+    }
+
+    #[test]
+    fn known_hosts_is_readable_for_git_over_ssh_but_never_writable() {
+        let b = sandbox();
+        let f = b.home.join(".ssh/known_hosts");
+        assert_eq!(sh(&b, &format!("cat '{}'", f.display())).1, "host key");
+        assert!(!sh(&b, &format!("echo x >> '{}'", f.display())).0);
+    }
+
+    #[test]
+    fn a_read_only_path_inside_a_writable_folder_cannot_be_changed() {
+        let mut b = sandbox();
+        let f = b.work.join("config.toml");
+        std::fs::write(&f, "a").unwrap();
+        b.fence.read_only = vec![f.clone()];
+        assert!(!sh(&b, &format!("echo x > '{}'", f.display())).0);
+        assert!(sh(&b, &format!("cat '{}'", f.display())).0);
+    }
+
+    #[test]
+    fn an_agent_can_add_a_worktree_and_commit_in_it() {
+        let b = sandbox();
+        let repo = b.home.join("src/web");
+        let git = |args: &[&str]| {
+            let ok = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["-c", "user.name=a", "-c", "user.email=a@b.c"])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(ok.success(), "{args:?}");
+        };
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&["init", "-q"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "i"]);
+        let config = b.home.join("projects.json");
+        std::fs::write(
+            &config,
+            serde_json::json!({"projects": {"web": {"local_path": repo}}}).to_string(),
+        )
+        .unwrap();
+        let script = format!(
+            "cd '{0}' && git worktree add -q -b fix '{1}/wt' && cd '{1}/wt' && echo a > a && git add a \
+             && git -c user.name=a -c user.email=a@b.c commit -qm fix",
+            repo.display(),
+            b.work.display()
+        );
+        assert!(
+            !sh(&b, &script).0,
+            "the project's git folder is not open yet"
+        );
+        let mut roots = vec![b.work.clone()];
+        roots.extend(git_dirs(&config));
+        let open = Scene {
+            fence: Fence::for_run(&roots, &b.home, &[]),
+            ..b
+        };
+        assert!(sh(&open, &script).0);
+        assert!(!sh(&open, &format!("echo x > '{}/f'", repo.display())).0);
     }
 
     #[test]

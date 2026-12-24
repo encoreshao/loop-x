@@ -52,7 +52,7 @@ pub fn warning(cli: &str, site: CallSite) -> Option<&'static str> {
     }
     Some(match runs_on(cli, site) {
         "codex" => {
-            "In these automations Codex runs commands in its own sandbox and records its sessions under ~/.codex/sessions. The sandbox blocks writes to LoopX's own data and to a worktree's git folder, so a run may not be able to commit its work."
+            "In these automations Codex works with a shell, like a developer, so LoopX runs it in a macOS sandbox instead of a fixed list of tools: it can write only to its work folders and LoopX's own data, and cannot read credential files such as SSH keys. Sessions are recorded under ~/.codex/sessions."
         }
         "gemini" => {
             "Gemini CLI cannot be limited to a fixed set of tools here, so the model runs with its full tool access. In automations, LoopX runs it in a macOS sandbox: it can write only to its work folders and cannot read credential files such as SSH keys."

@@ -1065,7 +1065,7 @@
   "Posts a comment on a GitLab issue.": "在 GitLab issue 上发表评论。",
   "Send email": "发送邮件",
   "Sends a plain-text email from your Gmail mailbox, to at most 10 recipients.": "通过你的 Gmail 邮箱发送纯文本邮件,最多 10 位收件人。",
-  "In these automations Codex runs commands in its own sandbox and records its sessions under ~/.codex/sessions. The sandbox blocks writes to LoopX's own data and to a worktree's git folder, so a run may not be able to commit its work.": "在这些自动化中，Codex 在自己的沙盒里运行命令，并将会话记录在 ~/.codex/sessions 下。该沙盒禁止写入 LoopX 自身的数据和 worktree 的 git 目录，因此运行可能无法提交其改动。",
+  "In these automations Codex works with a shell, like a developer, so LoopX runs it in a macOS sandbox instead of a fixed list of tools: it can write only to its work folders and LoopX's own data, and cannot read credential files such as SSH keys. Sessions are recorded under ~/.codex/sessions.": "在这些自动化中，Codex 像开发者一样使用 shell 工作，因此 LoopX 在 macOS 沙盒中运行它，而不是限定固定的工具列表：它只能写入其工作目录和 LoopX 自身的数据，且无法读取 SSH 密钥等凭据文件。会话记录在 ~/.codex/sessions 下。",
   "This AI CLI cannot be limited to a fixed set of tools here.": "此 AI CLI 在这里无法限制为固定的一组工具。",
   "Calendar prep": "日程准备",
   "Dashboard chat": "仪表板聊天",
