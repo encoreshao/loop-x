@@ -95,6 +95,9 @@ ends, and treat "no message for 45 s" as dead.
   | "codex", "session_id", "cwd", "config_dir": string | null}`) and `resume_command` (the shell
   line that resumes it); both are absent otherwise. The app offers Continue in Terminal only when
   `resume_command` is present.
+- `orchestrations` lists the orchestrations running right now, `[{"id", "title"}]` (`title` is the
+  task's first line, clipped to 80 characters). Quitting the app stops them, so the app asks before
+  it relaunches for an update.
 - `attention` is the newest outcome from the last 15 minutes worth showing, or `null`:
   `kind` is `mr_opened`, `escalated` (see `reason`) or `failed`.
 - `recent_events` holds up to 15 events, oldest first, of these types only: `run.started`,

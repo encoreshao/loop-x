@@ -37,9 +37,10 @@ open dist/LoopX.app
 - The app icon comes from `assets/brand/AppIcon.iconset`. After replacing an image master in
   `assets/brand/`, rerun `bin/scripts/render_brand_assets.sh` (needs ImageMagick) and commit the
   rendered iconset, favicons and `crates/server/assets/brand/` images.
-- Auto-update is on only when both `SPARKLE_FEED_URL` (https) and
-  `SPARKLE_PUBLIC_ED_KEY` (base64 Ed25519 public key) are set at build time;
-  setting only one is an error. See [RELEASING.md](RELEASING.md).
+- "Check for Updates…" (the LoopX menu, the menu bar icon and Settings → About) installs the newest
+  GitHub release over the app, local builds included. To build without an updater set both
+  `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_ED_KEY` to `""`; a fork sets both to its own feed (https) and
+  base64 Ed25519 public key. Setting only one is an error. See [RELEASING.md](RELEASING.md).
 - Without `--sign IDENTITY` (or `LOOPX_SIGN_IDENTITY`) the app is ad-hoc signed, so the first
   launch may need right-click > Open, and LoopX's Keychain items stay readable by any program
   running as you. Sign with an identity from `security find-identity -v -p codesigning`

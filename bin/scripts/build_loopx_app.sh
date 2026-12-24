@@ -18,9 +18,9 @@ set -euo pipefail
 # --install copies the finished bundle to DIR (default /Applications), after quitting a running
 # LoopX and its backend, so the app is found by Launchpad and Spotlight. It does not launch it.
 #
-# Sparkle: the app embeds Sparkle.framework and starts the updater only when both SPARKLE_FEED_URL
-# (https) and SPARKLE_PUBLIC_ED_KEY (base64 Ed25519 public key, `generate_keys`) are set in the
-# environment; they become SUFeedURL / SUPublicEDKey in Info.plist. Unset, the app has no updater.
+# Sparkle: SUFeedURL / SUPublicEDKey in Info.plist default to LoopX's own releases, so every build can
+# update itself. A fork sets both SPARKLE_FEED_URL (https) and SPARKLE_PUBLIC_ED_KEY (base64 Ed25519
+# public key, `generate_keys`), or both to "" for an app without an updater.
 #
 # Needs only the Command Line Tools (no Xcode). For a universal app, pass a universal `loopx`
 # (lipo -create the two cargo targets); an arm64-only one still builds but only runs on Apple silicon.
@@ -117,6 +117,10 @@ BRAND_START="$LOOP_DIR/assets/brand/start"
 [ -f "$BRAND_START/name.png" ] && cp "$BRAND_START/name.png" "$OUT/Contents/Resources/brand-name.png"
 [ -f "$BRAND_START/name-light.png" ] && cp "$BRAND_START/name-light.png" "$OUT/Contents/Resources/brand-name-light.png"
 
+if [ -z "${SPARKLE_FEED_URL+set}${SPARKLE_PUBLIC_ED_KEY+set}" ]; then
+  SPARKLE_FEED_URL="https://github.com/encoreshao/loop-x/releases/latest/download/appcast.xml"
+  SPARKLE_PUBLIC_ED_KEY="M6BXpAyZWDea17oxA5LpvG/5pXtSn6ufsbOC9E744cQ="
+fi
 SPARKLE_KEYS=""
 if [ -n "${SPARKLE_FEED_URL:-}" ] && [ -n "${SPARKLE_PUBLIC_ED_KEY:-}" ]; then
   case "$SPARKLE_FEED_URL" in https://*) ;; *) echo "error: SPARKLE_FEED_URL must be https" >&2; exit 2 ;; esac

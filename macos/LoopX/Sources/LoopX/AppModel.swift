@@ -51,6 +51,7 @@ final class AppModel: ObservableObject {
 
     private var hasSnapshot = false
     var onTaskNotifications: ([TaskNotification]) -> Void = { _ in }
+    var onSnapshot: (Snapshot) -> Void = { _ in }
     var openDashboard: () -> Void = {}
     var onNotchChange: (NotchState, NotchState) -> Void = { _, _ in }
 
@@ -156,6 +157,7 @@ final class AppModel: ObservableObject {
         snapshot = s
         refreshKeepAwake()
         recompute()
+        onSnapshot(s)
     }
 
     /// Also called when the setting changes, so the toggle takes effect without waiting for a snapshot.

@@ -154,7 +154,7 @@ bin/scripts/build_loopx_app.sh target/release/loopx   # -> dist/LoopX.app, l'app
 
 `LoopX.app` (sources dans [`macos/LoopX`](https://github.com/encoreshao/loop-x/tree/main/macos/LoopX)) embarque le binaire `loopx` et l'enregistre comme agent d'arrière-plan (`com.hermes.loopx.backend`) pour que le backend survive à l'application ; si un `loopx serve` tourne déjà (voir `loopx.lock`), l'application s'y connecte à la place. Détails de compilation : [`docs/building.md`](https://github.com/encoreshao/loop-x/blob/main/docs/building.md).
 
-**Mises à jour.** L'application se met à jour via Sparkle (uniquement dans les builds auxquels on a donné une URL de flux Sparkle et une clé publique) ; le binaire se met à jour avec `brew upgrade loopx` ou `install-loopx.sh --upgrade`. Le tableau de bord affiche toujours un avis *Update available* quand ce checkout est en retard sur `origin`, mais il ne se met plus à jour tout seul — faites un pull et recompilez à la main.
+**Mises à jour.** L'application se met à jour depuis « Check for Updates… » dans le menu LoopX (versions postérieures à 0.25.0) ; le binaire se met à jour avec `brew upgrade loopx` ou `install-loopx.sh --upgrade`. Le tableau de bord affiche toujours un avis *Update available* quand ce checkout est en retard sur `origin`, mais il ne se met plus à jour tout seul — faites un pull et recompilez à la main.
 
 ### Désinstallation
 

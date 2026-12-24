@@ -154,7 +154,7 @@ bin/scripts/build_loopx_app.sh target/release/loopx   # -> dist/LoopX.app（そ�
 
 `LoopX.app`（ソースは [`macos/LoopX`](https://github.com/encoreshao/loop-x/tree/main/macos/LoopX)）は `loopx` バイナリを内蔵し、アプリ終了後もバックエンドが動き続けるようバックグラウンドエージェント（`com.hermes.loopx.backend`）として登録します。すでに `loopx serve` が動作中の場合（`loopx.lock` を参照）は、そちらに接続します。ビルドの詳細: [`docs/building.md`](https://github.com/encoreshao/loop-x/blob/main/docs/building.md)。
 
-**アップデート。** アプリは Sparkle で自動更新されます（Sparkle のフィード URL と公開鍵を指定してビルドした場合のみ）。バイナリは `brew upgrade loopx` または `install-loopx.sh --upgrade` で更新します。このチェックアウトが `origin` より遅れている場合、ダッシュボードは引き続き *Update available* の通知を表示しますが、自分でアップグレードすることはありません。pull して手動で再ビルドしてください。
+**アップデート。** アプリは LoopX メニューの「Check for Updates…」で更新できます（0.25.0 より後のバージョン）。バイナリは `brew upgrade loopx` または `install-loopx.sh --upgrade` で更新します。このチェックアウトが `origin` より遅れている場合、ダッシュボードは引き続き *Update available* の通知を表示しますが、自分でアップグレードすることはありません。pull して手動で再ビルドしてください。
 
 ### アンインストール
 

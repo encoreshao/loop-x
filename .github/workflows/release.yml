@@ -2,7 +2,7 @@ name: Release
 
 # Cut a release by pushing a tag: git tag -a vX.Y.Z -m vX.Y.Z && git push origin vX.Y.Z
 # (docs/RELEASING.md has the full procedure and the secrets this needs).
-# Every signing/notarizing/Sparkle/tap step is skipped with a log line when its
+# Every signing/notarizing/tap step (and, on a fork, Sparkle) is skipped with a log line when its
 # secrets are missing, so the same workflow also works on a fork or a dry run
 # and still produces unsigned artifacts.
 
@@ -181,6 +181,11 @@ jobs:
           [ -n "$CERT" ] && [ -n "$CERT_PASSWORD" ] && [ -n "$IDENTITY" ] && echo "sign=true" >> "$GITHUB_OUTPUT" || { echo "sign=false" >> "$GITHUB_OUTPUT"; echo "::notice::Developer ID secrets not set - the app is built UNSIGNED."; }
           [ -n "$API_KEY" ] && [ -n "$API_KEY_ID" ] && [ -n "$API_ISSUER" ] && echo "notarize=true" >> "$GITHUB_OUTPUT" || { echo "notarize=false" >> "$GITHUB_OUTPUT"; echo "::notice::notarytool secrets not set - the app is not notarized."; }
           [ -n "$SPARKLE_KEY" ] && echo "sparkle=true" >> "$GITHUB_OUTPUT" || { echo "sparkle=false" >> "$GITHUB_OUTPUT"; echo "::notice::SPARKLE_ED_PRIVATE_KEY not set - skipping the Sparkle appcast."; }
+          # Without an appcast, installed apps would get a 404 from "Check for Updates…".
+          if [ -z "$SPARKLE_KEY" ] && [ "$GITHUB_REPOSITORY" = "encoreshao/loop-x" ]; then
+            echo "::error::SPARKLE_ED_PRIVATE_KEY is missing: installed apps could not update to this release (docs/RELEASING.md)."
+            exit 1
+          fi
 
       - name: Import the Developer ID certificate
         if: steps.has_app.outputs.build == 'true' && steps.creds.outputs.sign == 'true'
@@ -209,6 +214,10 @@ jobs:
           tar -xzf dist/loopx-darwin-universal.tar.gz -C loopx-bin
           # The script ad-hoc signs; re-sign with Developer ID (hardened runtime,
           # inside-out) when the signing identity is available.
+          # A fork must not update itself to this repository's releases.
+          if [ "$GITHUB_REPOSITORY" != "encoreshao/loop-x" ]; then
+            export SPARKLE_FEED_URL="${{ vars.SPARKLE_FEED_URL }}" SPARKLE_PUBLIC_ED_KEY="${{ vars.SPARKLE_PUBLIC_ED_KEY }}"
+          fi
           bin/scripts/build_loopx_app.sh "$PWD/loopx-bin/loopx" --out dist/app/LoopX.app
           if [ -n "$CODESIGN_IDENTITY" ]; then
             codesign --force --options runtime --timestamp --identifier loopx -s "$CODESIGN_IDENTITY" dist/app/LoopX.app/Contents/Helpers/loopx
@@ -246,21 +255,16 @@ jobs:
           ditto -c -k --keepParent dist/app/LoopX.app "dist/LoopX-$version.app.zip"
 
       - name: Sparkle appcast
-        if: steps.has_app.outputs.build == 'true' && steps.creds.outputs.sparkle == 'true'
+        if: steps.has_app.outputs.build == 'true' && steps.creds.outputs.sparkle == 'true' && (github.repository == 'encoreshao/loop-x' || vars.SPARKLE_FEED_URL != '')
         env:
           SPARKLE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
-          SPARKLE_VERSION: "2.6.4"
+          GH_TOKEN: ${{ github.token }}
         run: |
           version="${TAG#v}"
-          curl -fsSL -o sparkle.tar.xz "https://github.com/sparkle-project/Sparkle/releases/download/$SPARKLE_VERSION/Sparkle-$SPARKLE_VERSION.tar.xz"
-          mkdir sparkle && tar -xf sparkle.tar.xz -C sparkle
-          mkdir -p appcast-src
-          cp "dist/LoopX-$version.dmg" appcast-src/
-          bin/scripts/release_notes.sh "$version" > "appcast-src/LoopX-$version.md"
-          echo "$SPARKLE_KEY" | sparkle/bin/generate_appcast --ed-key-file - \
-            --download-url-prefix "https://github.com/${{ github.repository }}/releases/download/$TAG/" \
-            --embed-release-notes -o dist/appcast.xml appcast-src
-          test -s dist/appcast.xml
+          # Sparkle 2.6.4 shows HTML or plain text, not Markdown.
+          bin/scripts/release_notes.sh "$version" | jq -Rs '{text: .}' | gh api markdown --input - > notes.html
+          bin/scripts/make_appcast.sh dist/app/LoopX.app "dist/LoopX-$version.dmg" notes.html \
+            "https://github.com/${{ github.repository }}/releases/download/$TAG/" dist/appcast.xml
 
       - uses: actions/upload-artifact@v4
         if: steps.has_app.outputs.build == 'true'

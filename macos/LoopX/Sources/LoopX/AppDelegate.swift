@@ -73,6 +73,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status.onOpenPage = { [weak self] p in self?.dashboard.open(path: p) }
         status.onRunLoop = { [weak self] l in self?.confirmAndRun(l) }
         if updater.isEnabled { status.onCheckForUpdates = { [weak self] in self?.updater.checkForUpdates() } }
+        updater.snapshot = { [weak self] in self?.model.snapshot }
+        model.onSnapshot = { [weak self] in self?.updater.snapshotChanged($0) }
         status.onToggleHidden = { [weak self] in self?.notch.toggleHidden() }
         status.isHidden = { [weak self] in self?.notch.isHidden ?? false }
         status.onModeChange = { [weak self] m in self?.settingsModel.displayMode = m }
@@ -128,7 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return host
         }
         let main = NSMenu()
-        main.addItem(submenu("LoopX", [
+        let update = updater.isEnabled ? [item("Check for Updates…", #selector(checkForUpdatesFromMenu), "", target: self)] : []
+        main.addItem(submenu("LoopX", update + [
             item("Open Dashboard", #selector(openDashboardFromMenu), "d", target: self),
             item("Settings…", #selector(openSettingsFromMenu), ",", target: self),
             .separator(),
@@ -178,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return main
     }
 
+    @objc private func checkForUpdatesFromMenu() { updater.checkForUpdates() }
     @objc private func openSettingsFromMenu() { showSettings() }
     @objc private func openDashboardFromMenu() { dashboard.show() }
     @objc private func openPageFromMenu(_ s: NSMenuItem) { if let p = s.representedObject as? String { dashboard.open(path: p) } }

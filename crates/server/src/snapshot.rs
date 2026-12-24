@@ -360,6 +360,20 @@ fn due_reminders(dir: &Path, now: DateTime<Utc>) -> Vec<Value> {
         .collect()
 }
 
+/// Orchestrations whose coordinator is alive. Quitting the Mac app stops them, so
+/// an app update asks before it relaunches.
+fn running_orchestrations(dir: &Path) -> Vec<Value> {
+    use loopx_core::orchestrate::{control, record};
+    record::list(dir)
+        .into_iter()
+        .filter(|r| r.phase.is_active() && r.pid.is_some_and(control::group_alive))
+        .map(|r| {
+            let line = r.task.lines().next().unwrap_or_default();
+            json!({"id": r.id, "title": line.chars().take(80).collect::<String>()})
+        })
+        .collect()
+}
+
 pub fn build_snapshot(paths: &Paths, now: DateTime<Utc>) -> Value {
     let mut loops = loop_statuses(&paths.outputs);
     // Only enabled loops reach the Mac island; a disabled one that is running
@@ -454,6 +468,7 @@ pub fn build_snapshot(paths: &Paths, now: DateTime<Utc>) -> Value {
         "topics": topics["topics"],
         "approvals": {"pending": pending},
         "queue": queue,
+        "orchestrations": running_orchestrations(&paths.orchestrations_dir),
         "attention": attention(&recent, now),
         "needs_you": {"count": waiting.len(), "items": waiting},
         "recent_events": tail,
@@ -514,6 +529,43 @@ mod tests {
             json!({"state": state, "updated_at": "2026-10-22T11:00:00+00:00"}).to_string(),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn running_orchestrations_are_listed_so_an_app_update_can_wait_for_them() {
+        use loopx_core::orchestrate::record::Phase;
+        let d = tempfile::tempdir().unwrap();
+        let p = paths(d.path());
+        std::fs::create_dir_all(&p.orchestrations_dir).unwrap();
+        let me = i64::from(unsafe { libc::getpgrp() });
+        let write = |id: &str, phase: Phase, pid: Option<i64>, task: &str| {
+            std::fs::write(
+                p.orchestrations_dir.join(format!("{id}.json")),
+                json!({"id": id, "task": task, "project": "web", "repo_path": "/x",
+                       "default_branch": "main", "cli": "claude", "phase": phase, "pid": pid,
+                       "integration_branch": "b", "created_at": "", "updated_at": ""})
+                .to_string(),
+            )
+            .unwrap();
+        };
+        write(
+            "20261022-100000-aaaa",
+            Phase::Working,
+            Some(me),
+            "Port the parser\nwith details",
+        );
+        write("20261022-100000-bbbb", Phase::Delivered, Some(me), "done");
+        write("20261022-100000-cccc", Phase::Working, None, "dead");
+        write(
+            "20261022-100000-dddd",
+            Phase::AwaitingApproval,
+            None,
+            "asks",
+        );
+        assert_eq!(
+            build_snapshot(&p, now())["orchestrations"],
+            json!([{"id": "20261022-100000-aaaa", "title": "Port the parser"}])
+        );
     }
 
     #[test]

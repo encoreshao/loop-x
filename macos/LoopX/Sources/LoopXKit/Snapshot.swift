@@ -335,9 +335,11 @@ public struct Snapshot: Codable, Equatable, Sendable {
     public var meetings: [Meeting] = []
     /// Chat reminders due within a day, for the reminder card.
     public var reminders: [NoteReminder] = []
+    /// Titles of the orchestrations running right now; an app update waits for them.
+    public var orchestrations: [String] = []
 
     enum CodingKeys: String, CodingKey {
-        case version, loops, topics, approvals, attention, queue, meetings, reminders
+        case version, loops, topics, approvals, attention, queue, meetings, reminders, orchestrations
         case disabledLoops = "disabled_loops", enabledLoops = "enabled_loops", sidebarLoops = "sidebar_loops"
         case appState = "app_state", recentEvents = "recent_events", needsYou = "needs_you"
     }
@@ -374,6 +376,9 @@ public struct Snapshot: Codable, Equatable, Sendable {
         }
         meetings = ((try? c.decodeIfPresent([Lenient<Meeting>].self, forKey: .meetings)) ?? []).compactMap(\.value)
         reminders = ((try? c.decodeIfPresent([Lenient<NoteReminder>].self, forKey: .reminders)) ?? []).compactMap(\.value)
+        struct Orchestration: Codable { var id: String; var title: String? }
+        orchestrations = ((try? c.decodeIfPresent([Orchestration].self, forKey: .orchestrations)) ?? [])
+            .map { $0.title ?? $0.id }
     }
 
     public static func decode(_ data: Data) throws -> Snapshot { try JSONDecoder().decode(Snapshot.self, from: data) }

@@ -40,12 +40,15 @@ with "Run workflow" is fine, because the new run gets a higher N.
    Team API key (Developer role is enough). Secrets: `APPLE_API_KEY_P8_BASE64` (`base64 -i AuthKey_XXXX.p8`),
    `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`. Check locally first:
    `xcrun notarytool history --key AuthKey_XXXX.p8 --key-id XXXX --issuer <uuid>`.
-3. **Sparkle EdDSA key.** From a Sparkle release (`Sparkle-2.x.tar.xz`): `./bin/generate_keys`
-   stores the private key in your login Keychain and prints the public key. Put the public key in the
-   app's `Info.plist` as `SUPublicEDKey` (and the feed URL as `SUFeedURL`, see above): `build_loopx_app.sh` writes both from the `SPARKLE_PUBLIC_ED_KEY` and `SPARKLE_FEED_URL` environment variables and the app starts Sparkle only when both are set. Export the
-   private key with `./bin/generate_keys -x sparkle_private.key` and save it as the
-   secret `SPARKLE_ED_PRIVATE_KEY` (the file's contents). Losing this key means existing installs can
-   never update again: back it up.
+3. **Sparkle EdDSA key.** Done for this repository: the private key is in the maintainer's login
+   Keychain ("Private key for signing Sparkle updates") and in the secret `SPARKLE_ED_PRIVATE_KEY`; the
+   public key and the feed URL are the defaults in `build_loopx_app.sh`. **Back the private key up** in a
+   password manager (`generate_keys -x sparkle_private.key`, then delete the file): existing installs
+   accept an update only if it is signed with this key, or with the same Developer ID certificate as the
+   installed app. The tools are in `macos/LoopX/.build/artifacts/sparkle/Sparkle/bin` after a
+   `swift build`. A release of this repository fails without the secret, and `make_appcast.sh` fails if
+   the secret does not match the app's public key. A fork makes its own key and sets the repository
+   variables `SPARKLE_FEED_URL` and `SPARKLE_PUBLIC_ED_KEY`; without them its app has no updater.
 4. **Tap.** Create the repository `encoreshao/homebrew-tap` (it can be empty). Create a fine-grained
    personal access token with Contents: read and write on that repo only, and save it as
    `TAP_GITHUB_TOKEN`. To use another tap, set the repository variable `TAP_REPO`.
@@ -106,8 +109,8 @@ These need real credentials or a clean Mac and have only been checked structural
 and Ruby syntax, local fixtures), never run:
 
 - Developer ID signing, hardened-runtime launch, notarization and stapling of the binary, the app and the DMG.
-- `build_loopx_app.sh` being invoked as above, Sparkle `generate_appcast` flags for the pinned Sparkle version
-  (2.6.4) and an actual in-app update from one release to the next.
+- An in-app update from one published release to the next (tested between two local builds of a small
+  host app with the real updater code and a local feed). Versions up to 0.25.0 have no updater.
 - The tap push and `brew install` / `brew services start loopx` / `brew test loopx` on a clean Mac; the formula
   only has the `serve` job as a service (Homebrew allows one), the scheduler job is set up from the caveats.
 - `install-loopx.sh` against a real GitHub Release (it is tested against local `file://` and HTTP fixtures),

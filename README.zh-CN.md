@@ -154,7 +154,7 @@ bin/scripts/build_loopx_app.sh target/release/loopx   # -> dist/LoopX.app，包�
 
 `LoopX.app`（源码在 [`macos/LoopX`](https://github.com/encoreshao/loop-x/tree/main/macos/LoopX)）内嵌 `loopx` 二进制，并将其注册为后台代理（`com.hermes.loopx.backend`），使后端在应用退出后继续运行；如果已有 `loopx serve` 在运行（见 `loopx.lock`），应用会改为连接它。构建详情：[`docs/building.md`](https://github.com/encoreshao/loop-x/blob/main/docs/building.md)。
 
-**更新。** 应用通过 Sparkle 自行更新（仅限提供了 Sparkle feed URL 和公钥的构建）；二进制通过 `brew upgrade loopx` 或 `install-loopx.sh --upgrade` 更新。当此检出目录落后于 `origin` 时，仪表盘仍会显示“Update available”提示，但不再自行升级——请手动拉取并重新构建。
+**更新。** 应用通过 LoopX 菜单中的“Check for Updates…”自行更新（0.25.0 之后的版本）；二进制通过 `brew upgrade loopx` 或 `install-loopx.sh --upgrade` 更新。当此检出目录落后于 `origin` 时，仪表盘仍会显示“Update available”提示，但不再自行升级——请手动拉取并重新构建。
 
 ### 卸载
 

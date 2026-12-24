@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- "Check for Updates…" in the LoopX menu, the menu bar icon and Settings → About downloads the newest release, verifies it, replaces the app and reopens it. If an automation or orchestration is running, LoopX asks whether to restart now or when it finishes. Version 0.25.0 and older have no updater: install this release by hand once.
 - Search: the search icon in the top bar, or ⌘K (Ctrl+K), opens a popup that finds any page, any view or tab inside one, and any enabled automation. Arrow keys and Enter open a result.
 - `.loopx/review.yaml` → `checks: {weakened_tests: error}` makes the issue loop block a fix that skips a test, deletes a test file or removes assertions, and send it back to the coder. Read from the target branch, so the fix cannot change it.
 - Settings → AI CLI → Review with: run the read-only review of a fix before its merge request opens on a different CLI from the one that wrote it (Claude Code or Codex). A Codex review runs in Codex's read-only sandbox, so the review now also runs when Codex is the selected CLI. The merge request's Pre-review section names the reviewer when it is not Claude. If that CLI fails (not installed, out of quota, model refused), the review falls back to the selected CLI and the section names the one that answered. The same CLI checks MR Autofix's changes and the validate step of answering review threads.
