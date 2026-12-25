@@ -41,7 +41,8 @@ pub struct RunLoopOpts {
     /// Wrap the entry in `zsh -i -l -c` (the real thing); tests turn it off.
     pub login_shell: bool,
     /// `caffeinate`, run as `-s -w <our pid>` so the Mac does not sleep mid-run
-    /// while on AC power (lid closed included); on battery it sleeps as usual.
+    /// while on AC power (lid closed included); on battery, or when it gets too
+    /// hot, it sleeps as usual.
     pub caffeinate: Option<PathBuf>,
     /// Reads the Claude subscription's usage windows before a scheduled run,
     /// when the user set a pause threshold.
@@ -259,15 +260,13 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
             return PRECHECK_SKIPPED_EXIT;
         }
     }
-    if let Some(caffeinate) = &opts.caffeinate {
-        // Exits on its own when this process does.
-        let _ = Command::new(caffeinate)
-            .args(["-s", "-w", &std::process::id().to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
-    }
+    // Until this function returns, except while the Mac is too hot.
+    let _awake = opts.caffeinate.clone().map(|caffeinate| {
+        let (name, log) = (loop_name.to_string(), unified.clone());
+        crate::power::AwakeGuard::start(caffeinate, move |line| {
+            append_unified_log(&format!("[{}] ---- {name} ---- {line} ----", stamp()), &log);
+        })
+    });
 
     let run_id = fresh_run_id();
     std::env::set_var("LOOP_RUN_ID", &run_id);

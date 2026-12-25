@@ -1,10 +1,15 @@
 //! Heat and battery: when LoopX may keep the Mac awake, and when work nobody is
 //! waiting for should not start.
 
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 /// How long the Mac must stay cool before LoopX holds it awake again.
 const COOL_FOR: Duration = Duration::from_secs(300);
+/// How often a held-awake Mac's heat is checked.
+const CHECK_EVERY: Duration = Duration::from_secs(30);
 const LOW_BATTERY_PERCENT: u8 = 20;
 
 /// The Mac's heat and power state. Whatever cannot be read counts as normal.
@@ -22,9 +27,9 @@ pub fn current() -> Power {
         return Power::default();
     }
     let read = |args: &[&str]| {
-        std::process::Command::new("/usr/bin/pmset")
+        Command::new("/usr/bin/pmset")
             .args(args)
-            .stdin(std::process::Stdio::null())
+            .stdin(Stdio::null())
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default()
@@ -146,6 +151,97 @@ impl HeatGate {
     }
 }
 
+/// Keeps the Mac awake on AC power (lid closed included) while it lives, except
+/// while the Mac is too hot. Dropping it ends the hold; so does this process
+/// dying, through `caffeinate -w`.
+pub struct AwakeGuard {
+    stop: Option<Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl AwakeGuard {
+    pub fn start(caffeinate: PathBuf, log: impl Fn(&str) + Send + 'static) -> Self {
+        Self::start_with(caffeinate, CHECK_EVERY, is_hot, COOL_FOR, log)
+    }
+
+    pub fn start_with(
+        caffeinate: PathBuf,
+        every: Duration,
+        hot: impl Fn() -> bool + Send + 'static,
+        cool_for: Duration,
+        log: impl Fn(&str) + Send + 'static,
+    ) -> Self {
+        let mut hold = Hold {
+            caffeinate,
+            child: None,
+            gate: HeatGate::with_cool_for(cool_for),
+            let_go: false,
+        };
+        // Held before the caller goes on, not whenever the thread first runs.
+        hold.check(hot(), &log);
+        let (stop, stopped) = channel::<()>();
+        let thread = std::thread::spawn(move || {
+            while stopped.recv_timeout(every) == Err(RecvTimeoutError::Timeout) {
+                hold.check(hot(), &log);
+            }
+            hold.release();
+        });
+        Self {
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for AwakeGuard {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+struct Hold {
+    caffeinate: PathBuf,
+    child: Option<Child>,
+    gate: HeatGate,
+    let_go: bool,
+}
+
+impl Hold {
+    fn check(&mut self, hot: bool, log: &impl Fn(&str)) {
+        if !self.gate.may_hold(hot, Instant::now()) {
+            self.release();
+            if !self.let_go {
+                log("the Mac is too hot: letting it sleep");
+            }
+            self.let_go = true;
+            return;
+        }
+        if std::mem::take(&mut self.let_go) {
+            log("the Mac has cooled down: keeping it awake again");
+        }
+        let alive = matches!(self.child.as_mut().map(Child::try_wait), Some(Ok(None)));
+        if !alive {
+            self.child = Command::new(&self.caffeinate)
+                .args(["-s", "-w", &std::process::id().to_string()])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok();
+        }
+    }
+
+    fn release(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,5 +318,100 @@ mod tests {
         assert!(!p.on_battery && !p.low_power_mode);
         assert_eq!(p.percent, Some(100));
         assert_eq!(parse_pmset("", ""), Power::default());
+    }
+
+    use crate::run_control::process_alive;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// A `caffeinate` that records its pid and stays until killed.
+    fn fake_caffeinate(dir: &Path) -> (PathBuf, PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let (exe, pids) = (dir.join("caffeinate"), dir.join("pids"));
+        let script = format!(
+            "#!/bin/sh\necho $$ >> '{}'\nexec sleep 60\n",
+            pids.display()
+        );
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (exe, pids)
+    }
+
+    fn pids(file: &Path) -> Vec<i64> {
+        std::fs::read_to_string(file)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.parse().ok())
+            .collect()
+    }
+
+    fn wait_for(what: &str, ok: impl Fn() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !ok() {
+            assert!(Instant::now() < end, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    const EVERY: Duration = Duration::from_millis(20);
+    const COOL: Duration = Duration::from_millis(100);
+
+    #[test]
+    fn the_guard_lets_go_when_hot_and_holds_again_when_cool() {
+        let d = tempfile::tempdir().unwrap();
+        let (exe, file) = fake_caffeinate(d.path());
+        let hot = Arc::new(AtomicBool::new(false));
+        let lines = Arc::new(Mutex::new(Vec::new()));
+        let (h, l) = (hot.clone(), lines.clone());
+        let _guard = AwakeGuard::start_with(
+            exe,
+            EVERY,
+            move || h.load(Ordering::SeqCst),
+            COOL,
+            move |m| l.lock().unwrap().push(m.to_string()),
+        );
+        wait_for("the first hold", || pids(&file).len() == 1);
+        let first = pids(&file)[0];
+        assert!(process_alive(first));
+        hot.store(true, Ordering::SeqCst);
+        wait_for("the release", || !process_alive(first));
+        hot.store(false, Ordering::SeqCst);
+        wait_for("the second hold", || pids(&file).len() == 2);
+        assert!(process_alive(pids(&file)[1]));
+        assert_eq!(
+            *lines.lock().unwrap(),
+            [
+                "the Mac is too hot: letting it sleep",
+                "the Mac has cooled down: keeping it awake again"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_dead_or_missing_caffeinate_is_retried() {
+        let d = tempfile::tempdir().unwrap();
+        let exe = d.path().join("caffeinate");
+        let _guard = AwakeGuard::start_with(exe, EVERY, || false, COOL, |_| {});
+        let (_, file) = fake_caffeinate(d.path());
+        wait_for("a hold once it exists", || !pids(&file).is_empty());
+        let first = pids(&file)[0];
+        std::process::Command::new("kill")
+            .arg(first.to_string())
+            .status()
+            .unwrap();
+        wait_for("a new hold", || pids(&file).len() >= 2);
+    }
+
+    #[test]
+    fn dropping_the_guard_ends_the_hold() {
+        let d = tempfile::tempdir().unwrap();
+        let (exe, file) = fake_caffeinate(d.path());
+        let guard = AwakeGuard::start_with(exe, Duration::from_secs(30), || false, COOL, |_| {});
+        wait_for("the hold", || !pids(&file).is_empty());
+        let dropped = Instant::now();
+        drop(guard);
+        assert!(!process_alive(pids(&file)[0]));
+        assert!(dropped.elapsed() < Duration::from_secs(2));
     }
 }
