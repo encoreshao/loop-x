@@ -131,9 +131,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let main = NSMenu()
         let update = updater.isEnabled ? [item("Check for Updates…", #selector(checkForUpdatesFromMenu), "", target: self)] : []
-        main.addItem(submenu("LoopX", update + [
+        main.addItem(submenu("LoopX", [
             item("Open Dashboard", #selector(openDashboardFromMenu), "d", target: self),
             item("Settings…", #selector(openSettingsFromMenu), ",", target: self),
+        ] + update + [
             .separator(),
             item("Hide LoopX", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

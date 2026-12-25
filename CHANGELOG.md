@@ -11,6 +11,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- Mac app: "Check for Updates…" now comes after "Settings…" in the LoopX menu.
+
 ## [0.26.0] - 2026-12-25
 
 ### Added
