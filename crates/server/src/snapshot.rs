@@ -387,13 +387,13 @@ pub fn build_snapshot(paths: &Paths, now: DateTime<Utc>) -> Value {
     if !loops.contains_key("topic-loop") {
         topics["topics"] = json!({});
     }
-    approvals::expire_overdue(&paths.approvals_dir, now);
     let pending = without_page_texts(approvals::list(&paths.approvals_dir, Some("pending"), now));
 
     let since = (now - Duration::days(1)).format("%Y-%m-%d").to_string();
-    let all = events::iter_events(Some(&paths.events_dir), Some(&since), None);
-    let recent: Vec<Value> = all
+    let files = events::recent_files(&paths.events_dir, Some(&since));
+    let recent: Vec<Value> = files
         .iter()
+        .flat_map(|f| f.iter())
         .filter(|e| {
             e["event_type"]
                 .as_str()

@@ -169,9 +169,12 @@ pub fn all(dir: &Path) -> Vec<Value> {
 
 /// Approvals with the given `status` (after expiring overdue ones).
 pub fn list(dir: &Path, status: Option<&str>, now: DateTime<Utc>) -> Vec<Value> {
-    expire_overdue(dir, now);
-    all(dir)
-        .into_iter()
+    let mut rows = all(dir);
+    if rows.iter().any(|a| is_overdue(a, now)) {
+        expire_overdue(dir, now);
+        rows = all(dir);
+    }
+    rows.into_iter()
         .filter(|a| status.is_none_or(|s| a["status"] == s))
         .collect()
 }

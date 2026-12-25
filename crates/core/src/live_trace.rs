@@ -456,11 +456,12 @@ pub fn recent(
     let since = (today - chrono::Duration::days(1))
         .format("%Y-%m-%d")
         .to_string();
-    let raw = events::iter_events(Some(events_dir), Some(&since), None);
+    let files = events::recent_files(events_dir, Some(&since));
+    let raw = || files.iter().flat_map(|f| f.iter());
     // A loop's own events carry only its run id; the issue events name that id as
     // their `issue_run_id`, so they tell which issue the loop was working on.
     let mut issue_of = std::collections::HashMap::new();
-    for ev in &raw {
+    for ev in raw() {
         if let (Some(id), Some(line)) =
             (ev.get("issue_run_id").and_then(Value::as_str), describe(ev))
         {
@@ -470,8 +471,7 @@ pub fn recent(
         }
     }
     let day_start = format!("{since}T00:00:00");
-    let mut lines: Vec<TraceLine> = raw
-        .iter()
+    let mut lines: Vec<TraceLine> = raw()
         .filter_map(describe)
         .map(|mut l| {
             if let Some(scope) = issue_of.get(&l.scope) {

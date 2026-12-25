@@ -7,8 +7,11 @@ use chrono::{SecondsFormat, Utc};
 use serde::Serialize;
 use serde_json::ser::{Formatter, Serializer};
 use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const SCHEMA_VERSION: i64 = 1;
 pub const EVENTS_DIR_ENV: &str = "LOOP_EVENTS_DIR";
@@ -225,6 +228,64 @@ pub fn iter_events(
     out
 }
 
+/// One parsed event file, kept until the file changes.
+struct Parsed {
+    len: u64,
+    modified: Option<SystemTime>,
+    events: Arc<Vec<Value>>,
+    used: Instant,
+}
+
+/// How long a parsed file nobody asked for stays in memory.
+const KEEP_PARSED: Duration = Duration::from_secs(60);
+
+static PARSED: Mutex<BTreeMap<PathBuf, Parsed>> = Mutex::new(BTreeMap::new());
+
+/// The events of each day file from `since_date` on, oldest file first. For
+/// readers that ask every few seconds (the status snapshot, the Terminal page):
+/// a file is parsed again only when its size or modification time changes.
+pub fn recent_files(events_dir: &Path, since_date: Option<&str>) -> Vec<Arc<Vec<Value>>> {
+    let files = jsonl_files(events_dir)
+        .into_iter()
+        .filter(|p| {
+            let stem = p.file_stem().map(|s| s.to_string_lossy());
+            since_date.is_none_or(|since| stem.is_some_and(|s| s.as_ref() >= since))
+        })
+        .map(|p| parsed(&p))
+        .collect();
+    lock_parsed().retain(|_, p| p.used.elapsed() < KEEP_PARSED);
+    files
+}
+
+fn lock_parsed() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, Parsed>> {
+    PARSED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn parsed(path: &Path) -> Arc<Vec<Value>> {
+    // Looked at before reading: a write in between changes them, so the next call reads again.
+    let Ok(meta) = std::fs::metadata(path) else {
+        return Arc::default();
+    };
+    let (len, modified) = (meta.len(), meta.modified().ok());
+    if let Some(p) = lock_parsed().get_mut(path) {
+        if p.len == len && p.modified == modified && modified.is_some() {
+            p.used = Instant::now();
+            return p.events.clone();
+        }
+    }
+    let events = Arc::new(read_events_file(path));
+    lock_parsed().insert(
+        path.to_path_buf(),
+        Parsed {
+            len,
+            modified,
+            events: events.clone(),
+            used: Instant::now(),
+        },
+    );
+    events
+}
+
 /// Events whose UTC timestamp date lies in `[since_date, until_date]`.
 pub fn filter_by_date(
     events: Vec<Value>,
@@ -389,5 +450,39 @@ mod tests {
             Some(dir) => assert_eq!(default_events_dir(), PathBuf::from(dir)),
             None => assert!(default_events_dir().ends_with("events")),
         }
+    }
+
+    #[test]
+    fn recent_files_sees_appended_and_rewritten_files_and_the_date_window() {
+        use std::io::Write;
+        let d = tempfile::tempdir().unwrap();
+        let day = d.path().join("2026-12-24.jsonl");
+        std::fs::write(&day, "{\"n\": 1}\nnot json\n").unwrap();
+        std::fs::write(d.path().join("2026-12-01.jsonl"), "{\"n\": 0}\n").unwrap();
+        let seen = |since: Option<&str>| {
+            let mut out = Vec::new();
+            for file in recent_files(d.path(), since) {
+                out.extend(file.iter().map(|e| e["n"].as_i64().unwrap()));
+            }
+            out
+        };
+        assert_eq!(seen(None), [0, 1]);
+        assert_eq!(seen(Some("2026-12-24")), [1]);
+        let mut f = std::fs::OpenOptions::new().append(true).open(&day).unwrap();
+        f.write_all(b"{\"n\": 2}\n").unwrap();
+        assert_eq!(seen(Some("2026-12-24")), [1, 2]);
+        // Same size, other content.
+        std::fs::write(&day, "{\"n\": 1}\nnot json\n{\"n\": 3}\n").unwrap();
+        assert_eq!(seen(Some("2026-12-24")), [1, 3]);
+        std::fs::remove_file(&day).unwrap();
+        assert_eq!(seen(None), [0]);
+    }
+
+    #[test]
+    fn an_unchanged_file_is_parsed_once() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("2026-12-24.jsonl"), "{\"n\": 1}\n").unwrap();
+        let (a, b) = (recent_files(d.path(), None), recent_files(d.path(), None));
+        assert!(Arc::ptr_eq(&a[0], &b[0]));
     }
 }

@@ -181,7 +181,8 @@ fn escalations(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Valu
     // The newest event per issue that says where it stands.
     let mut latest: BTreeMap<(String, String), Value> = BTreeMap::new();
     let mut sessions: BTreeMap<(String, String), Value> = BTreeMap::new();
-    for e in crate::events::iter_events(Some(src.events_dir), Some(&since), None) {
+    let files = crate::events::recent_files(src.events_dir, Some(&since));
+    for e in files.iter().flat_map(|f| f.iter()) {
         let is_session = e["event_type"] == crate::agent_session::EVENT_TYPE;
         if !is_session
             && !e["event_type"]
@@ -203,7 +204,7 @@ fn escalations(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> Vec<Valu
             e["timestamp"].as_str().and_then(parse) >= old["timestamp"].as_str().and_then(parse)
         });
         if newer {
-            map.insert(key, e);
+            map.insert(key, e.clone());
         }
     }
     latest
@@ -252,11 +253,12 @@ fn autofix_escalations(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> 
     let at = |e: &Value| e["timestamp"].as_str().and_then(parse);
     let mut escalated: BTreeMap<(String, String), Value> = BTreeMap::new();
     let mut completed: BTreeMap<String, DateTime<Utc>> = BTreeMap::new();
-    for e in crate::events::iter_events(Some(src.events_dir), Some(&since), None) {
+    let files = crate::events::recent_files(src.events_dir, Some(&since));
+    for e in files.iter().flat_map(|f| f.iter()) {
         let Some(mr_ref) = e["data"]["mr_ref"].as_str().map(str::to_string) else {
             continue;
         };
-        let Some(t) = at(&e) else { continue };
+        let Some(t) = at(e) else { continue };
         match e["event_type"].as_str() {
             Some("mr_autofix.completed") => {
                 let newest = completed.entry(mr_ref).or_insert(t);
@@ -265,7 +267,7 @@ fn autofix_escalations(src: &Sources, dismissed: &Value, now: DateTime<Utc>) -> 
             Some("mr_autofix.escalated") if t >= cutoff => {
                 let key = (mr_ref, e["data"]["sha"].as_str().unwrap_or("").to_string());
                 if escalated.get(&key).is_none_or(|old| at(old) <= Some(t)) {
-                    escalated.insert(key, e);
+                    escalated.insert(key, e.clone());
                 }
             }
             _ => {}

@@ -15,7 +15,7 @@ pub mod ui;
 
 use api::{router, AppState};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,16 +50,52 @@ pub enum ServeError {
     Io(#[from] std::io::Error),
 }
 
-/// Recompute the snapshot whenever something under `outputs/` changes (and
-/// every few seconds, to notice a dead pid or an expired approval), and
-/// broadcast it when it differs from the last one.
+/// How long until the status is rebuilt although no file changed: soon while
+/// something runs or waits for approval (a dead pid, an expiry), rarely when idle.
+fn refresh_every(snapshot: &str) -> Duration {
+    let state = serde_json::from_str::<serde_json::Value>(snapshot)
+        .ok()
+        .and_then(|v| v["app_state"].as_str().map(str::to_owned));
+    match state.as_deref() {
+        Some("idle" | "failed") => Duration::from_secs(15),
+        _ => Duration::from_secs(3),
+    }
+}
+
+/// Whether a change is worth a rebuild: anything but the files right inside the
+/// home folder that the status does not show (locks, heartbeats).
+fn matters(changed: &[PathBuf], home: &Path, shown: &[PathBuf]) -> bool {
+    changed.is_empty()
+        || changed
+            .iter()
+            .any(|p| p.parent() != Some(home) || shown.contains(p))
+}
+
+/// Recompute the snapshot whenever a file it is made from changes (and now and
+/// then anyway, see [`refresh_every`]), and broadcast it when it differs from
+/// the last one.
 fn spawn_watcher(state: Arc<AppState>) -> Result<notify::RecommendedWatcher, ServeError> {
     use notify::{RecursiveMode, Watcher};
     let outputs = state.paths.outputs.clone();
     std::fs::create_dir_all(&outputs)?;
+    let paths = &state.paths;
+    let home = paths.loops_config.parent().unwrap_or(&outputs);
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    let shown: Vec<PathBuf> = [
+        &paths.loops_config,
+        &paths.queue_path,
+        &paths.auth_state,
+        &paths.dismissed,
+        &loopx_core::needs_you::snoozed_path(&paths.dismissed),
+    ]
+    .iter()
+    .filter_map(|p| p.file_name())
+    .map(|name| home.join(name))
+    .collect();
     let (ntx, mut nrx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let home_folder = home.clone();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-        if res.is_ok() {
+        if res.is_ok_and(|e| matters(&e.paths, &home_folder, &shown)) {
             let _ = ntx.send(());
         }
     })
@@ -71,6 +107,23 @@ fn spawn_watcher(state: Arc<AppState>) -> Result<notify::RecommendedWatcher, Ser
     if !events_dir.starts_with(&outputs) && events_dir.exists() {
         let _ = watcher.watch(&events_dir, RecursiveMode::NonRecursive);
     }
+    // Best effort: whatever cannot be watched shows up with the next refresh.
+    let _ = watcher.watch(&home, RecursiveMode::NonRecursive);
+    let jobs = [
+        &paths.creator_jobs_dir,
+        &paths.release_jobs_dir,
+        &paths.mr_fix_jobs_dir,
+    ];
+    for dir in jobs {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    for dir in jobs
+        .into_iter()
+        .chain([&paths.memory_root, &paths.orchestrations_dir])
+        .filter(|d| !d.starts_with(&outputs) && d.exists())
+    {
+        let _ = watcher.watch(dir, RecursiveMode::Recursive);
+    }
     tokio::spawn(async move {
         let mut last = state.snapshot_text();
         loop {
@@ -81,7 +134,7 @@ fn spawn_watcher(state: Arc<AppState>) -> Result<notify::RecommendedWatcher, Ser
                     tokio::time::sleep(Duration::from_millis(120)).await;
                     while nrx.try_recv().is_ok() {}
                 }
-                _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+                _ = tokio::time::sleep(refresh_every(&last)) => {}
             }
             let text = state.snapshot_text();
             if text != last {
@@ -284,5 +337,49 @@ mod tests {
         assert_eq!(states[1], Some("idle".to_string()));
         let _ = stop_tx.send(());
         let _ = server.await;
+    }
+
+    #[test]
+    fn an_idle_server_refreshes_less_often() {
+        let every = |s: &str| refresh_every(&format!(r#"{{"app_state":"{s}"}}"#)).as_secs();
+        assert_eq!(every("running"), 3);
+        assert_eq!(every("awaiting_approval"), 3);
+        assert_eq!(every("idle"), 15);
+        assert_eq!(every("failed"), 15);
+        assert_eq!(refresh_every("not json").as_secs(), 3);
+    }
+
+    #[test]
+    fn only_the_files_the_status_shows_wake_it_in_the_home_folder() {
+        let home = Path::new("/h/.loopx");
+        let names = ["loops.json", "run_queue.json"].map(|n| home.join(n));
+        let wakes = |p: &str| matters(&[PathBuf::from(p)], home, &names);
+        assert!(wakes("/h/.loopx/run_queue.json"));
+        assert!(!wakes("/h/.loopx/scheduler.lock"));
+        assert!(wakes("/h/.loopx/mr-fix/jobs/a.json"));
+        assert!(wakes("/other/outputs/status.json"));
+        assert!(matters(&[], home, &names), "unknown paths count");
+    }
+
+    #[tokio::test]
+    async fn a_change_outside_outputs_reaches_an_open_stream_at_once() {
+        let d = tempfile::tempdir().unwrap();
+        // Canonical, as macOS reports changes under /private/var.
+        let base = d.path().canonicalize().unwrap();
+        let state = AppState::with_home(base.join("root"), "t".into(), base.join("home"));
+        let jobs = state.paths.mr_fix_jobs_dir.clone();
+        let mut rx = state.tx.subscribe();
+        let _watcher = spawn_watcher(state).unwrap();
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        while rx.try_recv().is_ok() {}
+        loopx_core::mr_fix::jobs::start(&jobs, "work:9!1", "T", &|_: &Path| {
+            Ok(i64::from(std::process::id()))
+        })
+        .unwrap();
+        let text = tokio::time::timeout(Duration::from_secs(6), rx.recv())
+            .await
+            .expect("an update well before the 15 s refresh")
+            .unwrap();
+        assert!(text.contains("mr-fix"), "{text}");
     }
 }
