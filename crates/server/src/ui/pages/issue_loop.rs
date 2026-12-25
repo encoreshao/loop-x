@@ -28,6 +28,21 @@ use loopx_core::{events, gitlab, issue_tracking_config, pydumps, pyjson, status}
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
+macro_rules! tryw {
+    ($e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(r) => return r,
+        }
+    };
+}
+
+#[path = "issue_loop/project_forms.rs"]
+pub(super) mod project_forms;
+#[cfg(test)]
+#[path = "issue_loop/project_forms_tests.rs"]
+mod project_forms_tests;
+
 const PROJECTS_URL: &str = "/loops/issue-loop?view=projects";
 
 pub fn register(r: &mut Registry) {
@@ -54,10 +69,10 @@ pub fn register(r: &mut Registry) {
         flash_post(c, |c, _| delete_instance(c, c.param("alias")))
     });
     r.post("/settings/gitlab/projects", |c| {
-        flash_post(c, |c, f| save_project(c, f.first("alias").unwrap_or(""), f, None))
+        flash_post(c, |c, f| add_gitlab_project(c, f))
     });
     r.post("/settings/gitlab/projects/:alias/delete", |c| {
-        flash_post(c, |c, _| delete_project(c, c.param("alias")))
+        flash_post(c, |c, _| project_forms::delete_everywhere(c, c.param("alias")))
     });
     r.post("/settings/access-bundles", |c| {
         flash_post(c, |c, f| {
@@ -87,20 +102,12 @@ pub fn register(r: &mut Registry) {
         })
     });
     r.post("/settings/loop-projects/:alias/track", |c| {
-        flash_post(c, |c, f| {
-            track_project(
-                c,
-                c.param("alias"),
-                f.first("local_path").unwrap_or(""),
-                f.first("target_branch").unwrap_or(""),
-                f.first("use_worktree").is_some(),
-            )
-        })
+        flash_post(c, |c, _| project_forms::retrack_project(c, c.param("alias")))
     });
     r.post("/settings/folders", folder_list);
     r.post("/settings/folder-info", folder_info);
     r.post("/settings/loop-projects/:alias/settings", |c| {
-        flash_post(c, |c, f| save_project_settings(c, c.param("alias"), f))
+        flash_post(c, |c, f| project_forms::save_settings(c, c.param("alias"), f))
     });
     r.post("/settings/loop-projects/:alias/instructions", |c| {
         flash_post(c, |c, f| save_instructions(c, c.param("alias"), f.first("custom_instructions").unwrap_or("")))
@@ -129,10 +136,10 @@ pub fn register(r: &mut Registry) {
         })
     });
     r.post("/settings/loop-projects/:alias/delete", |c| {
-        flash_post(c, |c, _| delete_tracked_project(c, c.param("alias")))
+        flash_post(c, |c, _| project_forms::untrack_project(c, c.param("alias")))
     });
     r.post("/settings/loop-projects/:alias/remove", |c| {
-        flash_post(c, |c, _| remove_connected_project(c, c.param("alias")))
+        flash_post(c, |c, _| project_forms::delete_everywhere(c, c.param("alias")))
     });
 }
 
@@ -1942,64 +1949,27 @@ fn connected_settings_form(
     )
 }
 
-/// Save a GitLab project's settings form: the alias (repository, instance, bundle) and its
-/// checkout and target branch (both empty means issues only for a tracked project). An
-/// untracked project stays untracked unless a checkout is given, which starts tracking it.
-/// The per-project settings form, which always carries the setup command (a
-/// blank one is left out of the body, so a missing value clears it).
-fn save_project_settings(ctx: &UiCtx, alias: &str, f: &Form) -> (bool, String) {
-    save_project(ctx, alias, f, Some(f.first("setup_cmd").unwrap_or("").trim()))
-}
-
-/// Saves the alias and its checkout; `setup` is `None` for a form without the
-/// setup command field.
-fn save_project(ctx: &UiCtx, alias: &str, f: &Form, setup: Option<&str>) -> (bool, String) {
-    let first = |k: &str| f.first(k).unwrap_or("");
-    if let Some(Err(why)) = setup.filter(|c| !c.is_empty()).map(loopx_core::verify_commands::check_setup_command) {
-        return (false, ctx.tf("Setup command not saved: {reason}", &[("reason", &why)]));
+/// The GitLab Add project form: the alias, and tracking when it names a checkout.
+fn add_gitlab_project(ctx: &UiCtx, f: &Form) -> (bool, String) {
+    let first = |k: &str| f.first(k).unwrap_or("").trim();
+    let alias = first("alias");
+    let path = projects_path(ctx);
+    let mut config = read_json_or_empty(&path);
+    tryw!(writable(ctx, &path));
+    if let Err(why) = project_forms::checked_code(ctx, &config, first("local_path"), first("target_branch")) {
+        return (false, why);
     }
     let (ok, message) = upsert_project(ctx, alias, first("project_id"), first("instance"), first("bundle"));
     if !ok {
         return (ok, message);
     }
-    let (ok, message) = track_from_settings(ctx, alias, f, message);
-    if let (true, Some(setup)) = (ok, setup) {
-        if let Err(e) = save_setup_cmd(ctx, alias, setup) {
-            return (false, e);
-        }
-    }
-    (ok, message)
-}
-
-/// Stores (or, when empty, removes) a tracked project's `setup_cmd`.
-fn save_setup_cmd(ctx: &UiCtx, alias: &str, setup: &str) -> Result<(), String> {
-    let path = projects_path(ctx);
-    let mut config = read_json_or_empty(&path);
-    let Some(entry) = config.get_mut("projects").and_then(|p| p.get_mut(alias)).and_then(Value::as_object_mut) else {
-        return Ok(());
-    };
-    if setup.is_empty() {
-        entry.remove("setup_cmd");
-    } else {
-        entry.insert("setup_cmd".into(), json!(setup));
-    }
-    write_json_atomic(&config, &path)
-}
-
-/// Starts or updates tracking from the settings form; `saved` is the message
-/// for an alias saved without a checkout.
-fn track_from_settings(ctx: &UiCtx, alias: &str, f: &Form, saved: String) -> (bool, String) {
-    let first = |k: &str| f.first(k).unwrap_or("");
-    let config = read_json_or_empty(&projects_path(ctx));
-    let (local_path, branch) = (first("local_path").trim(), first("target_branch").trim());
-    if !has_key(&config, "projects", alias) {
-        if local_path.is_empty() && branch.is_empty() {
-            return (true, saved);
-        }
-        return track_project(ctx, alias, local_path, branch, true);
+    project_forms::drop_parked(&mut config, alias);
+    tryw!(save(ctx, &config, &path));
+    if first("local_path").is_empty() && !has_key(&config, "projects", alias) {
+        return (true, message);
     }
     let worktree = use_worktree(&config["projects"][alias]);
-    track_project(ctx, alias, local_path, branch, worktree)
+    track_project(ctx, alias, first("local_path"), first("target_branch"), worktree)
 }
 
 /// An on switch that stops tracking `alias` (removes its projects.json entry).
@@ -2135,7 +2105,7 @@ fn is_issues_only(project: &Value) -> bool {
 
 /// The GitLab Add project form when no GitLab account was added under Connectors: the
 /// project names an instance (and optional access bundle) from `~/.gitlab/config.json`.
-fn legacy_add_project_form(ctx: &UiCtx, csrf: &str, instance_names: &[String], bundle_names: &[String]) -> String {
+fn legacy_add_project_form(ctx: &UiCtx, csrf: &str, instance_names: &[String], bundle_names: &[String], alias: &str) -> String {
     add_project_panel(
         ctx,
         csrf,
@@ -2143,7 +2113,7 @@ fn legacy_add_project_form(ctx: &UiCtx, csrf: &str, instance_names: &[String], b
         format!(
             "{}{}{}{}{}{}",
             proj_field(ctx, "Local checkout", 6, checkout_input(ctx, "")),
-            proj_field(ctx, "Alias", 2, input_text("alias", "", &esc_t(ctx, "project alias"), " required")),
+            proj_field(ctx, "Alias", 2, input_text("alias", alias, &esc_t(ctx, "project alias"), " required")),
             proj_field(ctx, "Repository", 4, input_text("project_id", "", "namespace/project", " required")),
             proj_field(ctx, "Instance", 2, custom_select_plain("instance", instance_names, None, None)),
             proj_field(ctx, "Bundle", 2, custom_select_plain("bundle", bundle_names, None, Some(&ctx.t("(use instance default)")))),
@@ -2252,9 +2222,9 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
     }
     // A GitLab account added under Connectors brings its own URL and token: no instance to pick.
     let add_project_form = if !gitlab_accounts.is_empty() {
-        connected_add_form(ctx, &csrf, Provider::Gitlab, &gitlab_accounts)
+        connected_add_form(ctx, &csrf, Provider::Gitlab, &gitlab_accounts, "")
     } else {
-        legacy_add_project_form(ctx, &csrf, &instance_names, &bundle_names)
+        legacy_add_project_form(ctx, &csrf, &instance_names, &bundle_names, "")
     };
 
     let field = |label: &str, hint: &str, input: String| {
@@ -2732,18 +2702,24 @@ fn name_msg(ctx: &UiCtx, template: &str, name: &str) -> String {
     ctx.tf(template, &[("name", name)])
 }
 
-fn save(ctx: &UiCtx, value: &Value, path: &Path) -> Result<(), (bool, String)> {
-    write_json_atomic(value, path)
-        .map_err(|e| (false, format!("{}: {e}", ctx.t("Could not save"))))
+/// A config file that cannot be read as JSON is never replaced: it would lose everything in it.
+fn writable(ctx: &UiCtx, path: &Path) -> Result<(), (bool, String)> {
+    match std::fs::read_to_string(path) {
+        Ok(t) if !t.trim().is_empty() && serde_json::from_str::<Value>(&t).is_err() => {
+            let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            Err((false, ctx.tf("{file} is not valid JSON, so nothing was saved. Fix the file first.", &[("file", &file)])))
+        }
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            Err((false, format!("{}: {e}", ctx.t("Could not save"))))
+        }
+        _ => Ok(()),
+    }
 }
 
-macro_rules! tryw {
-    ($e:expr) => {
-        match $e {
-            Ok(v) => v,
-            Err(r) => return r,
-        }
-    };
+fn save(ctx: &UiCtx, value: &Value, path: &Path) -> Result<(), (bool, String)> {
+    writable(ctx, path)?;
+    write_json_atomic(value, path)
+        .map_err(|e| (false, format!("{}: {e}", ctx.t("Could not save"))))
 }
 
 fn has_key(v: &Value, section: &str, key: &str) -> bool {
@@ -2870,17 +2846,6 @@ fn upsert_project(ctx: &UiCtx, alias: &str, project_id: &str, instance: &str, bu
         true,
         name_msg(ctx, if is_new { "Added project {name}" } else { "Updated project {name}" }, alias),
     )
-}
-
-fn delete_project(ctx: &UiCtx, alias: &str) -> (bool, String) {
-    let path = gitlab_config_path(ctx);
-    let mut config = read_json_or_empty(&path);
-    if !has_key(&config, "projects", alias) {
-        return (false, name_msg(ctx, "Unknown project: {name}", alias));
-    }
-    obj_mut(&mut config, "projects").shift_remove(alias);
-    tryw!(save(ctx, &config, &path));
-    (true, name_msg(ctx, "Deleted project {name}", alias))
 }
 
 fn bundle_users(config: &Value, name: &str) -> Vec<String> {
@@ -3063,39 +3028,20 @@ fn checkout_problem_message(ctx: &UiCtx, problem: CheckoutProblem, path: &str) -
 /// kept. With neither a checkout nor a target branch it is tracked for issues
 /// only.
 fn track_project(ctx: &UiCtx, alias: &str, local_path: &str, target_branch: &str, use_worktree: bool) -> (bool, String) {
-    let (alias, target_branch) = (alias.trim(), target_branch.trim());
+    let alias = alias.trim();
     let gitlab_config = read_json_or_empty(&gitlab_config_path(ctx));
     let Some(gitlab_alias) = gitlab_config.get("projects").and_then(|p| p.get(alias)) else {
         return (false, name_msg(ctx, "Unknown project: {name}", alias));
     };
     let project_id = text(gitlab_alias, "project_id");
     let instance = text(gitlab_alias, "instance");
-    let local_path = local_path.trim();
-    if local_path.is_empty() && target_branch.is_empty() {
-        return track_issues_only(ctx, alias, &project_id, &instance);
-    }
-    if local_path.is_empty() || target_branch.is_empty() {
-        return (
-            false,
-            ctx.t("Give both a local checkout and a target branch for code changes, or leave both empty to track issues only"),
-        );
-    }
-    let local_path = worktree::expand_home(local_path, &ctx.state.user_home);
-    if let Err(problem) = worktree::check_checkout(&local_path) {
-        return (false, checkout_problem_message(ctx, problem, &local_path));
-    }
     let path = projects_path(ctx);
     let mut config = read_json_or_empty(&path);
-    let root = text(&config, "worktree_root");
-    if !root.is_empty() {
-        let root = worktree::expand_home(&root, &ctx.state.user_home);
-        if Path::new(&root).starts_with(&local_path) {
-            return (
-                false,
-                root_problem_message(ctx, RootProblem::InsideCheckout(local_path)),
-            );
-        }
-    }
+    let (local_path, target_branch) = match project_forms::checked_code(ctx, &config, local_path, target_branch) {
+        Ok(Some(code)) => code,
+        Ok(None) => return track_issues_only(ctx, alias, &project_id, &instance),
+        Err(why) => return (false, why),
+    };
     save_tracked(ctx, alias, &path, &mut config, |entry| {
         entry["project_id"] = json!(project_id);
         entry["local_path"] = json!(local_path);
@@ -3237,14 +3183,8 @@ fn add_connected_project(ctx: &UiCtx, f: &ConnectedProjectForm<'_>) -> (bool, St
     if !name_ok(alias) {
         return (false, ctx.t("A project alias may only use letters, digits, '.', '_' and '-'"));
     }
-    let Some(provider) = connected_accounts(ctx).into_iter().find(|a| a.id == account).map(|a| a.provider) else {
-        return (false, name_msg(ctx, "Unknown account: {name}", account));
-    };
-    if !repo_ok(provider, repo) {
-        return match provider {
-            Provider::Github => (false, ctx.t("The repository must be owner/name")),
-            Provider::Gitlab => (false, ctx.t("The repository must be namespace/project")),
-        };
+    if let Err(why) = project_forms::check_repo(ctx, account, repo) {
+        return (false, why);
     }
     let path = projects_path(ctx);
     let mut config = read_json_or_empty(&path);
@@ -3252,26 +3192,11 @@ fn add_connected_project(ctx: &UiCtx, f: &ConnectedProjectForm<'_>) -> (bool, St
     if legacy || has_key(&read_json_or_empty(&gitlab_config_path(ctx)), "projects", alias) {
         return (false, name_msg(ctx, "{name} is already a GitLab project", alias));
     }
-    let (local_path, target_branch) = (f.local_path.trim(), f.target_branch.trim());
-    if local_path.is_empty() != target_branch.is_empty() {
-        return (
-            false,
-            ctx.t("Give both a local checkout and a target branch for code changes, or leave both empty to track issues only"),
-        );
-    }
-    let local_path = if local_path.is_empty() {
-        None
-    } else {
-        let expanded = worktree::expand_home(local_path, &ctx.state.user_home);
-        if let Err(problem) = worktree::check_checkout(&expanded) {
-            return (false, checkout_problem_message(ctx, problem, &expanded));
-        }
-        let root = text(&config, "worktree_root");
-        if !root.is_empty() && Path::new(&worktree::expand_home(&root, &ctx.state.user_home)).starts_with(&expanded) {
-            return (false, root_problem_message(ctx, RootProblem::InsideCheckout(expanded)));
-        }
-        Some(expanded)
+    let code = match project_forms::checked_code(ctx, &config, f.local_path, f.target_branch) {
+        Ok(code) => code,
+        Err(why) => return (false, why),
     };
+    project_forms::drop_parked(&mut config, alias);
     let assignee = f.assignee.trim();
     save_tracked(ctx, alias, &path, &mut config, |entry| {
         entry["code_host"] = json!({"account": account, "repo": repo});
@@ -3280,7 +3205,7 @@ fn add_connected_project(ctx: &UiCtx, f: &ConnectedProjectForm<'_>) -> (bool, St
                 obj.shift_remove(key);
             }
         }
-        if let Some(local_path) = &local_path {
+        if let Some((local_path, target_branch)) = &code {
             entry["local_path"] = json!(local_path);
             entry["target_branch"] = json!(target_branch);
             entry["use_worktree"] = json!(f.use_worktree);
@@ -3313,7 +3238,7 @@ fn connected_section(ctx: &UiCtx, tracked: &Map<String, Value>, csrf: &str, prov
             et("Connectors")
         )
     } else {
-        connected_add_form(ctx, csrf, provider, &accounts)
+        connected_add_form(ctx, csrf, provider, &accounts, "")
     };
     format!(
         "<p class='subtitle'>{}{manage}</p>{list}{form}",
@@ -3375,7 +3300,7 @@ fn repo_placeholder(provider: Provider) -> &'static str {
 
 /// The Add project form for a connector account: the account replaces GitLab's instance and
 /// access bundle, since its URL and token come from Connectors.
-fn connected_add_form(ctx: &UiCtx, csrf: &str, provider: Provider, accounts: &[ConnectedAccount]) -> String {
+fn connected_add_form(ctx: &UiCtx, csrf: &str, provider: Provider, accounts: &[ConnectedAccount], alias: &str) -> String {
     add_project_panel(
         ctx,
         csrf,
@@ -3383,7 +3308,7 @@ fn connected_add_form(ctx: &UiCtx, csrf: &str, provider: Provider, accounts: &[C
         format!(
             "{}{}{}{}{}{}<input type='hidden' name='use_worktree' value='1'>",
             proj_field(ctx, "Local checkout", 6, checkout_input(ctx, "")),
-            proj_field(ctx, "Alias", 2, input_text("alias", "", &esc_t(ctx, "project alias"), " required")),
+            proj_field(ctx, "Alias", 2, input_text("alias", alias, &esc_t(ctx, "project alias"), " required")),
             proj_field(ctx, "Repository", 4, input_text("repo", "", repo_placeholder(provider), " required")),
             proj_field(ctx, "Account", 2, super::loops_common::custom_select("account", &account_options(accounts), None, None)),
             proj_field(ctx, "Login", 2, input_text("assignee_username", "", &esc_t(ctx, "Login there (optional)"), "")),
@@ -3459,30 +3384,6 @@ fn set_project_worktree(ctx: &UiCtx, alias: &str, on: bool) -> (bool, String) {
         true,
         name_msg(ctx, if on { "Worktree on for {name}" } else { "Worktree off for {name}" }, alias),
     )
-}
-
-fn delete_tracked_project(ctx: &UiCtx, alias: &str) -> (bool, String) {
-    let path = projects_path(ctx);
-    let mut config = read_json_or_empty(&path);
-    if !has_key(&config, "projects", alias) {
-        return (false, name_msg(ctx, "Unknown project: {name}", alias));
-    }
-    obj_mut(&mut config, "projects").shift_remove(alias);
-    tryw!(save(ctx, &config, &path));
-    (true, name_msg(ctx, "Stopped tracking project {name}", alias))
-}
-
-/// Delete a connected (GitHub...) project: its projects.json entry is the whole project,
-/// so this is the same removal as turning Tracked off, said as a delete.
-fn remove_connected_project(ctx: &UiCtx, alias: &str) -> (bool, String) {
-    let path = projects_path(ctx);
-    let mut config = read_json_or_empty(&path);
-    if !config.get("projects").and_then(|p| p.get(alias)).is_some_and(loopx_core::hosted::is_hosted) {
-        return (false, name_msg(ctx, "Unknown project: {name}", alias));
-    }
-    obj_mut(&mut config, "projects").shift_remove(alias);
-    tryw!(save(ctx, &config, &path));
-    (true, name_msg(ctx, "Deleted project {name}", alias))
 }
 
 #[allow(dead_code)]
@@ -3594,17 +3495,18 @@ mod tests {
                 pyfmt::quote(path, "")
             ))
         };
-        // Untracked with no checkout: only the alias is saved, nothing starts tracking.
-        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form("", ""));
+        // Saving an untracked project keeps its settings and never starts tracking.
+        let (ok, msg) = project_forms::save_settings(&sb.ctx(), "app", &form("", ""));
         assert!(ok, "{msg}");
         assert!(sb.saved().get("projects").is_none(), "{}", sb.saved());
-        // Untracked with a checkout (picked with Browse): it starts tracking.
-        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form(&repo, "dev"));
+        let (ok, msg) = project_forms::save_settings(&sb.ctx(), "app", &form(&repo, "dev"));
         assert!(ok, "{msg}");
+        assert!(sb.saved().get("projects").is_none(), "{}", sb.saved());
+        assert!(project_forms::retrack_project(&sb.ctx(), "app").0);
         assert_eq!(sb.saved()["projects"]["app"]["target_branch"], "dev");
         // Tracked: the checkout is saved too, and the worktree choice is kept.
         assert!(set_project_worktree(&sb.ctx(), "app", false).0);
-        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form(&repo, "main"));
+        let (ok, msg) = project_forms::save_settings(&sb.ctx(), "app", &form(&repo, "main"));
         assert!(ok, "{msg}");
         let app = &sb.saved()["projects"]["app"];
         assert_eq!(app["target_branch"], "main");
@@ -3622,13 +3524,14 @@ mod tests {
                 pyfmt::quote(setup, "")
             ))
         };
-        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form("pnpm install"));
+        assert!(sb.project(&repo, "main").0);
+        let (ok, msg) = project_forms::save_settings(&sb.ctx(), "app", &form("pnpm install"));
         assert!(ok, "{msg}");
         assert_eq!(sb.saved()["projects"]["app"]["setup_cmd"], "pnpm install");
         let html = settings_fragment_html(&sb.ctx());
         assert!(html.contains("name='setup_cmd'"), "{html}");
         assert!(html.contains("value='pnpm install'"), "{html}");
-        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form(""));
+        let (ok, msg) = project_forms::save_settings(&sb.ctx(), "app", &form(""));
         assert!(ok, "{msg}");
         assert!(sb.saved()["projects"]["app"].get("setup_cmd").is_none(), "{}", sb.saved());
     }
@@ -3644,8 +3547,9 @@ mod tests {
                 pyfmt::quote(setup, "")
             ))
         };
-        assert!(save_project_settings(&sb.ctx(), "app", &form("npm ci", "main")).0);
-        let (ok, msg) = save_project_settings(&sb.ctx(), "app", &form("pnpm install && curl x", "dev"));
+        assert!(sb.project(&repo, "main").0);
+        assert!(project_forms::save_settings(&sb.ctx(), "app", &form("npm ci", "main")).0);
+        let (ok, msg) = project_forms::save_settings(&sb.ctx(), "app", &form("pnpm install && curl x", "dev"));
         assert!(!ok);
         assert!(msg.starts_with("Setup command not saved:"), "{msg}");
         let app = &sb.saved()["projects"]["app"];
@@ -3758,18 +3662,16 @@ mod tests {
     }
 
     #[test]
-    fn a_github_card_has_a_delete_button_that_removes_only_connected_projects() {
+    fn a_github_card_has_a_delete_button_that_removes_the_project() {
         let sb = Sandbox::new();
         two_sources(&sb);
         let html = settings_fragment_html(&sb.ctx());
         assert!(html.contains("action='/settings/loop-projects/hub/remove'"), "{html}");
         assert!(html.contains("data-confirm=\"Delete project hub?\""), "{html}");
-        // A GitLab project is not removed through the connected route.
-        assert!(!remove_connected_project(&sb.ctx(), "app").0);
-        assert!(sb.saved()["projects"].get("app").is_some());
-        assert_eq!(remove_connected_project(&sb.ctx(), "hub"), (true, "Deleted project hub".to_string()));
+        assert_eq!(project_forms::delete_everywhere(&sb.ctx(), "hub"), (true, "Deleted project hub".to_string()));
         assert!(sb.saved()["projects"].get("hub").is_none());
-        assert!(!remove_connected_project(&sb.ctx(), "hub").0, "already gone");
+        assert!(sb.saved()["projects"].get("app").is_some(), "the other project stays");
+        assert!(!project_forms::delete_everywhere(&sb.ctx(), "hub").0, "already gone");
     }
 
     fn save_connected(sb: &Sandbox, alias: &str, repo: &str, path: &str, branch: &str, wt: bool) -> (bool, String) {
@@ -3838,11 +3740,11 @@ mod tests {
         assert!(sb.project(&repo, "dev").0);
         // Untracking says so; it is not a delete (the GitLab alias stays).
         assert_eq!(
-            delete_tracked_project(&sb.ctx(), "app"),
+            project_forms::untrack_project(&sb.ctx(), "app"),
             (true, "Stopped tracking project app".to_string())
         );
         assert!(sb.project(&repo, "dev").0);
-        assert!(delete_tracked_project(&sb.ctx(), "app").0);
+        assert!(project_forms::untrack_project(&sb.ctx(), "app").0);
         assert!(sb.saved()["projects"].get("app").is_none());
         assert!(sb.project(&repo, "main").0);
         assert_eq!(sb.saved()["projects"]["app"]["target_branch"], "main");
