@@ -133,6 +133,7 @@ pub mod outbox;
 pub mod parallel;
 pub mod perf_check;
 pub mod policy;
+pub mod power;
 pub mod pre_review;
 pub mod proc;
 pub mod profile_build;
