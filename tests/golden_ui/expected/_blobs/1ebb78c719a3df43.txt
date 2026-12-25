@@ -1,0 +1,112 @@
+
+(function() {
+  var root = document.getElementById('work');
+  var list = document.getElementById('work-list');
+  var detail = document.getElementById('work-detail');
+  if (!root || !list || !detail) return;
+  var last = { list: null, detail: null };
+  var turn = 0;
+  var waiting = 0;
+
+  function taskOf(url) { return new URL(url, location.href).searchParams.get('task') || ''; }
+  function rowOf(id) {
+    return Array.prototype.find.call(list.querySelectorAll('[data-work-task]'), function(a) { return a.dataset.workTask === id; });
+  }
+  // What in `box` has the keyboard, as something that can be found again after a swap.
+  function focused(box) {
+    var el = document.activeElement;
+    if (!el || el === box || !box.contains(el)) return null;
+    var all = Array.prototype.slice.call(box.querySelectorAll('a,button,summary,[tabindex]'));
+    return { task: el.dataset.workTask, index: all.indexOf(el) };
+  }
+  function refocus(box, was) {
+    if (!was) return;
+    var el = was.task ? rowOf(was.task) : box.querySelectorAll('a,button,summary,[tabindex]')[was.index];
+    if (el) el.focus({ preventScroll: true });
+  }
+  function swapList(html) {
+    if (html === last.list) return;
+    last.list = html;
+    var folds = {}, was = focused(list);
+    list.querySelectorAll('[data-work-fold]').forEach(function(d) { folds[d.dataset.workFold] = d.open; });
+    list.innerHTML = html;
+    list.querySelectorAll('[data-work-fold]').forEach(function(d) {
+      if (d.dataset.workFold in folds) d.open = folds[d.dataset.workFold];
+    });
+    refocus(list, was);
+  }
+  function swapDetail(html, fresh) {
+    if (html === last.detail && !fresh) return;
+    last.detail = html;
+    var was = focused(detail), top = detail.scrollTop;
+    var log = detail.querySelector('[data-work-scroll]'), logTop = log ? log.scrollTop : 0;
+    detail.innerHTML = html;
+    root.classList.toggle('has-detail', !!html);
+    detail.scrollTop = fresh ? 0 : top;
+    log = detail.querySelector('[data-work-scroll]');
+    if (log && !fresh) log.scrollTop = logTop;
+    if (!fresh) refocus(detail, was);
+  }
+  // `fresh`: the reader opened something. Only that overtakes an earlier request; a
+  // refresh leaves one under way alone.
+  function load(fresh) {
+    if (!fresh && waiting) return Promise.resolve();
+    var mine = ++turn;
+    waiting++;
+    return fetch('/work/fragment' + location.search, { credentials: 'same-origin' })
+      .then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function(v) {
+        // A newer request, or a confirmation about a button on this page, wins.
+        var dialog = document.getElementById('confirm-dialog');
+        if (mine !== turn || (!fresh && dialog && dialog.open)) return;
+        swapList(v.list);
+        swapDetail(v.detail, fresh);
+      })
+      .finally(function() { waiting--; });
+  }
+  function go(url, push) {
+    if (push) history.pushState(null, '', url);
+    var open = taskOf(url);
+    return load(true).then(function() { if (open) detail.focus({ preventScroll: true }); }, function() { location.href = url; });
+  }
+  function close() {
+    var id = taskOf(location.href);
+    var link = detail.querySelector('[data-work-close]');
+    if (!id || !link) return;
+    go(link.href, true).then(function() { var row = rowOf(id); if (row) row.focus({ preventScroll: true }); });
+  }
+
+  root.addEventListener('click', function(ev) {
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
+    var act = ev.target.closest('[data-queue-action]');
+    if (act) {
+      act.disabled = true;
+      var token = document.querySelector("input[name='csrf_token']");
+      var body = new URLSearchParams({ id: act.dataset.id, csrf_token: token ? token.value : '' });
+      fetch('/queue/' + act.dataset.queueAction, { method: 'POST', body: body, credentials: 'same-origin' })
+        .then(function(r) { return r.ok ? r.json() : { ok: false }; })
+        .catch(function() { return { ok: false }; })
+        .then(function(r) {
+          if (window.loopxToast) window.loopxToast(r.ok ? act.dataset.toastOk : act.dataset.toastFail, !!r.ok);
+          act.disabled = false;
+          load(false).catch(function() {});
+        });
+      return;
+    }
+    var row = ev.target.closest('[data-work-task]');
+    if (row) { ev.preventDefault(); go(row.href, true); return; }
+    if (ev.target.closest('[data-work-close]')) { ev.preventDefault(); close(); }
+  });
+  root.addEventListener('submit', function(ev) {
+    var button = ev.target.querySelector('button[type=submit]');
+    if (button) button.disabled = true;
+  });
+  document.addEventListener('keydown', function(ev) {
+    if (ev.key !== 'Escape' || ev.defaultPrevented || document.querySelector('dialog[open]')) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')) return;
+    close();
+  });
+  window.addEventListener('popstate', function() { go(location.href, false); });
+  document.addEventListener('visibilitychange', function() { if (!document.hidden) load(false).catch(function() {}); });
+  setInterval(function() { if (!document.hidden) load(false).catch(function() {}); }, 3000);
+})();

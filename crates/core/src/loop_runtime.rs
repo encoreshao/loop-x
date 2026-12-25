@@ -75,6 +75,14 @@ pub enum RuntimeError {
     Transition(#[from] InvalidTransition),
 }
 
+/// `data` with the run's cost so far, when any call reported one.
+fn with_cost(mut data: Value, cost: Option<f64>) -> Value {
+    if let Some(c) = cost {
+        data["cost_usd"] = json!(c);
+    }
+    data
+}
+
 pub struct LoopRuntime {
     pub agent_fn: AgentFn,
     pub verifiers: Vec<Box<dyn Verifier>>,
@@ -294,7 +302,10 @@ impl LoopRuntime {
                 self.emit(
                     "iteration.completed",
                     run_id,
-                    json!({"iteration": iteration_number, "state": "failed"}),
+                    with_cost(
+                        json!({"iteration": iteration_number, "state": "failed"}),
+                        cost_reported.then_some(total_cost),
+                    ),
                 );
                 final_state = LoopState::Failed;
                 stop_reason = "agent_failed";
@@ -310,7 +321,10 @@ impl LoopRuntime {
                 self.emit(
                     "iteration.completed",
                     run_id,
-                    json!({"iteration": iteration_number, "state": "completed"}),
+                    with_cost(
+                        json!({"iteration": iteration_number, "state": "completed"}),
+                        cost_reported.then_some(total_cost),
+                    ),
                 );
                 final_state = LoopState::Completed;
                 stop_reason = "completed";
@@ -335,7 +349,7 @@ impl LoopRuntime {
                 self.emit(
                     "iteration.completed",
                     run_id,
-                    json!({"iteration": iteration_number, "state": "escalated", "reason": "no_progress"}),
+                    with_cost(json!({"iteration": iteration_number, "state": "escalated", "reason": "no_progress"}), cost_reported.then_some(total_cost)),
                 );
                 final_state = LoopState::Escalated;
                 stop_reason = "no_progress";
@@ -348,7 +362,10 @@ impl LoopRuntime {
                 self.emit(
                     "iteration.completed",
                     run_id,
-                    json!({"iteration": iteration_number, "state": "retry"}),
+                    with_cost(
+                        json!({"iteration": iteration_number, "state": "retry"}),
+                        cost_reported.then_some(total_cost),
+                    ),
                 );
                 iteration_number += 1;
                 // The next pass re-enters EXECUTING from EVALUATING.
@@ -362,7 +379,7 @@ impl LoopRuntime {
             self.emit(
                 "iteration.completed",
                 run_id,
-                json!({"iteration": iteration_number, "state": "escalated", "reason": "retries_exhausted"}),
+                with_cost(json!({"iteration": iteration_number, "state": "escalated", "reason": "retries_exhausted"}), cost_reported.then_some(total_cost)),
             );
             final_state = LoopState::Escalated;
             stop_reason = "escalated";
@@ -487,6 +504,35 @@ mod tests {
         assert!(r.iterations[0].progressed);
         assert_eq!(f.calls(), 1);
         assert!(r.loop_id.starts_with("loop_") && r.loop_id.len() == 5 + 32);
+    }
+
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Vec<(String, Value)>>>);
+    impl EventSink for Kept {
+        fn emit(&self, kind: &str, _: &str, data: Value) -> Result<(), String> {
+            self.0.lock().unwrap().push((kind.into(), data));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn iteration_completed_carries_the_cost_only_when_reported() {
+        let costs = |cost: Option<f64>| -> Vec<Value> {
+            let f = Fake::new(vec![vr("tests", false), vr("tests", true)]);
+            let kept = Kept::default();
+            let agent: AgentFn = Box::new(move |_| Ok(AgentSuccess { cost_usd: cost }));
+            LoopRuntime::new(agent, vec![Box::new(f)])
+                .with_events(Box::new(kept.clone()))
+                .start(&definition(10, 2, &[], &[]), "run_c", None)
+                .unwrap();
+            let all = kept.0.lock().unwrap().clone();
+            all.into_iter()
+                .filter(|(k, _)| k == "iteration.completed")
+                .map(|(_, d)| d["cost_usd"].clone())
+                .collect()
+        };
+        assert_eq!(costs(Some(0.5)), [json!(0.5), json!(1.0)]);
+        assert_eq!(costs(None), [Value::Null, Value::Null]);
     }
 
     #[test]

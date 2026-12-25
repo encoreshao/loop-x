@@ -4,6 +4,7 @@
 use super::config::Settings;
 use super::coordinator::{Env, Verify};
 use super::record::{self, Phase, Record, SubStatus};
+use crate::agent_activity;
 use crate::config::{changes_code, use_worktree, Config};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -170,6 +171,7 @@ pub fn stop(
         }
     })
     .map_err(|e| e.to_string())?;
+    agent_activity::finish_group(&agent_activity::path(None), id);
     record::emit("stopped", &r, serde_json::json!({}), None);
     Ok(r)
 }
@@ -207,6 +209,9 @@ pub fn settle_dead(runs_dir: &Path, alive: &dyn Fn(i64) -> bool) -> usize {
                     settled = true;
                 }
             });
+            if settled {
+                agent_activity::finish_group(&agent_activity::path(None), &r.id);
+            }
             settled
         })
         .count()

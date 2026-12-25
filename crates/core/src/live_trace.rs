@@ -155,6 +155,40 @@ pub fn describe(ev: &Value) -> Option<TraceLine> {
             Level::Ok,
             format!("run finished, {} issue(s)", n("issues").unwrap_or(0)),
         ),
+        "run.planned" => (
+            Level::Info,
+            format!(
+                "{} issue(s) to work on",
+                data["issues"].as_array().map_or(0, Vec::len)
+            ),
+        ),
+        "orchestrate.planned" => (
+            Level::Info,
+            format!("planned {} subtask(s)", n("subtasks").unwrap_or(0)),
+        ),
+        "orchestrate.awaiting_approval" => (
+            Level::Warn,
+            "waiting for you to approve the plan".to_string(),
+        ),
+        "orchestrate.worker_started" => {
+            let again = n("attempt").filter(|a| *a > 1);
+            let again = again.map(|a| format!(" (attempt {a})")).unwrap_or_default();
+            (Level::Run, format!("{} started{again}", d("subtask")))
+        }
+        "orchestrate.worker_settled" => {
+            let level = match d("status") {
+                "succeeded" => Level::Ok,
+                "failed" => Level::Err,
+                _ => Level::Warn,
+            };
+            (
+                level,
+                format!("{} {}", d("subtask"), d("status").replace('_', " ")),
+            )
+        }
+        "orchestrate.delivered" => (Level::Ok, "merge request opened".to_string()),
+        "orchestrate.stopped" => (Level::Warn, "stopped".to_string()),
+        "orchestrate.failed" => (Level::Err, format!("failed: {}", clip(d("error"), 100))),
         "run.failed" => (
             Level::Err,
             format!("run failed (exit {})", n("exit_code").unwrap_or(1)),
@@ -331,7 +365,7 @@ impl Filter {
 
 /// One agent hook record as a trace line. Tool results are skipped: the line that
 /// announced the tool is the step.
-fn describe_agent(rec: &Value) -> Option<TraceLine> {
+pub(crate) fn describe_agent(rec: &Value) -> Option<TraceLine> {
     if crate::profile_progress::is_profile_record(rec) {
         return describe_profile(rec);
     }
@@ -572,6 +606,53 @@ mod tests {
         );
         let bare = describe(&ev("issue.agent_failed", json!({"reason": "exited 1"}))).unwrap();
         assert_eq!(bare.text, "agent failed: exited 1");
+    }
+
+    #[test]
+    fn orchestration_and_plan_events_read_as_words() {
+        let t = |kind: &str, data: Value| describe(&ev(kind, data)).unwrap().text;
+        assert_eq!(
+            t("run.planned", json!({"issues": [{}, {}]})),
+            "2 issue(s) to work on"
+        );
+        assert_eq!(
+            t("orchestrate.planned", json!({"subtasks": 3})),
+            "planned 3 subtask(s)"
+        );
+        assert_eq!(
+            t("orchestrate.awaiting_approval", json!({"subtasks": 3})),
+            "waiting for you to approve the plan"
+        );
+        assert_eq!(
+            t(
+                "orchestrate.worker_started",
+                json!({"subtask": "ui", "attempt": 1})
+            ),
+            "ui started"
+        );
+        assert_eq!(
+            t(
+                "orchestrate.worker_started",
+                json!({"subtask": "ui", "attempt": 2})
+            ),
+            "ui started (attempt 2)"
+        );
+        assert_eq!(
+            t(
+                "orchestrate.worker_settled",
+                json!({"subtask": "ui", "status": "needs_human"})
+            ),
+            "ui needs human"
+        );
+        assert_eq!(
+            t("orchestrate.delivered", json!({})),
+            "merge request opened"
+        );
+        assert_eq!(t("orchestrate.stopped", json!({})), "stopped");
+        assert_eq!(
+            t("orchestrate.failed", json!({"error": "no plan"})),
+            "failed: no plan"
+        );
     }
 
     #[test]

@@ -212,6 +212,21 @@ pub fn finish(file: &Path) {
     let _ = std::fs::remove_file(file);
 }
 
+/// The records of every task of `group` (an orchestration's workers), whose
+/// processes were stopped or died before they could clear their own.
+pub fn finish_group(base: &Path, group: &str) {
+    let prefix = format!("{group}-");
+    let Ok(rd) = std::fs::read_dir(base.with_file_name("agent-activity")) else {
+        return;
+    };
+    for f in rd.filter_map(Result::ok).map(|e| e.path()) {
+        let name = f.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if name.starts_with(&prefix) && name.ends_with(".json") {
+            finish(&f);
+        }
+    }
+}
+
 /// Every activity record: the shared `base` file and each task's, newest first.
 pub fn read_all(base: &Path) -> Vec<Value> {
     let mut files = vec![base.to_path_buf()];
@@ -474,6 +489,28 @@ mod tests {
         assert_eq!(labels, ["api #2", "web #7", "end of run"]);
         finish(&for_task(&base, "api", "2"));
         assert_eq!(read_all(&base).len(), 2);
+    }
+
+    #[test]
+    fn a_stopped_groups_records_go_and_the_others_stay() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join("agent-activity.json");
+        finish_group(&base, "20261225-110000-abcd");
+        for (group, task) in [
+            ("20261225-110000-abcd", "api"),
+            ("20261225-110000-abcd", "ui"),
+            ("20261225-110000-abce", "api"),
+            ("web", "7"),
+        ] {
+            start(&for_task(&base, group, task), group, "2026-12-25T10:00:00Z").unwrap();
+        }
+        finish_group(&base, "20261225-110000-abcd");
+        let left: Vec<String> = read_all(&base)
+            .iter()
+            .map(|v| v["label"].to_string())
+            .collect();
+        assert_eq!(left.len(), 2, "{left:?}");
+        assert!(!left.concat().contains("abcd"), "{left:?}");
     }
 
     #[test]

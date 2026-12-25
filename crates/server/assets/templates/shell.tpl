@@ -1852,7 +1852,7 @@
   function refresh() {
     if (document.hidden) return;
     fetch('/queue/pill').then(function(r) { return r.json(); }).then(function(d) {
-      pill.className = 'topbar-agents ' + d.class + (location.pathname === '/queue' ? ' is-active' : '');
+      pill.className = 'topbar-agents ' + d.class + (location.pathname === '/work' ? ' is-active' : '');
       pill.innerHTML = d.icon + '<span></span>';
       pill.lastChild.textContent = d.label;
       pill.title = d.title || d.label;

@@ -147,6 +147,9 @@ pub struct UiState {
     /// `None` is the real sealed AI CLI, started only when `spawn_processes` is on;
     /// tests inject a fake (and then the job always runs).
     pub profile_agent: Option<ProfileAgent>,
+    /// Starts an orchestration the user approved or resumed on the Work page (tests
+    /// inject a fake); `None` starts the real one when this server starts processes.
+    pub orchestrate_launch: Option<Arc<loopx_core::chat_tools::orchestrate::OrchestrateLaunch>>,
     /// Memory → a build or refresh that ends: where its Slack message goes.
     /// `None` is the default webhook in `<user_home>/.slack/config.json`, used only
     /// when `spawn_processes` is on; tests inject a recorder.
@@ -226,6 +229,7 @@ impl UiState {
             spawn_processes: true,
             mr_feedback_deps: None,
             profile_agent: None,
+            orchestrate_launch: None,
             profile_notifier: None,
             registry: Arc::new(Registry::with_pages()),
         }
@@ -279,6 +283,7 @@ impl UiState {
             spawn_processes: false,
             mr_feedback_deps: None,
             profile_agent: None,
+            orchestrate_launch: None,
             profile_notifier: None,
             registry: Arc::new(Registry::with_pages()),
         }

@@ -546,13 +546,13 @@ fn stat_tiles(tiles: &[(&str, String, String, String)]) -> String {
     body
 }
 
-fn is_http(url: &str) -> bool {
+pub(super) fn is_http(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
 /// The merge request number in a GitLab MR URL (`…/-/merge_requests/<n>[/…]`)
 /// or a GitHub pull request URL (`…/pull/<n>[/…]`).
-fn mr_number(url: &str) -> Option<&str> {
+pub(super) fn mr_number(url: &str) -> Option<&str> {
     let rest = url.split("/merge_requests/").nth(1).or_else(|| url.split("/pull/").nth(1))?;
     let n = rest.split(['/', '?', '#']).next()?;
     (!n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(n)
@@ -1045,7 +1045,7 @@ fn branch_row(
     )
 }
 
-fn changes_url(alias: &str, iid: &str, seq: Option<u32>) -> String {
+pub(super) fn changes_url(alias: &str, iid: &str, seq: Option<u32>) -> String {
     let seq = seq.map(|n| format!("&seq={n}")).unwrap_or_default();
     format!("{WORKTREES_URL}&alias={}&iid={iid}{seq}", pyfmt::quote(alias, ""))
 }

@@ -558,7 +558,7 @@ fn trigger_message(ctx: &UiCtx, outcome: TriggerOutcome, started: &str) -> (bool
     }
 }
 
-fn stop_message(ctx: &UiCtx, outcome: StopOutcome) -> (bool, String) {
+pub(super) fn stop_message(ctx: &UiCtx, outcome: StopOutcome) -> (bool, String) {
     match outcome {
         StopOutcome::NoRun => (false, ctx.t("No run is currently in progress")),
         StopOutcome::ClearedStale => (

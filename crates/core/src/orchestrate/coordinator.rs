@@ -172,6 +172,7 @@ fn plan_run(r: &Record, env: &Env) -> Result<Record, String> {
             env,
             &r.id,
             Role::Planner,
+            "plan",
             &prompt,
             Path::new(&integ),
             env.settings.worker_budget_usd,
@@ -235,12 +236,15 @@ fn call(
     env: &Env,
     id: &str,
     role: Role,
+    task: &str,
     prompt: &str,
     dir: &Path,
     max_budget_usd: f64,
 ) -> Result<AgentOutput, AgentError> {
     let out = (env.agent)(&Call {
         role,
+        run_id: id,
+        task,
         prompt,
         dir,
         max_budget_usd,
@@ -310,7 +314,7 @@ fn work(id: &str, env: &Env) -> Result<(), String> {
                 scope.spawn(move || {
                     // A panicking call must still report back, or `recv` below waits forever.
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        call(env, id, Role::Worker, &prompt, Path::new(&wt), budget)
+                        call(env, id, Role::Worker, &sub, &prompt, Path::new(&wt), budget)
                     }))
                     .unwrap_or_else(|_| {
                         Err(AgentError {
@@ -562,6 +566,7 @@ fn merge_sub(
         env,
         &r.id,
         Role::Integrator,
+        "merge",
         &prompt,
         Path::new(integ),
         env.settings.worker_budget_usd,

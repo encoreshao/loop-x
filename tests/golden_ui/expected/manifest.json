@@ -2339,33 +2339,157 @@
    }
   },
   {
-   "id": "agents-profile-running",
-   "path": "/queue",
+   "id": "work-empty",
+   "path": "/work",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/work-empty.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/work-empty.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/work-empty.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/work-empty.html"
+    }
+   }
+  },
+  {
+   "id": "work-profile-running",
+   "path": "/work",
    "overlay": "profile-progress",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/agents-profile-running.html"
+     "file": "en/work-profile-running.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/agents-profile-running.html"
+     "file": "ja/work-profile-running.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/agents-profile-running.html"
+     "file": "zh/work-profile-running.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/agents-profile-running.html"
+     "file": "fr/work-profile-running.html"
+    }
+   }
+  },
+  {
+   "id": "work-busy",
+   "path": "/work",
+   "overlay": "work-busy",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/work-busy.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/work-busy.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/work-busy.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/work-busy.html"
+    }
+   }
+  },
+  {
+   "id": "work-issue",
+   "path": "/work?project=proj&task=issue%3Aproj%3A41",
+   "overlay": "work-busy",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/work-issue.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/work-issue.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/work-issue.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/work-issue.html"
+    }
+   }
+  },
+  {
+   "id": "work-orchestration",
+   "path": "/work?task=orch%3A20260115-081500-bbbb",
+   "overlay": "work-busy",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/work-orchestration.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/work-orchestration.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/work-orchestration.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/work-orchestration.html"
     }
    }
   },

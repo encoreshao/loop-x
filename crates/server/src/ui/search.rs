@@ -21,7 +21,7 @@ struct Entry {
 
 /// Pages that are no hub: `(path, label, icon)`.
 const PAGES: &[(&str, &str, &str)] = &[
-    ("/queue", "Agents", "smart_toy"),
+    ("/work", "Work", "task_alt"),
     ("/needs-you", "Needs you", "bell"),
     ("/office", "Office", components::ICON_OFFICE),
     ("/terminal", "Terminal", "terminal"),
@@ -196,7 +196,7 @@ mod tests {
             "/settings?view=daemons",
             "/settings?tab=ai-cli",
             "/creator?tab=videos",
-            "/queue",
+            "/work",
             "/loops",
             "/loops/issue-loop?view=worktrees",
             "/loops/rss-watch-loop",

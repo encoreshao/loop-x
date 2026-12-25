@@ -94,13 +94,13 @@ pub fn pins_for(state: &UiState, registry: &[Value]) -> Vec<String> {
     sidebar_pins::effective(&sidebar_pins::read(&path), &enabled_names(registry))
 }
 
-pub fn for_state(state: &UiState) -> Vec<SidebarLoop> {
+/// `items`: what Needs you lists now.
+pub fn for_state(state: &UiState, items: &[Value]) -> Vec<SidebarLoop> {
     let registry = nav::registered_loops(state);
-    let items = super::pages::needs_you::items(state);
     build(
         &registry,
         &pins_for(state, &registry),
-        &attention_loops(&items),
+        &attention_loops(items),
     )
 }
 

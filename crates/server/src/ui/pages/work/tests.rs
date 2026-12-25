@@ -1,0 +1,286 @@
+use crate::ui::routes::{UiRequest, UiResponse};
+use crate::ui::state::UiState;
+use chrono::{DateTime, Utc};
+use loopx_core::orchestrate::record::{self, Phase, Record};
+use axum::http::Method;
+use serde_json::{json, Value};
+use std::sync::{Arc, Mutex};
+
+const NOW: &str = "2026-12-25T12:00:00Z";
+const ORCH: &str = "20261225-110000-abcd";
+const XSS: &str = "<img src=x onerror=1>";
+
+struct Fx {
+    d: tempfile::TempDir,
+    st: UiState,
+}
+
+fn time(s: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(s).unwrap().to_utc()
+}
+
+impl Fx {
+    fn new() -> Fx {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", Some(time(NOW)))
+            .with_events_dir(&d.path().join("events"));
+        std::fs::create_dir_all(d.path().join("events")).unwrap();
+        std::fs::create_dir_all(d.path().join("outputs")).unwrap();
+        let projects = json!({"projects": {"web": {"project_id": "42"}, "api": {"project_id": "43"}}});
+        std::fs::write(d.path().join("projects.json"), projects.to_string()).unwrap();
+        Fx { d, st }
+    }
+
+    fn event(&self, mut e: Value, minutes: i64) {
+        let at = time(NOW) - chrono::Duration::minutes(minutes);
+        e["timestamp"] = json!(loopx_core::events::fmt_timestamp(at));
+        let p = self.d.path().join(format!("events/{}.jsonl", at.format("%Y-%m-%d")));
+        loopx_core::events::append_line(&p, &format!("{e}\n")).unwrap();
+    }
+
+    fn running(&self, pid: i64) {
+        self.event(json!({"event_type": "run.started", "run_id": "r1"}), 30);
+        std::fs::write(self.d.path().join("outputs/status.json"), json!({"state": "running", "pid": pid}).to_string()).unwrap();
+    }
+
+    fn issue(&self, p: &str, iid: i64, kind: &str, data: Value, minutes: i64) {
+        self.event(
+            json!({"event_type": kind, "run_id": "r1", "issue_run_id": format!("r1_{p}_{iid}"),
+                   "project": p, "issue_iid": iid, "data": data}),
+            minutes,
+        );
+    }
+
+    fn queued(&self, p: &str, iid: i64, title: &str) {
+        self.issue(p, iid, "issue.queued", json!({"title": title, "web_url": "https://git.example/i/1"}), 20);
+    }
+
+    fn orch(&self, phase: &str) {
+        let r: Record = serde_json::from_value(json!({
+            "id": ORCH, "task": "Add a CSV export", "project": "web", "repo_path": "/r",
+            "default_branch": "main", "cli": "claude", "phase": phase, "pid": null,
+            "integration_branch": "orchestrate/csv",
+            "plan": [{"id": "s1", "title": "Write the exporter", "prompt": "p", "done_when": "d"},
+                     {"id": "s2", "title": "Add the button", "prompt": "p", "done_when": "d", "depends_on": ["s1"]}],
+            "subtasks": {"s1": {"status": "queued", "branch": "b1"}, "s2": {"status": "queued", "branch": "b2"}},
+            "created_at": "2026-12-25T11:00:00Z", "updated_at": "2026-12-25T11:30:00Z",
+        }))
+        .unwrap();
+        record::create(&record::runs_dir(self.d.path()), &r).unwrap();
+    }
+
+    fn get(&self, path: &str) -> UiResponse {
+        self.st.registry.dispatch(&self.st, &UiRequest::get(path)).unwrap()
+    }
+
+    fn page(&self, path: &str) -> String {
+        let r = self.get(path);
+        assert_eq!(r.status, 200, "{path}");
+        r.body_text()
+    }
+
+    /// `(list, detail)`.
+    fn fragment(&self, query: &str) -> (String, String) {
+        let v: Value = serde_json::from_str(&self.page(&format!("/work/fragment{query}"))).unwrap();
+        (v["list"].as_str().unwrap().into(), v["detail"].as_str().unwrap().into())
+    }
+
+    fn post(&self, path: &str, body: &str) -> UiResponse {
+        let req = UiRequest::new(Method::POST, path).with_body(body.to_string());
+        self.st.registry.dispatch(&self.st, &req).unwrap()
+    }
+}
+
+fn me() -> i64 {
+    i64::from(std::process::id())
+}
+
+#[test]
+fn issues_are_listed_under_their_project_with_the_step_they_are_on() {
+    let f = Fx::new();
+    f.running(me());
+    f.queued("web", 41, "Fix Pay button");
+    f.issue("web", 41, "issue.agent_started", json!({}), 10);
+    // The same number in another project is another task.
+    f.queued("api", 41, "Slow search");
+    let (list, detail) = f.fragment("");
+    assert!(list.contains("Fix Pay button") && list.contains("Slow search"), "{list}");
+    assert!(list.contains("/work?task=issue%3Aweb%3A41") && list.contains("/work?task=issue%3Aapi%3A41"), "{list}");
+    assert!(list.contains(">web</a></h2>") && list.contains(">1 active<"), "{list}");
+    assert!(list.contains(">Understand<"), "{list}");
+    assert!(!list.contains("Other automations"), "its issues stand for the run: {list}");
+    assert_eq!(detail, "");
+    let (only, _) = f.fragment("?project=api");
+    assert!(only.contains("Slow search") && !only.contains("Fix Pay button"), "{only}");
+}
+
+#[test]
+fn a_run_whose_process_is_gone_is_not_shown_as_working() {
+    let f = Fx::new();
+    f.running(i64::from(i32::MAX));
+    f.queued("web", 41, "Fix Pay button");
+    let (list, detail) = f.fragment("?task=issue:web:41");
+    assert!(list.contains("Nothing in progress") && list.contains("Interrupted"), "{list}");
+    assert!(!detail.contains("/work/stop-run"), "{detail}");
+}
+
+#[test]
+fn an_issue_opens_with_its_steps_facts_and_the_stop_that_covers_the_whole_run() {
+    let f = Fx::new();
+    f.running(me());
+    f.queued("web", 41, "Fix Pay button");
+    f.queued("api", 7, "Slow search");
+    let page = f.page("/work?project=web&task=issue%3Aweb%3A41");
+    assert!(page.contains("work has-detail") && page.contains("aria-current='true'"), "{page}");
+    let (_, d) = f.fragment("?project=web&task=issue%3Aweb%3A41");
+    for want in ["Understand", "Merge request", "Open issue", "Started", "Stop run"] {
+        assert!(d.contains(want), "{want}: {d}");
+    }
+    assert!(d.contains("all 2 issues"), "{d}");
+    assert!(d.contains("href='/work?project=web' data-work-close"), "{d}");
+    for unknown in ["Cost", "Branch", "Worktree", "Attempt"] {
+        assert!(!d.contains(&format!("<dt>{unknown}</dt>")), "{unknown} is not known: {d}");
+    }
+}
+
+#[test]
+fn text_from_an_issue_is_escaped_and_only_web_links_are_links() {
+    let f = Fx::new();
+    f.running(me());
+    f.issue("web", 41, "issue.queued", json!({"title": XSS, "web_url": "javascript:alert(1)"}), 20);
+    let (list, detail) = f.fragment("?task=issue:web:41");
+    for html in [&list, &detail] {
+        assert!(!html.contains("<img") && html.contains("&lt;img src=x"), "{html}");
+    }
+    assert!(!detail.contains("javascript:"), "{detail}");
+    let odd = f.page(&format!("/work?project={XSS}&task={XSS}"));
+    assert!(!odd.contains(XSS), "{odd}");
+}
+
+#[test]
+fn a_task_that_is_gone_says_so() {
+    let f = Fx::new();
+    let (_, detail) = f.fragment("?task=issue:web:999");
+    assert!(detail.contains("This task is no longer listed.") && detail.contains("data-work-close"), "{detail}");
+}
+
+#[test]
+fn with_nothing_going_on_the_page_says_so_and_opens_the_closed_tasks() {
+    let f = Fx::new();
+    let (list, _) = f.fragment("");
+    assert!(list.contains("Nothing in progress") && !list.contains("<details"), "{list}");
+    f.orch("delivered");
+    let (list, _) = f.fragment("");
+    assert!(list.contains("data-work-fold='closed' open"), "{list}");
+}
+
+#[test]
+fn a_damaged_orchestration_does_not_hide_the_others() {
+    let f = Fx::new();
+    f.orch("awaiting_approval");
+    let bad = record::runs_dir(f.d.path()).join("20261225-100000-dcba");
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::write(bad.with_extension("json"), "{").unwrap();
+    std::fs::write(bad.join("run.json"), "{").unwrap();
+    assert!(f.fragment("").0.contains("Add a CSV export"));
+}
+
+fn launcher(f: &mut Fx) -> Arc<Mutex<Vec<String>>> {
+    let started = Arc::new(Mutex::new(Vec::new()));
+    let log = started.clone();
+    f.st.orchestrate_launch = Some(Arc::new(move |_: &std::path::Path, id: &str| {
+        log.lock().unwrap().push(id.to_string());
+        Ok(me())
+    }));
+    started
+}
+
+#[test]
+fn a_plan_is_approved_with_its_subtasks_and_limit_in_view() {
+    let mut f = Fx::new();
+    let started = launcher(&mut f);
+    f.orch("awaiting_approval");
+    let task = format!("orch:{ORCH}");
+    let (list, d) = f.fragment(&format!("?task={task}"));
+    assert!(list.contains("Needs you"), "{list}");
+    assert!(d.contains("Write the exporter") && d.contains("Add the button") && d.contains("After s1"), "{d}");
+    assert!(d.contains("up to $4.00"), "two subtasks at $2 each: {d}");
+    assert!(d.contains("action='/work/orchestration/approve'"), "{d}");
+    let body = format!("csrf_token=tok&id={ORCH}&task={task}&project=web");
+    let r = f.post("/work/orchestration/approve", &body);
+    let to = r.header("location").unwrap();
+    assert!(to.starts_with("/work?project=web&task=orch%3A") && to.contains("ok=1"), "{to}");
+    assert_eq!(*started.lock().unwrap(), [ORCH]);
+    let r = record::load(&record::runs_dir(f.d.path()), ORCH).unwrap();
+    assert!(r.approved && r.pid == Some(me()));
+    // A second press finds nothing to approve twice while it is starting.
+    let (_, d) = f.fragment(&format!("?task={task}"));
+    assert!(!d.contains("/work/orchestration/approve"), "{d}");
+}
+
+#[test]
+fn an_orchestration_is_stopped_and_resumed() {
+    let mut f = Fx::new();
+    let started = launcher(&mut f);
+    f.orch("working");
+    let body = format!("csrf_token=tok&id={ORCH}&task=orch:{ORCH}");
+    assert!(f.post("/work/orchestration/stop", &body).header("location").unwrap().contains("ok=1"));
+    assert_eq!(record::load(&record::runs_dir(f.d.path()), ORCH).unwrap().phase, Phase::Stopped);
+    assert!(f.fragment(&format!("?task=orch:{ORCH}")).1.contains("/work/orchestration/resume"));
+    assert!(f.post("/work/orchestration/resume", &body).header("location").unwrap().contains("ok=1"));
+    assert_eq!(started.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_action_needs_the_token_a_known_name_and_a_real_id() {
+    let mut f = Fx::new();
+    let started = launcher(&mut f);
+    f.orch("awaiting_approval");
+    assert_eq!(f.post("/work/orchestration/approve", &format!("id={ORCH}")).status, 403);
+    assert_eq!(f.post("/work/stop-run", "").status, 403);
+    assert_eq!(f.post("/work/orchestration/delete", &format!("csrf_token=tok&id={ORCH}")).status, 404);
+    let r = f.post("/work/orchestration/approve", "csrf_token=tok&id=../../etc");
+    assert!(r.header("location").unwrap().contains("ok=0"));
+    assert!(started.lock().unwrap().is_empty());
+}
+
+#[test]
+fn the_old_address_leads_here() {
+    let r = Fx::new().get("/queue");
+    assert_eq!((r.status, r.header("location")), (301, Some("/work")));
+}
+
+#[test]
+fn a_second_press_does_not_start_a_plan_twice() {
+    let mut f = Fx::new();
+    let started = launcher(&mut f);
+    f.orch("awaiting_approval");
+    let body = format!("csrf_token=tok&id={ORCH}");
+    assert!(f.post("/work/orchestration/approve", &body).header("location").unwrap().contains("ok=1"));
+    assert!(f.post("/work/orchestration/approve", &body).header("location").unwrap().contains("ok=0"));
+    assert_eq!(started.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_orchestration_whose_process_died_can_be_resumed() {
+    let mut f = Fx::new();
+    let started = launcher(&mut f);
+    f.orch("working");
+    let (_, d) = f.fragment(&format!("?task=orch:{ORCH}"));
+    assert!(d.contains("Interrupted") && d.contains("/work/orchestration/resume"), "{d}");
+    assert!(!d.contains("/work/orchestration/stop"), "{d}");
+    let to = f.post("/work/orchestration/resume", &format!("csrf_token=tok&id={ORCH}"));
+    assert!(to.header("location").unwrap().contains("ok=1"));
+    assert_eq!(started.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_fix_names_its_merge_request() {
+    let f = Fx::new();
+    let jobs = loopx_core::mr_fix::jobs::jobs_dir(f.d.path());
+    loopx_core::mr_fix::jobs::start(&jobs, "work:42!7", "Fix", &|_| Ok(me())).unwrap();
+    let id = loopx_core::mr_fix::jobs::list(&jobs)[0].id.clone();
+    let (list, d) = f.fragment(&format!("?task=fix:{id}"));
+    assert!(list.contains(">web</a>") && list.contains("Fix now"), "{list}");
+    assert!(d.contains("work:42!7") && d.contains("href='/loops/mr-review-loop'"), "{d}");
+}

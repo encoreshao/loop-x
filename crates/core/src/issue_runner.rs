@@ -586,6 +586,9 @@ pub struct RunCtx {
     /// The linked repository a call works on, so calls coded at the same
     /// time for one issue keep separate activity records.
     pub repo_scope: Option<String>,
+    /// Set for a call that is no issue but has a name of its own, such as an
+    /// orchestration's worker: `(run, task)` (see [`RunCtx::with_activity`]).
+    pub activity_task: Option<(String, String)>,
     /// The Claude account this run moved to after a usage limit, and how it
     /// picks the next one.
     pub claude_accounts: ClaudeAccounts,
@@ -691,6 +694,7 @@ impl RunCtx {
             memory_root: None,
             activity_file,
             repo_scope: None,
+            activity_task: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
@@ -710,6 +714,14 @@ impl RunCtx {
     pub fn with_work_dir(&self, dir: Option<&Path>) -> RunCtx {
         let mut ctx = self.clone();
         ctx.work_dir = dir.map(Path::to_path_buf);
+        ctx
+    }
+
+    /// This context for one agent of a job that is no issue (an orchestration's
+    /// worker): agents running at the same time keep separate activity records.
+    pub fn with_activity(&self, group: &str, task: &str) -> RunCtx {
+        let mut ctx = self.clone();
+        ctx.activity_task = Some((group.to_owned(), task.to_owned()));
         ctx
     }
 
@@ -1684,7 +1696,10 @@ fn run_cli_once(
             crate::agent_activity::for_task(&ctx.activity_file, &format!("{a}.{r}"), i)
         }
         (Some((a, i)), None) => crate::agent_activity::for_task(&ctx.activity_file, a, i),
-        (None, _) => ctx.activity_file.clone(),
+        (None, _) => match &ctx.activity_task {
+            Some((group, task)) => crate::agent_activity::for_task(&ctx.activity_file, group, task),
+            None => ctx.activity_file.clone(),
+        },
     };
     let report_failure = |reason: &str, detail: &str, said: &str, event_reason: Option<&str>| {
         let detail = &redact(detail);
@@ -1750,7 +1765,10 @@ fn run_cli_once(
             .map(|r| format!(" ({r})"))
             .unwrap_or_default();
         let label = issue.map_or_else(
-            || "end of run".to_string(),
+            || match &ctx.activity_task {
+                Some((group, task)) => format!("{group} {task}"),
+                None => "end of run".to_string(),
+            },
             |(a, i)| format!("{a} #{i}{scope}"),
         );
         let settings = crate::agent_activity::hook_settings(&ctx.exe, &activity_file, &label);
@@ -1833,7 +1851,7 @@ fn run_cli_once(
     };
     let timeout = std::time::Duration::from_secs_f64(timeout_seconds.max(0.0));
     let watched = proc::run_watched(&mut command, None, Some(timeout), stall.as_ref());
-    if stall.is_some() && issue.is_some() {
+    if stall.is_some() && (issue.is_some() || ctx.activity_task.is_some()) {
         crate::agent_activity::finish(&activity_file);
     }
     let (out, stalled) = match watched {
@@ -6338,6 +6356,30 @@ pub fn run_issue_batch(
             }
         })
         .collect();
+    // `issue.queued` marks an issue's start, so the whole list is recorded first:
+    // the Work page shows the ones still waiting for a free slot.
+    if !tasks.is_empty() {
+        let issues: Vec<Value> = tasks
+            .iter()
+            .map(|t| {
+                let (alias, issue) = &t.item;
+                json!({
+                    "project": alias,
+                    "iid": issue["iid"],
+                    "title": value_text_or_empty(&issue["title"]),
+                    "web_url": value_text_or_empty(&issue["web_url"]),
+                })
+            })
+            .collect();
+        ctx.emit(
+            "run.planned",
+            Some(run_id),
+            EventFields {
+                data: Some(json!({ "issues": issues })),
+                ..Default::default()
+            },
+        );
+    }
     let outcomes = crate::parallel::run_tasks(&tasks, max_parallel, |(alias, issue)| {
         let iid_text = value_text(&issue["iid"]);
         // Title and link go in the ledger so the dashboard's Live page can show
@@ -7078,6 +7120,7 @@ mod tests {
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
+            activity_task: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
@@ -7174,6 +7217,7 @@ mod tests {
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
+            activity_task: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
@@ -7252,6 +7296,7 @@ mod tests {
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
+            activity_task: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
@@ -7328,6 +7373,7 @@ mod tests {
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
+            activity_task: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
@@ -7543,6 +7589,7 @@ mod tests {
             memory_root: Some(memory),
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
+            activity_task: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
@@ -7864,6 +7911,7 @@ mod tests {
             memory_root: Some(d.path().join("memory")),
             activity_file: d.path().join("agent-activity.json"),
             repo_scope: None,
+            activity_task: None,
             stall_after: crate::agent_activity::STALL_AFTER,
             claude_accounts: Default::default(),
             mcp_env: None,
@@ -8388,6 +8436,7 @@ mod tests {
                 memory_root: Some(d.path().join("memory")),
                 activity_file: d.path().join("agent-activity.json"),
                 repo_scope: None,
+                activity_task: None,
                 stall_after: crate::agent_activity::STALL_AFTER,
                 claude_accounts: Default::default(),
                 mcp_env: None,
@@ -8516,6 +8565,27 @@ mod tests {
         let (peak, started) = batch_peak(&t, &[1, 2, 3, 4], 3);
         assert_eq!(peak, 3);
         assert_eq!(started, ["1", "2", "3", "4"]);
+    }
+
+    #[test]
+    fn the_batch_records_its_whole_list_before_any_issue_starts() {
+        let t = InPlace::new();
+        batch_peak(&t, &[1, 2], 1);
+        let evs = events::iter_events(t.ctx.events_dir.as_deref(), None, None);
+        let at = |k: &str| evs.iter().position(|e| e["event_type"] == k);
+        let planned = at("run.planned").expect("run.planned");
+        assert!(planned < at("issue.queued").unwrap());
+        assert_eq!(evs[planned]["run_id"], "r1");
+        let web = |i: i64| json!({"project": "web", "iid": i, "title": "t", "web_url": ""});
+        assert_eq!(evs[planned]["data"]["issues"], json!([web(1), web(2)]));
+    }
+
+    #[test]
+    fn an_empty_batch_records_no_list() {
+        let t = InPlace::new();
+        batch_peak(&t, &[], 1);
+        let evs = events::iter_events(t.ctx.events_dir.as_deref(), None, None);
+        assert!(evs.iter().all(|e| e["event_type"] != "run.planned"));
     }
 
     #[test]
@@ -10799,6 +10869,36 @@ mod tests {
                 .unwrap_or_else(|| panic!("no activity record for #{iid}"));
             assert_eq!(seen["label"], format!("web #{iid}"));
         }
+    }
+
+    #[test]
+    fn orchestration_workers_keep_separate_activity_files() {
+        let d = tempfile::tempdir().unwrap();
+        let ctx = claude_ctx(d.path());
+        let cli = script_cli(
+            d.path(),
+            &format!(
+                "f=$(printf '%s' \"$3\" | sed -E \"s/.*_agent-hook '([^']+)'.*/\\1/\")\ncp \"$f\" '{}'/seen-$4.json\necho '{{\"result\":\"ok\"}}'",
+                d.path().display()
+            ),
+        );
+        std::thread::scope(|s| {
+            for sub in ["api", "ui"] {
+                let (cli, ctx) = (&cli, ctx.with_activity("orch-1", sub));
+                s.spawn(move || {
+                    let argv = vec![cli.clone(), "-p".into(), sub.to_string()];
+                    run_cli(&ctx, "claude", &argv, 30.0, None, &[], None).unwrap();
+                });
+            }
+        });
+        for sub in ["api", "ui"] {
+            let seen =
+                crate::agent_activity::read(&d.path().join(format!("seen-{sub}.json"))).unwrap();
+            assert_eq!(seen["label"], format!("orch-1 {sub}"));
+            let own = crate::agent_activity::for_task(&ctx.activity_file, "orch-1", sub);
+            assert!(!own.exists(), "dropped once the call is over");
+        }
+        assert!(!ctx.activity_file.exists());
     }
 
     #[test]

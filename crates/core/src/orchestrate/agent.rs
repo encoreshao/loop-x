@@ -32,6 +32,10 @@ impl Role {
 /// One agent call: its role, prompt and the one directory it works in.
 pub struct Call<'a> {
     pub role: Role,
+    /// The orchestration, and which of its agents this is (`plan`, a subtask's id or
+    /// `merge`): each reports what it is doing under its own name.
+    pub run_id: &'a str,
+    pub task: &'a str,
     pub prompt: &'a str,
     pub dir: &'a Path,
     pub max_budget_usd: f64,
@@ -44,7 +48,8 @@ pub type AgentFn = dyn Fn(&Call) -> Result<AgentOutput, AgentError> + Send + Syn
 pub fn real_agent(ctx: RunCtx) -> Box<AgentFn> {
     Box::new(move |call: &Call| {
         crate::issue_runner::invoke_orchestration_call(
-            &ctx.with_work_dir(Some(call.dir)),
+            &ctx.with_work_dir(Some(call.dir))
+                .with_activity(call.run_id, call.task),
             call.role.phase(),
             call.prompt,
             Some(call.max_budget_usd),

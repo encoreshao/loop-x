@@ -198,6 +198,7 @@ pub mod verify_commands;
 pub mod voice;
 pub mod webhooks;
 pub mod window_capture;
+pub mod work;
 pub mod worktree;
 pub mod worktree_include;
 pub mod worktree_setup;

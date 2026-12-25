@@ -63,7 +63,7 @@ const TERMINAL: [&str; 4] = [
     "issue.agent_failed",
 ];
 
-fn stage_of(event: &Value) -> Option<Stage> {
+pub(crate) fn stage_of(event: &Value) -> Option<Stage> {
     let kind = event.get("event_type").and_then(Value::as_str)?;
     Some(match kind {
         "issue.queued" | "issue.started" => Stage::Classifying,

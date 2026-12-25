@@ -1,0 +1,8 @@
+{
+ "state": "running",
+ "pid": @PID@,
+ "started_at": "2026-01-15T09:11:00+00:00",
+ "updated_at": "2026-01-15T09:29:00+00:00",
+ "current_issue": "proj #41",
+ "current_step": "running_verification"
+}

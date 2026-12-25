@@ -41,6 +41,7 @@ pub mod search;
 pub mod shell;
 pub mod sidebar_loops;
 pub mod state;
+pub mod tasks;
 pub mod template;
 pub mod update;
 pub mod voice;

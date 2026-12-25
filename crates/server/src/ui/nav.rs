@@ -72,12 +72,12 @@ pub fn registered_loops(state: &UiState) -> Vec<Value> {
     .unwrap_or_default()
 }
 
-fn loop_children(state: &UiState, lang: Lang, active_page: &str) -> String {
+fn loop_children(state: &UiState, needs: &[Value], lang: Lang, active_page: &str) -> String {
     let dot = format!(
         "<span class='nav-dot' role='img' aria-label='{}'></span>",
         pyfmt::escape(&i18n::t(lang, "Needs attention", &[]))
     );
-    super::sidebar_loops::for_state(state)
+    super::sidebar_loops::for_state(state, needs)
         .iter()
         .map(|l| {
             nav_link(
@@ -94,15 +94,51 @@ fn loop_children(state: &UiState, lang: Lang, active_page: &str) -> String {
         .collect()
 }
 
+/// The projects with work going on, each with how many tasks it has. Left out when
+/// nothing is going on.
+fn projects_html(state: &UiState, needs: &[Value], lang: Lang) -> String {
+    let projects = super::tasks::active_projects(state, needs);
+    if projects.is_empty() {
+        return String::new();
+    }
+    let links: String = projects
+        .iter()
+        .map(|p| {
+            let mut after = format!("<span class='nav-count'>{}</span>", p.count);
+            if p.needs_you {
+                after.push_str(&format!(
+                    "<span class='nav-dot' role='img' aria-label='{}'></span>",
+                    pyfmt::escape(&i18n::t(lang, "Needs you", &[]))
+                ));
+            }
+            // An alias is a name, never a phrase to translate.
+            let alias = pyfmt::escape(&p.alias);
+            format!(
+                "<a href='/work?project={}' title='{alias}' class='nav-child'><span class='nav-icon'>{}</span><span class='nav-label'>{alias}</span>{after}</a>",
+                pyfmt::quote(&p.alias, ""),
+                super::icons::icon("folder"),
+            )
+        })
+        .collect();
+    format!(
+        "<p class='sidebar-group-label'>{}</p>{links}",
+        pyfmt::escape(&i18n::t(lang, "Projects", &[]))
+    )
+}
+
 /// `_sidebar_html(active_page)`.
 pub fn sidebar_html(state: &UiState, lang: Lang, active_page: &str) -> String {
     let nav_active = nav_key(active_page);
+    let needs = super::pages::needs_you::items(state);
     let items = consts::list("dashboard_server", "_NAV_ITEMS");
     let mut nav_html = String::new();
     for group in consts::list("dashboard_server", "_NAV_GROUPS") {
         let group = group.as_array().expect("nav group");
         // The Automations heading is itself the link to the full list.
         let heads_itself = group[1][0].as_str() == Some("loops");
+        if heads_itself {
+            nav_html.push_str(&projects_html(state, &needs, lang));
+        }
         if let Some(label) = group[0].as_str().filter(|_| !heads_itself) {
             nav_html.push_str(&format!(
                 "<p class='sidebar-group-label'>{}</p>",
@@ -126,7 +162,7 @@ pub fn sidebar_html(state: &UiState, lang: Lang, active_page: &str) -> String {
                 "",
             ));
             if key == "loops" {
-                nav_html.push_str(&loop_children(state, lang, active_page));
+                nav_html.push_str(&loop_children(state, &needs, lang, active_page));
             }
         }
     }
@@ -239,6 +275,30 @@ mod tests {
             !html.contains("<p class='sidebar-group-label'>Automations"),
             "{html}"
         );
+    }
+
+    #[test]
+    fn projects_with_work_are_listed_above_the_automations() {
+        let (dir, state) = sidebar_fixture(None);
+        assert!(!sidebar_html(&state, Lang::En, "overview").contains("/work?project="));
+        let jobs = loopx_core::mr_fix::jobs::jobs_dir(&state.home_dir);
+        std::fs::write(
+            state.home_dir.join("projects.json"),
+            r#"{"projects": {"web<b>": {"project_id": "9"}}}"#,
+        )
+        .unwrap();
+        loopx_core::mr_fix::jobs::start(&jobs, "work:9!1", "Fix", &|_| {
+            Ok(i64::from(std::process::id()))
+        })
+        .unwrap();
+        let html = sidebar_html(&state, Lang::En, "overview");
+        let link = html.find("/work?project=web%3Cb%3E").expect("listed");
+        assert!(link < html.find("href='/loops'").unwrap(), "{html}");
+        assert!(
+            html.contains("nav-count'>1<") && !html.contains("web<b>"),
+            "{html}"
+        );
+        drop(dir);
     }
 
     #[test]

@@ -1,0 +1,17 @@
+{
+ "action": "plan",
+ "work_dir": "/tmp/wt",
+ "branch": "b",
+ "steps": [
+  "Reproduce the tap in Safari",
+  "Replace the hover handler with a click handler",
+  "Add a browser test"
+ ],
+ "acceptance_criteria": [
+  {
+   "id": "AC1",
+   "statement": "Tapping Pay in Safari opens the payment sheet",
+   "test": "t"
+  }
+ ]
+}

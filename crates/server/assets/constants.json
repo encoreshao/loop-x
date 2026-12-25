@@ -249,6 +249,12 @@
     "<svg class='icon' aria-hidden='true'><use href='#i-space_dashboard'/></svg>"
    ],
    [
+    "work",
+    "/work",
+    "Work",
+    "<svg class='icon' aria-hidden='true'><use href='#i-task_alt'/></svg>"
+   ],
+   [
     "loops",
     "/loops",
     "Automations",
@@ -301,7 +307,8 @@
    [
     null,
     [
-     "overview"
+     "overview",
+     "work"
     ]
    ],
    [
