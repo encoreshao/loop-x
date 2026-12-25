@@ -111,7 +111,11 @@ pub enum Enqueued {
     /// Added at `position` among the waiting entries (0 = next to start).
     Queued { id: String, position: usize },
     /// The loop is already waiting or running, so nothing was added.
-    Coalesced { state: String },
+    Coalesced {
+        state: String,
+        /// The scheduler or an event had queued it, and now someone asked for it.
+        asked_for: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -185,11 +189,14 @@ impl RunQueue {
                 !drop.contains(&(i - 1))
             });
         }
+        let text = serde_json::to_vec_pretty(&file).map_err(std::io::Error::other)?;
+        // The worker looks for work ten times a second; the dashboard server
+        // watches this file, so it is written only when something changed.
+        if std::fs::read(&self.path).is_ok_and(|old| old == text) {
+            return Ok(out);
+        }
         let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(
-            &tmp,
-            serde_json::to_vec_pretty(&file).map_err(std::io::Error::other)?,
-        )?;
+        std::fs::write(&tmp, text)?;
         std::fs::rename(&tmp, &self.path)?;
         Ok(out)
         // `lock` drops here and releases the flock.
@@ -226,13 +233,20 @@ impl RunQueue {
     ) -> std::io::Result<Enqueued> {
         let loop_name = crate::loops_config::canonical_loop_name(loop_name);
         self.with_file(|f| {
-            if let Some(e) = f.entries.iter().find(|e| {
+            if let Some(e) = f.entries.iter_mut().find(|e| {
                 e.loop_name == loop_name
                     && e.args == args
                     && matches!(e.state.as_str(), "queued" | "running")
             }) {
+                // Now someone waits for it, so it is no longer held back.
+                let asked_for = e.state == "queued" && reason.attended() && !e.attended();
+                if asked_for {
+                    e.reason = reason.as_str().to_string();
+                    e.priority = reason.priority();
+                }
                 return Enqueued::Coalesced {
                     state: e.state.clone(),
+                    asked_for,
                 };
             }
             let entry = Entry {
@@ -682,14 +696,16 @@ mod tests {
         assert_eq!(
             q.enqueue("a", Reason::Manual, "t1").unwrap(),
             Enqueued::Coalesced {
-                state: "queued".into()
+                state: "queued".into(),
+                asked_for: true,
             }
         );
         q.claim_next("t2", 1).unwrap();
         assert_eq!(
             q.enqueue("a", Reason::Scheduled, "t3").unwrap(),
             Enqueued::Coalesced {
-                state: "running".into()
+                state: "running".into(),
+                asked_for: false,
             }
         );
     }
@@ -1000,5 +1016,43 @@ mod tests {
         });
         assert_eq!(ran, 1);
         assert_eq!(q.snapshot(0).queued[0].loop_name, "b");
+    }
+
+    #[test]
+    fn asking_for_a_held_run_lets_it_start() {
+        let (_d, q) = queue();
+        q.enqueue("a", Reason::Event, "t0").unwrap();
+        q.enqueue("b", Reason::Scheduled, "t1").unwrap();
+        // Still one entry, now one somebody waits for.
+        assert!(matches!(
+            q.enqueue("a", Reason::Manual, "t2").unwrap(),
+            Enqueued::Coalesced { .. }
+        ));
+        let held = || drain(&q, &|| "t".to_string(), 1, &|| true, &mut |_| sleeper("0"));
+        assert_eq!(held(), 1);
+        let left = q.snapshot(5);
+        assert_eq!(left.queued.len(), 1);
+        assert_eq!(
+            (
+                left.recent[0].loop_name.as_str(),
+                left.recent[0].reason.as_str()
+            ),
+            ("a", "manual")
+        );
+        // The scheduler asking again changes nothing.
+        q.enqueue("b", Reason::Event, "t3").unwrap();
+        assert_eq!(held(), 0);
+    }
+
+    #[test]
+    fn looking_for_work_leaves_an_unchanged_file_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let (_d, q) = queue();
+        q.enqueue("a", Reason::Scheduled, "t0").unwrap();
+        q.claim_next("t1", 3).unwrap().unwrap();
+        let ino = || std::fs::metadata(q.path()).unwrap().ino();
+        let before = ino();
+        assert!(q.claim_next("t2", 3).unwrap().is_none());
+        assert_eq!(ino(), before);
     }
 }

@@ -204,7 +204,7 @@ struct SettingsView: View {
                 MDSwitchRow("Run scheduled automations while LoopX is open", isOn: $settings.runScheduler)
                 MDSwitchRow("Skip on low battery or in Low Power Mode", isOn: $settings.pauseOnLowPower)
                     .disabled(!settings.runScheduler)
-                MDNote("Checks every minute and starts any automation that is due. Due automations act on your real GitLab and Slack, so this is off until you turn it on. Each automation's own schedule is under Automations in the dashboard. With the skip option on, nothing starts in Low Power Mode or on battery below 20%. Nothing starts while the Mac is too hot, whatever this is set to. A later check picks up whatever is still due.")
+                MDNote("Checks every minute and starts any automation that is due. Due automations act on your real GitLab and Slack, so this is off until you turn it on. Each automation's own schedule is under Automations in the dashboard. With the skip option on, nothing starts in Low Power Mode or on battery below 20%. No automation starts by itself while the Mac is too hot, whatever this is set to. A later check picks up whatever is still due.")
             }
             MDCard("Power") {
                 MDSwitchRow("Keep my Mac awake while an automation is running", isOn: $settings.keepAwake)

@@ -92,7 +92,10 @@ pub fn scheduler(args: &[String]) -> ExitCode {
             p.reason
         );
     }
-    let held = power::hold_reason(&power::current(), power::skip_low_power_from_env());
+    let home = loopx_core::config::home_dir();
+    let passed = std::env::var("LOOPX_SKIP_LOW_POWER").ok();
+    power::remember_skip_low_power(&home, passed.as_deref());
+    let held = power::hold_reason(&power::current(), power::skip_low_power(&home));
     if let Some(why) = held {
         println!("loop_scheduler: {why}; nothing queued");
     }
@@ -264,12 +267,13 @@ pub fn queue_worker(_args: &[String]) -> ExitCode {
     let max_running = loopx_core::concurrency_config::current().loops;
     // Asked before every start, but `drain` looks for one ten times a second and
     // reading the battery runs `pmset`.
-    let skip_low_power = power::skip_low_power_from_env();
+    let home = loopx_core::config::home_dir();
     let read = std::cell::Cell::new(None::<(Instant, bool)>);
     let hold = || match read.get() {
         Some((at, held)) if at.elapsed() < Duration::from_secs(5) => held,
         _ => {
-            let held = power::hold_reason(&power::current(), skip_low_power).is_some();
+            let held =
+                power::hold_reason(&power::current(), power::skip_low_power(&home)).is_some();
             read.set(Some((Instant::now(), held)));
             held
         }

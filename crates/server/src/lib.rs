@@ -63,6 +63,29 @@ fn refresh_every(snapshot: &str) -> Duration {
     }
 }
 
+/// How long to gather further changes before a rebuild: a moment, but no more
+/// than one rebuild a second while files keep changing (a job writing its log).
+fn settle_for(since_last: Duration) -> Duration {
+    Duration::from_secs(1)
+        .saturating_sub(since_last)
+        .max(Duration::from_millis(120))
+}
+
+/// Whether a snapshot shows work in progress. Not `app_state`, which puts a
+/// waiting approval first.
+fn in_use(snapshot: &str) -> bool {
+    let Ok(s) = serde_json::from_str::<serde_json::Value>(snapshot) else {
+        return false;
+    };
+    let running = |l: &serde_json::Value| l["state"] == "running";
+    s["loops"]
+        .as_object()
+        .is_some_and(|l| l.values().any(running))
+        || s["orchestrations"]
+            .as_array()
+            .is_some_and(|o| !o.is_empty())
+}
+
 /// Whether a change is worth a rebuild: anything but the files right inside the
 /// home folder that the status does not show (locks, heartbeats).
 fn matters(changed: &[PathBuf], home: &Path, shown: &[PathBuf]) -> bool {
@@ -127,17 +150,19 @@ fn spawn_watcher(state: Arc<AppState>) -> Result<notify::RecommendedWatcher, Ser
     }
     tokio::spawn(async move {
         let mut last = state.snapshot_text();
+        let mut rebuilt = std::time::Instant::now();
         loop {
             tokio::select! {
                 got = nrx.recv() => {
                     if got.is_none() { return; }
                     // Debounce a burst of writes into one recompute.
-                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    tokio::time::sleep(settle_for(rebuilt.elapsed())).await;
                     while nrx.try_recv().is_ok() {}
                 }
                 _ = tokio::time::sleep(refresh_every(&last)) => {}
             }
             let text = state.snapshot_text();
+            rebuilt = std::time::Instant::now();
             if text != last {
                 last = text.clone();
                 let _ = state.tx.send(Arc::new(text));
@@ -224,10 +249,7 @@ pub async fn serve(opts: ServeOptions, on_ready: impl FnOnce(u16)) -> Result<(),
     let exe = std::env::current_exe()?;
     let seen = state.clone();
     let shutdown = async move {
-        let running = || {
-            serde_json::from_str::<serde_json::Value>(&seen.snapshot_text())
-                .is_ok_and(|s| s["app_state"] == "running")
-        };
+        let running = || in_use(&seen.snapshot_text());
         tokio::select! {
             _ = termination() => {}
             why = debug_exit::wait(limits, exe, activity, running) => {
@@ -404,5 +426,25 @@ mod tests {
             .expect("an update well before the 15 s refresh")
             .unwrap();
         assert!(text.contains("mr-fix"), "{text}");
+    }
+
+    #[test]
+    fn a_run_waiting_for_approval_or_an_orchestration_still_counts_as_running() {
+        let busy = |s: serde_json::Value| in_use(&s.to_string());
+        assert!(busy(serde_json::json!({
+            "app_state": "awaiting_approval", "loops": {"a": {"state": "running"}}})));
+        assert!(busy(
+            serde_json::json!({"app_state": "idle", "orchestrations": [{"id": "o"}]})
+        ));
+        assert!(!busy(serde_json::json!({
+            "app_state": "awaiting_approval", "loops": {"a": {"state": "idle"}}, "orchestrations": []})));
+    }
+
+    #[test]
+    fn a_stream_of_changes_rebuilds_the_status_at_most_once_a_second() {
+        let ms = Duration::from_millis;
+        assert_eq!(settle_for(ms(5000)), ms(120));
+        assert_eq!(settle_for(ms(100)), ms(900));
+        assert_eq!(settle_for(ms(950)), ms(120));
     }
 }

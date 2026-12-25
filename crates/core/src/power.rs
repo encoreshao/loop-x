@@ -1,7 +1,7 @@
 //! Heat and battery: when LoopX may keep the Mac awake, and when work nobody is
 //! waiting for should not start.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
@@ -87,7 +87,8 @@ pub fn parse_pmset(batt: &str, settings: &str) -> Power {
         percent,
         low_power_mode: settings.lines().any(|l| {
             let mut words = l.split_whitespace();
-            words.next() == Some("lowpowermode") && words.next() == Some("1")
+            // Macs that also have a High Power Mode (2) print `powermode`.
+            matches!(words.next(), Some("lowpowermode" | "powermode")) && words.next() == Some("1")
         }),
     }
 }
@@ -108,10 +109,25 @@ pub fn hold_reason(p: &Power, skip_low_power: bool) -> Option<&'static str> {
         .then_some("the battery is below 20%")
 }
 
-/// The Mac app passes its "Skip on low battery" switch as `LOOPX_SKIP_LOW_POWER`;
-/// without it (launchd, a terminal) the skip is on.
-pub fn skip_low_power_from_env() -> bool {
-    std::env::var("LOOPX_SKIP_LOW_POWER").as_deref() != Ok("0")
+/// The Mac app's "Skip on low battery" switch, as its scheduler tick last left it
+/// in `home`; on until then.
+pub fn skip_low_power(home: &Path) -> bool {
+    !std::fs::read_to_string(home.join(SKIP_LOW_POWER)).is_ok_and(|v| v.trim() == "0")
+}
+
+const SKIP_LOW_POWER: &str = "skip_low_power";
+
+/// Keeps what the app passed (`LOOPX_SKIP_LOW_POWER`) for the processes that do
+/// not get it: a queue worker started from the dashboard, a launchd tick.
+pub fn remember_skip_low_power(home: &Path, passed: Option<&str>) {
+    let Some(value) = passed.filter(|v| matches!(*v, "0" | "1")) else {
+        return;
+    };
+    if skip_low_power(home) != (value == "1") {
+        if let Err(e) = std::fs::write(home.join(SKIP_LOW_POWER), value) {
+            eprintln!("could not save the low-battery setting: {e}");
+        }
+    }
 }
 
 /// Lets go as soon as the Mac is hot, and allows a hold again only after it has
@@ -328,7 +344,6 @@ mod tests {
     }
 
     use crate::run_control::process_alive;
-    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
 
@@ -420,5 +435,27 @@ mod tests {
         drop(guard);
         assert!(!process_alive(pids(&file)[0]));
         assert!(dropped.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_skip_switch_is_remembered_for_every_later_process() {
+        let home = tempfile::tempdir().unwrap();
+        let skip = || skip_low_power(home.path());
+        assert!(skip(), "on until the user turns it off");
+        remember_skip_low_power(home.path(), Some("0"));
+        assert!(!skip());
+        // A launchd tick knows nothing about the switch.
+        remember_skip_low_power(home.path(), None);
+        assert!(!skip());
+        remember_skip_low_power(home.path(), Some("1"));
+        assert!(skip());
+    }
+
+    #[test]
+    fn low_power_mode_is_read_on_macs_with_a_high_power_mode() {
+        let low = |s: &str| parse_pmset("", s).low_power_mode;
+        assert!(low(" powermode            1\n"));
+        assert!(!low(" powermode            0\n"));
+        assert!(!low(" powermode            2\n"), "High Power Mode");
     }
 }

@@ -292,6 +292,17 @@ fn start_run(launcher: &Launcher, loop_name: &str) -> TriggerOutcome {
     let now = crate::loop_scheduler::isoformat(chrono::Local::now().naive_local());
     let (position, running) = match queue.enqueue(loop_name, Reason::Manual, &now) {
         Ok(Enqueued::Queued { position, .. }) => (position, queue.snapshot(0).running.len()),
+        // The scheduler had queued it: now it is asked for, and waits its turn.
+        Ok(Enqueued::Coalesced {
+            asked_for: true, ..
+        }) => {
+            let snap = queue.snapshot(0);
+            let position = snap.queued.iter().position(|e| {
+                e.args.is_empty()
+                    && e.loop_name == crate::loops_config::canonical_loop_name(loop_name)
+            });
+            (position.unwrap_or(0), snap.running.len())
+        }
         Ok(Enqueued::Coalesced { .. }) => return TriggerOutcome::AlreadyRunning,
         Err(_) => return launch_detached(launcher, loop_name),
     };
@@ -598,6 +609,20 @@ mod tests {
             trigger_manual_run(&status, "rss-loop", &launcher),
             TriggerOutcome::AlreadyRunning
         );
+
+        // One the scheduler queued (and may be holding back) starts on request.
+        std::fs::remove_file(&marker).unwrap();
+        assert_eq!(
+            trigger_manual_run(&status, "scheduled-one", &launcher),
+            TriggerOutcome::Started
+        );
+        for _ in 0..100 {
+            if marker.exists() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(marker.exists(), "the worker was not started");
     }
 
     #[test]
