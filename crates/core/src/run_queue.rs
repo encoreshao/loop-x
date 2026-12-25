@@ -50,10 +50,16 @@ impl Reason {
         }
     }
 
+    /// Someone asked for it, so it starts even on a hot Mac or a low battery.
+    fn attended(self) -> bool {
+        matches!(self, Reason::Manual | Reason::Approval | Reason::Timer)
+    }
+
     fn priority(self) -> i32 {
-        match self {
-            Reason::Manual | Reason::Approval | Reason::Timer => PRIORITY_MANUAL,
-            _ => PRIORITY_SCHEDULED,
+        if self.attended() {
+            PRIORITY_MANUAL
+        } else {
+            PRIORITY_SCHEDULED
         }
     }
 }
@@ -83,6 +89,15 @@ pub struct Entry {
     /// Extra arguments for `loopx run <loop>`, e.g. one issue's `alias iid`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
+}
+
+impl Entry {
+    /// Whether someone asked for this run (Run now, an approval, a timer).
+    pub fn attended(&self) -> bool {
+        [Reason::Manual, Reason::Approval, Reason::Timer]
+            .iter()
+            .any(|r| r.as_str() == self.reason)
+    }
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -275,6 +290,17 @@ impl RunQueue {
     /// Starts the next waiting entry unless `max_running` are already running.
     /// A loop that is already running is never started a second time.
     pub fn claim_next(&self, now: &str, max_running: usize) -> std::io::Result<Option<Entry>> {
+        self.claim(now, max_running, &|| false)
+    }
+
+    /// [`RunQueue::claim_next`], but while `hold` says so scheduled and event
+    /// entries stay queued. `hold` is asked only when one of those is next.
+    fn claim(
+        &self,
+        now: &str,
+        max_running: usize,
+        hold: &dyn Fn() -> bool,
+    ) -> std::io::Result<Option<Entry>> {
         self.with_file(|f| {
             let running: Vec<String> = f
                 .entries
@@ -285,13 +311,18 @@ impl RunQueue {
             if running.len() >= max_running {
                 return None;
             }
-            let next = f
-                .entries
-                .iter()
-                .filter(|e| e.state == "queued" && !running.contains(&e.loop_name))
-                .min_by(|a, b| waiting_order(a, b))?
-                .id
-                .clone();
+            let next = |attended_only: bool| {
+                f.entries
+                    .iter()
+                    .filter(|e| e.state == "queued" && !running.contains(&e.loop_name))
+                    .filter(|e| !attended_only || e.attended())
+                    .min_by(|a, b| waiting_order(a, b))
+            };
+            let mut found = next(false)?;
+            if !found.attended() && hold() {
+                found = next(true)?;
+            }
+            let next = found.id.clone();
             let e = f.entries.iter_mut().find(|e| e.id == next)?;
             e.state = "running".into();
             e.started_at = Some(now.to_string());
@@ -455,11 +486,13 @@ pub fn stop_entry(queue: &RunQueue, id: &str, now: &str) -> std::io::Result<Canc
 /// a different loop: a loop is never queued twice), starting the next waiting
 /// one as soon as a slot frees, and records each outcome, until nothing is
 /// waiting or running. `spawn` returns the child so its pid is recorded (the
-/// Stop button kills it). Returns how many ran.
+/// Stop button kills it). While `hold` says so, only runs someone asked for start
+/// and the rest stay queued. Returns how many ran.
 pub fn drain(
     queue: &RunQueue,
     now: &dyn Fn() -> String,
     max_running: usize,
+    hold: &dyn Fn() -> bool,
     spawn: &mut dyn FnMut(&Entry) -> std::io::Result<std::process::Child>,
 ) -> usize {
     const POLL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -469,7 +502,7 @@ pub fn drain(
     let mut running: Vec<(Entry, std::process::Child)> = Vec::new();
     loop {
         while running.len() < max_running {
-            let Ok(Some(entry)) = queue.claim_next(&now(), max_running) else {
+            let Ok(Some(entry)) = queue.claim(&now(), max_running, hold) else {
                 break;
             };
             ran += 1;
@@ -601,7 +634,9 @@ mod tests {
             q.enqueue(name, Reason::Scheduled, "t0").unwrap();
         }
         let started = std::time::Instant::now();
-        let ran = drain(&q, &|| "t".to_string(), 3, &mut |_| sleeper("0.5"));
+        let ran = drain(&q, &|| "t".to_string(), 3, &|| false, &mut |_| {
+            sleeper("0.5")
+        });
         let took = started.elapsed();
         assert_eq!(ran, 3);
         assert!(took < std::time::Duration::from_millis(1200), "{took:?}");
@@ -617,7 +652,9 @@ mod tests {
             q.enqueue(name, Reason::Scheduled, "t0").unwrap();
         }
         let started = std::time::Instant::now();
-        drain(&q, &|| "t".to_string(), 1, &mut |_| sleeper("0.3"));
+        drain(&q, &|| "t".to_string(), 1, &|| false, &mut |_| {
+            sleeper("0.3")
+        });
         assert!(started.elapsed() >= std::time::Duration::from_millis(900));
     }
 
@@ -756,7 +793,7 @@ mod tests {
             "a",
             serde_json::json!({"state": "running", "current_step": "x"}),
         );
-        drain(&q, &|| "now".to_string(), 1, &mut |_| {
+        drain(&q, &|| "now".to_string(), 1, &|| false, &mut |_| {
             std::process::Command::new("sh")
                 .args(["-c", "exit 1"])
                 .spawn()
@@ -780,7 +817,7 @@ mod tests {
             "a",
             serde_json::json!({"state": "idle", "last_exit_code": 0}),
         );
-        drain(&q, &|| "now".to_string(), 1, &mut |_| {
+        drain(&q, &|| "now".to_string(), 1, &|| false, &mut |_| {
             std::process::Command::new("sh")
                 .args(["-c", "exit 0"])
                 .spawn()
@@ -820,7 +857,7 @@ mod tests {
         q.enqueue("idle", Reason::Scheduled, "t3").unwrap();
         q.enqueue("full", Reason::Scheduled, "t4").unwrap();
         let mut order = Vec::new();
-        let ran = drain(&q, &|| "now".to_string(), 1, &mut |e| {
+        let ran = drain(&q, &|| "now".to_string(), 1, &|| false, &mut |e| {
             order.push(e.loop_name.clone());
             match e.loop_name.as_str() {
                 "ok" => std::process::Command::new("sh")
@@ -888,7 +925,7 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         });
-        let ran = drain(&q, &|| "now".to_string(), 1, &mut |_| {
+        let ran = drain(&q, &|| "now".to_string(), 1, &|| false, &mut |_| {
             spawned = true;
             std::process::Command::new("sh")
                 .args(["-c", "sleep 30"])
@@ -921,5 +958,47 @@ mod tests {
             t.join().unwrap();
         }
         assert_eq!(q.snapshot(0).queued.len(), 8);
+    }
+
+    #[test]
+    fn held_work_waits_while_a_manual_run_still_starts() {
+        let (_d, q) = queue();
+        q.enqueue("sched", Reason::Scheduled, "t0").unwrap();
+        q.enqueue("event", Reason::Event, "t1").unwrap();
+        q.enqueue("late", Reason::CatchUp, "t2").unwrap();
+        q.enqueue("mine", Reason::Manual, "t3").unwrap();
+        q.enqueue("approved", Reason::Approval, "t4").unwrap();
+        q.enqueue("timer", Reason::Timer, "t5").unwrap();
+        let mut started = Vec::new();
+        let ran = drain(&q, &|| "t".to_string(), 1, &|| true, &mut |e| {
+            started.push(e.loop_name.clone());
+            sleeper("0")
+        });
+        assert_eq!(
+            (ran, started),
+            (
+                3,
+                vec!["mine".to_string(), "approved".into(), "timer".into()]
+            )
+        );
+        assert_eq!(q.snapshot(0).queued.len(), 3);
+        assert_eq!(
+            drain(&q, &|| "t".to_string(), 1, &|| false, &mut |_| sleeper("0")),
+            3
+        );
+    }
+
+    #[test]
+    fn heat_rising_mid_drain_stops_the_next_scheduled_start() {
+        let (_d, q) = queue();
+        q.enqueue("a", Reason::Scheduled, "t0").unwrap();
+        q.enqueue("b", Reason::Scheduled, "t1").unwrap();
+        let hot = std::cell::Cell::new(false);
+        let ran = drain(&q, &|| "t".to_string(), 1, &|| hot.get(), &mut |_| {
+            hot.set(true);
+            sleeper("0")
+        });
+        assert_eq!(ran, 1);
+        assert_eq!(q.snapshot(0).queued[0].loop_name, "b");
     }
 }

@@ -14,6 +14,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Changed
 
 - Mac app: "Check for Updates…" now comes after "Settings…" in the LoopX menu.
+- LoopX lets the Mac sleep when macOS reports serious heat, even with "Always stay awake on power" on or a run in progress, and keeps it awake again after 5 cooler minutes. This covers the app, automation runs and the Slack listener.
+- Scheduled and event-triggered automations wait while the Mac is seriously hot, in Low Power Mode or on battery below 20%, also when the app is closed. Run now always starts.
 
 ## [0.26.0] - 2026-12-25
 

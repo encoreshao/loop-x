@@ -4,8 +4,9 @@
 
 use chrono::Local;
 use loopx_core::run_loop::{self, RunLoopOpts};
-use loopx_core::{ledger, loop_scheduler, loops_config, quota, run_queue, scheduler_health};
+use loopx_core::{ledger, loop_scheduler, loops_config, power, quota, run_queue, scheduler_health};
 use std::process::{Command, ExitCode};
+use std::time::{Duration, Instant};
 
 fn code(c: i32) -> ExitCode {
     ExitCode::from(c.clamp(0, 255) as u8)
@@ -91,8 +92,12 @@ pub fn scheduler(args: &[String]) -> ExitCode {
             p.reason
         );
     }
+    let held = power::hold_reason(&power::current(), power::skip_low_power_from_env());
+    if let Some(why) = held {
+        println!("loop_scheduler: {why}; nothing queued");
+    }
     let queued = loop_scheduler::tick_enqueue(
-        pause.is_some(),
+        pause.is_some() || held.is_some(),
         || {
             loop_scheduler::enqueue_due_loops(
                 &loops,
@@ -150,7 +155,9 @@ pub fn scheduler(args: &[String]) -> ExitCode {
     if let Err(e) = scheduler_health::record_tick(&heartbeat, Local::now().naive_local(), &queued) {
         eprintln!("loop_scheduler: could not record the tick: {e}");
     }
-    if !queue.snapshot(0).queued.is_empty() {
+    // Held entries stay queued: no worker for them until the Mac is fit again.
+    let waiting = queue.snapshot(0).queued;
+    if waiting.iter().any(|e| held.is_none() || e.attended()) {
         start_worker_if_idle();
     }
     ExitCode::SUCCESS
@@ -255,7 +262,19 @@ pub fn queue_worker(_args: &[String]) -> ExitCode {
     let now = || loop_scheduler::isoformat(Local::now().naive_local());
     // Different loops run side by side, up to the configured limit.
     let max_running = loopx_core::concurrency_config::current().loops;
-    let ran = run_queue::drain(&queue, &now, max_running, &mut |entry| {
+    // Asked before every start, but `drain` looks for one ten times a second and
+    // reading the battery runs `pmset`.
+    let skip_low_power = power::skip_low_power_from_env();
+    let read = std::cell::Cell::new(None::<(Instant, bool)>);
+    let hold = || match read.get() {
+        Some((at, held)) if at.elapsed() < Duration::from_secs(5) => held,
+        _ => {
+            let held = power::hold_reason(&power::current(), skip_low_power).is_some();
+            read.set(Some((Instant::now(), held)));
+            held
+        }
+    };
+    let ran = run_queue::drain(&queue, &now, max_running, &hold, &mut |entry| {
         spawn_run(&exe, entry)
     });
     if ran > 0 {
