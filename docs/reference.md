@@ -271,6 +271,7 @@ Expand for the full list
 | `bin/scripts/install-loopx.sh` | Clone-free installer for the `loopx` binary: downloads the release build for this Mac, verifies it against `SHA256SUMS`, scaffolds the config, renders `launchd/loopx/*.plist.template`; `--upgrade` keeps config and replaces only the program; `--load-agents`, `--skip-service`, `--release-base` |
 | `bin/scripts/uninstall-loopx.sh` | Removes a loopx install of either mode (LaunchAgents, `loopx.lock`, Keychain entries, `--remove-app`, `--keep-config`) |
 | `bin/scripts/build_loopx_app.sh` | Builds the universal `LoopX.app` (Swift, `macos/LoopX`) around a given `loopx` binary |
+| `bin/scripts/clean-build.sh` | Removes LoopX's old debug and test build output, keeping libraries and `target/release`; `build_loopx_app.sh --install` runs it |
 | `bin/scripts/setup.sh` | Installs encore-skills, which holds the `gitlab-config` skill (the Settings → Skills set-up button runs it) |
 | `bin/scripts/release_notes.sh` | Prints a version's section of `CHANGELOG.md` for the release notes |
 

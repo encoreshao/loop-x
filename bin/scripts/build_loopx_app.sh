@@ -17,6 +17,7 @@ set -euo pipefail
 #
 # --install copies the finished bundle to DIR (default /Applications), after quitting a running
 # LoopX and its backend, so the app is found by Launchpad and Spotlight. It does not launch it.
+# It then removes old debug and test builds (clean-build.sh).
 #
 # Sparkle: SUFeedURL / SUPublicEDKey in Info.plist default to LoopX's own releases, so every build can
 # update itself. A fork sets both SPARKLE_FEED_URL (https) and SPARKLE_PUBLIC_ED_KEY (base64 Ed25519
@@ -206,6 +207,7 @@ if [ -n "$INSTALL_DIR" ]; then
   ditto "$OUT" "$TARGET"
   codesign --verify --deep --strict "$TARGET"
   echo "    installed: $TARGET (open it from Launchpad, Spotlight, or: open \"$TARGET\")"
+  "$LOOP_DIR/bin/scripts/clean-build.sh"
 fi
 
 # Keep build output out of git without touching the repo's own .gitignore.

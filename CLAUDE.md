@@ -41,6 +41,7 @@ kill "$(cat "$LOOPX_ROOT/serve.pid")"   # by PID: %1 is gone in the next shell
 ```
 
 - Stop every debug server you started, by PID, when you finish debugging and before a new build. As a safety net, a debug build in a sandbox quits by itself when its binary is rebuilt or after 30 minutes without a request (`crates/server/src/debug_exit.rs`).
+- After a new build is installed, clean up: `build_loopx_app.sh --install` runs `bin/scripts/clean-build.sh`, which removes LoopX's old debug and test output and keeps the libraries and `target/release`. Also delete your own scratch copies, logs and sandbox folders. Run the script by hand when the disk is low.
 - `bin/scripts/*.sh` do NOT read `LOOP_ENGINEERING_HOME`: never run `install-loopx.sh`/`uninstall-loopx.sh` bare; pass `--dir`/`--project-dir`/`--launch-agents-dir` to a scratch dir.
 - Unit tests use `loopx_core::keychain::MemoryStore`, never a real Keychain. A scratch `HOME` stops "Send test message" posting to real Slack.
 - Touch the real install only to confirm an already-merged change, and only when asked. The server does not hot-reload; restart the daemon.
