@@ -153,7 +153,7 @@ fn actions(ctx: &UiCtx, t: &Task, all: &[Task], project: &str) -> String {
         let button = |action: &str, style: &str, label: &str, confirm: &str| {
             let confirm = if confirm.is_empty() { String::new() } else { format!(" data-confirm='{}'", h(confirm)) };
             format!(
-                "<form method='post' action='/work/orchestration/{action}'>{}<input type='hidden' name='id' value='{}'>\
+                "<form method='post' action='/tasks/orchestration/{action}'>{}<input type='hidden' name='id' value='{}'>\
                  <button type='submit' class='btn {style}'{confirm}>{}</button></form>",
                 hidden(ctx, t, project),
                 h(&r.id),
@@ -185,7 +185,7 @@ fn actions(ctx: &UiCtx, t: &Task, all: &[Task], project: &str) -> String {
             ctx.t("Stop this issue run?")
         };
         out.push_str(&format!(
-            "<form method='post' action='/work/stop-run'>{}<button type='submit' class='btn btn-warning' data-confirm='{}'>{}</button></form>",
+            "<form method='post' action='/tasks/stop-run'>{}<button type='submit' class='btn btn-warning' data-confirm='{}'>{}</button></form>",
             hidden(ctx, t, project),
             h(&ask),
             h(&ctx.t("Stop run"))

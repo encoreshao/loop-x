@@ -21,7 +21,7 @@ struct Entry {
 
 /// Pages that are no hub: `(path, label, icon)`.
 const PAGES: &[(&str, &str, &str)] = &[
-    ("/work", "Work", "task_alt"),
+    ("/tasks", "Tasks", "task_alt"),
     ("/needs-you", "Needs you", "bell"),
     ("/office", "Office", components::ICON_OFFICE),
     ("/terminal", "Terminal", "terminal"),
@@ -115,6 +115,9 @@ fn entries(state: &UiState) -> Vec<Entry> {
     out
 }
 
+/// The names a page had before, still found by a search.
+const OLD_NAMES: &[(&str, &str)] = &[("/", "dashboard"), ("/tasks", "work agents")];
+
 fn item_html(lang: Lang, n: usize, entry: &Entry) -> String {
     let t = |s: &str| i18n::t(lang, s, &[]);
     let label = t(&entry.label);
@@ -126,6 +129,9 @@ fn item_html(lang: Lang, n: usize, entry: &Entry) -> String {
             entry.label,
             entry.parent.as_deref().unwrap_or("")
         );
+    }
+    if let Some((_, old)) = OLD_NAMES.iter().find(|(href, _)| *href == entry.href) {
+        terms = format!("{terms} {old}");
     }
     format!(
         "<a class='search-item' id='search-item-{n}' role='option' tabindex='-1' aria-selected='false' href='{}' data-terms='{}'{}{}>{}<span class='search-item-label'>{}</span><span class='search-item-parent'>{}</span></a>",
@@ -196,7 +202,7 @@ mod tests {
             "/settings?view=daemons",
             "/settings?tab=ai-cli",
             "/creator?tab=videos",
-            "/work",
+            "/tasks",
             "/loops",
             "/loops/issue-loop?view=worktrees",
             "/loops/rss-watch-loop",

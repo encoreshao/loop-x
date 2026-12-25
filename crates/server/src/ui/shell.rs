@@ -393,7 +393,7 @@ pub fn render_shell(
         .set("_chat_pending_card_js()", chat_pending_card_js(lang))
         .set(
             "_sidebar_html(active_page)",
-            nav::sidebar_html(state, lang, active_page),
+            nav::sidebar_html(ctx, active_page),
         )
         .set(
             "_ai_panel_html(active_page)",

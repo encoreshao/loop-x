@@ -1,11 +1,13 @@
-//! The persistent left sidebar: `_NAV_ITEMS`/`_NAV_GROUPS` (read from the
-//! generated constants), one child link per visible registered loop, and the AI
-//! panel's page-to-hub mapping.
+//! The persistent left sidebar: the main views, always in reach, and under them the
+//! list of the view the page belongs to. Also the AI panel's page-to-hub mapping.
 
 use super::i18n::{self, Lang};
+use super::routes::UiCtx;
 use super::state::UiState;
+use super::tasks::ActiveTasks;
 use super::template::{Scope, Template};
-use super::{consts, pyfmt};
+use super::{components, consts, hub, icons, pages, pyfmt, sidebar_loops};
+use loopx_core::work::{Group, Kind, StepState, Task};
 use serde_json::Value;
 
 /// `_nav_key`: the `_NAV_ITEMS` key a page key belongs to.
@@ -20,35 +22,25 @@ pub fn nav_key(page: &str) -> String {
         .to_string()
 }
 
-/// `_nav_link`.
-#[allow(clippy::too_many_arguments)]
-pub fn nav_link(
-    lang: Lang,
-    key: &str,
-    href: &str,
-    label: &str,
-    icon: &str,
-    active_page: &str,
-    extra_class: &str,
-    after: &str,
-) -> String {
-    let classes: Vec<&str> = [extra_class, if key == active_page { "active" } else { "" }]
-        .into_iter()
-        .filter(|c| !c.is_empty())
-        .collect();
-    let cls = if classes.is_empty() {
-        String::new()
-    } else {
-        format!(" class='{}'", classes.join(" "))
-    };
-    let label = pyfmt::escape(&i18n::t(lang, label, &[]));
-    let mut scope = Scope::new(lang);
+/// One link. `label` is final text, `marks` markup.
+fn row(class: &str, href: &str, label: &str, icon: &str, current: bool, marks: &str) -> String {
+    let mut cls = [class, if current { "active" } else { "" }]
+        .join(" ")
+        .trim()
+        .to_string();
+    if !cls.is_empty() {
+        cls = format!(" class='{cls}'");
+    }
+    if current {
+        cls.push_str(" aria-current='page'");
+    }
+    let mut scope = Scope::new(Lang::En);
     scope
-        .var("href", href)
-        .var("label", label)
+        .var("href", pyfmt::escape(href))
+        .var("label", pyfmt::escape(label))
         .var("cls", cls)
         .var("icon", icon)
-        .var("after", after);
+        .var("after", marks);
     Template::named("nav_link")
         .render(&scope)
         .expect("nav_link template")
@@ -72,102 +64,430 @@ pub fn registered_loops(state: &UiState) -> Vec<Value> {
     .unwrap_or_default()
 }
 
-fn loop_children(state: &UiState, needs: &[Value], lang: Lang, active_page: &str) -> String {
-    let dot = format!(
-        "<span class='nav-dot' role='img' aria-label='{}'></span>",
-        pyfmt::escape(&i18n::t(lang, "Needs attention", &[]))
-    );
-    super::sidebar_loops::for_state(state, needs)
+/// What the sidebar can show. Every page belongs to one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum View {
+    Home,
+    Tasks,
+    Automations,
+    Insights,
+    Settings,
+}
+
+impl View {
+    /// The view of a page key.
+    fn of(page: &str) -> Option<View> {
+        Some(match nav_key(page).as_str() {
+            "overview" | "needs-you" | "office" => View::Home,
+            "tasks" => View::Tasks,
+            "loops" | "creator" => View::Automations,
+            "runs" | "insights" | "harness" | "terminal" => View::Insights,
+            "connectors" | "settings" | "update" => View::Settings,
+            _ => return None,
+        })
+    }
+
+    /// `(address, label, the `_NAV_ITEMS` entry with its icon)`.
+    fn parts(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            // A bare `/` opens the Office for those who last used it.
+            View::Home => ("/?view=overview", "Home", "overview"),
+            View::Tasks => ("/tasks", "Tasks", "tasks"),
+            View::Automations => ("/loops", "Automations", "loops"),
+            View::Insights => ("/insights", "Insights", "insights"),
+            View::Settings => ("/settings", "Settings", "settings"),
+        }
+    }
+}
+
+fn item_glyph(key: &str) -> &'static str {
+    consts::list("dashboard_server", "_NAV_ITEMS")
         .iter()
-        .map(|l| {
-            nav_link(
-                lang,
-                &format!("loop:{}", l.name),
-                &l.path,
-                &l.label,
-                &l.icon,
-                active_page,
-                "nav-child",
-                if l.attention { &dot } else { "" },
+        .find(|i| i[0].as_str() == Some(key))
+        .and_then(|i| i[3].as_str())
+        .unwrap_or_default()
+}
+
+fn t(lang: Lang, text: &str) -> String {
+    i18n::t(lang, text, &[])
+}
+
+fn dot(lang: Lang) -> String {
+    format!(
+        "<span class='nav-dot' role='img' aria-label='{}'></span>",
+        pyfmt::escape(&t(lang, "Needs you"))
+    )
+}
+
+fn count(n: usize) -> String {
+    match n {
+        0 => String::new(),
+        n => format!("<span class='nav-count'>{n}</span>"),
+    }
+}
+
+/// `(key, label, address, icon)` of the pages listed under Home, Insights and Settings.
+/// A key is a page key, or `hub:view` for one view of a hub.
+type Item = (&'static str, &'static str, &'static str, &'static str);
+const HOME: &[Item] = &[
+    (
+        "overview:overview",
+        "Overview",
+        "/?view=overview",
+        components::ICON_DASHBOARD,
+    ),
+    ("overview:activity", "Activity", "/?view=activity", "chat"),
+    ("needs-you", "Needs you", "/needs-you", "bell"),
+    ("office", "Office", "/office", components::ICON_OFFICE),
+];
+const INSIGHTS: &[Item] = &[
+    ("runs", "Runs", "/runs", "loop"),
+    (
+        "insights:analytics",
+        "Analytics",
+        "/insights?view=analytics",
+        "monitoring",
+    ),
+    ("insights:cost", "Cost", "/insights?view=cost", "payments"),
+    (
+        "insights:budget",
+        "Budget",
+        "/insights?view=budget",
+        "account_balance_wallet",
+    ),
+    (
+        "insights:memory",
+        "Memory",
+        "/insights?view=memory",
+        "lightbulb",
+    ),
+    ("harness", "Harness", "/harness", "fact_check"),
+    ("terminal", "Terminal", "/terminal", "terminal"),
+];
+const SETTINGS: &[Item] = &[
+    (
+        "settings:general",
+        "General",
+        "/settings?view=general",
+        "tune",
+    ),
+    ("connectors", "Connectors", "/connectors", "hub"),
+    (
+        "settings:daemons",
+        "Daemons",
+        "/settings?view=daemons",
+        "dns",
+    ),
+    (
+        "settings:skills",
+        "Skills",
+        "/settings?view=skills",
+        "extension",
+    ),
+    (
+        "settings:chat",
+        "Chat tools",
+        "/settings?view=chat",
+        "smart_toy",
+    ),
+    ("update", "Update", "/update", "system_update"),
+];
+
+/// The key of the open page among the items above.
+fn open_item(ctx: &UiCtx, page: &str) -> String {
+    let key = nav_key(page);
+    if !matches!(key.as_str(), "overview" | "insights" | "settings") {
+        return key;
+    }
+    let hub = hub::hub_by_key(&key).expect("a hub");
+    let view = hub::resolve_view(&hub, ctx.query().first("view"))
+        .key
+        .clone();
+    format!("{key}:{view}")
+}
+
+fn items_html(ctx: &UiCtx, page: &str, items: &[Item], needs: usize) -> String {
+    let open = open_item(ctx, page);
+    items
+        .iter()
+        .map(|(key, label, href, icon)| {
+            let marks = if *key == "needs-you" {
+                count(needs)
+            } else {
+                String::new()
+            };
+            row(
+                "",
+                href,
+                &t(ctx.lang, label),
+                &icons::icon(icon),
+                *key == open,
+                &marks,
             )
         })
         .collect()
 }
 
-/// The projects with work going on, each with how many tasks it has. Left out when
-/// nothing is going on.
-fn projects_html(state: &UiState, needs: &[Value], lang: Lang) -> String {
-    let projects = super::tasks::active_projects(state, needs);
-    if projects.is_empty() {
-        return String::new();
+/// How many projects, and tasks in each, the sidebar lists.
+const PROJECTS: usize = 5;
+const TASKS: usize = 6;
+
+/// Where a task stands, in a word or two.
+fn task_state(ctx: &UiCtx, task: &Task) -> String {
+    if task.group == Group::NeedsYou {
+        return t(ctx.lang, "Needs you");
     }
-    let links: String = projects
-        .iter()
-        .map(|p| {
-            let mut after = format!("<span class='nav-count'>{}</span>", p.count);
-            if p.needs_you {
-                after.push_str(&format!(
-                    "<span class='nav-dot' role='img' aria-label='{}'></span>",
-                    pyfmt::escape(&i18n::t(lang, "Needs you", &[]))
-                ));
-            }
-            // An alias is a name, never a phrase to translate.
-            let alias = pyfmt::escape(&p.alias);
-            format!(
-                "<a href='/work?project={}' title='{alias}' class='nav-child'><span class='nav-icon'>{}</span><span class='nav-label'>{alias}</span>{after}</a>",
-                pyfmt::quote(&p.alias, ""),
-                super::icons::icon("folder"),
-            )
-        })
-        .collect();
-    format!(
-        "<p class='sidebar-group-label'>{}</p>{links}",
-        pyfmt::escape(&i18n::t(lang, "Projects", &[]))
+    let step = task.steps.iter().find(|s| s.state == StepState::Current);
+    match (task.kind, task.count, step) {
+        (Kind::Orchestration, Some((done, all)), _) if all > 0 => format!("{done}/{all}"),
+        (_, _, Some(step)) => pages::tasks::step_name(ctx, step.name),
+        _ => String::new(),
+    }
+}
+
+fn task_row(ctx: &UiCtx, task: &Task, open: &str) -> String {
+    let title = pages::tasks::title(ctx, task);
+    let label = match &task.iid {
+        Some(iid) if !task.title.trim().is_empty() => format!("#{iid} {title}"),
+        _ => title,
+    };
+    let mark = if task.group == Group::NeedsYou {
+        "needs"
+    } else {
+        "active"
+    };
+    row(
+        "nav-task",
+        &pages::tasks::href("", &task.id),
+        &label,
+        &format!("<span class='nav-mark is-{mark}'></span>"),
+        task.id == open,
+        &format!(
+            "<span class='nav-state is-{mark}'>{}</span>",
+            pyfmt::escape(&task_state(ctx, task))
+        ),
     )
 }
 
-/// `_sidebar_html(active_page)`.
-pub fn sidebar_html(state: &UiState, lang: Lang, active_page: &str) -> String {
-    let nav_active = nav_key(active_page);
-    let needs = super::pages::needs_you::items(state);
-    let items = consts::list("dashboard_server", "_NAV_ITEMS");
-    let mut nav_html = String::new();
-    for group in consts::list("dashboard_server", "_NAV_GROUPS") {
-        let group = group.as_array().expect("nav group");
-        // The Automations heading is itself the link to the full list.
-        let heads_itself = group[1][0].as_str() == Some("loops");
-        if heads_itself {
-            nav_html.push_str(&projects_html(state, &needs, lang));
-        }
-        if let Some(label) = group[0].as_str().filter(|_| !heads_itself) {
-            nav_html.push_str(&format!(
+/// The Tasks view's list: each project with its tasks under way.
+pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks) -> String {
+    let q = ctx.query();
+    let open = q.first("task").unwrap_or_default();
+    let project = q.first("project").unwrap_or_default();
+    // An open task without a row here leaves its project marked, or else All tasks.
+    let listed = || active.projects.iter().take(PROJECTS);
+    let open_listed = listed().any(|(_, tasks)| tasks.iter().take(TASKS).any(|t| t.id == open));
+    let project_open = |alias: &str| !open_listed && project == alias;
+    let any_project_open = listed().any(|(a, _)| a.as_deref().is_some_and(project_open));
+    let mut out = row(
+        "",
+        "/tasks",
+        &t(ctx.lang, "All tasks"),
+        &icons::icon("task_alt"),
+        !open_listed && !any_project_open,
+        "",
+    );
+    if active.count == 0 {
+        out.push_str(&format!(
+            "<p class='nav-empty'>{}</p>",
+            pyfmt::escape(&t(ctx.lang, "Nothing in progress"))
+        ));
+    }
+    for (alias, tasks) in listed() {
+        let href = pages::tasks::href(alias.as_deref().unwrap_or_default(), "");
+        out.push_str(&match alias {
+            // An alias is a name, never a phrase to translate.
+            Some(a) => row(
+                "nav-project",
+                &href,
+                a,
+                &icons::icon("folder"),
+                project_open(a),
+                &count(tasks.len()),
+            ),
+            None => format!(
                 "<p class='sidebar-group-label'>{}</p>",
-                pyfmt::escape(&i18n::t(lang, label, &[]))
-            ));
-        }
-        for key in group[1].as_array().expect("nav group keys") {
-            let key = key.as_str().expect("nav key");
-            let item = items
+                pyfmt::escape(&t(ctx.lang, "No project"))
+            ),
+        });
+        out.extend(
+            tasks
                 .iter()
-                .find(|i| i[0].as_str() == Some(key))
-                .expect("nav item");
-            nav_html.push_str(&nav_link(
-                lang,
-                key,
-                item[1].as_str().unwrap_or("/"),
-                item[2].as_str().unwrap_or(""),
-                item[3].as_str().unwrap_or(""),
-                &nav_active,
-                if key == "loops" { "nav-group" } else { "" },
-                "",
-            ));
-            if key == "loops" {
-                nav_html.push_str(&loop_children(state, &needs, lang, active_page));
-            }
+                .take(TASKS)
+                .map(|task| task_row(ctx, task, open)),
+        );
+        if tasks.len() > TASKS {
+            let more = i18n::t(
+                ctx.lang,
+                "{count} more",
+                &[("count", &(tasks.len() - TASKS).to_string())],
+            );
+            out.push_str(&row("nav-more", &href, &more, "", false, ""));
         }
     }
+    out
+}
+
+/// What the Tasks link carries: how many are under way, and whether one needs you.
+pub fn tasks_marks_html(lang: Lang, active: &ActiveTasks) -> String {
+    let needs = if active.needs_you {
+        dot(lang)
+    } else {
+        String::new()
+    };
+    format!("{}{needs}", count(active.count))
+}
+
+/// How an automation stands: at work, waiting for you, or when it runs next.
+fn loop_state(ctx: &UiCtx, l: &sidebar_loops::SidebarLoop, state: &str) -> String {
+    if state == "running" {
+        return t(ctx.lang, "Running");
+    }
+    if l.attention {
+        return t(
+            ctx.lang,
+            if state == "failed" {
+                "Failed"
+            } else {
+                "Needs you"
+            },
+        );
+    }
+    let Some((next, _)) = pages::loops::next_run_tile(ctx, &l.name) else {
+        return String::new();
+    };
+    // "2026-12-26 10:00": the time today, the day after that.
+    let today = ctx
+        .state
+        .now()
+        .with_timezone(&chrono::Local)
+        .format("%Y-%m-%d ")
+        .to_string();
+    match next.split_once(' ') {
+        Some((day, _)) if day.len() == 10 && day.starts_with(|c: char| c.is_ascii_digit()) => {
+            next.strip_prefix(&today).unwrap_or(&day[5..]).to_string()
+        }
+        _ => next,
+    }
+}
+
+fn automations_html(ctx: &UiCtx, page: &str, loops: &[sidebar_loops::SidebarLoop]) -> String {
+    let statuses = crate::snapshot::loop_statuses(&ctx.state.repo_root.join("outputs"));
+    // The open one is listed even when it is paused, or neither pinned nor waiting.
+    let open = page
+        .strip_prefix("loop:")
+        .filter(|name| loops.iter().all(|l| l.name != *name))
+        .and_then(|name| sidebar_loops::one(ctx.state, name));
+    let mut out: String = loops
+        .iter()
+        .chain(&open)
+        .map(|l| {
+            let state = statuses
+                .get(&l.name)
+                .and_then(|s| s["state"].as_str())
+                .unwrap_or_default();
+            let class = match (state, l.attention) {
+                ("running", _) => "active",
+                (_, true) => "needs",
+                _ => "idle",
+            };
+            let marks = format!(
+                "<span class='nav-state is-{class}'>{}</span>{}",
+                pyfmt::escape(&loop_state(ctx, l, state)),
+                if l.attention {
+                    dot(ctx.lang)
+                } else {
+                    String::new()
+                }
+            );
+            // A label is a name, translated only when it is one of LoopX's own.
+            row(
+                "",
+                &l.path,
+                &t(ctx.lang, &l.label),
+                &l.icon,
+                page == format!("loop:{}", l.name),
+                &marks,
+            )
+        })
+        .collect();
+    let creator = nav_key(page) == "creator";
+    out.push_str(&row(
+        "",
+        "/creator",
+        &t(ctx.lang, "Creator"),
+        item_glyph("creator"),
+        creator,
+        "",
+    ));
+    out.push_str(&row(
+        "",
+        "/loops",
+        &t(ctx.lang, "All automations"),
+        item_glyph("loops"),
+        page == "loops",
+        "",
+    ));
+    out
+}
+
+/// `_sidebar_html(active_page)`.
+pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
+    let (state, lang) = (ctx.state, ctx.lang);
+    let view = View::of(page);
+    let needs = pages::needs_you::items(state);
+    let active = super::tasks::active(state, &needs);
+    let loops = sidebar_loops::for_state(state, &needs);
+    let link = |v: View| {
+        let (href, label, icon) = v.parts();
+        let marks = match v {
+            // Kept current by the Tasks page.
+            View::Tasks => {
+                format!(
+                    "<span class='nav-marks' id='nav-tasks-marks'>{}</span>",
+                    tasks_marks_html(lang, &active)
+                )
+            }
+            View::Automations if loops.iter().any(|l| l.attention) => dot(lang),
+            _ => String::new(),
+        };
+        row(
+            "",
+            href,
+            &t(lang, label),
+            item_glyph(icon),
+            view == Some(v),
+            &marks,
+        )
+    };
+    let views: String = [View::Home, View::Tasks, View::Automations, View::Insights]
+        .into_iter()
+        .map(link)
+        .collect();
+    let shown = view.unwrap_or(View::Home);
+    let list = match shown {
+        View::Home => items_html(ctx, page, HOME, needs.len()),
+        View::Tasks => tasks_list_html(ctx, &active),
+        View::Automations => automations_html(ctx, page, &loops),
+        View::Insights => items_html(ctx, page, INSIGHTS, 0),
+        View::Settings => items_html(ctx, page, SETTINGS, 0),
+    };
+    let nav = |class: &str, id: &str, label: &str, html: &str| {
+        format!(
+            "<nav class='sidebar-nav {class}'{id} aria-label='{}'>{html}</nav>",
+            pyfmt::escape(&t(lang, label))
+        )
+    };
     let mut scope = Scope::new(lang);
-    scope.var("nav_html", nav_html);
+    scope.var(
+        "nav_html",
+        format!(
+            "{}{}{}",
+            nav("nav-views", "", "Pages", &views),
+            nav("nav-list", " id='nav-list'", shown.parts().1, &list),
+            nav("nav-foot", "", "Settings", &link(View::Settings)),
+        ),
+    );
     Template::named("sidebar")
         .render(&scope)
         .expect("sidebar template")
@@ -206,107 +526,42 @@ mod tests {
         ));
     }
 
-    fn sidebar_fixture(pins: Option<&str>) -> (tempfile::TempDir, UiState) {
-        let dir = tempfile::tempdir().unwrap();
-        let (repo, home) = (dir.path().join("repo"), dir.path().join("home"));
-        std::fs::create_dir_all(repo.join("outputs/status")).unwrap();
-        std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(
-            home.join("loops.json"),
-            r#"[{"name": "issue-loop", "enabled": true},
-                {"name": "topic-loop", "enabled": true},
-                {"name": "rss-watch-loop", "label": "RSS Watch", "enabled": true}]"#,
-        )
-        .unwrap();
-        if let Some(pins) = pins {
-            std::fs::write(home.join("sidebar_pins.json"), pins).unwrap();
+    #[test]
+    fn every_label_is_translated_and_every_icon_exists() {
+        let views = [
+            View::Home,
+            View::Tasks,
+            View::Automations,
+            View::Insights,
+            View::Settings,
+        ];
+        for v in views {
+            let (_, label, icon) = v.parts();
+            assert!(
+                i18n::has_translation(Lang::Fr, label) && !item_glyph(icon).is_empty(),
+                "{label}"
+            );
         }
-        let state = UiState::explicit(&repo, &home, dir.path(), dir.path(), "tok", None);
-        (dir, state)
-    }
-
-    #[test]
-    fn the_sidebar_lists_pinned_loops_then_loops_needing_attention() {
-        let (_d, state) = sidebar_fixture(Some(r#"{"pinned": ["topic-loop"]}"#));
-        std::fs::write(
-            state.status_path_for_loop("rss-watch-loop"),
-            r#"{"state": "failed", "updated_at": "2026-11-24T08:00:00+00:00"}"#,
-        )
-        .unwrap();
-        let html = sidebar_html(&state, Lang::En, "overview");
-        let topic = html
-            .find("href='/loops/topic-loop'")
-            .expect("pinned loop listed");
-        let rss = html
-            .find("href='/loops/rss-watch-loop'")
-            .expect("failing loop listed");
-        assert!(topic < rss);
-        assert!(
-            !html.contains("href='/loops/issue-loop'"),
-            "unpinned, healthy loop hidden"
-        );
-        let rss_link = &html[rss..rss + html[rss..].find("</a>").unwrap()];
-        assert!(rss_link.contains("nav-dot"), "{rss_link}");
-        let topic_link = &html[topic..topic + html[topic..].find("</a>").unwrap()];
-        assert!(!topic_link.contains("nav-dot"), "{topic_link}");
-    }
-
-    #[test]
-    fn a_get_never_writes_the_pins_file() {
-        let (_d, state) = sidebar_fixture(None);
-        let html = sidebar_html(&state, Lang::En, "overview");
-        assert!(
-            html.contains("href='/loops/rss-watch-loop'"),
-            "seeded from enabled loops"
-        );
-        assert!(!state.home_dir.join("sidebar_pins.json").exists());
-    }
-
-    #[test]
-    fn the_automations_heading_is_the_link_to_the_list() {
-        let (_d, state) = sidebar_fixture(None);
-        let html = sidebar_html(&state, Lang::En, "overview");
-        assert!(
-            html.contains("<a href='/loops' title='Automations' class='nav-group'"),
-            "{html}"
-        );
-        assert!(!html.contains("All automations"), "{html}");
-        assert!(
-            !html.contains("<p class='sidebar-group-label'>Automations"),
-            "{html}"
-        );
-    }
-
-    #[test]
-    fn projects_with_work_are_listed_above_the_automations() {
-        let (dir, state) = sidebar_fixture(None);
-        assert!(!sidebar_html(&state, Lang::En, "overview").contains("/work?project="));
-        let jobs = loopx_core::mr_fix::jobs::jobs_dir(&state.home_dir);
-        std::fs::write(
-            state.home_dir.join("projects.json"),
-            r#"{"projects": {"web<b>": {"project_id": "9"}}}"#,
-        )
-        .unwrap();
-        loopx_core::mr_fix::jobs::start(&jobs, "work:9!1", "Fix", &|_| {
-            Ok(i64::from(std::process::id()))
-        })
-        .unwrap();
-        let html = sidebar_html(&state, Lang::En, "overview");
-        let link = html.find("/work?project=web%3Cb%3E").expect("listed");
-        assert!(link < html.find("href='/loops'").unwrap(), "{html}");
-        assert!(
-            html.contains("nav-count'>1<") && !html.contains("web<b>"),
-            "{html}"
-        );
-        drop(dir);
+        for (_, label, _, icon) in HOME.iter().chain(INSIGHTS).chain(SETTINGS) {
+            assert!(i18n::has_translation(Lang::Fr, label), "{label}");
+            assert!(icons::is_known(icon), "{label}: {icon}");
+        }
+        for label in [
+            "All tasks",
+            "No project",
+            "{count} more",
+            "All automations",
+            "Creator",
+        ] {
+            assert!(i18n::has_translation(Lang::Fr, label), "{label}");
+        }
     }
 
     #[test]
     fn link_markup() {
         assert_eq!(
-            nav_link(Lang::Fr, "runs", "/runs", "Runs", "<i/>", "runs", "", ""),
-            "<a href='/runs' title='Exécutions'><span class='nav-icon'><i/></span><span class='nav-label'>Exécutions</span></a>"
-                .replace("<a href='/runs' title='Exécutions'>", "<a href='/runs' title='Exécutions' class='active'>")
+            row("x", "/a?b=1&c=2", "<A>", "<i/>", true, "<b/>"),
+            "<a href='/a?b=1&amp;c=2' title='&lt;A&gt;' class='x active' aria-current='page'><span class='nav-icon'><i/></span><span class='nav-label'>&lt;A&gt;</span><b/></a>"
         );
     }
 }

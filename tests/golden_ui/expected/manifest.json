@@ -2339,157 +2339,157 @@
    }
   },
   {
-   "id": "work-empty",
-   "path": "/work",
+   "id": "tasks-empty",
+   "path": "/tasks",
    "overlay": null,
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/work-empty.html"
+     "file": "en/tasks-empty.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/work-empty.html"
+     "file": "ja/tasks-empty.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/work-empty.html"
+     "file": "zh/tasks-empty.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/work-empty.html"
+     "file": "fr/tasks-empty.html"
     }
    }
   },
   {
-   "id": "work-profile-running",
-   "path": "/work",
+   "id": "tasks-profile-running",
+   "path": "/tasks",
    "overlay": "profile-progress",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/work-profile-running.html"
+     "file": "en/tasks-profile-running.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/work-profile-running.html"
+     "file": "ja/tasks-profile-running.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/work-profile-running.html"
+     "file": "zh/tasks-profile-running.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/work-profile-running.html"
+     "file": "fr/tasks-profile-running.html"
     }
    }
   },
   {
-   "id": "work-busy",
-   "path": "/work",
-   "overlay": "work-busy",
+   "id": "tasks-busy",
+   "path": "/tasks",
+   "overlay": "tasks-busy",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/work-busy.html"
+     "file": "en/tasks-busy.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/work-busy.html"
+     "file": "ja/tasks-busy.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/work-busy.html"
+     "file": "zh/tasks-busy.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/work-busy.html"
+     "file": "fr/tasks-busy.html"
     }
    }
   },
   {
-   "id": "work-issue",
-   "path": "/work?project=proj&task=issue%3Aproj%3A41",
-   "overlay": "work-busy",
+   "id": "tasks-issue",
+   "path": "/tasks?project=proj&task=issue%3Aproj%3A41",
+   "overlay": "tasks-busy",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/work-issue.html"
+     "file": "en/tasks-issue.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/work-issue.html"
+     "file": "ja/tasks-issue.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/work-issue.html"
+     "file": "zh/tasks-issue.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/work-issue.html"
+     "file": "fr/tasks-issue.html"
     }
    }
   },
   {
-   "id": "work-orchestration",
-   "path": "/work?task=orch%3A20260115-081500-bbbb",
-   "overlay": "work-busy",
+   "id": "tasks-orchestration",
+   "path": "/tasks?task=orch%3A20260115-081500-bbbb",
+   "overlay": "tasks-busy",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/work-orchestration.html"
+     "file": "en/tasks-orchestration.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/work-orchestration.html"
+     "file": "ja/tasks-orchestration.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/work-orchestration.html"
+     "file": "zh/tasks-orchestration.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/work-orchestration.html"
+     "file": "fr/tasks-orchestration.html"
     }
    }
   },

@@ -2,7 +2,7 @@
 //! start: issues, orchestrations and Fix now jobs, each with its project, how
 //! far it got and what it waits for. Read-only: it only puts together what the
 //! event log, the orchestration records, the job files and Needs you already say.
-//! The Work page and the sidebar's Projects section read this list.
+//! The Tasks page and the sidebar read this list.
 
 use crate::live_trace::{self, TraceLine};
 use crate::office_stage::{stage_of, Stage};

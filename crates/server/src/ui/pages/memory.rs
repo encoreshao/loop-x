@@ -5062,7 +5062,7 @@ mod tests {
         }
         let job = job.expect("the build reports that it is asking the AI");
         assert_eq!((job.kind.as_str(), job.step, job.steps), ("build", 3, 5));
-        let agents = sb.get("/work/fragment");
+        let agents = sb.get("/tasks/fragment");
         assert!(agents.contains("Asking the AI \\u00b7 step 3 of 5"), "{agents}");
         let page = sb.get("/insights?view=memory&project=live-a");
         assert!(page.contains("Working on this profile") && page.contains("Asking the AI \u{b7} step 3 of 5"), "{page}");

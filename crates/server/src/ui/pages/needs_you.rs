@@ -212,7 +212,7 @@ fn icon_for(kind: &str) -> &'static str {
 /// Where to go to deal with an item that has no button of its own.
 fn link(ctx: &UiCtx, item: &Value) -> String {
     let (href, label) = match item["kind"].as_str() {
-        Some("escalated") => ("/loops/issue-loop?view=tasks".to_string(), ctx.t("Open in the issue automation's tasks")),
+        Some("escalated") => ("/loops/issue-loop?view=tasks".to_string(), ctx.t("Open in the issue automation's assigned issues")),
         Some("sign_in") if text(item, "probe").starts_with("mailbox:") => {
             ("/loops/inbox-triage-loop?view=setup".to_string(), ctx.t("Reconnect"))
         }

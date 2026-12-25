@@ -69,7 +69,7 @@ pub fn hubs() -> Vec<Hub> {
         hub(
             "overview",
             "/",
-            "Dashboard",
+            "Home",
             "_SECTION_ICON_OVERVIEW",
             vec![
                 v("overview", "Overview"),
@@ -148,7 +148,7 @@ pub fn builtin_loop_page(name: &str) -> Option<Hub> {
             "_SECTION_ICON_ISSUES",
             vec![
                 v("live", "Live").refreshing(),
-                v("tasks", "Tasks").refreshing().lazy(),
+                v("tasks", "Assigned").refreshing().lazy(),
                 v("todos", "Todos"),
                 v("worktrees", "Worktrees"),
                 v("projects", "Projects"),

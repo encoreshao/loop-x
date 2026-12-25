@@ -1,10 +1,10 @@
-//! Work: `/work` lists every task (`loopx_core::work`) grouped by project, what needs
+//! Tasks: `/tasks` lists every task (`loopx_core::work`) grouped by project, what needs
 //! you first, with the automations that belong to no project under their own heading
 //! and the planned and closed ones folded below. `?project=` shows one project;
 //! `?task=` opens a task's details beside the list (`detail`). The page asks
-//! `/work/fragment` again every 3 seconds.
+//! `/tasks/fragment` again every 3 seconds.
 
-#[path = "work/detail.rs"]
+#[path = "tasks/detail.rs"]
 mod detail;
 
 use super::queue;
@@ -19,10 +19,11 @@ use serde_json::json;
 use std::path::Path;
 
 pub fn register(r: &mut Registry) {
-    r.get("/work", page);
-    r.get("/work/fragment", fragment);
-    r.post("/work/stop-run", post_stop_run);
-    r.post("/work/orchestration/:action", post_orchestration);
+    r.get("/tasks", page);
+    r.get("/tasks/fragment", fragment);
+    r.get("/work", moved);
+    r.post("/tasks/stop-run", post_stop_run);
+    r.post("/tasks/orchestration/:action", post_orchestration);
 }
 
 pub(super) fn h(s: &str) -> String {
@@ -30,7 +31,7 @@ pub(super) fn h(s: &str) -> String {
 }
 
 /// The page's own address for a project filter and an open task.
-pub(super) fn href(project: &str, task: &str) -> String {
+pub(in crate::ui) fn href(project: &str, task: &str) -> String {
     let mut q = Vec::new();
     if !project.is_empty() {
         q.push(format!("project={}", pyfmt::quote(project, "")));
@@ -39,9 +40,9 @@ pub(super) fn href(project: &str, task: &str) -> String {
         q.push(format!("task={}", pyfmt::quote(task, "")));
     }
     if q.is_empty() {
-        "/work".into()
+        "/tasks".into()
     } else {
-        format!("/work?{}", q.join("&"))
+        format!("/tasks?{}", q.join("&"))
     }
 }
 
@@ -58,7 +59,7 @@ pub(super) fn age(ctx: &UiCtx, at: &str) -> String {
     }
 }
 
-pub(super) fn step_name(ctx: &UiCtx, name: &str) -> String {
+pub(in crate::ui) fn step_name(ctx: &UiCtx, name: &str) -> String {
     match name {
         "Understand" => ctx.t("Understand"),
         "Code" => ctx.t("Code"),
@@ -132,7 +133,7 @@ pub(super) fn standing(ctx: &UiCtx, t: &Task) -> (&'static str, String) {
     }
 }
 
-pub(super) fn title(ctx: &UiCtx, t: &Task) -> String {
+pub(in crate::ui) fn title(ctx: &UiCtx, t: &Task) -> String {
     match (&t.iid, t.title.trim()) {
         (Some(iid), "") => ctx.tf("Issue #{number}", &[("number", iid)]),
         (None, "") => ctx.t("Untitled task"),
@@ -280,6 +281,7 @@ fn list_html(ctx: &UiCtx, all: &[Task], project: &str, open: &str) -> String {
 struct View {
     list: String,
     detail: String,
+    active: tasks::ActiveTasks,
 }
 
 fn view(ctx: &UiCtx) -> View {
@@ -293,7 +295,7 @@ fn view(ctx: &UiCtx) -> View {
             (_, Some(t)) => detail::html(ctx, src, t, &all, &project),
             (_, None) => detail::gone(ctx, &project),
         };
-        View { list: list_html(ctx, &all, &project, &open), detail }
+        View { list: list_html(ctx, &all, &project, &open), detail, active: tasks::group(&all) }
     })
 }
 
@@ -304,13 +306,13 @@ fn body_html(ctx: &UiCtx) -> String {
     let back = if project.is_empty() {
         String::new()
     } else {
-        format!("<a class='work-all' href='/work'>{}{}</a>", icons::icon("arrow_back"), h(&ctx.t("All projects")))
+        format!("<a class='work-all' href='/tasks'>{}{}</a>", icons::icon("arrow_back"), h(&ctx.t("All projects")))
     };
     let open = if v.detail.is_empty() { "" } else { " has-detail" };
     format!(
         "{STYLE}{back}<h1>{}</h1>{}<div id='work' class='work{open}'><div class='work-list' id='work-list'>{}</div>\
          <aside class='card work-detail' id='work-detail' tabindex='-1' aria-label='{}'>{}</aside></div>{SCRIPT}",
-        h(&if project.is_empty() { ctx.t("Work") } else { project.to_string() }),
+        h(&if project.is_empty() { ctx.t("Tasks") } else { project.to_string() }),
         ctx.csrf_input(),
         v.list,
         h(&ctx.t("Task details")),
@@ -321,8 +323,8 @@ fn body_html(ctx: &UiCtx) -> String {
 fn page(ctx: &UiCtx) -> UiResponse {
     UiResponse::html(render_shell(
         ctx,
-        "Work · LoopX Engineering",
-        "work",
+        "Tasks · LoopX Engineering",
+        "tasks",
         &default_badge(ctx),
         &body_html(ctx),
         ShellOpts::default(),
@@ -331,7 +333,18 @@ fn page(ctx: &UiCtx) -> UiResponse {
 
 fn fragment(ctx: &UiCtx) -> UiResponse {
     let v = view(ctx);
-    UiResponse::json(200, &json!({"list": v.list, "detail": v.detail}))
+    UiResponse::json(200, &json!({
+            "list": v.list,
+            "detail": v.detail,
+            "nav": nav::tasks_list_html(ctx, &v.active),
+            "nav_marks": nav::tasks_marks_html(ctx.lang, &v.active),
+        }))
+}
+
+/// The addresses the page had before.
+pub(super) fn moved(ctx: &UiCtx) -> UiResponse {
+    let query = if ctx.req.query.is_empty() { String::new() } else { format!("?{}", ctx.req.query) };
+    UiResponse::redirect(301, &format!("/tasks{query}"))
 }
 
 // ----- actions -----
@@ -389,9 +402,9 @@ fn post_orchestration(ctx: &UiCtx) -> UiResponse {
     }
 }
 
-const STYLE: &str = include_str!("work/style.html");
-const SCRIPT: &str = include_str!("work/script.html");
+const STYLE: &str = include_str!("tasks/style.html");
+const SCRIPT: &str = include_str!("tasks/script.html");
 
 #[cfg(test)]
-#[path = "work/tests.rs"]
+#[path = "tasks/tests.rs"]
 mod tests;

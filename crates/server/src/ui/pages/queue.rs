@@ -1,4 +1,4 @@
-//! The run queue as the Work page shows it: a row for every loop that is running,
+//! The run queue as the Tasks page shows it: a row for every loop that is running,
 //! waiting for its turn or just finished, with Stop / Move to front / Remove. The
 //! topbar pill (`pill_html`) links to that page and polls `/queue/pill`. The queue
 //! itself lives in `loopx_core::run_queue`; this module only reads it and presses
@@ -15,7 +15,7 @@ use serde_json::json;
 const RECENT: usize = 50;
 
 pub fn register(r: &mut Registry) {
-    r.get("/queue", page);
+    r.get("/queue", super::tasks::moved);
     r.get("/queue/pill", pill);
     r.post("/queue/stop", post_stop);
     r.post("/queue/front", post_front);
@@ -226,6 +226,9 @@ pub fn running_summaries(ctx: &UiCtx) -> Vec<String> {
     out
 }
 
+/// Nothing runs, waits or failed: the pill is hidden.
+const PILL_IDLE: &str = "pill pill-outline";
+
 /// `(css class, label, busy)` for the topbar pill: a running loop's progress,
 /// else the queue's counts.
 fn pill_parts(ctx: &UiCtx, snap: &Snapshot) -> (&'static str, String, bool) {
@@ -250,7 +253,7 @@ fn pill_parts(ctx: &UiCtx, snap: &Snapshot) -> (&'static str, String, bool) {
     if snap.recent.first().is_some_and(|e| e.state == "failed") {
         return ("pill pill-red", ctx.t("Last run failed"), false);
     }
-    ("pill pill-outline", ctx.t("Agents"), false)
+    (PILL_IDLE, String::new(), false)
 }
 
 /// The widest the header pill's text gets; the full text stays in its tooltip.
@@ -272,16 +275,17 @@ fn pill_icon(busy: bool) -> String {
     }
 }
 
-/// The topbar link to Agents, which also says what a running loop is doing;
+/// The topbar link to Tasks, which says what a running loop is doing;
 /// `JS in shell.tpl` keeps it current.
 pub fn pill_html(ctx: &UiCtx) -> String {
     let snap = queue_for(ctx.state).snapshot(1);
     let (class, full, busy) = pill_parts(ctx, &snap);
     let label = pyfmt::escape(&clip_pill(&full));
     let title = pyfmt::escape(&full);
-    let active = if ctx.req.path == "/work" { " is-active" } else { "" };
+    let hidden = if class == PILL_IDLE { " hidden" } else { "" };
+    let active = if ctx.req.path == "/tasks" { " is-active" } else { "" };
     format!(
-        "<a class='topbar-agents {class}{active}' id='queue-pill' href='/work' title='{title}'>{}<span>{label}</span></a>",
+        "<a class='topbar-agents {class}{active}' id='queue-pill' href='/tasks' title='{title}'{hidden}>{}<span>{label}</span></a>",
         pill_icon(busy),
     )
 }
@@ -291,7 +295,7 @@ fn pill(ctx: &UiCtx) -> UiResponse {
     let (class, full, busy) = pill_parts(ctx, &snap);
     UiResponse::json(
         200,
-        &json!({"class": class, "label": clip_pill(&full), "title": full, "icon": pill_icon(busy)}),
+        &json!({"class": class, "label": clip_pill(&full), "title": full, "icon": pill_icon(busy), "hidden": class == PILL_IDLE}),
     )
 }
 
@@ -528,11 +532,6 @@ pub(super) fn rows(ctx: &UiCtx, issues_listed: bool) -> Rows {
     Rows { running, queued, recent }
 }
 
-/// The old address of the Work page.
-fn page(_: &UiCtx) -> UiResponse {
-    UiResponse::redirect(301, "/work")
-}
-
 // ----- the buttons -----
 
 fn form_id(ctx: &UiCtx) -> String {
@@ -564,9 +563,9 @@ mod tests {
         UiState::explicit(dir, dir, dir, &dir.join("update"), "tok", None)
     }
 
-    /// The Work page's rows.
+    /// The Tasks page's rows.
     fn work_list(st: &UiState, lang: &str) -> String {
-        let req = UiRequest::get("/work/fragment").with_header("cookie", &format!("loop_lang={lang}"));
+        let req = UiRequest::get("/tasks/fragment").with_header("cookie", &format!("loop_lang={lang}"));
         let v: serde_json::Value =
             serde_json::from_str(&st.registry.dispatch(st, &req).unwrap().body_text()).unwrap();
         v["list"].as_str().unwrap().to_string()
@@ -582,19 +581,19 @@ mod tests {
     fn an_empty_queue_says_so_and_the_pill_is_idle() {
         let d = tempfile::tempdir().unwrap();
         let st = state(d.path());
-        let page = st.registry.dispatch(&st, &UiRequest::get("/work")).unwrap();
+        let page = st.registry.dispatch(&st, &UiRequest::get("/tasks")).unwrap();
         assert_eq!(page.status, 200);
         let html = page.body_text();
         assert!(html.contains("Nothing in progress") && !html.contains("<details class='work-fold'"), "{html}");
         let pill = st.registry.dispatch(&st, &UiRequest::get("/queue/pill")).unwrap();
-        assert!(pill.body_text().contains("Agents"));
+        assert!(pill.body_text().contains("\"hidden\": true"));
     }
 
     #[test]
     fn the_topbar_pill_is_selected_only_on_the_agents_page() {
         let d = tempfile::tempdir().unwrap();
         let st = state(d.path());
-        let on = st.registry.dispatch(&st, &UiRequest::get("/work")).unwrap().body_text();
+        let on = st.registry.dispatch(&st, &UiRequest::get("/tasks")).unwrap().body_text();
         assert!(on.contains("topbar-agents pill pill-outline is-active"), "{on}");
         let off = st.registry.dispatch(&st, &UiRequest::get("/runs")).unwrap().body_text();
         assert!(off.contains("topbar-agents pill pill-outline'"), "{off}");
@@ -618,7 +617,7 @@ mod tests {
         assert!(html.contains("data-toast-fail='Something went wrong - try again.'"), "{html}");
         let pill = st.registry.dispatch(&st, &UiRequest::get("/queue/pill")).unwrap().body_text();
         assert!(pill.contains("1 running") && pill.contains("2 queued"), "{pill}");
-        let shell = st.registry.dispatch(&st, &UiRequest::get("/work")).unwrap().body_text();
+        let shell = st.registry.dispatch(&st, &UiRequest::get("/tasks")).unwrap().body_text();
         assert!(shell.contains("id='queue-pill'") && shell.contains("1 running · 2 queued"));
     }
 
@@ -1015,7 +1014,7 @@ mod tests {
             .to_string(),
         );
         let pill: serde_json::Value = serde_json::from_str(&get(&st, "/queue/pill", "en")).unwrap();
-        assert_eq!(pill["label"], "Agents", "{pill}");
+        assert_eq!(pill["hidden"], true, "{pill}");
         let html = work_list(&st, "en");
         assert!(html.contains("Nothing in progress") && !html.contains("Profile"), "{html}");
         let term: serde_json::Value = serde_json::from_str(&get(&st, "/terminal/lines", "en")).unwrap();

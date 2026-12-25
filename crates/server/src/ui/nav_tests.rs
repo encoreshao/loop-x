@@ -1,0 +1,503 @@
+//! The sidebar as every page serves it.
+
+use super::routes::UiRequest;
+use super::state::UiState;
+use super::{nav, tasks};
+use loopx_core::work::{Group, Kind, Task};
+use serde_json::{json, Value};
+
+const LOOPS: &str = r#"[{"name": "issue-loop", "enabled": true},
+    {"name": "topic-loop", "enabled": false},
+    {"name": "rss-watch-loop", "label": "RSS <Watch>", "enabled": true}]"#;
+
+fn sandbox() -> (tempfile::TempDir, UiState) {
+    let dir = tempfile::tempdir().unwrap();
+    let (repo, home) = (dir.path().join("repo"), dir.path().join("home"));
+    std::fs::create_dir_all(repo.join("outputs/status")).unwrap();
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("loops.json"), LOOPS).unwrap();
+    std::fs::write(
+        home.join("projects.json"),
+        r#"{"projects": {"web<b>": {"project_id": "9"}}}"#,
+    )
+    .unwrap();
+    let state = UiState::explicit(&repo, &home, dir.path(), dir.path(), "tok", None);
+    (dir, state)
+}
+
+fn get(state: &UiState, path: &str) -> String {
+    let r = state
+        .registry
+        .dispatch(state, &UiRequest::get(path))
+        .unwrap_or_else(|| panic!("{path}"));
+    r.body_text()
+}
+
+fn between<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
+    let start = html.find(from).unwrap_or_else(|| panic!("no {from}"));
+    let end = html[start..]
+        .find(to)
+        .unwrap_or_else(|| panic!("no {to} after {from}"));
+    &html[start..start + end]
+}
+
+/// The four views and Settings.
+fn views(html: &str) -> String {
+    let side = between(html, "<aside class=\"sidebar\">", "</aside>");
+    format!(
+        "{}{}",
+        between(side, "<nav class='sidebar-nav nav-views'", "</nav>"),
+        between(side, "<nav class='sidebar-nav nav-foot'", "</nav>")
+    )
+}
+
+fn list(html: &str) -> &str {
+    between(html, "<nav class='sidebar-nav nav-list'", "</nav>")
+}
+
+fn hrefs(html: &str) -> Vec<&str> {
+    html.split("href='")
+        .skip(1)
+        .filter_map(|s| s.split('\'').next())
+        .filter(|h| !h.starts_with('#'))
+        .collect()
+}
+
+/// The addresses of the links marked as the current one.
+fn current(html: &str) -> Vec<&str> {
+    html.split("<a ")
+        .skip(1)
+        .filter(|a| a.split('>').next().unwrap().contains("aria-current="))
+        .flat_map(|a| hrefs(a).into_iter().take(1))
+        .collect()
+}
+
+/// `n` Fix now jobs under way on project `web<b>`.
+fn fixing(state: &UiState, n: usize) {
+    let jobs = loopx_core::mr_fix::jobs::jobs_dir(&state.home_dir);
+    for i in 1..=n {
+        loopx_core::mr_fix::jobs::start(
+            &jobs,
+            &format!("work:9!{i}"),
+            &format!("Fix <{i}>"),
+            &|_| Ok(i64::from(std::process::id())),
+        )
+        .unwrap();
+    }
+}
+
+#[test]
+fn every_page_has_the_same_views_and_marks_its_own() {
+    let (_d, state) = sandbox();
+    for (path, view) in [
+        ("/?view=overview", "/?view=overview"),
+        ("/?view=activity", "/?view=overview"),
+        ("/needs-you", "/?view=overview"),
+        ("/tasks", "/tasks"),
+        ("/loops", "/loops"),
+        ("/loops/issue-loop", "/loops"),
+        ("/loops/rss-watch-loop", "/loops"),
+        ("/creator", "/loops"),
+        ("/insights", "/insights"),
+        ("/runs?view=logs", "/insights"),
+        ("/harness", "/insights"),
+        ("/terminal", "/insights"),
+        ("/settings", "/settings"),
+        ("/connectors", "/settings"),
+        ("/update", "/settings"),
+    ] {
+        let html = get(&state, path);
+        assert_eq!(
+            hrefs(&views(&html)),
+            [
+                "/?view=overview",
+                "/tasks",
+                "/loops",
+                "/insights",
+                "/settings"
+            ],
+            "{path}"
+        );
+        assert_eq!(current(&views(&html)), [view], "{path}");
+    }
+}
+
+#[test]
+fn no_registered_page_is_without_a_view() {
+    let (_d, state) = sandbox();
+    let mut seen = 0;
+    let paths: Vec<&str> = state
+        .registry
+        .routes()
+        .filter(|r| r.method == axum::http::Method::GET)
+        .map(|r| r.pattern)
+        .collect();
+    for path in paths
+        .into_iter()
+        .filter(|p| !p.contains(':') && !p.contains('*'))
+    {
+        let Some(r) = state.registry.dispatch(&state, &UiRequest::get(path)) else {
+            continue;
+        };
+        let html = r.body_text();
+        if r.status == 200 && html.contains("<aside class=\"sidebar\">") {
+            seen += 1;
+            assert_eq!(current(&views(&html)).len(), 1, "{path}");
+        }
+    }
+    assert!(seen > 10, "{seen}");
+}
+
+#[test]
+fn the_list_follows_the_view_and_marks_the_open_item() {
+    let (_d, state) = sandbox();
+    let home = get(&state, "/?view=activity");
+    assert_eq!(
+        hrefs(list(&home)),
+        [
+            "/?view=overview",
+            "/?view=activity",
+            "/needs-you",
+            "/office"
+        ]
+    );
+    assert_eq!(current(list(&home)), ["/?view=activity"]);
+    let insights = get(&state, "/insights?view=cost");
+    assert_eq!(
+        hrefs(list(&insights)),
+        [
+            "/runs",
+            "/insights?view=analytics",
+            "/insights?view=cost",
+            "/insights?view=budget",
+            "/insights?view=memory",
+            "/harness",
+            "/terminal"
+        ]
+    );
+    assert_eq!(current(list(&insights)), ["/insights?view=cost"]);
+    assert_eq!(
+        current(list(&get(&state, "/insights"))),
+        ["/insights?view=analytics"]
+    );
+    assert_eq!(
+        current(list(&get(&state, "/insights?view=nope"))),
+        ["/insights?view=analytics"]
+    );
+    assert_eq!(current(list(&get(&state, "/runs?view=history"))), ["/runs"]);
+    let settings = get(&state, "/settings?view=skills");
+    assert_eq!(
+        hrefs(list(&settings)),
+        [
+            "/settings?view=general",
+            "/connectors",
+            "/settings?view=daemons",
+            "/settings?view=skills",
+            "/settings?view=chat",
+            "/update"
+        ]
+    );
+    assert_eq!(current(list(&settings)), ["/settings?view=skills"]);
+}
+
+#[test]
+fn the_automations_list_says_how_each_one_stands() {
+    let (_d, state) = sandbox();
+    let write = |name: &str, v: Value| {
+        std::fs::write(state.status_path_for_loop(name), v.to_string()).unwrap()
+    };
+    let html = get(&state, "/loops/rss-watch-loop");
+    assert_eq!(
+        hrefs(list(&html)),
+        [
+            "/loops/issue-loop",
+            "/loops/rss-watch-loop",
+            "/creator",
+            "/loops"
+        ],
+        "a paused one is left out"
+    );
+    assert_eq!(current(list(&html)), ["/loops/rss-watch-loop"]);
+    assert!(list(&html).contains("RSS &lt;Watch&gt;") && !list(&html).contains("RSS <Watch>"));
+    write(
+        "rss-watch-loop",
+        json!({"state": "failed", "updated_at": state.now().to_rfc3339()}),
+    );
+    write(
+        "issue-loop",
+        json!({"state": "running", "pid": std::process::id(), "updated_at": state.now().to_rfc3339()}),
+    );
+    let html = get(&state, "/loops");
+    let row =
+        |name: &str| between(list(&html), &format!("href='/loops/{name}'"), "</a>").to_string();
+    assert!(
+        row("rss-watch-loop").contains(">Failed<") && row("rss-watch-loop").contains("nav-dot"),
+        "{}",
+        row("rss-watch-loop")
+    );
+    assert!(
+        row("issue-loop").contains(">Running<"),
+        "{}",
+        row("issue-loop")
+    );
+    let elsewhere = get(&state, "/settings");
+    assert!(
+        between(&views(&elsewhere), "href='/loops'", "</a>").contains("nav-dot"),
+        "seen from every view"
+    );
+    assert!(!list(&elsewhere).contains("rss-watch-loop"));
+}
+
+#[test]
+fn the_tasks_list_shows_each_projects_tasks() {
+    let (_d, state) = sandbox();
+    let empty = get(&state, "/tasks");
+    assert!(
+        list(&empty).contains("Nothing in progress"),
+        "{}",
+        list(&empty)
+    );
+    assert!(!views(&empty).contains("nav-count"));
+    fixing(&state, 8);
+    let html = get(&state, "/tasks");
+    let side = list(&html);
+    assert!(
+        side.contains("href='/tasks?project=web%3Cb%3E'")
+            && side.contains("web&lt;b&gt;")
+            && !side.contains("web<b>"),
+        "{side}"
+    );
+    assert_eq!(side.matches("nav-task").count(), 6, "{side}");
+    assert!(
+        side.contains("Fix &lt;") && !side.contains("Fix <"),
+        "{side}"
+    );
+    assert!(side.contains("2 more"), "{side}");
+    assert!(between(&views(&html), "href='/tasks'", "</a>").contains("nav-count'>8<"));
+    assert_eq!(current(side), ["/tasks"]);
+    let task = hrefs(side)
+        .into_iter()
+        .find(|h| h.starts_with("/tasks?task="))
+        .unwrap()
+        .to_string();
+    assert_eq!(current(list(&get(&state, &task))), [task.as_str()]);
+    assert_eq!(
+        current(list(&get(&state, "/tasks?project=web%3Cb%3E"))),
+        ["/tasks?project=web%3Cb%3E"]
+    );
+    // Other views keep the number and not the list.
+    let other = get(&state, "/settings");
+    assert!(views(&other).contains("nav-count'>8<") && !list(&other).contains("/tasks"));
+}
+
+#[test]
+fn the_tasks_refresh_carries_the_sidebar() {
+    let (_d, state) = sandbox();
+    fixing(&state, 1);
+    let v: Value =
+        serde_json::from_str(&get(&state, "/tasks/fragment?project=web%3Cb%3E")).unwrap();
+    let page = get(&state, "/tasks?project=web%3Cb%3E");
+    assert!(list(&page).ends_with(v["nav"].as_str().unwrap()), "{v}");
+    assert!(
+        v["nav_marks"].as_str().unwrap().contains("nav-count'>1<"),
+        "{v}"
+    );
+}
+
+#[test]
+fn the_old_addresses_lead_to_tasks() {
+    let (_d, state) = sandbox();
+    for (old, new) in [
+        ("/work", "/tasks"),
+        ("/work?project=a&task=b", "/tasks?project=a&task=b"),
+        ("/queue", "/tasks"),
+        ("/queue?project=a", "/tasks?project=a"),
+    ] {
+        let r = state
+            .registry
+            .dispatch(&state, &UiRequest::get(old))
+            .unwrap();
+        assert_eq!((r.status, r.header("location")), (301, Some(new)), "{old}");
+    }
+}
+
+#[test]
+fn the_progress_pill_shows_only_when_there_is_something_to_say() {
+    let (_d, state) = sandbox();
+    let pill = |html: &str| between(html, "<a class='topbar-agents", ">").to_string();
+    assert!(pill(&get(&state, "/tasks")).ends_with(" hidden"));
+    assert!(
+        get(&state, "/queue/pill").contains("\"hidden\": true"),
+        "{}",
+        get(&state, "/queue/pill")
+    );
+    let q = loopx_core::run_queue::RunQueue::new(state.home_dir.join("run_queue.json"));
+    q.enqueue(
+        "issue-loop",
+        loopx_core::run_queue::Reason::Scheduled,
+        "2026-10-27T10:00:00",
+    )
+    .unwrap();
+    assert!(!pill(&get(&state, "/tasks")).ends_with(" hidden"));
+}
+
+#[test]
+fn search_finds_tasks_by_its_old_names() {
+    let (_d, state) = sandbox();
+    let html = get(&state, "/settings");
+    let at = html
+        .find("href='/tasks' data-terms='")
+        .or_else(|| html.find("data-terms='tasks"))
+        .expect("listed");
+    let terms = &html[at..at + 80];
+    assert!(
+        terms.contains("work") && terms.contains("agents"),
+        "{terms}"
+    );
+}
+
+#[test]
+fn home_never_leads_to_the_office() {
+    let (_d, state) = sandbox();
+    let html = get(&state, "/needs-you");
+    let views = views(&html);
+    let home = hrefs(&views)[0];
+    let r = state
+        .registry
+        .dispatch(
+            &state,
+            &UiRequest::get(home).with_header("cookie", "loop_mode=office"),
+        )
+        .unwrap();
+    assert_eq!(r.status, 200);
+    assert_eq!(current(list(&r.body_text())), ["/?view=overview"]);
+}
+
+#[test]
+fn the_open_automation_is_listed_even_when_it_would_not_be() {
+    let (_d, state) = sandbox();
+    std::fs::write(
+        state.home_dir.join("sidebar_pins.json"),
+        r#"{"pinned": ["issue-loop"]}"#,
+    )
+    .unwrap();
+    let html = get(&state, "/loops/rss-watch-loop");
+    assert_eq!(
+        current(list(&html)),
+        ["/loops/rss-watch-loop"],
+        "not pinned"
+    );
+    let html = get(&state, "/loops/topic-loop");
+    assert_eq!(current(list(&html)), ["/loops/topic-loop"], "paused");
+    assert!(list(&html).contains(">Paused<"), "{}", list(&html));
+    assert!(!list(&get(&state, "/loops")).contains("/loops/rss-watch-loop"));
+}
+
+#[test]
+fn an_open_task_that_is_not_listed_marks_the_list_it_came_from() {
+    let (_d, state) = sandbox();
+    fixing(&state, 1);
+    assert_eq!(
+        current(list(&get(&state, "/tasks?task=issue%3Agone%3A1"))),
+        ["/tasks"]
+    );
+    let html = get(&state, "/tasks?project=web%3Cb%3E&task=issue%3Agone%3A1");
+    assert_eq!(current(list(&html)), ["/tasks?project=web%3Cb%3E"]);
+}
+
+#[test]
+fn a_get_never_writes_the_pins_file() {
+    let (_d, state) = sandbox();
+    assert!(
+        list(&get(&state, "/loops")).contains("/loops/rss-watch-loop"),
+        "seeded from enabled automations"
+    );
+    assert!(!state.home_dir.join("sidebar_pins.json").exists());
+}
+
+#[test]
+fn the_views_keep_their_number_and_dot_for_screen_readers() {
+    let (_d, state) = sandbox();
+    // An aria-label on the link would replace what is inside it.
+    assert!(!get(&state, "/tasks").contains("link.setAttribute('aria-label'"));
+}
+
+fn task(project: Option<&str>, id: &str, at: &str, group: Group) -> Task {
+    Task {
+        id: id.into(),
+        kind: Kind::Issue,
+        project: project.map(str::to_string),
+        iid: None,
+        title: id.into(),
+        url: String::new(),
+        mr_url: String::new(),
+        group,
+        outcome: None,
+        steps: Vec::new(),
+        count: None,
+        attempt: 1,
+        run_ids: Vec::new(),
+        started_at: String::new(),
+        updated_at: format!("2026-10-27T{at}:00+00:00"),
+        reason: String::new(),
+        checks: Vec::new(),
+        cli: String::new(),
+        live: false,
+        mr_ref: String::new(),
+        cost_usd: None,
+        needs: None,
+        record: None,
+    }
+}
+
+#[test]
+fn projects_go_by_newest_activity_and_what_needs_you_leads_each() {
+    use Group::{Closed, InProgress, NeedsYou, Planned};
+    let (_d, state) = sandbox();
+    let mut all = vec![
+        task(None, "loose", "23:00", InProgress),
+        task(Some("old"), "o1", "01:00", InProgress),
+        task(Some("new"), "n-old", "02:00", InProgress),
+        task(Some("new"), "n-new", "12:00", InProgress),
+        task(Some("new"), "n-needs", "01:00", NeedsYou),
+        task(Some("new"), "n-closed", "13:00", Closed),
+        task(Some("new"), "n-planned", "13:00", Planned),
+    ];
+    let active = tasks::group(&all);
+    assert!(active.count == 5 && active.needs_you);
+    let order: Vec<(Option<&str>, Vec<&str>)> = active
+        .projects
+        .iter()
+        .map(|(a, t)| (a.as_deref(), t.iter().map(|t| t.id.as_str()).collect()))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (Some("new"), vec!["n-needs", "n-new", "n-old"]),
+            (Some("old"), vec!["o1"]),
+            (None, vec!["loose"])
+        ]
+    );
+    let marks = nav::tasks_marks_html(super::i18n::Lang::En, &active);
+    assert!(
+        marks.contains("nav-count'>5<") && marks.contains("nav-dot"),
+        "{marks}"
+    );
+    assert!(
+        !nav::tasks_marks_html(super::i18n::Lang::En, &tasks::group(&all[..2])).contains("nav-dot")
+    );
+    for i in 0..6 {
+        all.push(task(
+            Some(&format!("p{i}")),
+            &format!("t{i}"),
+            "20:00",
+            InProgress,
+        ));
+    }
+    let req = UiRequest::get("/tasks");
+    let html = nav::tasks_list_html(
+        &super::routes::UiCtx::new(&state, &req),
+        &tasks::group(&all),
+    );
+    assert_eq!(html.matches("nav-project").count(), 5, "{html}");
+}

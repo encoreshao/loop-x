@@ -1,10 +1,12 @@
-
+<script>
 (function() {
   var root = document.getElementById('work');
   var list = document.getElementById('work-list');
   var detail = document.getElementById('work-detail');
   if (!root || !list || !detail) return;
-  var last = { list: null, detail: null };
+  var nav = document.getElementById('nav-list');
+  var marks = document.getElementById('nav-tasks-marks');
+  var last = { list: null, detail: null, nav: null };
   var turn = 0;
   var waiting = 0;
 
@@ -17,11 +19,15 @@
     var el = document.activeElement;
     if (!el || el === box || !box.contains(el)) return null;
     var all = Array.prototype.slice.call(box.querySelectorAll('a,button,summary,[tabindex]'));
-    return { task: el.dataset.workTask, index: all.indexOf(el) };
+    return { task: el.dataset.workTask, href: el.getAttribute('href'), index: all.indexOf(el) };
   }
   function refocus(box, was) {
     if (!was) return;
-    var el = was.task ? rowOf(was.task) : box.querySelectorAll('a,button,summary,[tabindex]')[was.index];
+    var all = Array.prototype.slice.call(box.querySelectorAll('a,button,summary,[tabindex]'));
+    // Rows move as work goes on: the same link first, its place only for what is no link.
+    var el = was.task ? rowOf(was.task)
+      : was.href ? all.find(function(a) { return a.getAttribute('href') === was.href; })
+      : all[was.index];
     if (el) el.focus({ preventScroll: true });
   }
   function swapList(html) {
@@ -47,18 +53,28 @@
     if (log && !fresh) log.scrollTop = logTop;
     if (!fresh) refocus(detail, was);
   }
+  function swapNav(v) {
+    if (marks) marks.innerHTML = v.nav_marks;
+    if (!nav || v.nav === last.nav) return;
+    last.nav = v.nav;
+    var was = focused(nav), top = nav.scrollTop;
+    nav.innerHTML = v.nav;
+    nav.scrollTop = top;
+    refocus(nav, was);
+  }
   // `fresh`: the reader opened something. Only that overtakes an earlier request; a
   // refresh leaves one under way alone.
   function load(fresh) {
     if (!fresh && waiting) return Promise.resolve();
     var mine = ++turn;
     waiting++;
-    return fetch('/work/fragment' + location.search, { credentials: 'same-origin' })
+    return fetch('/tasks/fragment' + location.search, { credentials: 'same-origin' })
       .then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
       .then(function(v) {
         // A newer request, or a confirmation about a button on this page, wins.
         var dialog = document.getElementById('confirm-dialog');
         if (mine !== turn || (!fresh && dialog && dialog.open)) return;
+        swapNav(v);
         swapList(v.list);
         swapDetail(v.detail, fresh);
       })
@@ -110,3 +126,4 @@
   document.addEventListener('visibilitychange', function() { if (!document.hidden) load(false).catch(function() {}); });
   setInterval(function() { if (!document.hidden) load(false).catch(function() {}); }, 3000);
 })();
+</script>

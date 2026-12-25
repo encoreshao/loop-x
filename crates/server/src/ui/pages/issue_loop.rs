@@ -2618,7 +2618,7 @@ fn folder_list(ctx: &UiCtx) -> UiResponse {
     dirs.truncate(500);
     let parent = dir.parent().map(|p| p.display().to_string());
     // The sidebar: home plus the usual places that exist on this machine.
-    let mut places = vec![json!({"name": ctx.t("Home"), "path": home.display().to_string(), "kind": "home"})];
+    let mut places = vec![json!({"name": ctx.t("Home folder"), "path": home.display().to_string(), "kind": "home"})];
     for (key, label) in [
         ("Desktop", ctx.t("Desktop")),
         ("Documents", ctx.t("Documents")),
@@ -3681,7 +3681,7 @@ mod tests {
         let listed = post("/settings/folders", &format!("path={}", pyfmt::quote(&sb.path("code"), "")));
         let v: Value = serde_json::from_str(&listed.body_text()).unwrap();
         let places: Vec<&str> = v["places"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect();
-        assert_eq!(places[0], "Home", "{v}");
+        assert_eq!(places[0], "Home folder", "{v}");
         let names: Vec<&str> = v["dirs"].as_array().unwrap().iter().map(|d| d["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["plain", "repo"], "hidden folders are left out: {v}");
         let git: Vec<bool> = v["dirs"].as_array().unwrap().iter().map(|d| d["git"].as_bool().unwrap()).collect();

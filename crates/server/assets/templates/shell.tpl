@@ -1845,17 +1845,18 @@
 <div class="nav-tooltip" id="nav-tooltip" role="tooltip" hidden></div>
 <script>
 (function() {
-  // Agents pill in the topbar: what a running loop is doing, else how many
+  // Progress pill in the topbar: what a running loop is doing, else how many
   // loops run and wait (see pages/queue.rs). Kept current while the tab is visible.
   var pill = document.getElementById('queue-pill');
   if (!pill) return;
   function refresh() {
     if (document.hidden) return;
     fetch('/queue/pill').then(function(r) { return r.json(); }).then(function(d) {
-      pill.className = 'topbar-agents ' + d.class + (location.pathname === '/work' ? ' is-active' : '');
+      pill.className = 'topbar-agents ' + d.class + (location.pathname === '/tasks' ? ' is-active' : '');
       pill.innerHTML = d.icon + '<span></span>';
       pill.lastChild.textContent = d.label;
       pill.title = d.title || d.label;
+      pill.hidden = !!d.hidden;
     }).catch(function() {});
   }
   setInterval(refresh, 3000);
@@ -1925,32 +1926,29 @@
 </script>
 <script>
 (function() {
-  // Styled replacement for the nav links' native title tooltip, shown only
-  // while the sidebar is the icon rail (labels hidden). The title moves to
-  // aria-label so the link keeps its accessible name once .nav-label is
-  // display:none, and the browser's own tooltip doesn't double up.
+  // Styled replacement for the main views' native title tooltip, shown only
+  // while the sidebar is the icon rail. The rail hides the labels from sight
+  // only, so a link keeps its name, its number and its dot for screen readers.
   var tip = document.getElementById('nav-tooltip');
   var rail = window.matchMedia('(max-width: 720px)');
   function isRail() { return document.documentElement.classList.contains('collapsed') || rail.matches; }
   function show(link) {
     if (!isRail()) return;
     var rect = link.getBoundingClientRect();
-    tip.textContent = link.getAttribute('aria-label');
+    tip.textContent = link.dataset.tip;
     tip.style.left = (rect.right + 10) + 'px';
     tip.style.top = (rect.top + rect.height / 2) + 'px';
     tip.hidden = false;
   }
   function hide() { tip.hidden = true; }
-  document.querySelectorAll('.sidebar-nav a[title]').forEach(function(link) {
-    link.setAttribute('aria-label', link.getAttribute('title'));
+  document.querySelectorAll('.nav-views a[title], .nav-foot a[title]').forEach(function(link) {
+    link.dataset.tip = link.getAttribute('title');
     link.removeAttribute('title');
     link.addEventListener('mouseenter', function() { show(link); });
     link.addEventListener('focus', function() { show(link); });
     link.addEventListener('mouseleave', hide);
     link.addEventListener('blur', hide);
   });
-  var nav = document.querySelector('.sidebar-nav');
-  if (nav) nav.addEventListener('scroll', hide);
   var toggle = document.querySelector('.sidebar-toggle');
   if (toggle) toggle.addEventListener('click', hide);
 })();

@@ -245,13 +245,13 @@
    [
     "overview",
     "/",
-    "Dashboard",
+    "Home",
     "<svg class='icon' aria-hidden='true'><use href='#i-space_dashboard'/></svg>"
    ],
    [
-    "work",
-    "/work",
-    "Work",
+    "tasks",
+    "/tasks",
+    "Tasks",
     "<svg class='icon' aria-hidden='true'><use href='#i-task_alt'/></svg>"
    ],
    [
@@ -301,37 +301,6 @@
     "/settings",
     "Settings",
     "<svg class='icon' aria-hidden='true'><use href='#i-tune'/></svg>"
-   ]
-  ],
-  "_NAV_GROUPS": [
-   [
-    null,
-    [
-     "overview",
-     "work"
-    ]
-   ],
-   [
-    "Automations",
-    [
-     "loops"
-    ]
-   ],
-   [
-    "Observe",
-    [
-     "runs",
-     "insights",
-     "harness",
-     "terminal"
-    ]
-   ],
-   [
-    "System",
-    [
-     "connectors",
-     "settings"
-    ]
    ]
   ],
   "_LEGACY_PAGE_NAV_KEY": {

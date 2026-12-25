@@ -81,7 +81,7 @@ impl Fx {
 
     /// `(list, detail)`.
     fn fragment(&self, query: &str) -> (String, String) {
-        let v: Value = serde_json::from_str(&self.page(&format!("/work/fragment{query}"))).unwrap();
+        let v: Value = serde_json::from_str(&self.page(&format!("/tasks/fragment{query}"))).unwrap();
         (v["list"].as_str().unwrap().into(), v["detail"].as_str().unwrap().into())
     }
 
@@ -105,7 +105,7 @@ fn issues_are_listed_under_their_project_with_the_step_they_are_on() {
     f.queued("api", 41, "Slow search");
     let (list, detail) = f.fragment("");
     assert!(list.contains("Fix Pay button") && list.contains("Slow search"), "{list}");
-    assert!(list.contains("/work?task=issue%3Aweb%3A41") && list.contains("/work?task=issue%3Aapi%3A41"), "{list}");
+    assert!(list.contains("/tasks?task=issue%3Aweb%3A41") && list.contains("/tasks?task=issue%3Aapi%3A41"), "{list}");
     assert!(list.contains(">web</a></h2>") && list.contains(">1 active<"), "{list}");
     assert!(list.contains(">Understand<"), "{list}");
     assert!(!list.contains("Other automations"), "its issues stand for the run: {list}");
@@ -121,7 +121,7 @@ fn a_run_whose_process_is_gone_is_not_shown_as_working() {
     f.queued("web", 41, "Fix Pay button");
     let (list, detail) = f.fragment("?task=issue:web:41");
     assert!(list.contains("Nothing in progress") && list.contains("Interrupted"), "{list}");
-    assert!(!detail.contains("/work/stop-run"), "{detail}");
+    assert!(!detail.contains("/tasks/stop-run"), "{detail}");
 }
 
 #[test]
@@ -130,14 +130,14 @@ fn an_issue_opens_with_its_steps_facts_and_the_stop_that_covers_the_whole_run() 
     f.running(me());
     f.queued("web", 41, "Fix Pay button");
     f.queued("api", 7, "Slow search");
-    let page = f.page("/work?project=web&task=issue%3Aweb%3A41");
+    let page = f.page("/tasks?project=web&task=issue%3Aweb%3A41");
     assert!(page.contains("work has-detail") && page.contains("aria-current='true'"), "{page}");
     let (_, d) = f.fragment("?project=web&task=issue%3Aweb%3A41");
     for want in ["Understand", "Merge request", "Open issue", "Started", "Stop run"] {
         assert!(d.contains(want), "{want}: {d}");
     }
     assert!(d.contains("all 2 issues"), "{d}");
-    assert!(d.contains("href='/work?project=web' data-work-close"), "{d}");
+    assert!(d.contains("href='/tasks?project=web' data-work-close"), "{d}");
     for unknown in ["Cost", "Branch", "Worktree", "Attempt"] {
         assert!(!d.contains(&format!("<dt>{unknown}</dt>")), "{unknown} is not known: {d}");
     }
@@ -153,7 +153,7 @@ fn text_from_an_issue_is_escaped_and_only_web_links_are_links() {
         assert!(!html.contains("<img") && html.contains("&lt;img src=x"), "{html}");
     }
     assert!(!detail.contains("javascript:"), "{detail}");
-    let odd = f.page(&format!("/work?project={XSS}&task={XSS}"));
+    let odd = f.page(&format!("/tasks?project={XSS}&task={XSS}"));
     assert!(!odd.contains(XSS), "{odd}");
 }
 
@@ -205,17 +205,17 @@ fn a_plan_is_approved_with_its_subtasks_and_limit_in_view() {
     assert!(list.contains("Needs you"), "{list}");
     assert!(d.contains("Write the exporter") && d.contains("Add the button") && d.contains("After s1"), "{d}");
     assert!(d.contains("up to $4.00"), "two subtasks at $2 each: {d}");
-    assert!(d.contains("action='/work/orchestration/approve'"), "{d}");
+    assert!(d.contains("action='/tasks/orchestration/approve'"), "{d}");
     let body = format!("csrf_token=tok&id={ORCH}&task={task}&project=web");
-    let r = f.post("/work/orchestration/approve", &body);
+    let r = f.post("/tasks/orchestration/approve", &body);
     let to = r.header("location").unwrap();
-    assert!(to.starts_with("/work?project=web&task=orch%3A") && to.contains("ok=1"), "{to}");
+    assert!(to.starts_with("/tasks?project=web&task=orch%3A") && to.contains("ok=1"), "{to}");
     assert_eq!(*started.lock().unwrap(), [ORCH]);
     let r = record::load(&record::runs_dir(f.d.path()), ORCH).unwrap();
     assert!(r.approved && r.pid == Some(me()));
     // A second press finds nothing to approve twice while it is starting.
     let (_, d) = f.fragment(&format!("?task={task}"));
-    assert!(!d.contains("/work/orchestration/approve"), "{d}");
+    assert!(!d.contains("/tasks/orchestration/approve"), "{d}");
 }
 
 #[test]
@@ -224,10 +224,10 @@ fn an_orchestration_is_stopped_and_resumed() {
     let started = launcher(&mut f);
     f.orch("working");
     let body = format!("csrf_token=tok&id={ORCH}&task=orch:{ORCH}");
-    assert!(f.post("/work/orchestration/stop", &body).header("location").unwrap().contains("ok=1"));
+    assert!(f.post("/tasks/orchestration/stop", &body).header("location").unwrap().contains("ok=1"));
     assert_eq!(record::load(&record::runs_dir(f.d.path()), ORCH).unwrap().phase, Phase::Stopped);
-    assert!(f.fragment(&format!("?task=orch:{ORCH}")).1.contains("/work/orchestration/resume"));
-    assert!(f.post("/work/orchestration/resume", &body).header("location").unwrap().contains("ok=1"));
+    assert!(f.fragment(&format!("?task=orch:{ORCH}")).1.contains("/tasks/orchestration/resume"));
+    assert!(f.post("/tasks/orchestration/resume", &body).header("location").unwrap().contains("ok=1"));
     assert_eq!(started.lock().unwrap().len(), 1);
 }
 
@@ -236,10 +236,10 @@ fn an_action_needs_the_token_a_known_name_and_a_real_id() {
     let mut f = Fx::new();
     let started = launcher(&mut f);
     f.orch("awaiting_approval");
-    assert_eq!(f.post("/work/orchestration/approve", &format!("id={ORCH}")).status, 403);
-    assert_eq!(f.post("/work/stop-run", "").status, 403);
-    assert_eq!(f.post("/work/orchestration/delete", &format!("csrf_token=tok&id={ORCH}")).status, 404);
-    let r = f.post("/work/orchestration/approve", "csrf_token=tok&id=../../etc");
+    assert_eq!(f.post("/tasks/orchestration/approve", &format!("id={ORCH}")).status, 403);
+    assert_eq!(f.post("/tasks/stop-run", "").status, 403);
+    assert_eq!(f.post("/tasks/orchestration/delete", &format!("csrf_token=tok&id={ORCH}")).status, 404);
+    let r = f.post("/tasks/orchestration/approve", "csrf_token=tok&id=../../etc");
     assert!(r.header("location").unwrap().contains("ok=0"));
     assert!(started.lock().unwrap().is_empty());
 }
@@ -247,7 +247,7 @@ fn an_action_needs_the_token_a_known_name_and_a_real_id() {
 #[test]
 fn the_old_address_leads_here() {
     let r = Fx::new().get("/queue");
-    assert_eq!((r.status, r.header("location")), (301, Some("/work")));
+    assert_eq!((r.status, r.header("location")), (301, Some("/tasks")));
 }
 
 #[test]
@@ -256,8 +256,8 @@ fn a_second_press_does_not_start_a_plan_twice() {
     let started = launcher(&mut f);
     f.orch("awaiting_approval");
     let body = format!("csrf_token=tok&id={ORCH}");
-    assert!(f.post("/work/orchestration/approve", &body).header("location").unwrap().contains("ok=1"));
-    assert!(f.post("/work/orchestration/approve", &body).header("location").unwrap().contains("ok=0"));
+    assert!(f.post("/tasks/orchestration/approve", &body).header("location").unwrap().contains("ok=1"));
+    assert!(f.post("/tasks/orchestration/approve", &body).header("location").unwrap().contains("ok=0"));
     assert_eq!(started.lock().unwrap().len(), 1);
 }
 
@@ -267,9 +267,9 @@ fn an_orchestration_whose_process_died_can_be_resumed() {
     let started = launcher(&mut f);
     f.orch("working");
     let (_, d) = f.fragment(&format!("?task=orch:{ORCH}"));
-    assert!(d.contains("Interrupted") && d.contains("/work/orchestration/resume"), "{d}");
-    assert!(!d.contains("/work/orchestration/stop"), "{d}");
-    let to = f.post("/work/orchestration/resume", &format!("csrf_token=tok&id={ORCH}"));
+    assert!(d.contains("Interrupted") && d.contains("/tasks/orchestration/resume"), "{d}");
+    assert!(!d.contains("/tasks/orchestration/stop"), "{d}");
+    let to = f.post("/tasks/orchestration/resume", &format!("csrf_token=tok&id={ORCH}"));
     assert!(to.header("location").unwrap().contains("ok=1"));
     assert_eq!(started.lock().unwrap().len(), 1);
 }

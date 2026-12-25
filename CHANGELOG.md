@@ -13,11 +13,14 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
-- Work page: every issue, orchestration and Fix now job in one list, grouped by project, with the step it is on and what needs you first. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. The sidebar's new Projects section shows how many tasks are active in each project.
+- Tasks page: every issue, orchestration and Fix now job in one list, grouped by project, with the step it is on and what needs you first. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. While you are in Tasks, the sidebar lists each project's tasks with the step they are on.
 
 ### Changed
 
-- The Agents page is now part of Work: running and waiting automations are listed there, and `/queue` leads to it.
+- The sidebar changes with what you are doing: Home, Tasks, Automations, Insights and Settings are always one click away, and the list below them shows what belongs to the one you are in. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you. The Mac app's menus follow the same grouping.
+- Dashboard is now called Home, the Tasks tab on Issues is now Assigned, and Connectors is under Settings.
+- The progress pill in the top bar shows only when something is running, waiting or has failed.
+- The Agents page is now part of Tasks: running and waiting automations are listed there, and `/queue` leads to it.
 - Mac app: "Check for Updates…" now comes after "Settings…" in the LoopX menu.
 - LoopX lets the Mac sleep when macOS reports serious heat, even with "Always stay awake on power" on or a run in progress, and keeps it awake again after 5 cooler minutes. This covers the app, automation runs and the Slack listener.
 - Scheduled and event-triggered automations wait while the Mac is seriously hot, in Low Power Mode or on battery below 20%, also when the app is closed. Run now always starts.

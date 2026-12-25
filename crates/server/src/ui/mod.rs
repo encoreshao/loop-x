@@ -32,6 +32,8 @@ pub mod logos;
 pub mod loop_areas;
 pub mod markdown;
 pub mod nav;
+#[cfg(test)]
+mod nav_tests;
 pub mod office;
 pub mod pages;
 pub mod profile_jobs;

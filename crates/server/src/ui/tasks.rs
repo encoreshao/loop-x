@@ -1,12 +1,9 @@
 //! The task list (`loopx_core::work`) read from this dashboard's own directories,
-//! for the Work page and the sidebar's Projects section.
+//! for the Tasks page and the sidebar.
 
 use super::state::UiState;
 use loopx_core::work::{self, Group, Sources, Task};
 use serde_json::Value;
-
-/// How many projects the sidebar lists.
-const SIDEBAR_PROJECTS: usize = 5;
 
 /// The process, or any of its group, still runs.
 pub fn alive(pid: i64) -> bool {
@@ -35,36 +32,47 @@ pub fn with_sources<T>(state: &UiState, needs: &[Value], f: impl FnOnce(&Sources
     })
 }
 
-/// A project with work going on.
-pub struct Active {
-    pub alias: String,
+/// The tasks under way, for the sidebar.
+#[derive(Default)]
+pub struct ActiveTasks {
     pub count: usize,
     pub needs_you: bool,
+    /// Newest activity first. In each, what needs you comes first, then the newest.
+    /// The tasks of no project come last, under `None`.
+    pub projects: Vec<(Option<String>, Vec<Task>)>,
 }
 
-/// The projects with a task in progress or one that needs you, newest activity first.
-pub fn active_projects(state: &UiState, needs: &[Value]) -> Vec<Active> {
-    let mut tasks: Vec<Task> = with_sources(state, needs, work::active);
-    tasks.sort_by(|a, b| {
-        let at = |t: &Task| loopx_core::needs_you::parse_time(&t.updated_at);
-        at(b).cmp(&at(a))
-    });
-    let mut out: Vec<Active> = Vec::new();
-    for t in &tasks {
-        let Some(alias) = &t.project else { continue };
-        let needs = t.group == Group::NeedsYou;
-        match out.iter_mut().find(|a| a.alias == *alias) {
-            Some(a) => {
-                a.count += 1;
-                a.needs_you |= needs;
-            }
-            None => out.push(Active {
-                alias: alias.clone(),
-                count: 1,
-                needs_you: needs,
-            }),
+/// The tasks among `all` that are in progress or need you.
+pub fn group(all: &[Task]) -> ActiveTasks {
+    let mut tasks: Vec<&Task> = all
+        .iter()
+        .filter(|t| matches!(t.group, Group::NeedsYou | Group::InProgress))
+        .collect();
+    let at = |t: &Task| loopx_core::needs_you::parse_time(&t.updated_at);
+    tasks.sort_by_key(|t| std::cmp::Reverse(at(t)));
+    let mut out = ActiveTasks {
+        count: tasks.len(),
+        needs_you: tasks.iter().any(|t| t.group == Group::NeedsYou),
+        projects: Vec::new(),
+    };
+    for t in tasks {
+        match out
+            .projects
+            .iter_mut()
+            .find(|(alias, _)| *alias == t.project)
+        {
+            Some((_, list)) => list.push(t.clone()),
+            None => out.projects.push((t.project.clone(), vec![t.clone()])),
         }
     }
-    out.truncate(SIDEBAR_PROJECTS);
+    for (_, list) in &mut out.projects {
+        list.sort_by_key(|t| t.group != Group::NeedsYou);
+    }
+    out.projects.sort_by_key(|(alias, _)| alias.is_none());
     out
+}
+
+/// `needs`: what Needs you lists now.
+pub fn active(state: &UiState, needs: &[Value]) -> ActiveTasks {
+    group(&with_sources(state, needs, work::active))
 }

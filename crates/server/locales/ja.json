@@ -19,7 +19,6 @@
   "{running} running": "{running} 件実行中",
   "{queued} queued": "{queued} 件待機中",
   "Last run failed": "前回の実行は失敗しました",
-  "Agents": "エージェント",
   "Manual": "手動",
   "Catch-up": "取りこぼし分",
   "Outside the queue": "キュー外の実行",
@@ -394,7 +393,6 @@
   "Notifications": "通知",
   "Notifications, AI CLI selection, appearance, and custom instructions.": "通知、AI CLI の選択、外観、カスタム指示。",
   "Notion": "Notion",
-  "Observe": "観測",
   "Older": "それ以前",
   "One email address per line, or {example} for a whole domain.": "1 行に 1 つのメールアドレス、またはドメイン全体なら {example}。",
   "Only connectors created here can be deleted; manage {id} on its own page": "ここで作成したコネクタのみ削除できます。{id} は専用ページで管理してください",
@@ -1314,7 +1312,7 @@
   "The issue automation is running - wait for it to finish or stop it before removing a worktree": "課題オートメーションが実行中です。ワークツリーを削除する前に、終了を待つか停止してください",
   "Run the issue automation on #{iid} now": "#{iid} で課題オートメーションを今すぐ実行",
   "Issue automation": "課題オートメーション",
-  "Open in the issue automation's tasks": "課題オートメーションのタスクで開く",
+  "Open in the issue automation's assigned issues": "課題オートメーションの担当課題で開く",
   "Open issues & merge requests, live": "オープンな課題とマージリクエスト(ライブ)",
   "Issue Loop": "課題ループ",
   "The most recent output from every {cli} invocation - the issue automation, the topic monitor automation, and the chat assistant.": "{cli} の各呼び出しの最新出力 - 課題オートメーション、トピックモニターオートメーション、チャットアシスタント。",
@@ -2757,5 +2755,10 @@
   "Untitled task": "無題のタスク",
   "Work": "作業",
   "1 file": "1 ファイル",
-  "It is already starting": "すでに開始しています"
+  "It is already starting": "すでに開始しています",
+  "All tasks": "すべてのタスク",
+  "No project": "プロジェクトなし",
+  "{count} more": "他 {count} 件",
+  "Assigned": "担当",
+  "Home folder": "ホーム"
 }

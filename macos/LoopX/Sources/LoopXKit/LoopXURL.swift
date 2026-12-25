@@ -19,7 +19,7 @@ public enum LoopXURL: Equatable, Sendable {
         case "open":
             let path = c.path.isEmpty ? "/" : c.path
             let candidate = path + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
-            let pages = [DashboardMenu.home.path] + DashboardMenu.sections.flatMap(\.entries).map(\.path)
+            let pages = ["/"] + DashboardMenu.sections.flatMap(\.entries).map(\.path)
             return pages.contains(candidate) ? .open(path: candidate) : nil
         default:
             return nil

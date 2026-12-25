@@ -89,6 +89,13 @@ pub fn build(
     out
 }
 
+/// One registered automation, whether or not the sidebar would list it.
+pub fn one(state: &UiState, name: &str) -> Option<SidebarLoop> {
+    let registry = nav::registered_loops(state);
+    let entry = registry.iter().find(|e| entry_name(e) == Some(name))?;
+    Some(sidebar_loop(entry, name, false, false))
+}
+
 pub fn pins_for(state: &UiState, registry: &[Value]) -> Vec<String> {
     let path = sidebar_pins::pins_path(&state.loops_config_path());
     sidebar_pins::effective(&sidebar_pins::read(&path), &enabled_names(registry))

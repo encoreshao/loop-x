@@ -84,11 +84,11 @@
     {"id": "runs-running-logs", "path": "/runs?view=logs", "overlay": "runs-running", "langs": ["en", "fr"]},
     {"id": "runs-incomplete-only", "path": "/runs", "overlay": "runs-incomplete-only"},
     {"id": "runs-claude-logs", "path": "/runs?view=logs", "overlay": "runs-claude", "langs": ["en"]},
-    {"id": "work-empty", "path": "/work"},
-    {"id": "work-profile-running", "path": "/work", "overlay": "profile-progress"},
-    {"id": "work-busy", "path": "/work", "overlay": "work-busy"},
-    {"id": "work-issue", "path": "/work?project=proj&task=issue%3Aproj%3A41", "overlay": "work-busy"},
-    {"id": "work-orchestration", "path": "/work?task=orch%3A20260115-081500-bbbb", "overlay": "work-busy"},
+    {"id": "tasks-empty", "path": "/tasks"},
+    {"id": "tasks-profile-running", "path": "/tasks", "overlay": "profile-progress"},
+    {"id": "tasks-busy", "path": "/tasks", "overlay": "tasks-busy"},
+    {"id": "tasks-issue", "path": "/tasks?project=proj&task=issue%3Aproj%3A41", "overlay": "tasks-busy"},
+    {"id": "tasks-orchestration", "path": "/tasks?task=orch%3A20260115-081500-bbbb", "overlay": "tasks-busy"},
     {"id": "terminal-profile-running", "path": "/terminal", "overlay": "profile-progress"}
   ]
 }

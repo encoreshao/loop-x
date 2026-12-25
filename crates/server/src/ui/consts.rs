@@ -210,7 +210,6 @@ mod tests {
                 "{selector} uses the theme accent"
             );
         }
-        assert!(css.contains(".topbar #queue-pill.pill-outline { color: var(--md-nav-accent); }"));
     }
 
     #[test]

@@ -261,7 +261,7 @@ struct SettingsView: View {
                         }.buttonStyle(MDButtonStyle()).disabled(settings.signingIn != nil)
                     }
                 }
-                MDNote("Tokens are kept in the macOS Keychain, never in plain files. GitLab, Slack and other connectors are managed in the dashboard under System → Connectors.")
+                MDNote("Tokens are kept in the macOS Keychain, never in plain files. GitLab, Slack and other connectors are managed in the dashboard under Settings → Connectors.")
             }
             Button("Open Connectors in Dashboard") { settings.onOpenPage("/connectors") }.buttonStyle(MDButtonStyle())
         }

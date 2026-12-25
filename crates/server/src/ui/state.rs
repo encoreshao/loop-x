@@ -147,7 +147,7 @@ pub struct UiState {
     /// `None` is the real sealed AI CLI, started only when `spawn_processes` is on;
     /// tests inject a fake (and then the job always runs).
     pub profile_agent: Option<ProfileAgent>,
-    /// Starts an orchestration the user approved or resumed on the Work page (tests
+    /// Starts an orchestration the user approved or resumed on the Tasks page (tests
     /// inject a fake); `None` starts the real one when this server starts processes.
     pub orchestrate_launch: Option<Arc<loopx_core::chat_tools::orchestrate::OrchestrateLaunch>>,
     /// Memory → a build or refresh that ends: where its Slack message goes.

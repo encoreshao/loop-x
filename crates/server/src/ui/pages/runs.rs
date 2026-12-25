@@ -526,7 +526,7 @@ fn history_page(ctx: &UiCtx) -> UiResponse {
 }
 
 fn topic_history_page(ctx: &UiCtx) -> UiResponse {
-    history_file_page(ctx, "/topic-monitor/history/", topic_history_dir(ctx), "topic_monitor")
+    history_file_page(ctx, "/topic-monitor/history/", topic_history_dir(ctx), "loop:topic-loop")
 }
 
 // ---- POST routes ----------------------------------------------------------

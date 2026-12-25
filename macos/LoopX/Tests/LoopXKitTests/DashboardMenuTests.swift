@@ -12,7 +12,7 @@ import Testing
         #expect(loops.entries.map(\.title) == ["All Automations", "Issues", "MR Review", "Daily Digest"])
         #expect(loops.entries.map(\.path) == ["/loops", "/loops/issue-loop", "/loops/mr-review-loop", "/loops/daily-digest-loop"])
         #expect(loops.entries.first?.shortcut == .init("1"))
-        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Automations", "Creator", "Observe", "System"])
+        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Home", "Tasks", "Automations", "Creator", "Insights", "Settings"])
     }
 
     @Test func loopsBeyondTheNinthShortcutStillGetAnEntry() {
@@ -48,14 +48,14 @@ import Testing
         #expect(titles == ["All Automations", "Issues"])
     }
 
-    @Test func sectionsFollowTheSidebarGroups() {
-        #expect(DashboardMenu.sections.map(\.title) == ["Automations", "Creator", "Observe", "System"])
+    @Test func sectionsFollowTheSidebarViews() {
+        #expect(DashboardMenu.sections.map(\.title) == ["Home", "Tasks", "Automations", "Creator", "Insights", "Settings"])
     }
 
     @Test func everySidebarPageHasAnEntry() {
         let paths = Set(all.map(\.path))
-        for p in ["/loops", "/runs", "/insights", "/harness", "/connectors", "/settings"] { #expect(paths.contains(p), "missing \(p)") }
-        #expect(DashboardMenu.home.path == "/")
+        for p in ["/tasks", "/needs-you", "/loops", "/runs", "/insights", "/harness", "/connectors", "/settings"] { #expect(paths.contains(p), "missing \(p)") }
+        #expect(DashboardMenu.home.path == "/?view=overview")
     }
 
     @Test func pathsAreLocalAndTitlesAreUnique() {
@@ -76,6 +76,16 @@ import Testing
         #expect(creator?.entries.map(\.path) == ["discover", "library", "showcase", "videos", "jobs"].map { "/creator?tab=\($0)" })
     }
 
+    @Test func theShortcutsPeopleKnowKeepTheirPages() {
+        let byShortcut = Dictionary(uniqueKeysWithValues: all.map { ($0.shortcut, $0.path) })
+        #expect(byShortcut[.init("0")] == "/?view=overview")
+        #expect(byShortcut[.init("1")] == "/loops")
+        #expect(byShortcut[.init("1", [.command, .option])] == "/runs")
+        #expect(byShortcut[.init("4", [.command, .option])] == "/insights")
+        #expect(byShortcut[.init("2", [.command, .control])] == "/settings")
+        #expect(byShortcut[.init("t")] == "/tasks")
+    }
+
     @Test func repositoryLinksPointAtTheProject() {
         #expect(DashboardMenu.links.first?.url.absoluteString == "https://github.com/encoreshao/loop-x")
         #expect(DashboardMenu.links.allSatisfy { $0.url.scheme == "https" && $0.url.host == "github.com" })
@@ -88,7 +98,7 @@ import Testing
     }
 
     @Test func everyMenuActionHasAUniqueShortcut() {
-        var all: [DashboardMenu.Shortcut] = [DashboardMenu.home.shortcut]
+        var all: [DashboardMenu.Shortcut] = []
         all += self.all.map(\.shortcut) + DashboardMenu.links.map(\.shortcut) + Array(DashboardMenu.developer.values)
         // Fixed app shortcuts (⌘D Open Dashboard, ⌘, ⌘H ⌘⌥H ⌘Q ⌘R ⌘[ ⌘] ⌘Z ⌘X ⌘C ⌘V ⌘A ⌘M ⌘W).
         let taken = ["d", ",", "h", "q", "r", "[", "]", "z", "x", "c", "v", "a", "m", "w"].map { DashboardMenu.Shortcut($0) }

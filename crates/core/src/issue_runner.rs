@@ -6357,7 +6357,7 @@ pub fn run_issue_batch(
         })
         .collect();
     // `issue.queued` marks an issue's start, so the whole list is recorded first:
-    // the Work page shows the ones still waiting for a free slot.
+    // the Tasks page shows the ones still waiting for a free slot.
     if !tasks.is_empty() {
         let issues: Vec<Value> = tasks
             .iter()

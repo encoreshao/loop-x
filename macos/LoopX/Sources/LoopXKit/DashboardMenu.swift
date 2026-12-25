@@ -1,6 +1,6 @@
 import Foundation
 
-/// The dashboard pages the Mac app's menus open. Sections mirror the web sidebar (`_NAV_GROUPS`) plus a Mac-only Creator section (the sidebar has no Creator link), with
+/// The dashboard pages the Mac app's menus open. Sections follow the web sidebar's views, plus one for Creator's tabs, with
 /// the views that otherwise take a click inside a page (Logs, Daemons, Cost, ...) as direct entries.
 public enum DashboardMenu {
     /// A key equivalent, kept free of AppKit so it can be tested; the app maps it onto `NSMenuItem`.
@@ -31,9 +31,19 @@ public enum DashboardMenu {
         public let entries: [Entry]
     }
 
-    public static let home = Entry("Dashboard", "/", Shortcut("0"))
+    /// Not a bare "/": that opens the Office for those who last used it.
+    public static let home = Entry("Home", "/?view=overview", Shortcut("0"))
 
     public static let sections: [Section] = [
+        Section(title: "Home", entries: [
+            home,
+            Entry("Activity", "/?view=activity", Shortcut("1", [.command, .shift])),
+            Entry("Needs You", "/needs-you", Shortcut("2", [.command, .shift])),
+            Entry("Office", "/office", Shortcut("7", [.command, .shift])),
+        ]),
+        Section(title: "Tasks", entries: [
+            Entry("All Tasks", "/tasks", Shortcut("t", [.command])),
+        ]),
         Section(title: "Automations", entries: [
             Entry("All Automations", "/loops", Shortcut("1", [.command])),
             Entry("Issues", "/loops/issue-loop", Shortcut("2", [.command])),
@@ -47,22 +57,24 @@ public enum DashboardMenu {
             Entry("Videos", "/creator?tab=videos", Shortcut("4", [.control, .option])),
             Entry("Jobs", "/creator?tab=jobs", Shortcut("5", [.control, .option])),
         ]),
-        Section(title: "Observe", entries: [
+        Section(title: "Insights", entries: [
             Entry("Runs", "/runs", Shortcut("1", [.command, .option])),
             Entry("History", "/runs?view=history", Shortcut("2", [.command, .option])),
             Entry("Logs", "/runs?view=logs", Shortcut("3", [.command, .option])),
-            Entry("Insights", "/insights", Shortcut("4", [.command, .option])),
+            Entry("Analytics", "/insights", Shortcut("4", [.command, .option])),
             Entry("Cost", "/insights?view=cost", Shortcut("5", [.command, .option])),
             Entry("Budget", "/insights?view=budget", Shortcut("6", [.command, .option])),
             Entry("Memory", "/insights?view=memory", Shortcut("7", [.command, .option])),
             Entry("Harness", "/harness", Shortcut("8", [.command, .option])),
             Entry("Terminal", "/terminal", Shortcut("9", [.command, .option])),
         ]),
-        Section(title: "System", entries: [
+        Section(title: "Settings", entries: [
             Entry("Connectors", "/connectors", Shortcut("1", [.command, .control])),
-            Entry("Settings", "/settings", Shortcut("2", [.command, .control])),
+            Entry("General", "/settings", Shortcut("2", [.command, .control])),
             Entry("Daemons", "/settings?view=daemons", Shortcut("3", [.command, .control])),
             Entry("Skills", "/settings?view=skills", Shortcut("4", [.command, .control])),
+            Entry("Chat Tools", "/settings?view=chat", Shortcut("5", [.command, .control])),
+            Entry("Update", "/update", Shortcut("6", [.command, .control])),
         ]),
     ]
 
