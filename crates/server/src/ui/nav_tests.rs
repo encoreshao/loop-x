@@ -201,6 +201,41 @@ fn the_list_follows_the_view_and_marks_the_open_item() {
 }
 
 #[test]
+fn home_has_no_tabs_of_its_own() {
+    let (_d, state) = sandbox();
+    for path in ["/?view=overview", "/?view=activity"] {
+        assert!(
+            !get(&state, path).contains("<nav class='hub-tabs'"),
+            "{path}"
+        );
+    }
+    assert!(get(&state, "/insights").contains("<nav class='hub-tabs'"));
+}
+
+#[test]
+fn the_collapsed_sidebar_can_fetch_the_list_of_any_view() {
+    let (_d, state) = sandbox();
+    fixing(&state, 1);
+    for (view, page) in [
+        ("/?view=overview", "/?view=overview"),
+        ("/tasks", "/tasks"),
+        ("/loops", "/loops"),
+        ("/insights", "/insights"),
+        ("/settings", "/settings"),
+    ] {
+        let of = super::pyfmt::quote(view, "");
+        let html = get(&state, &format!("/nav/list?of={of}"));
+        assert_eq!(hrefs(&html), hrefs(list(&get(&state, page))), "{view}");
+        assert!(current(&html).is_empty(), "nothing is open: {html}");
+    }
+    let r = state
+        .registry
+        .dispatch(&state, &UiRequest::get("/nav/list?of=/nope"))
+        .unwrap();
+    assert_eq!(r.status, 404);
+}
+
+#[test]
 fn the_automations_list_says_how_each_one_stands() {
     let (_d, state) = sandbox();
     let write = |name: &str, v: Value| {
@@ -209,12 +244,7 @@ fn the_automations_list_says_how_each_one_stands() {
     let html = get(&state, "/loops/rss-watch-loop");
     assert_eq!(
         hrefs(list(&html)),
-        [
-            "/loops/issue-loop",
-            "/loops/rss-watch-loop",
-            "/creator",
-            "/loops"
-        ],
+        ["/loops/issue-loop", "/loops/rss-watch-loop", "/loops"],
         "a paused one is left out"
     );
     assert_eq!(current(list(&html)), ["/loops/rss-watch-loop"]);
@@ -498,6 +528,7 @@ fn projects_go_by_newest_activity_and_what_needs_you_leads_each() {
     let html = nav::tasks_list_html(
         &super::routes::UiCtx::new(&state, &req),
         &tasks::group(&all),
+        true,
     );
     assert_eq!(html.matches("nav-project").count(), 5, "{html}");
 }

@@ -336,7 +336,7 @@ fn fragment(ctx: &UiCtx) -> UiResponse {
     UiResponse::json(200, &json!({
             "list": v.list,
             "detail": v.detail,
-            "nav": nav::tasks_list_html(ctx, &v.active),
+            "nav": nav::tasks_list_html(ctx, &v.active, true),
             "nav_marks": nav::tasks_marks_html(ctx.lang, &v.active),
         }))
 }

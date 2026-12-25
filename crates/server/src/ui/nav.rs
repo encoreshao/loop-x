@@ -75,6 +75,14 @@ enum View {
 }
 
 impl View {
+    const ALL: [View; 5] = [
+        View::Home,
+        View::Tasks,
+        View::Automations,
+        View::Insights,
+        View::Settings,
+    ];
+
     /// The view of a page key.
     fn of(page: &str) -> Option<View> {
         Some(match nav_key(page).as_str() {
@@ -269,8 +277,9 @@ fn task_row(ctx: &UiCtx, task: &Task, open: &str) -> String {
     )
 }
 
-/// The Tasks view's list: each project with its tasks under way.
-pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks) -> String {
+/// The Tasks view's list: each project with its tasks under way. `on_page` is false
+/// when another page shows it, where nothing in it is open.
+pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks, on_page: bool) -> String {
     let q = ctx.query();
     let open = q.first("task").unwrap_or_default();
     let project = q.first("project").unwrap_or_default();
@@ -284,7 +293,7 @@ pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks) -> String {
         "/tasks",
         &t(ctx.lang, "All tasks"),
         &icons::icon("task_alt"),
-        !open_listed && !any_project_open,
+        on_page && !open_listed && !any_project_open,
         "",
     );
     if active.count == 0 {
@@ -411,15 +420,6 @@ fn automations_html(ctx: &UiCtx, page: &str, loops: &[sidebar_loops::SidebarLoop
             )
         })
         .collect();
-    let creator = nav_key(page) == "creator";
-    out.push_str(&row(
-        "",
-        "/creator",
-        &t(ctx.lang, "Creator"),
-        item_glyph("creator"),
-        creator,
-        "",
-    ));
     out.push_str(&row(
         "",
         "/loops",
@@ -429,6 +429,22 @@ fn automations_html(ctx: &UiCtx, page: &str, loops: &[sidebar_loops::SidebarLoop
         "",
     ));
     out
+}
+
+/// The list of the view at `href`, for the collapsed sidebar of a page in another
+/// view. `None` when no view has that address.
+pub fn list_html(ctx: &UiCtx, href: &str) -> Option<String> {
+    let view = View::ALL.into_iter().find(|v| v.parts().0 == href)?;
+    let needs = || pages::needs_you::items(ctx.state);
+    Some(match view {
+        View::Home => items_html(ctx, "", HOME, needs().len()),
+        View::Tasks => tasks_list_html(ctx, &super::tasks::active(ctx.state, &needs()), false),
+        View::Automations => {
+            automations_html(ctx, "", &sidebar_loops::for_state(ctx.state, &needs()))
+        }
+        View::Insights => items_html(ctx, "", INSIGHTS, 0),
+        View::Settings => items_html(ctx, "", SETTINGS, 0),
+    })
 }
 
 /// `_sidebar_html(active_page)`.
@@ -467,7 +483,7 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
     let shown = view.unwrap_or(View::Home);
     let list = match shown {
         View::Home => items_html(ctx, page, HOME, needs.len()),
-        View::Tasks => tasks_list_html(ctx, &active),
+        View::Tasks => tasks_list_html(ctx, &active, true),
         View::Automations => automations_html(ctx, page, &loops),
         View::Insights => items_html(ctx, page, INSIGHTS, 0),
         View::Settings => items_html(ctx, page, SETTINGS, 0),
@@ -528,14 +544,7 @@ mod tests {
 
     #[test]
     fn every_label_is_translated_and_every_icon_exists() {
-        let views = [
-            View::Home,
-            View::Tasks,
-            View::Automations,
-            View::Insights,
-            View::Settings,
-        ];
-        for v in views {
+        for v in View::ALL {
             let (_, label, icon) = v.parts();
             assert!(
                 i18n::has_translation(Lang::Fr, label) && !item_glyph(icon).is_empty(),
@@ -546,13 +555,7 @@ mod tests {
             assert!(i18n::has_translation(Lang::Fr, label), "{label}");
             assert!(icons::is_known(icon), "{label}: {icon}");
         }
-        for label in [
-            "All tasks",
-            "No project",
-            "{count} more",
-            "All automations",
-            "Creator",
-        ] {
+        for label in ["All tasks", "No project", "{count} more", "All automations"] {
             assert!(i18n::has_translation(Lang::Fr, label), "{label}");
         }
     }

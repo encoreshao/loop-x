@@ -1,0 +1,108 @@
+
+(function() {
+  // While the sidebar is the icon rail its list is hidden, so each view shows its
+  // name and list beside its icon: on hover, on keyboard focus (Right goes in,
+  // Left or Escape comes back) and on the first tap. The rail hides the labels
+  // from sight only, so a link keeps its name, number and dot for screen readers.
+  var box = document.getElementById('nav-flyout');
+  var title = document.getElementById('nav-flyout-title');
+  var list = box.querySelector('.nav-list');
+  var narrow = window.matchMedia('(max-width: 720px)');
+  var links = Array.prototype.slice.call(document.querySelectorAll('.nav-views a, .nav-foot a'));
+  var lists = {};
+  var open = null, timer = 0, tapped = null, returning = false;
+  function isRail() { return document.documentElement.classList.contains('collapsed') || narrow.matches; }
+  function place() {
+    var rect = open.getBoundingClientRect();
+    box.style.left = (rect.right + 10) + 'px';
+    box.style.top = Math.max(8, Math.min(rect.top - 7, window.innerHeight - box.offsetHeight - 8)) + 'px';
+  }
+  function fill(html) {
+    if (list.innerHTML !== html) list.innerHTML = html;
+    place();
+  }
+  function show(link) {
+    clearTimeout(timer);
+    if (!isRail() || open === link) return;
+    hide();
+    open = link;
+    link.classList.add('is-open');
+    link.setAttribute('aria-expanded', 'true');
+    title.textContent = link.dataset.name;
+    box.hidden = false;
+    // The open view's list is on the page, kept current there.
+    if (link.classList.contains('active')) { fill(document.getElementById('nav-list').innerHTML); return; }
+    var href = link.getAttribute('href');
+    fill(lists[href] || '');
+    fetch('/nav/list?of=' + encodeURIComponent(href))
+      .then(function(r) { return r.ok ? r.text() : Promise.reject(r.status); })
+      .then(function(html) {
+        lists[href] = html;
+        if (open === link && !list.contains(document.activeElement)) fill(html);
+      })
+      .catch(function() {});
+  }
+  function hide() {
+    clearTimeout(timer);
+    if (!open) return;
+    open.classList.remove('is-open');
+    open.removeAttribute('aria-expanded');
+    open = null;
+    box.hidden = true;
+  }
+  // A moment's grace, to cross the gap or another icon on the way to the list.
+  function later(fn) { clearTimeout(timer); timer = setTimeout(fn, 180); }
+  function back() {
+    var link = open;
+    hide();
+    returning = true;
+    link.focus();
+    returning = false;
+  }
+  function isMouse(ev) { return ev.pointerType !== 'touch'; }
+  links.forEach(function(link) {
+    link.dataset.name = link.getAttribute('title');
+    link.removeAttribute('title');
+    link.addEventListener('pointerenter', function(ev) {
+      if (!isMouse(ev)) return;
+      if (open && open !== link) later(function() { show(link); }); else show(link);
+    });
+    link.addEventListener('pointerleave', function(ev) { if (isMouse(ev)) later(hide); });
+    link.addEventListener('focus', function() { if (!returning && link.matches(':focus-visible')) show(link); });
+    link.addEventListener('pointerdown', function(ev) { tapped = isMouse(ev) || open === link ? null : link; });
+    link.addEventListener('click', function(ev) {
+      if (tapped === link && isRail()) { ev.preventDefault(); show(link); }
+      tapped = null;
+    });
+    link.addEventListener('keydown', function(ev) {
+      if (ev.key !== 'ArrowRight' || !isRail()) return;
+      ev.preventDefault();
+      show(link);
+      var first = list.querySelector('a.active') || list.querySelector('a');
+      if (first) first.focus();
+    });
+  });
+  box.addEventListener('pointerenter', function() { clearTimeout(timer); });
+  box.addEventListener('pointerleave', function(ev) { if (isMouse(ev)) later(hide); });
+  box.addEventListener('keydown', function(ev) {
+    var step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+    if (ev.key === 'ArrowLeft') { ev.preventDefault(); back(); }
+    if (!step) return;
+    ev.preventDefault();
+    var all = Array.prototype.slice.call(list.querySelectorAll('a'));
+    all[(all.indexOf(document.activeElement) + step + all.length) % all.length].focus();
+  });
+  document.addEventListener('keydown', function(ev) {
+    if (ev.key !== 'Escape' || !open) return;
+    if (box.contains(document.activeElement)) back(); else hide();
+  });
+  document.addEventListener('focusin', function(ev) {
+    if (open && ev.target !== open && !box.contains(ev.target)) hide();
+  });
+  document.addEventListener('pointerdown', function(ev) {
+    if (open && !open.contains(ev.target) && !box.contains(ev.target)) hide();
+  });
+  window.addEventListener('resize', hide);
+  var toggle = document.querySelector('.sidebar-toggle');
+  if (toggle) toggle.addEventListener('click', hide);
+})();

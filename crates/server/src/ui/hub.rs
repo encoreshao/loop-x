@@ -291,7 +291,12 @@ pub fn render_hub_page(
     badge_html: &str,
 ) -> String {
     let current = resolve_view(hub, requested_view);
-    let tabs = tab_strip_html(ctx.lang, &hub.path, &hub.views, &current.key, "");
+    // Home's views are in the sidebar.
+    let tabs = if hub.key == "overview" {
+        String::new()
+    } else {
+        tab_strip_html(ctx.lang, &hub.path, &hub.views, &current.key, "")
+    };
     let title = format!("{} · LoopX Engineering", i18n::t(ctx.lang, &hub.label, &[]));
     render_shell(
         ctx,

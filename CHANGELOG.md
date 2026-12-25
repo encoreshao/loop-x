@@ -18,6 +18,9 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Changed
 
 - The sidebar changes with what you are doing: Home, Tasks, Automations, Insights and Settings are always one click away, and the list below them shows what belongs to the one you are in. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you. The Mac app's menus follow the same grouping.
+- With the sidebar collapsed, or in a narrow window, point at a view's icon to see its name and its list beside it. Right Arrow goes into the list, Escape comes back, and on a touch screen the first tap opens it.
+- Home no longer repeats Overview and Activity as tabs, and Creator is no longer listed under Automations in the sidebar; it is in search and in the Mac app's Creator menu.
+- Chat history opens inside the main view instead of covering the whole window.
 - Dashboard is now called Home, the Tasks tab on Issues is now Assigned, and Connectors is under Settings.
 - The progress pill in the top bar shows only when something is running, waiting or has failed.
 - The Agents page is now part of Tasks: running and waiting automations are listed there, and `/queue` leads to it.
