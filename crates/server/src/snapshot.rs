@@ -414,13 +414,11 @@ pub fn build_snapshot(paths: &Paths, now: DateTime<Utc>) -> Value {
     // island, the Mac notifications, the menu-bar state); a failure there is reported
     // by its own notification and on the Jobs tab, not in Needs you.
     let mut loops = loops;
-    let settled = loopx_core::creator::jobs::settle_outputs(
-        loopx_core::creator::jobs::list_jobs(&paths.creator_jobs_dir),
+    for (name, doc) in loopx_core::creator::notify::current_statuses(
+        &paths.creator_jobs_dir,
         &paths.user_home,
-    );
-    for (name, doc) in
-        loopx_core::creator::notify::loop_statuses(&paths.creator_jobs_dir, &settled, now)
-    {
+        now,
+    ) {
         loops.insert(name, doc);
     }
     if let Some(entry) = loopx_core::release_mr::job::island_entry(

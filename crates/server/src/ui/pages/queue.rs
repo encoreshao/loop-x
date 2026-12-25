@@ -134,12 +134,8 @@ fn outside_gitlab_run(ctx: &UiCtx, snap: &Snapshot) -> Option<serde_json::Value>
 /// outside the queue, so the pill and the page add them here.
 fn creator_running(ctx: &UiCtx) -> Vec<(String, serde_json::Value)> {
     let dir = loopx_core::creator::jobs::jobs_dir(&ctx.state.home_dir);
-    let settled = loopx_core::creator::jobs::settle_outputs(
-        loopx_core::creator::jobs::list_jobs(&dir),
-        &ctx.state.user_home,
-    );
     let mut out: Vec<(String, serde_json::Value)> =
-        loopx_core::creator::notify::loop_statuses(&dir, &settled, chrono::Utc::now())
+        loopx_core::creator::notify::current_statuses(&dir, &ctx.state.user_home, chrono::Utc::now())
             .into_iter()
             .filter(|(_, doc)| {
                 doc.get("state").and_then(serde_json::Value::as_str) == Some("running")

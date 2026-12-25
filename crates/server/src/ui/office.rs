@@ -127,11 +127,7 @@ fn run_now_url(name: &str) -> String {
 fn creator_entries(ctx: &UiCtx) -> Vec<Value> {
     let state = ctx.state;
     let dir = loopx_core::creator::jobs::jobs_dir(&state.home_dir);
-    let settled = loopx_core::creator::jobs::settle_outputs(
-        loopx_core::creator::jobs::list_jobs(&dir),
-        &state.user_home,
-    );
-    loopx_core::creator::notify::loop_statuses(&dir, &settled, chrono::Utc::now())
+    loopx_core::creator::notify::current_statuses(&dir, &state.user_home, chrono::Utc::now())
         .into_iter()
         .map(|(name, doc)| {
             let run_state = doc.get("state").and_then(Value::as_str).unwrap_or("idle");

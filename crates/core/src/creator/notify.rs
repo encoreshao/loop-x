@@ -66,6 +66,31 @@ fn finished_at(rec: &JobRecord) -> Option<DateTime<Utc>> {
         })
 }
 
+/// [`loop_statuses`] of the jobs in `dir`. The status, the pages and the island ask
+/// for this every few seconds, so the videos folder is looked through only when a
+/// job's outcome can still matter.
+pub fn current_statuses(dir: &Path, user_home: &Path, now: DateTime<Utc>) -> Vec<(String, Value)> {
+    let mut all = jobs::list_jobs(dir);
+    if needs_outputs(&all, now) {
+        all = jobs::settle_outputs(all, user_home);
+    }
+    loop_statuses(dir, &all, now)
+}
+
+/// Whether what a job left behind decides its entry: only for the newest job of a
+/// kind, when it reads `done` and is recent enough to be shown as failed.
+fn needs_outputs(newest_first: &[JobRecord], now: DateTime<Utc>) -> bool {
+    [FIND_LOOP, GENERATE_LOOP].iter().any(|name| {
+        newest_first
+            .iter()
+            .find(|j| loop_name(j.kind) == *name)
+            .is_some_and(|j| {
+                let at = finished_at(j).unwrap_or(now);
+                j.state == "done" && now - at < chrono::Duration::hours(FAILURE_HOURS)
+            })
+    })
+}
+
 /// The entries the snapshot adds to its loops: one per kind of job that has run.
 /// `settled` is every job newest first (see [`jobs::settle_outputs`]). A running job
 /// makes its entry `running` with the current stage; otherwise the newest finished one
@@ -300,7 +325,14 @@ pub fn notify_finished(
     user_home: &Path,
     send: &dyn Fn(&Report) -> bool,
 ) -> usize {
-    let settled = jobs::settle_outputs(jobs::list_jobs(dir), user_home);
+    let listed = jobs::list_jobs(dir);
+    if let Some(known) = read_notified(notified_path) {
+        let new = |j: &JobRecord| j.state != "running" && !known.contains(&j.id);
+        if !listed.iter().any(new) {
+            return 0;
+        }
+    }
+    let settled = jobs::settle_outputs(listed, user_home);
     let finished: Vec<&JobRecord> = settled
         .iter()
         .filter(|j| {
@@ -709,5 +741,79 @@ mod tests {
         assert_eq!(notify_finished(d.path(), &notified, home.path(), &send), 0);
         assert_eq!(notify_finished(d.path(), &notified, home.path(), &send), 0);
         assert_eq!(*tries.borrow(), 1);
+    }
+
+    #[test]
+    fn the_videos_are_looked_through_only_for_a_job_that_finished_today() {
+        let job = |state: &str, hours: i64| {
+            let d = tempfile::tempdir().unwrap();
+            let at = (now() - chrono::Duration::hours(hours)).to_rfc3339();
+            let id = "20261105T000001-gen000000";
+            record(d.path(), id, "generate", "https://x.io/a", false, &at, "");
+            let mut j = jobs::list_jobs(d.path()).remove(0);
+            j.state = state.to_string();
+            // No log, so it ended when it started.
+            j.log_path = d.path().join("gone.log");
+            j
+        };
+        assert!(needs_outputs(&[job("done", 1)], now()));
+        assert!(!needs_outputs(&[job("done", 30)], now()));
+        assert!(!needs_outputs(&[job("failed", 1)], now()));
+        // Only the newest finished job of a kind is shown.
+        assert!(!needs_outputs(&[job("failed", 1), job("done", 2)], now()));
+        assert!(!needs_outputs(&[], now()));
+    }
+
+    #[test]
+    fn current_statuses_still_reports_a_fresh_run_that_produced_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let id = "20261105T000001-gen000000";
+        let log = "loopx-exit=0\n";
+        record(
+            d.path(),
+            id,
+            "generate",
+            "https://x.io/a",
+            false,
+            &stamp(5),
+            log,
+        );
+        let out = current_statuses(d.path(), home.path(), now());
+        assert_eq!(out[0].1["state"], "failed");
+        assert_eq!(out[0].1["current_step"], "No video produced");
+    }
+
+    #[test]
+    fn nothing_new_to_announce_leaves_the_record_alone() {
+        use std::os::unix::fs::MetadataExt;
+        let d = tempfile::tempdir().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (dir, seen) = (d.path().join("jobs"), d.path().join("notified.json"));
+        let id = "20261105T000001-gen000000";
+        record(
+            &dir,
+            id,
+            "generate",
+            "https://x.io/a",
+            false,
+            &stamp(5),
+            "loopx-exit=1\n",
+        );
+        let run = || notify_finished(&dir, &seen, home.path(), &|_| true);
+        assert_eq!(run(), 0, "the first call only records");
+        let ino = std::fs::metadata(&seen).unwrap().ino();
+        assert_eq!(run(), 0);
+        assert_eq!(std::fs::metadata(&seen).unwrap().ino(), ino);
+        record(
+            &dir,
+            "20261105T000002-gen000000",
+            "generate",
+            "https://x.io/b",
+            false,
+            &stamp(4),
+            "loopx-exit=1\n",
+        );
+        assert_eq!(run(), 1, "a new one is still announced");
     }
 }
