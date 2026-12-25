@@ -204,12 +204,12 @@ struct SettingsView: View {
                 MDSwitchRow("Run scheduled automations while LoopX is open", isOn: $settings.runScheduler)
                 MDSwitchRow("Skip on low battery or in Low Power Mode", isOn: $settings.pauseOnLowPower)
                     .disabled(!settings.runScheduler)
-                MDNote("Checks every 15 minutes and starts any automation that is due. Due automations act on your real GitLab and Slack, so this is off until you turn it on. Each automation's own schedule is under Automations in the dashboard. With the skip option on, a check is passed over in Low Power Mode or on battery below 20%, and the next one picks up whatever is still due.")
+                MDNote("Checks every minute and starts any automation that is due. Due automations act on your real GitLab and Slack, so this is off until you turn it on. Each automation's own schedule is under Automations in the dashboard. With the skip option on, nothing starts in Low Power Mode or on battery below 20%. Nothing starts while the Mac is too hot, whatever this is set to. A later check picks up whatever is still due.")
             }
             MDCard("Power") {
                 MDSwitchRow("Keep my Mac awake while an automation is running", isOn: $settings.keepAwake)
                 MDSwitchRow("Always stay awake on power, even with the lid closed", isOn: $settings.stayAwakeOnPower)
-                MDNote("Both apply only while the Mac is plugged in and LoopX is open; on battery, or once you quit LoopX, it sleeps as usual. The screen can still turn off. Staying awake keeps the Mac reachable over SSH, which also needs Remote Login under System Settings > General > Sharing.")
+                MDNote("Both apply only while the Mac is plugged in and LoopX is open; on battery, or once you quit LoopX, it sleeps as usual. If the Mac gets too hot, LoopX lets it sleep until it has cooled down, even if that interrupts a run. The screen can still turn off. Staying awake keeps the Mac reachable over SSH, which also needs Remote Login under System Settings > General > Sharing.")
             }
             MDCard("Notifications") {
                 MDSwitchRow("Notify when a task starts, completes or fails", isOn: $settings.notifyTasks)

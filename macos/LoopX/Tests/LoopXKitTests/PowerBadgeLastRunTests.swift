@@ -3,38 +3,9 @@ import Testing
 @testable import LoopXKit
 
 @Suite struct SchedulerPolicyTests {
-    func power(battery: Bool = false, pct: Int? = nil, low: Bool = false) -> PowerState {
-        PowerState(onBattery: battery, batteryPercent: pct, lowPowerMode: low)
-    }
-
-    @Test func pollsOnACPowerEvenWithAnEmptyBattery() {
-        #expect(SchedulerPolicy.shouldPoll(power: power(battery: false, pct: 3), enabled: true))
-    }
-
-    @Test func pollsOnBatteryWithEnoughCharge() {
-        #expect(SchedulerPolicy.shouldPoll(power: power(battery: true, pct: 20), enabled: true))
-        #expect(SchedulerPolicy.shouldPoll(power: power(battery: true, pct: 80), enabled: true))
-    }
-
-    @Test func skipsOnBatteryBelowTheThreshold() {
-        #expect(!SchedulerPolicy.shouldPoll(power: power(battery: true, pct: 19), enabled: true))
-        #expect(SchedulerPolicy.lowBatteryPercent == 20)
-    }
-
-    @Test func skipsInLowPowerModeWhateverTheSource() {
-        #expect(!SchedulerPolicy.shouldPoll(power: power(battery: false, pct: 100, low: true), enabled: true))
-    }
-
-    @Test func aMacWithoutABatteryAlwaysPolls() {
-        #expect(SchedulerPolicy.shouldPoll(power: power(), enabled: true))
-    }
-
-    @Test func anUnreadableChargeOnBatteryPolls() {
-        #expect(SchedulerPolicy.shouldPoll(power: power(battery: true, pct: nil), enabled: true))
-    }
-
-    @Test func turnedOffNeverSkips() {
-        #expect(SchedulerPolicy.shouldPoll(power: power(battery: true, pct: 2, low: true), enabled: false))
+    @Test func theSchedulerIsToldAboutTheSwitch() {
+        #expect(SchedulerPolicy.environment(["A": "b"], skipLowPower: true) == ["A": "b", "LOOPX_SKIP_LOW_POWER": "1"])
+        #expect(SchedulerPolicy.environment([:], skipLowPower: false) == ["LOOPX_SKIP_LOW_POWER": "0"])
     }
 
     @Test func settingDefaultsOnAndPersists() {
@@ -111,14 +82,5 @@ import Testing
         let lines = LastRuns.lines(in: Snapshot(loops: loops), now: now)
         #expect(lines.count == 4)
         #expect(lines.first == "l5: last ran 1h ago")
-    }
-}
-
-@Suite struct SystemPowerTests {
-    /// The OS binding itself: whatever machine runs this, a reported charge is a real percentage.
-    @Test func currentReadsAPlausibleState() {
-        let p = PowerState.current()
-        if let pct = p.batteryPercent { #expect((0...100).contains(pct)) }
-        if !p.onBattery { #expect(p.batteryPercent == nil || p.batteryPercent! >= 0) }
     }
 }

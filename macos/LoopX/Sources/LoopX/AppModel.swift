@@ -67,7 +67,10 @@ final class AppModel: ObservableObject {
     func start() {
         guard streamTask == nil else { return }
         ticker = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.recompute() }   // lets old alerts age out
+            Task { @MainActor in
+                self?.recompute()          // lets old alerts age out
+                self?.refreshKeepAwake()   // ends the cool-down after a hot spell
+            }
         }
         streamTask = Task { [weak self] in
             guard let self else { return }

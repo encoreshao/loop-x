@@ -28,8 +28,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         status = StatusItemController(model: model)
         reminderPanel = ReminderPanelController(model: model)
         settingsModel = SettingsModel(store: settings, login: LaunchAtLogin(service: SMAppServiceAdapter(.mainApp)))
-        scheduler = SchedulerRunner(binary: model.backendConfig.loopxBinary, shouldPoll: {
-            SchedulerPolicy.shouldPoll(power: .current(), enabled: settings.pauseSchedulerOnLowPower)
+        scheduler = SchedulerRunner(binary: model.backendConfig.loopxBinary, skipLowPower: {
+            settings.pauseSchedulerOnLowPower
         })
         super.init()
         settingsModel.cli = model.backendConfig.loopxBinary.map { CLIInstaller(binary: $0.path) }
@@ -84,6 +84,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.hotkey.register(self.settingsModel.hotkey)
             self.scheduler.setEnabled(self.settingsModel.runScheduler)
             self.model.refreshKeepAwake()
+        }
+        NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.model.refreshKeepAwake() }
         }
         hotkey.onPress = { [weak self] in self?.notch.toggleHidden() }
     }

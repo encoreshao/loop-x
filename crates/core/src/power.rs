@@ -320,6 +320,13 @@ mod tests {
         assert_eq!(parse_pmset("", ""), Power::default());
     }
 
+    /// The OS binding itself: whatever machine runs this, a charge is a real percentage.
+    #[test]
+    fn the_current_reading_is_plausible() {
+        assert!(current().percent.is_none_or(|n| n <= 100));
+        assert_eq!(current().hot, is_hot());
+    }
+
     use crate::run_control::process_alive;
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};

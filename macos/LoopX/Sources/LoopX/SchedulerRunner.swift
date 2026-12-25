@@ -7,16 +7,16 @@ import LoopXKit
 final class SchedulerRunner {
     private let binary: URL?
     private let environment: [String: String]
-    private lazy var poller = SchedulerPoller(poll: { [binary, environment, shouldPoll] in
-        guard let binary, shouldPoll() else { return }
-        await Self.runOnce(binary, environment)
+    private lazy var poller = SchedulerPoller(poll: { [binary, environment, skipLowPower] in
+        guard let binary else { return }
+        await Self.runOnce(binary, SchedulerPolicy.environment(environment, skipLowPower: skipLowPower()))
     })
-    private let shouldPoll: @Sendable () -> Bool
+    private let skipLowPower: @Sendable () -> Bool
 
-    /// `shouldPoll` is asked before every poll, so a battery or Low Power Mode change takes effect on the next one.
+    /// `skipLowPower` is the "Skip on low battery" switch, read before every poll.
     init(binary: URL?, environment: [String: String] = ProcessInfo.processInfo.environment,
-         shouldPoll: @escaping @Sendable () -> Bool = { true }) {
-        self.binary = binary; self.environment = environment; self.shouldPoll = shouldPoll
+         skipLowPower: @escaping @Sendable () -> Bool = { true }) {
+        self.binary = binary; self.environment = environment; self.skipLowPower = skipLowPower
     }
 
     func setEnabled(_ on: Bool) { on ? poller.start() : poller.stop() }
