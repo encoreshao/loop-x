@@ -12,6 +12,7 @@ pub fn register(r: &mut Registry) {
             r.get(Box::leak(path.clone().into_boxed_str()), redirect);
         }
     }
+    r.get("/memory", super::memory::moved);
     r.get("/learnings", learnings);
     r.get("/favicon.ico", favicon);
     r.get("/brand/*rest", brand_image);
@@ -31,7 +32,7 @@ fn redirect(ctx: &UiCtx) -> UiResponse {
 }
 
 fn learnings(_: &UiCtx) -> UiResponse {
-    UiResponse::redirect(301, "/insights?view=memory")
+    UiResponse::redirect(301, "/projects")
 }
 
 fn favicon(_: &UiCtx) -> UiResponse {
@@ -81,7 +82,7 @@ mod tests {
             Some("/loops/issue-loop?view=tasks")
         );
         assert_eq!(go("/logs?x=1").header("Location"), Some("/runs?view=logs&x=1"));
-        assert_eq!(go("/learnings?x=1").header("Location"), Some("/insights?view=memory"));
+        assert_eq!(go("/learnings?x=1").header("Location"), Some("/projects"));
         assert_eq!(go("/learnings").status, 301);
         assert_eq!(go("/favicon.ico").content_type(), Some("image/x-icon"));
     }

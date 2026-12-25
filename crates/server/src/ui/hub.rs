@@ -96,7 +96,6 @@ pub fn hubs() -> Vec<Hub> {
                 v("analytics", "Analytics"),
                 v("cost", "Cost"),
                 v("budget", "Budget"),
-                v("memory", "Memory"),
             ],
         ),
         hub(
@@ -151,7 +150,7 @@ pub fn builtin_loop_page(name: &str) -> Option<Hub> {
                 v("tasks", "Assigned").refreshing().lazy(),
                 v("todos", "Todos"),
                 v("worktrees", "Worktrees"),
-                v("projects", "Projects"),
+                v("setup", "Setup"),
             ],
         ),
         "topic-loop" => hub(

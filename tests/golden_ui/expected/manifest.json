@@ -427,22 +427,22 @@
     "en": {
      "status": 301,
      "content_type": "",
-     "location": "/insights?view=memory"
+     "location": "/projects"
     },
     "ja": {
      "status": 301,
      "content_type": "",
-     "location": "/insights?view=memory"
+     "location": "/projects"
     },
     "zh": {
      "status": 301,
      "content_type": "",
-     "location": "/insights?view=memory"
+     "location": "/projects"
     },
     "fr": {
      "status": 301,
      "content_type": "",
-     "location": "/insights?view=memory"
+     "location": "/projects"
     }
    }
   },
@@ -708,33 +708,33 @@
    }
   },
   {
-   "id": "ins-memory-empty",
-   "path": "/insights?view=memory",
+   "id": "projects-empty",
+   "path": "/projects",
    "overlay": null,
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-empty.html"
+     "file": "en/projects-empty.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-empty.html"
+     "file": "ja/projects-empty.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-empty.html"
+     "file": "zh/projects-empty.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-empty.html"
+     "file": "fr/projects-empty.html"
     }
    }
   },
@@ -770,33 +770,33 @@
    }
   },
   {
-   "id": "ins-memory-noprojects",
-   "path": "/insights?view=memory",
+   "id": "projects-noprojects",
+   "path": "/projects",
    "overlay": "insights-noprojects",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-noprojects.html"
+     "file": "en/projects-noprojects.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-noprojects.html"
+     "file": "ja/projects-noprojects.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-noprojects.html"
+     "file": "zh/projects-noprojects.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-noprojects.html"
+     "file": "fr/projects-noprojects.html"
     }
    }
   },
@@ -1142,374 +1142,529 @@
    }
   },
   {
-   "id": "ins-memory-full",
-   "path": "/insights?view=memory",
+   "id": "projects-full",
+   "path": "/projects",
    "overlay": "insights-full",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-full.html"
+     "file": "en/projects-full.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-full.html"
+     "file": "ja/projects-full.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-full.html"
+     "file": "zh/projects-full.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-full.html"
+     "file": "fr/projects-full.html"
     }
    }
   },
   {
-   "id": "ins-memory-graph",
-   "path": "/insights?view=memory&graph=1",
+   "id": "projects-graph",
+   "path": "/projects?view=graph",
    "overlay": null,
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-graph.html"
+     "file": "en/projects-graph.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-graph.html"
+     "file": "ja/projects-graph.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-graph.html"
+     "file": "zh/projects-graph.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-graph.html"
+     "file": "fr/projects-graph.html"
     }
    }
   },
   {
-   "id": "ins-memory-unknown",
-   "path": "/insights?view=memory&project=nope",
+   "id": "projects-unknown",
+   "path": "/projects?project=nope",
    "overlay": null,
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-unknown.html"
+     "file": "en/projects-unknown.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-unknown.html"
+     "file": "ja/projects-unknown.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-unknown.html"
+     "file": "zh/projects-unknown.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-unknown.html"
+     "file": "fr/projects-unknown.html"
     }
    }
   },
   {
-   "id": "ins-memory-lessons",
-   "path": "/insights?view=memory&project=proj&page=lessons",
+   "id": "projects-add",
+   "path": "/projects?view=add",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/projects-add.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/projects-add.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/projects-add.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/projects-add.html"
+    }
+   }
+  },
+  {
+   "id": "projects-add-github",
+   "path": "/projects?view=add&source=github",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/projects-add-github.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/projects-add-github.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/projects-add-github.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/projects-add-github.html"
+    }
+   }
+  },
+  {
+   "id": "projects-overview",
+   "path": "/projects?project=proj",
+   "overlay": "memory-profile",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/projects-overview.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/projects-overview.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/projects-overview.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/projects-overview.html"
+    }
+   }
+  },
+  {
+   "id": "projects-overview-quiet",
+   "path": "/projects?project=proj",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/projects-overview-quiet.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/projects-overview-quiet.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/projects-overview-quiet.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/projects-overview-quiet.html"
+    }
+   }
+  },
+  {
+   "id": "projects-settings",
+   "path": "/projects?project=proj&view=settings",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/projects-settings.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/projects-settings.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/projects-settings.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/projects-settings.html"
+    }
+   }
+  },
+  {
+   "id": "projects-lessons",
+   "path": "/projects?project=proj&view=memory&page=lessons",
    "overlay": "insights-full",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-lessons.html"
+     "file": "en/projects-lessons.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-lessons.html"
+     "file": "ja/projects-lessons.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-lessons.html"
+     "file": "zh/projects-lessons.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-lessons.html"
+     "file": "fr/projects-lessons.html"
     }
    }
   },
   {
-   "id": "ins-memory-profile",
-   "path": "/insights?view=memory",
+   "id": "projects-profile",
+   "path": "/projects",
    "overlay": "memory-profile",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-profile.html"
+     "file": "en/projects-profile.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-profile.html"
+     "file": "ja/projects-profile.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-profile.html"
+     "file": "zh/projects-profile.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-profile.html"
+     "file": "fr/projects-profile.html"
     }
    }
   },
   {
-   "id": "ins-memory-profile-project",
-   "path": "/insights?view=memory&project=proj",
+   "id": "projects-profile-project",
+   "path": "/projects?project=proj&view=memory",
    "overlay": "memory-profile",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-profile-project.html"
+     "file": "en/projects-profile-project.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-profile-project.html"
+     "file": "ja/projects-profile-project.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-profile-project.html"
+     "file": "zh/projects-profile-project.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-profile-project.html"
+     "file": "fr/projects-profile-project.html"
     }
    }
   },
   {
-   "id": "ins-memory-profile-draft",
-   "path": "/insights?view=memory&project=other",
+   "id": "projects-profile-draft",
+   "path": "/projects?project=other&view=memory",
    "overlay": "memory-profile",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-profile-draft.html"
+     "file": "en/projects-profile-draft.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-profile-draft.html"
+     "file": "ja/projects-profile-draft.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-profile-draft.html"
+     "file": "zh/projects-profile-draft.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-profile-draft.html"
+     "file": "fr/projects-profile-draft.html"
     }
    }
   },
   {
-   "id": "ins-memory-profile-none",
-   "path": "/insights?view=memory&project=fresh-start",
+   "id": "projects-profile-none",
+   "path": "/projects?project=fresh-start&view=memory",
    "overlay": "memory-profile",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-profile-none.html"
+     "file": "en/projects-profile-none.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-profile-none.html"
+     "file": "ja/projects-profile-none.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-profile-none.html"
+     "file": "zh/projects-profile-none.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-profile-none.html"
+     "file": "fr/projects-profile-none.html"
     }
    }
   },
   {
-   "id": "ins-memory-profile-features",
-   "path": "/insights?view=memory&project=proj&page=features",
+   "id": "projects-profile-features",
+   "path": "/projects?project=proj&view=memory&page=features",
    "overlay": "memory-profile",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-profile-features.html"
+     "file": "en/projects-profile-features.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-profile-features.html"
+     "file": "ja/projects-profile-features.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-profile-features.html"
+     "file": "zh/projects-profile-features.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-profile-features.html"
+     "file": "fr/projects-profile-features.html"
     }
    }
   },
   {
-   "id": "ins-memory-profile-stack",
-   "path": "/insights?view=memory&project=proj&page=stack",
+   "id": "projects-profile-stack",
+   "path": "/projects?project=proj&view=memory&page=stack",
    "overlay": "memory-profile",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-profile-stack.html"
+     "file": "en/projects-profile-stack.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-profile-stack.html"
+     "file": "ja/projects-profile-stack.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-profile-stack.html"
+     "file": "zh/projects-profile-stack.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-profile-stack.html"
+     "file": "fr/projects-profile-stack.html"
     }
    }
   },
   {
-   "id": "ins-memory-profile-proposals",
-   "path": "/insights?view=memory&project=proj&page=proposals",
+   "id": "projects-profile-proposals",
+   "path": "/projects?project=proj&view=memory&page=proposals",
    "overlay": "memory-profile",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-profile-proposals.html"
+     "file": "en/projects-profile-proposals.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-profile-proposals.html"
+     "file": "ja/projects-profile-proposals.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-profile-proposals.html"
+     "file": "zh/projects-profile-proposals.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-profile-proposals.html"
+     "file": "fr/projects-profile-proposals.html"
     }
    }
   },
   {
-   "id": "ins-memory-profile-graph",
-   "path": "/insights?view=memory&graph=1",
+   "id": "projects-graph-full",
+   "path": "/projects?view=graph",
    "overlay": "memory-profile",
    "results": {
     "en": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "en/ins-memory-profile-graph.html"
+     "file": "en/projects-graph-full.html"
     },
     "ja": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "ja/ins-memory-profile-graph.html"
+     "file": "ja/projects-graph-full.html"
     },
     "zh": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "zh/ins-memory-profile-graph.html"
+     "file": "zh/projects-graph-full.html"
     },
     "fr": {
      "status": 200,
      "content_type": "text/html; charset=utf-8",
      "location": null,
-     "file": "fr/ins-memory-profile-graph.html"
+     "file": "fr/projects-graph-full.html"
     }
    }
   },

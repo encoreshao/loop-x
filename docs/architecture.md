@@ -76,7 +76,7 @@ metrics/cost/learning.
 - **Readers** — `health.rs` (its retry-rate and cost-efficiency components)
   and `budget.rs`/`loop_serialize`'s `summarize_*` (Runs → Automation Runs,
   Insights → Budget, Harness → Audit) read through the ledger. `metrics.rs`,
-  `cost.rs`, `learning.rs` and `risk.rs` (Insights Analytics/Cost/Memory, and
+  `cost.rs`, `learning.rs` and `risk.rs` (Insights Analytics/Cost, and
   Health's other five components) read the event log directly with
   `events.iter_events`, not through `iter_runs`. `LOOP_EVENTS_DIR` overrides
   the events directory (`events.default_events_dir()`), e.g. for tests and

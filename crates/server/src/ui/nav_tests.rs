@@ -41,7 +41,7 @@ fn between<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
     &html[start..start + end]
 }
 
-/// The four views and Settings.
+/// The five views and Settings.
 fn views(html: &str) -> String {
     let side = between(html, "<aside class=\"sidebar\">", "</aside>");
     format!(
@@ -94,6 +94,8 @@ fn every_page_has_the_same_views_and_marks_its_own() {
         ("/?view=activity", "/?view=overview"),
         ("/needs-you", "/?view=overview"),
         ("/tasks", "/tasks"),
+        ("/projects", "/projects"),
+        ("/projects?project=web%3Cb%3E&view=memory", "/projects"),
         ("/loops", "/loops"),
         ("/loops/issue-loop", "/loops"),
         ("/loops/rss-watch-loop", "/loops"),
@@ -112,6 +114,7 @@ fn every_page_has_the_same_views_and_marks_its_own() {
             [
                 "/?view=overview",
                 "/tasks",
+                "/projects",
                 "/loops",
                 "/insights",
                 "/settings"
@@ -170,7 +173,6 @@ fn the_list_follows_the_view_and_marks_the_open_item() {
             "/insights?view=analytics",
             "/insights?view=cost",
             "/insights?view=budget",
-            "/insights?view=memory",
             "/harness",
             "/terminal"
         ]
@@ -219,6 +221,7 @@ fn the_collapsed_sidebar_can_fetch_the_list_of_any_view() {
     for (view, page) in [
         ("/?view=overview", "/?view=overview"),
         ("/tasks", "/tasks"),
+        ("/projects", "/projects"),
         ("/loops", "/loops"),
         ("/insights", "/insights"),
         ("/settings", "/settings"),
@@ -531,4 +534,124 @@ fn projects_go_by_newest_activity_and_what_needs_you_leads_each() {
         true,
     );
     assert_eq!(html.matches("nav-project").count(), 5, "{html}");
+}
+
+#[test]
+fn the_projects_list_names_every_project_and_marks_what_waits() {
+    let (_d, state) = sandbox();
+    let config = json!({"projects": {"web<b>": {"project_id": "9"}, "Api": {"project_id": "8"}},
+        "untracked": {"quiet": {"project_id": "7"}}});
+    std::fs::write(state.home_dir.join("projects.json"), config.to_string()).unwrap();
+    std::fs::create_dir_all(state.home_dir.join("memory/old")).unwrap();
+    std::fs::write(state.home_dir.join("memory/old/SETUP.md"), "x").unwrap();
+    let html = get(&state, "/projects");
+    let side = list(&html);
+    assert_eq!(
+        hrefs(side),
+        [
+            "/projects",
+            "/projects?project=Api",
+            "/projects?project=quiet",
+            "/projects?project=web%3Cb%3E",
+            "/projects?project=old",
+            "/projects?view=add"
+        ]
+    );
+    let (rows, rest) = side.split_once("Not configured").unwrap();
+    assert!(rows.contains("quiet") && rest.contains(">old<"), "{side}");
+    assert!(side.contains("web&lt;b&gt;") && !side.contains("web<b>"));
+    assert_eq!(current(side), ["/projects"]);
+    let open = |path: &str| current(list(&get(&state, path))).join(" ");
+    assert_eq!(
+        open("/projects?project=quiet&view=settings"),
+        "/projects?project=quiet"
+    );
+    assert_eq!(open("/projects?project=nope"), "/projects");
+    assert_eq!(open("/projects?view=add"), "/projects?view=add");
+    assert!(!side.contains("nav-dot"), "nothing waits");
+
+    let dot = |html: &str, href: &str| {
+        between(html, &format!("href='{href}'"), "</a>").contains("nav-dot")
+    };
+    let raise = |kind: &str, alias: &str| {
+        let new = loopx_core::approvals::NewApproval {
+            kind: kind.into(),
+            project: alias.into(),
+            title: "t".into(),
+            timeout_seconds: 10 * 365 * 24 * 3600,
+            ..Default::default()
+        };
+        loopx_core::approvals::create(
+            &state.repo_root.join("outputs/approvals"),
+            &new,
+            state.now(),
+        )
+        .unwrap();
+    };
+    raise("deploy", "quiet");
+    assert!(
+        !dot(&views(&get(&state, "/settings")), "/projects"),
+        "another kind of approval is not memory"
+    );
+    for (kind, alias) in [
+        (loopx_core::profile_sync::KIND, "Api"),
+        (loopx_core::guide_proposal::KIND, "web<b>"),
+    ] {
+        raise(kind, alias);
+        assert!(
+            dot(&views(&get(&state, "/settings")), "/projects"),
+            "seen from every view"
+        );
+        let side = get(&state, "/projects");
+        assert!(
+            dot(list(&side), &super::pages::projects::href(alias, "")),
+            "{alias}"
+        );
+    }
+}
+
+#[test]
+fn a_waiting_task_marks_its_project_and_not_the_projects_link() {
+    let (_d, state) = sandbox();
+    let r: loopx_core::orchestrate::record::Record = serde_json::from_value(json!({
+        "id": "20261225-110000-abcd", "task": "Export", "project": "web<b>", "repo_path": "/r",
+        "default_branch": "main", "cli": "claude", "phase": "awaiting_approval", "pid": null,
+        "integration_branch": "o/x", "plan": [{"id": "s1", "title": "a", "prompt": "p", "done_when": "d"}],
+        "subtasks": {}, "created_at": state.now().to_rfc3339(), "updated_at": state.now().to_rfc3339(),
+    }))
+    .unwrap();
+    loopx_core::orchestrate::record::create(
+        &loopx_core::orchestrate::record::runs_dir(&state.home_dir),
+        &r,
+    )
+    .unwrap();
+    let html = get(&state, "/projects");
+    let has_dot = |html: &str, href: &str| {
+        between(html, &format!("href='{href}'"), "</a>").contains("nav-dot")
+    };
+    assert!(has_dot(&views(&html), "/tasks"));
+    assert!(!has_dot(&views(&html), "/projects"));
+    assert!(
+        has_dot(list(&html), "/projects?project=web%3Cb%3E"),
+        "{}",
+        list(&html)
+    );
+}
+
+#[test]
+fn search_finds_projects_by_its_old_name_memory() {
+    let (_d, state) = sandbox();
+    let html = get(&state, "/settings");
+    let items: Vec<&str> = html
+        .split("<a class='search-item'")
+        .skip(1)
+        .map(|a| a.split("</a>").next().unwrap())
+        .collect();
+    let memory: Vec<&&str> = items
+        .iter()
+        .filter(|i| i.contains("data-terms='memory"))
+        .collect();
+    assert_eq!(memory.len(), 1, "{memory:?}");
+    assert!(memory[0].contains("href='/projects'"), "{}", memory[0]);
+    assert!(!html.contains("/insights?view=memory"));
 }

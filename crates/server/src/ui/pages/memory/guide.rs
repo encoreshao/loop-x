@@ -343,7 +343,7 @@ fn empty_state(ctx: &UiCtx, p: &Project) -> String {
             format!(
                 "<p class='mem-muted'>{}</p>",
                 escape(&ctx.t(
-                    "Set this project's local checkout on the Projects page to build its guide."
+                    "Set this project's local checkout in its Settings to build its guide."
                 ))
             )
         } else if guide_running(ctx, &p.alias) {

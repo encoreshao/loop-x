@@ -928,7 +928,7 @@ mod tests {
         assert!(pill["icon"].as_str().unwrap().contains("md-spinner"), "{pill}");
         let html = work_list(&st, "en");
         assert!(!html.contains("Nothing in progress"), "{html}");
-        assert!(html.contains("href='/insights?view=memory&amp;project=web'"), "{html}");
+        assert!(html.contains("href='/projects?project=web&amp;view=memory'"), "{html}");
         assert!(html.contains("Profile \u{b7} web") && html.contains("Profile build"), "{html}");
         assert!(html.contains("Asking the AI \u{b7} step 3 of 5"), "{html}");
         assert!(html.contains("class='queue-progress'") && html.contains("aria-valuenow='3' aria-valuemax='5'"), "{html}");

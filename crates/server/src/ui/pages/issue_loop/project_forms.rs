@@ -38,17 +38,28 @@ impl ProjectInfo {
     }
 }
 
-/// Every configured project, by name, each once.
+/// Every configured project's name, each once, without case mattering to the order.
+pub(in crate::ui::pages) fn names(state: &crate::ui::state::UiState) -> Vec<String> {
+    names_in(&read_json_or_empty(&gitlab_path(state)), &read_json_or_empty(&state.home_dir.join("projects.json")))
+}
+
+fn names_in(gitlab: &Value, config: &Value) -> Vec<String> {
+    let all: std::collections::BTreeSet<String> = keys_of(gitlab, "projects")
+        .into_iter()
+        .chain(keys_of(config, "projects"))
+        .chain(keys_of(config, UNTRACKED))
+        .collect();
+    let mut out: Vec<String> = all.into_iter().collect();
+    out.sort_by_key(|a| a.to_lowercase());
+    out
+}
+
+/// Every configured project, in the order of [`names`].
 pub(in crate::ui::pages) fn all(ctx: &UiCtx) -> Vec<ProjectInfo> {
     let gitlab = read_json_or_empty(&gitlab_config_path(ctx));
     let config = read_json_or_empty(&projects_path(ctx));
     let accounts = connected_accounts(ctx);
-    let names: std::collections::BTreeSet<String> = keys_of(&gitlab, "projects")
-        .into_iter()
-        .chain(keys_of(&config, "projects"))
-        .chain(keys_of(&config, UNTRACKED))
-        .collect();
-    let mut out: Vec<ProjectInfo> = names
+    names_in(&gitlab, &config)
         .into_iter()
         .map(|alias| {
             let of = |v: &Value, section: &str| v.get(section).and_then(|p| p.get(&alias)).cloned();
@@ -88,9 +99,34 @@ pub(in crate::ui::pages) fn all(ctx: &UiCtx) -> Vec<ProjectInfo> {
                 }
             }
         })
-        .collect();
-    out.sort_by_key(|p| p.alias.to_lowercase());
-    out
+        .collect()
+}
+
+/// The config files that exist and are not JSON, by name.
+pub(in crate::ui::pages) fn broken_files(ctx: &UiCtx) -> Vec<String> {
+    [projects_path(ctx), gitlab_config_path(ctx)]
+        .iter()
+        .filter(|p| {
+            std::fs::read_to_string(p)
+                .is_ok_and(|t| !t.trim().is_empty() && serde_json::from_str::<Value>(&t).is_err())
+        })
+        .map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned())
+        .collect()
+}
+
+pub(in crate::ui::pages) fn uses_worktree(p: &ProjectInfo) -> bool {
+    use_worktree(&p.entry)
+}
+
+/// The source the Add project form opens on: GitLab, unless only another one is connected.
+pub(in crate::ui::pages) fn default_source(ctx: &UiCtx) -> Provider {
+    let accounts = connected_accounts(ctx);
+    let gitlab = accounts.iter().any(|a| a.provider == Provider::Gitlab)
+        || !keys_of(&read_json_or_empty(&gitlab_config_path(ctx)), "instances").is_empty();
+    match accounts.first() {
+        Some(a) if !gitlab => a.provider,
+        _ => Provider::Gitlab,
+    }
 }
 
 // ------------------------------------------------------------------ what a POST does

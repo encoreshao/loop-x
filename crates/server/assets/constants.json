@@ -255,6 +255,12 @@
     "<svg class='icon' aria-hidden='true'><use href='#i-task_alt'/></svg>"
    ],
    [
+    "projects",
+    "/projects",
+    "Projects",
+    "<svg class='icon' aria-hidden='true'><use href='#i-folder'/></svg>"
+   ],
+   [
     "loops",
     "/loops",
     "Automations",
@@ -314,7 +320,7 @@
    "history": "runs",
    "logs": "runs",
    "analytics": "insights",
-   "memory": "insights",
+   "memory": "projects",
    "cost": "insights",
    "budget": "insights",
    "audit": "harness",
@@ -753,7 +759,7 @@
    "CRITICAL"
   ],
   "_CONNECTOR_OWNER_PAGES": {
-   "gitlab-config": "/loops/issue-loop?view=projects",
+   "gitlab-config": "/loops/issue-loop?view=setup",
    "slack-config": "/settings?tab=notifications",
    "inboxes": "/loops/inbox-triage-loop?view=setup"
   },
@@ -878,7 +884,6 @@
    "/analytics": "/insights",
    "/cost": "/insights?view=cost",
    "/budget": "/insights?view=budget",
-   "/memory": "/insights?view=memory",
    "/audit": "/harness",
    "/settings/general": "/settings",
    "/daemons": "/settings?view=daemons",

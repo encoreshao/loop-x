@@ -44,6 +44,9 @@ public enum DashboardMenu {
         Section(title: "Tasks", entries: [
             Entry("All Tasks", "/tasks", Shortcut("t", [.command])),
         ]),
+        Section(title: "Projects", entries: [
+            Entry("All Projects", "/projects", Shortcut("7", [.command, .option])),
+        ]),
         Section(title: "Automations", entries: [
             Entry("All Automations", "/loops", Shortcut("1", [.command])),
             Entry("Issues", "/loops/issue-loop", Shortcut("2", [.command])),
@@ -64,7 +67,6 @@ public enum DashboardMenu {
             Entry("Analytics", "/insights", Shortcut("4", [.command, .option])),
             Entry("Cost", "/insights?view=cost", Shortcut("5", [.command, .option])),
             Entry("Budget", "/insights?view=budget", Shortcut("6", [.command, .option])),
-            Entry("Memory", "/insights?view=memory", Shortcut("7", [.command, .option])),
             Entry("Harness", "/harness", Shortcut("8", [.command, .option])),
             Entry("Terminal", "/terminal", Shortcut("9", [.command, .option])),
         ]),

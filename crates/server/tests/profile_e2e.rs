@@ -270,13 +270,13 @@ fn profile_lifecycle_end_to_end() {
     assert!(!graph.edges.iter().any(|e| e.evidence.contains(SECRET)));
 
     // The pages before any drift: nothing stale, no proposals.
-    let stack_url = "/insights?view=memory&project=web&page=stack";
+    let stack_url = "/projects?project=web&view=memory&page=stack";
     let before_stack = get(&state, stack_url);
     assert!(
         !before_stack.contains("class='mem-stale'"),
         "stale before any change"
     );
-    assert!(!get(&state, "/insights?view=memory").contains("pending proposal"));
+    assert!(!get(&state, "/projects?project=web").contains("memory proposal"));
 
     // (e) a person edits Conventions by hand.
     pp::update_locked("web", Some(&root), |p| {
@@ -368,9 +368,9 @@ fn profile_lifecycle_end_to_end() {
         (conv.origin, conv.body.as_str()),
         (Origin::Human, "Always squash merge.")
     );
-    let proj = get(&state, "/insights?view=memory&project=web");
+    let proj = get(&state, "/projects?project=web&view=memory");
     assert!(!proj.contains(SECRET));
-    let gpage = get(&state, "/insights?view=memory&graph=1");
+    let gpage = get(&state, "/projects?view=graph");
     assert!(!gpage.contains(SECRET));
     assert!(gpage.contains("class='mg-svg"), "{gpage}");
     assert!(
@@ -389,8 +389,8 @@ fn profile_lifecycle_end_to_end() {
         Freshness::Fresh
     );
     assert!(!get(&state, stack_url).contains("class='mem-stale'"));
-    assert!(!get(&state, "/insights?view=memory").contains("1 pending proposal"));
-    assert!(!get(&state, "/insights?view=memory&project=web&page=stack").contains(SECRET));
+    assert!(!get(&state, "/projects?project=web").contains("memory proposal"));
+    assert!(!get(&state, "/projects?project=web&view=memory&page=stack").contains(SECRET));
 
     // (h) the weekly tick, default settings (on), an injected clock.
     let activity = base.join("outputs").join("agent-activity.json");
@@ -521,7 +521,7 @@ fn profile_lifecycle_end_to_end() {
         "Rails with puma and sidekiq",
         "applied without review"
     );
-    assert!(!get(&state, "/insights?view=memory").contains(SECRET));
+    assert!(!get(&state, "/projects").contains(SECRET));
 }
 
 fn section_fresh(p: &Profile, dir: &Path, head: Option<&str>) -> Freshness {

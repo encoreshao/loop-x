@@ -93,7 +93,7 @@ fn gitlab_status(ctx: &UiCtx, csrf: &str) -> LoopStatus {
                 "/run-now",
                 csrf,
                 Some(&ctx.t(
-                    "No projects configured yet - <a href='/loops/issue-loop?view=projects'>add one on the GitLab page</a>.",
+                    "No projects configured yet - <a href='/projects?view=add'>add one</a>.",
                 )),
             ),
             String::new(),

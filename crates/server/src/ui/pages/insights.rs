@@ -73,13 +73,15 @@ fn query_days(ctx: &UiCtx) -> i64 {
 fn insights(ctx: &UiCtx) -> UiResponse {
     let hub = hub_by_key("insights").expect("insights hub");
     let view = query_view(ctx);
+    if view.as_deref() == Some("memory") {
+        return super::memory::moved(ctx);
+    }
     let key = crate::ui::hub::resolve_view(&hub, view.as_deref())
         .key
         .clone();
     let body = match key.as_str() {
         "cost" => cost_body(ctx),
         "budget" => budget_body(ctx),
-        "memory" => super::memory::render(ctx),
         _ => analytics_body(ctx),
     };
     UiResponse::html(render_hub_page(

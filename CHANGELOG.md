@@ -14,16 +14,23 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Added
 
 - Tasks page: every issue, orchestration and Fix now job in one list, grouped by project, with the step it is on and what needs you first. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. While you are in Tasks, the sidebar lists each project's tasks with the step they are on.
+- Projects in the sidebar: every project in one list, quiet and untracked ones included. Open one for what needs you, its tasks, its memory and its settings. Old links to Memory and to project settings lead there.
+- Refresh memory, on each project: updates only the parts whose sources changed, and an approved profile stays approved. The full rebuild is now "Rebuild profile" on the project's Memory tab.
 
 ### Changed
 
-- The sidebar changes with what you are doing: Home, Tasks, Automations, Insights and Settings are always one click away, and the list below them shows what belongs to the one you are in. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you. The Mac app's menus follow the same grouping.
+- The sidebar changes with what you are doing: Home, Tasks, Projects, Automations, Insights and Settings are always one click away, and the list below them shows what belongs to the one you are in. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you. The Mac app's menus follow the same grouping.
 - With the sidebar collapsed, or in a narrow window, point at a view's icon to see its name and its list beside it. Right Arrow goes into the list, Escape comes back, and on a touch screen the first tap opens it.
 - Home no longer repeats Overview and Activity as tabs, and Creator is no longer listed under Automations in the sidebar; it is in search and in the Mac app's Creator menu.
 - Chat history opens inside the main view instead of covering the whole window.
 - Dashboard is now called Home, the Tasks tab on Issues is now Assigned, and Connectors is under Settings.
 - The progress pill in the top bar shows only when something is running, waiting or has failed.
 - The Agents page is now part of Tasks: running and waiting automations are listed there, and `/queue` leads to it.
+- Turning a project's Tracked switch off keeps its settings, so turning it on again restores them. Before, they were erased.
+- Deleting a project removes it from LoopX completely, whatever its source. The repository, the folder and its saved memory stay.
+- Memory asks the AI once, not at every sync, about a section it already found up to date.
+- The Issues automation's Projects tab is now Setup: the connections, tokens and worktree folder that projects share. Each project's own settings are on its page under Projects.
+- Mac app: the Projects menu replaces Memory under Insights and keeps its ⌥⌘7 shortcut.
 - Mac app: "Check for Updates…" now comes after "Settings…" in the LoopX menu.
 - LoopX lets the Mac sleep when macOS reports serious heat, even with "Always stay awake on power" on or a run in progress, and keeps it awake again after 5 cooler minutes. This covers the app, automation runs and the Slack listener.
 - Scheduled and event-triggered automations wait while the Mac is seriously hot, in Low Power Mode or on battery below 20%, also when the app is closed. Run now always starts.

@@ -69,15 +69,17 @@ pub fn registered_loops(state: &UiState) -> Vec<Value> {
 enum View {
     Home,
     Tasks,
+    Projects,
     Automations,
     Insights,
     Settings,
 }
 
 impl View {
-    const ALL: [View; 5] = [
+    const ALL: [View; 6] = [
         View::Home,
         View::Tasks,
+        View::Projects,
         View::Automations,
         View::Insights,
         View::Settings,
@@ -88,6 +90,7 @@ impl View {
         Some(match nav_key(page).as_str() {
             "overview" | "needs-you" | "office" => View::Home,
             "tasks" => View::Tasks,
+            "projects" => View::Projects,
             "loops" | "creator" => View::Automations,
             "runs" | "insights" | "harness" | "terminal" => View::Insights,
             "connectors" | "settings" | "update" => View::Settings,
@@ -101,6 +104,7 @@ impl View {
             // A bare `/` opens the Office for those who last used it.
             View::Home => ("/?view=overview", "Home", "overview"),
             View::Tasks => ("/tasks", "Tasks", "tasks"),
+            View::Projects => ("/projects", "Projects", "projects"),
             View::Automations => ("/loops", "Automations", "loops"),
             View::Insights => ("/insights", "Insights", "insights"),
             View::Settings => ("/settings", "Settings", "settings"),
@@ -162,12 +166,6 @@ const INSIGHTS: &[Item] = &[
         "Budget",
         "/insights?view=budget",
         "account_balance_wallet",
-    ),
-    (
-        "insights:memory",
-        "Memory",
-        "/insights?view=memory",
-        "lightbulb",
     ),
     ("harness", "Harness", "/harness", "fact_check"),
     ("terminal", "Terminal", "/terminal", "terminal"),
@@ -347,6 +345,79 @@ pub fn tasks_marks_html(lang: Lang, active: &ActiveTasks) -> String {
     format!("{}{needs}", count(active.count))
 }
 
+/// Whether a Needs you item is an update to a project's memory that waits for a decision.
+fn is_memory_proposal(item: &Value) -> bool {
+    item["kind"] == "approval"
+        && [
+            loopx_core::profile_sync::KIND,
+            loopx_core::guide_proposal::KIND,
+        ]
+        .iter()
+        .any(|k| item["approval_kind"] == *k)
+}
+
+/// The Projects view's list: every project by name, the quiet ones too. It is on every
+/// page of the view, so it reads names, never a project's memory. `on_page` as above.
+fn projects_list_html(ctx: &UiCtx, needs: &[Value], active: &ActiveTasks, on_page: bool) -> String {
+    let q = ctx.query();
+    let (configured, remembered) = pages::projects::names(ctx.state);
+    let open = q.first("project").filter(|_| on_page);
+    let open = open.filter(|o| configured.iter().chain(&remembered).any(|a| a == o));
+    let adding = on_page && open.is_none() && q.first("view") == Some("add");
+    let jobs = loopx_core::profile_progress::running(&super::profile_jobs::base(ctx));
+    let project = |alias: &String| {
+        let waits = needs
+            .iter()
+            .any(|i| is_memory_proposal(i) && i["project"] == alias.as_str())
+            || active.projects.iter().any(|(a, tasks)| {
+                a.as_ref() == Some(alias) && tasks.iter().any(|t| t.group == Group::NeedsYou)
+            });
+        let mut marks = String::new();
+        if jobs.iter().any(|j| !j.is_sync() && j.alias == *alias) {
+            marks.push_str(&format!(
+                "<span class='md-spinner md-spinner-pill nav-spinner' role='img' aria-label='{}'></span>",
+                pyfmt::escape(&t(ctx.lang, "Working…"))
+            ));
+        }
+        if waits {
+            marks.push_str(&dot(ctx.lang));
+        }
+        row(
+            "",
+            &pages::projects::href(alias, ""),
+            alias,
+            &icons::icon("folder"),
+            open == Some(alias.as_str()),
+            &marks,
+        )
+    };
+    let mut out = row(
+        "",
+        "/projects",
+        &t(ctx.lang, "All projects"),
+        &icons::icon("space_dashboard"),
+        on_page && open.is_none() && !adding,
+        "",
+    );
+    out.extend(configured.iter().map(project));
+    if !remembered.is_empty() {
+        out.push_str(&format!(
+            "<p class='sidebar-group-label'>{}</p>",
+            pyfmt::escape(&t(ctx.lang, "Not configured"))
+        ));
+        out.extend(remembered.iter().map(project));
+    }
+    out.push_str(&row(
+        "",
+        "/projects?view=add",
+        &t(ctx.lang, "Add project"),
+        &icons::icon("add"),
+        adding,
+        "",
+    ));
+    out
+}
+
 /// How an automation stands: at work, waiting for you, or when it runs next.
 fn loop_state(ctx: &UiCtx, l: &sidebar_loops::SidebarLoop, state: &str) -> String {
     if state == "running" {
@@ -439,6 +510,10 @@ pub fn list_html(ctx: &UiCtx, href: &str) -> Option<String> {
     Some(match view {
         View::Home => items_html(ctx, "", HOME, needs().len()),
         View::Tasks => tasks_list_html(ctx, &super::tasks::active(ctx.state, &needs()), false),
+        View::Projects => {
+            let needs = needs();
+            projects_list_html(ctx, &needs, &super::tasks::active(ctx.state, &needs), false)
+        }
         View::Automations => {
             automations_html(ctx, "", &sidebar_loops::for_state(ctx.state, &needs()))
         }
@@ -464,6 +539,8 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
                     tasks_marks_html(lang, &active)
                 )
             }
+            // Waiting tasks already mark Tasks.
+            View::Projects if needs.iter().any(is_memory_proposal) => dot(lang),
             View::Automations if loops.iter().any(|l| l.attention) => dot(lang),
             _ => String::new(),
         };
@@ -476,14 +553,19 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
             &marks,
         )
     };
-    let views: String = [View::Home, View::Tasks, View::Automations, View::Insights]
-        .into_iter()
-        .map(link)
-        .collect();
+    let main = [
+        View::Home,
+        View::Tasks,
+        View::Projects,
+        View::Automations,
+        View::Insights,
+    ];
+    let views: String = main.into_iter().map(link).collect();
     let shown = view.unwrap_or(View::Home);
     let list = match shown {
         View::Home => items_html(ctx, page, HOME, needs.len()),
         View::Tasks => tasks_list_html(ctx, &active, true),
+        View::Projects => projects_list_html(ctx, &needs, &active, true),
         View::Automations => automations_html(ctx, page, &loops),
         View::Insights => items_html(ctx, page, INSIGHTS, 0),
         View::Settings => items_html(ctx, page, SETTINGS, 0),
@@ -555,7 +637,15 @@ mod tests {
             assert!(i18n::has_translation(Lang::Fr, label), "{label}");
             assert!(icons::is_known(icon), "{label}: {icon}");
         }
-        for label in ["All tasks", "No project", "{count} more", "All automations"] {
+        for label in [
+            "All tasks",
+            "No project",
+            "{count} more",
+            "All automations",
+            "All projects",
+            "Not configured",
+            "Add project",
+        ] {
             assert!(i18n::has_translation(Lang::Fr, label), "{label}");
         }
     }

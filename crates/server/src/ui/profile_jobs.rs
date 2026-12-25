@@ -115,14 +115,11 @@ pub fn kind_label(ctx: &UiCtx, job: &JobView) -> String {
     }
 }
 
-/// Where a job links: the project's Memory page, or the Memory overview for a sync.
+/// Where a job links: the project's Memory page, or the list of projects for a sync.
 pub fn href(job: &JobView) -> String {
     if job.is_sync() || job.alias.is_empty() {
-        "/insights?view=memory".to_string()
+        "/projects".to_string()
     } else {
-        format!(
-            "/insights?view=memory&project={}",
-            super::pyfmt::quote(&job.alias, "")
-        )
+        super::pages::memory::project_url(&job.alias, None)
     }
 }

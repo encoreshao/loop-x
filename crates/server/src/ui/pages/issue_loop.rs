@@ -1,5 +1,5 @@
 //! The GitLab loop's page `/loops/issue-loop` (views Live, Tasks, Worktrees,
-//! Projects), its lazily loaded fragments `GET /gitlab/live` and
+//! Setup), its lazily loaded fragments `GET /gitlab/live` and
 //! `GET /settings/fragment`, the issue tracking switch
 //! (`POST /gitlab/issues/<alias>/<iid>/enable|disable`), removing an issue's
 //! branch and worktree (`POST /gitlab/worktrees/<alias>/<iid>/remove`, or
@@ -43,7 +43,9 @@ pub(super) mod project_forms;
 #[path = "issue_loop/project_forms_tests.rs"]
 mod project_forms_tests;
 
-const PROJECTS_URL: &str = "/loops/issue-loop?view=projects";
+/// The view with what the automation and every project share.
+const SETUP_URL: &str = "/loops/issue-loop?view=setup";
+const ADD_PROJECT_URL: &str = "/projects?view=add";
 
 pub fn register(r: &mut Registry) {
     r.get("/loops/issue-loop", page);
@@ -69,7 +71,7 @@ pub fn register(r: &mut Registry) {
         flash_post(c, |c, _| delete_instance(c, c.param("alias")))
     });
     r.post("/settings/gitlab/projects", |c| {
-        flash_post(c, |c, f| add_gitlab_project(c, f))
+        flash_post(c, add_gitlab_project)
     });
     r.post("/settings/gitlab/projects/:alias/delete", |c| {
         flash_post(c, |c, _| project_forms::delete_everywhere(c, c.param("alias")))
@@ -146,8 +148,12 @@ pub fn register(r: &mut Registry) {
 // ---------------------------------------------------------------------------
 // paths and config files
 
+fn gitlab_path(state: &crate::ui::state::UiState) -> PathBuf {
+    state.user_home.join(".gitlab").join("config.json")
+}
+
 fn gitlab_config_path(ctx: &UiCtx) -> PathBuf {
-    ctx.state.user_home.join(".gitlab").join("config.json")
+    gitlab_path(ctx.state)
 }
 
 fn slack_config_path(ctx: &UiCtx) -> PathBuf {
@@ -209,6 +215,9 @@ fn page(ctx: &UiCtx) -> UiResponse {
     let hub = builtin_loop_page("issue-loop").expect("gitlab hub");
     let q = ctx.query();
     let view = q.first("view");
+    if view == Some("projects") {
+        return UiResponse::redirect(301, SETUP_URL);
+    }
     let body = match resolve_view(&hub, view).key.as_str() {
         "live" => live_body(ctx, flash.as_deref(), flash_ok),
         "tasks" => tasks_body(ctx),
@@ -245,10 +254,6 @@ fn tasks_body(ctx: &UiCtx) -> String {
 fn projects_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     let mut scope = Scope::new(ctx.lang);
     scope.var("flash_html", flash_html(flash, flash_ok));
-    // The fragment opens on the tab the page was asked for (a form's redirect).
-    let source = active_source(ctx);
-    let query = if source == ALL_SOURCES { String::new() } else { format!("?source={}", pyfmt::quote(&source, "")) };
-    scope.var("source_query", pyfmt::escape(&query));
     render("issue_projects_body", &scope)
 }
 
@@ -469,7 +474,7 @@ fn status_card(ctx: &UiCtx, status: &Value, activity: &Option<Activity>, csrf: &
             "/run-now",
             csrf,
             Some(&ctx.t(
-                "No projects configured yet - <a href='/loops/issue-loop?view=projects'>add one on the GitLab page</a>.",
+                "No projects configured yet - <a href='/projects?view=add'>add one</a>.",
             )),
         )
     } else {
@@ -722,7 +727,7 @@ fn live_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
             status_badge_markup(ctx.lang, &status),
             empty_state_html(
                 &pyfmt::escape_text(&ctx.t("No projects configured yet, so there's nothing to check for issues or MRs.")),
-                PROJECTS_URL,
+                ADD_PROJECT_URL,
                 &esc_t(ctx, "Set up a project"),
             )
         );
@@ -1616,7 +1621,7 @@ pub fn live_fragment_html(ctx: &UiCtx, live: &[(String, AliasState)]) -> String 
     if live.is_empty() {
         return empty_state_html(
             &pyfmt::escape_text(&ctx.t("No projects configured yet, so there's nothing to check for issues or MRs.")),
-            PROJECTS_URL,
+            ADD_PROJECT_URL,
             &esc_t(ctx, "Set up a project"),
         );
     }
@@ -1837,20 +1842,6 @@ fn table(headers: &[String], rows: &[String]) -> String {
     )
 }
 
-/// The per-project custom instructions the agent follows for that project only.
-fn instructions_form(ctx: &UiCtx, alias: &str, project: &Value, csrf: &str) -> String {
-    format!(
-        "<form method='post' action='/settings/loop-projects/{}/instructions' class='project-instructions' data-ajax-card>{csrf}<textarea name='custom_instructions' aria-label=\"{}\" rows='5' maxlength='{}' placeholder='{}'>{}</textarea><div class='project-instructions-foot'><span class='loop-meta-item'>{}</span><button type='submit' class='btn btn-neutral'>{}</button></div></form>",
-        pyfmt::quote(alias, ""),
-        esc_t(ctx, "Custom instructions"),
-        loopx_core::prompt::MAX_PROJECT_INSTRUCTIONS,
-        esc_t(ctx, "Conventions, style, areas to avoid or extra checks for this project"),
-        pyfmt::escape(&text(project, "custom_instructions")),
-        esc_t(ctx, "Guidance only: they never override the automation's safety rules."),
-        esc_t(ctx, "Save instructions"),
-    )
-}
-
 /// One labelled field of a settings form, `span` of the six columns wide.
 fn proj_field(ctx: &UiCtx, label: &str, span: u8, input: String) -> String {
     format!(
@@ -1867,85 +1858,6 @@ fn checkout_input(ctx: &UiCtx, value: &str) -> String {
         input_text("local_path", value, "/abs/path/to/checkout", ""),
         icon("folder"),
         esc_t(ctx, "Browse")
-    )
-}
-
-/// A GitLab project's one settings form: where it lives (repository, instance, access
-/// bundle) and where the loop works on it (checkout, target branch), on as few lines as fit.
-/// Whether it uses a worktree is the switch on the card, not a field here.
-fn project_settings_form(
-    ctx: &UiCtx,
-    alias: &str,
-    project: &Value,
-    tracked: Option<&Value>,
-    instances: &[String],
-    bundles: &[String],
-    csrf: &str,
-) -> String {
-    let none = ctx.t("(use instance default)");
-    let entry = tracked.unwrap_or(&Value::Null);
-    let setup = format!(
-        "{}<span class='proj-field-hint'>{}</span>",
-        input_text("setup_cmd", &text(entry, "setup_cmd"), "pnpm install --frozen-lockfile", ""),
-        esc_t(ctx, "Runs once in each new worktree. List gitignored files to copy in .worktreeinclude.")
-    );
-    let fields = format!(
-        "{}{}{}{}{}{}",
-        proj_field(ctx, "Repository", 3, input_text("project_id", &text(project, "project_id"), "namespace/project", "")),
-        proj_field(ctx, "Local checkout", 3, checkout_input(ctx, &text(entry, "local_path"))),
-        proj_field(ctx, "Instance", 2, custom_select_plain("instance", instances, Some(&text(project, "instance")), None)),
-        proj_field(ctx, "Bundle", 2, custom_select_plain("bundle", bundles, Some(&text(project, "bundle")), Some(&none))),
-        proj_field(
-            ctx,
-            "Target branch",
-            2,
-            input_text("target_branch", &text(entry, "target_branch"), &esc_t(ctx, "target branch"), "")
-        ),
-        proj_field(ctx, "Worktree setup command", 6, setup),
-    );
-    format!(
-        "<form method='post' action='/settings/loop-projects/{}/settings' class='proj-form' data-ajax-card>{csrf}<div class='proj-fields'>{fields}</div><div class='proj-form-foot'><button type='submit' class='btn btn-neutral'>{}</button></div></form>",
-        pyfmt::quote(alias, ""),
-        esc_t(ctx, "Save")
-    )
-}
-
-/// The same settings form for a project tracked through a connector account (GitHub...):
-/// repository, account, login, checkout and target branch. It posts to the add handler,
-/// which updates an existing alias.
-fn connected_settings_form(
-    ctx: &UiCtx,
-    alias: &str,
-    project: &Value,
-    provider: Provider,
-    accounts: &[(String, String)],
-    csrf: &str,
-) -> String {
-    let host = &project["code_host"];
-    let fields = format!(
-        "{}{}{}{}{}",
-        proj_field(ctx, "Repository", 2, input_text("repo", &text(host, "repo"), repo_placeholder(provider), "")),
-        proj_field(ctx, "Account", 2, super::loops_common::custom_select("account", accounts, Some(&text(host, "account")), None)),
-        proj_field(
-            ctx,
-            "Login",
-            2,
-            input_text("assignee_username", &text(project, "assignee_username"), &esc_t(ctx, "Login there (optional)"), "")
-        ),
-        proj_field(ctx, "Local checkout", 4, checkout_input(ctx, &text(project, "local_path"))),
-        proj_field(
-            ctx,
-            "Target branch",
-            2,
-            input_text("target_branch", &text(project, "target_branch"), &esc_t(ctx, "target branch"), "")
-        ),
-    );
-    // The worktree choice has its own switch on the card; the form keeps whatever it is.
-    let keep_worktree = if use_worktree(project) { "<input type='hidden' name='use_worktree' value='1'>" } else { "" };
-    format!(
-        "<form method='post' action='/settings/loop-projects/connected' class='proj-form' data-ajax-card>{csrf}<input type='hidden' name='alias' value=\"{}\">{keep_worktree}<div class='proj-fields'>{fields}</div><div class='proj-form-foot'><button type='submit' class='btn btn-neutral'>{}</button></div></form>",
-        pyfmt::escape(alias),
-        esc_t(ctx, "Save")
     )
 }
 
@@ -1972,129 +1884,15 @@ fn add_gitlab_project(ctx: &UiCtx, f: &Form) -> (bool, String) {
     track_project(ctx, alias, first("local_path"), first("target_branch"), worktree)
 }
 
-/// An on switch that stops tracking `alias` (removes its projects.json entry).
-fn untrack_switch(ctx: &UiCtx, alias: &str, csrf: &str) -> String {
-    let label = pyfmt::escape(&ctx.tf("Stop tracking {alias}", &[("alias", alias)]));
-    let confirm = pyfmt::escape(&ctx.tf("Stop tracking project {alias}?", &[("alias", alias)]));
-    format!(
-        "<form method='post' action='/settings/loop-projects/{}/delete' class='daemon-action-form'>{csrf}<button type='submit' class='switch is-on' role='switch' aria-checked='true' aria-label='{label}' title='{label}' data-confirm=\"{confirm}\"><span class='switch-thumb'></span></button></form>",
-        pyfmt::quote(alias, "")
-    )
-}
-
-/// The Add project panel under a source's cards: it starts with the checkout and Browse
+/// The Add project form of a source: it starts with the checkout and Browse
 /// (the folder you pick fills in the alias, repository and branch), then the rest.
 fn add_project_panel(ctx: &UiCtx, csrf: &str, action: &str, fields: String) -> String {
     format!(
-        "<form method='post' action='{action}' class='proj-form proj-add'>{csrf}<div class='proj-add-head'><h3>{}</h3><p>{}</p></div><div class='proj-fields'>{fields}</div><div class='proj-form-foot'><button type='submit' class='btn btn-neutral'>{} {}</button></div></form>",
-        esc_t(ctx, "Add project"),
+        "<form method='post' action='{action}' class='proj-form proj-add'>{csrf}<div class='proj-add-head'><p>{}</p></div><div class='proj-fields'>{fields}</div><div class='proj-form-foot'><button type='submit' class='btn btn-primary'>{} {}</button></div></form>",
         esc_t(ctx, "Start with Browse: the folder you pick fills in the alias, repository and branch."),
         icon("add"),
         esc_t(ctx, "Add project")
     )
-}
-
-/// What one project card shows. `tracked` is the project's projects.json entry when the
-/// loop tracks it; `settings` is the collapsed Project settings body (may be empty).
-struct ProjectCard<'a> {
-    alias: &'a str,
-    /// HTML under the alias: the repository, its account or instance.
-    subtitle: String,
-    tracked: Option<&'a Value>,
-    settings: String,
-    /// The Delete button shown beside the Tracked switch (empty when the switch is the
-    /// only way to remove the project).
-    delete: String,
-}
-
-/// The worktree on/off switch of a tracked project that has a checkout.
-fn worktree_switch(ctx: &UiCtx, alias: &str, project: &Value, csrf: &str) -> String {
-    let on = use_worktree(project);
-    let (state, class, checked) = if on { ("off", "is-on", "true") } else { ("on", "is-off", "false") };
-    let label = esc_t(ctx, "Use worktree");
-    format!(
-        "<div class='loop-toggle'><form method='post' action='/settings/loop-projects/{}/worktree/{state}' class='daemon-action-form'>{csrf}<button type='submit' class='switch {class}' role='switch' aria-checked='{checked}' aria-label='{label}' title='{label}'><span class='switch-thumb'></span></button></form><span class='loop-toggle-text'>{label}</span></div>",
-        pyfmt::quote(alias, "")
-    )
-}
-
-/// The Custom instructions section: always visible as a one-line preview, it opens to the
-/// editor.
-fn instructions_section(ctx: &UiCtx, alias: &str, project: &Value, csrf: &str, group: &str) -> String {
-    let current = text(project, "custom_instructions");
-    let flat: String = current.split_whitespace().collect::<Vec<_>>().join(" ");
-    let preview = if flat.is_empty() {
-        format!("<span class='proj-preview is-empty'>{}</span>", esc_t(ctx, "None set"))
-    } else {
-        let short: String = flat.chars().take(160).collect();
-        let more = if flat.chars().count() > 160 { "\u{2026}" } else { "" };
-        format!("<span class='proj-preview'>{}{more}</span>", pyfmt::escape(&short))
-    };
-    format!(
-        "<details class='proj-section' name=\"{group}\"><summary><span class='proj-section-title'>{}</span>{preview}<span class='proj-chevron' aria-hidden='true'></span></summary><div class='proj-section-body'>{}</div></details>",
-        esc_t(ctx, "Custom instructions"),
-        instructions_form(ctx, alias, project, csrf)
-    )
-}
-
-/// One project as a card: who it is and whether it is tracked, where it works, its
-/// settings and its custom instructions (one section open at a time).
-fn project_card(ctx: &UiCtx, c: &ProjectCard<'_>, csrf: &str) -> String {
-    let group = format!("proj-{}", pyfmt::escape(c.alias));
-    let section = |title: &str, preview: &str, body: &str| {
-        format!(
-            "<details class='proj-section' name=\"{group}\"><summary><span class='proj-section-title'>{title}</span>{preview}<span class='proj-chevron' aria-hidden='true'></span></summary><div class='proj-section-body'>{body}</div></details>"
-        )
-    };
-    let settings = if c.settings.is_empty() {
-        String::new()
-    } else {
-        section(&esc_t(ctx, "Project settings"), "", &c.settings)
-    };
-    let (state, meta, instructions) = match c.tracked {
-        Some(project) => {
-            let works = if is_issues_only(project) {
-                format!("<span class='pill'>{}</span>", esc_t(ctx, "Issues only"))
-            } else {
-                format!(
-                    "<span class='proj-where'><code>{}</code><span class='proj-arrow' aria-hidden='true'>&rarr;</span><code>{}</code></span>{}",
-                    pyfmt::escape(&text(project, "local_path")),
-                    pyfmt::escape(&text(project, "target_branch")),
-                    worktree_switch(ctx, c.alias, project, csrf)
-                )
-            };
-            (
-                format!(
-                    "<div class='loop-toggle'>{}<span class='loop-toggle-text'>{}</span></div>",
-                    untrack_switch(ctx, c.alias, csrf),
-                    esc_t(ctx, "Tracked")
-                ),
-                format!("<div class='proj-meta'>{works}</div>"),
-                instructions_section(ctx, c.alias, project, csrf, &group),
-            )
-        }
-        None => (
-            // Tracking from here starts issues-only; the checkout is set in Project settings.
-            format!(
-                "<form method='post' action='/settings/loop-projects/{}/track' class='proj-track'>{csrf}<button type='submit' class='btn btn-neutral'><svg class='icon' aria-hidden='true'><use href='#i-add'/></svg> {}</button></form>",
-                pyfmt::quote(c.alias, ""),
-                esc_t(ctx, "Track")
-            ),
-            String::new(),
-            String::new(),
-        ),
-    };
-    format!(
-        "<li class='proj-card' data-alias=\"{alias_attr}\"><div class='proj-head'><div class='proj-id'><span class='proj-alias'>{}</span><span class='proj-sub'>{}</span></div><div class='proj-state'>{state}{}</div></div>{meta}{settings}{instructions}</li>",
-        pyfmt::escape(c.alias),
-        c.subtitle,
-        c.delete,
-        alias_attr = pyfmt::escape(c.alias)
-    )
-}
-
-fn project_list(cards: &[String]) -> String {
-    format!("<ul class='proj-list'>{}</ul>", cards.concat())
 }
 
 /// A tracked project with no local checkout: the loop reads, analyzes and
@@ -2129,14 +1927,10 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
     let csrf = ctx.csrf_input();
     let empty = json!({});
     let instances = gitlab_config.get("instances").unwrap_or(&empty);
-    let projects = gitlab_config.get("projects").unwrap_or(&empty);
     let bundles = gitlab_config.get("bundles").unwrap_or(&empty);
     let bundle_webhooks = slack_config.get("bundle_webhooks").unwrap_or(&empty);
-    let no_projects = Map::new();
-    let tracked = loop_config.get("projects").and_then(Value::as_object).unwrap_or(&no_projects);
     let default_instance = text(&gitlab_config, "default");
     let instance_names = keys_of(&gitlab_config, "instances");
-    let bundle_names = keys_of(&gitlab_config, "bundles");
     let t = |s: &str| ctx.t(s);
     let et = |s: &str| esc_t(ctx, s);
 
@@ -2179,53 +1973,6 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
         et("required"),
         et("Add instance")
     );
-
-    let mut rows = Vec::new();
-    for (alias, project) in projects.as_object().into_iter().flatten() {
-        let url_safe = pyfmt::quote(alias, "");
-        let confirm = ctx.tf("Delete project alias {alias}?", &[("alias", alias)]);
-        let tracked_entry = tracked.get(alias.as_str());
-        let settings = project_settings_form(ctx, alias, project, tracked_entry, &instance_names, &bundle_names, &csrf);
-        let delete = delete_form(ctx, &format!("/settings/gitlab/projects/{url_safe}/delete"), &confirm, &csrf);
-        let instance = text(project, "instance");
-        let subtitle = format!(
-            "<span class='proj-repo'>{}</span>{}",
-            pyfmt::escape(&text(project, "project_id")),
-            if instance.is_empty() { String::new() } else { format!(" <span class='pill pill-grey'>{}</span>", pyfmt::escape(&instance)) }
-        );
-        rows.push(project_card(
-            ctx,
-            &ProjectCard { alias, subtitle, tracked: tracked_entry, settings, delete },
-            &csrf,
-        ));
-    }
-    let gitlab_accounts: Vec<ConnectedAccount> =
-        connected_accounts(ctx).into_iter().filter(|a| a.provider == Provider::Gitlab).collect();
-    rows.extend(connected_cards(ctx, tracked, &csrf, &gitlab_accounts));
-    let mut projects_html = if rows.is_empty() {
-        format!("<p>{}</p>", et("(no project aliases configured)"))
-    } else {
-        project_list(&rows)
-    };
-    // Tracked in projects.json but no longer a GitLab alias: only untrack.
-    // GitHub projects are listed in their own card.
-    for alias in tracked
-        .iter()
-        .filter(|(a, p)| projects.get(a.as_str()).is_none() && !loopx_core::hosted::is_hosted(p))
-        .map(|(a, _)| a)
-    {
-        projects_html.push_str(&format!(
-            "<div class='loop-toggle'>{}<span class='loop-toggle-text'>{}</span></div>",
-            untrack_switch(ctx, alias, &csrf),
-            pyfmt::escape(&ctx.tf("{alias}: no matching GitLab alias", &[("alias", alias)]))
-        ));
-    }
-    // A GitLab account added under Connectors brings its own URL and token: no instance to pick.
-    let add_project_form = if !gitlab_accounts.is_empty() {
-        connected_add_form(ctx, &csrf, Provider::Gitlab, &gitlab_accounts, "")
-    } else {
-        legacy_add_project_form(ctx, &csrf, &instance_names, &bundle_names, "")
-    };
 
     let field = |label: &str, hint: &str, input: String| {
         format!(
@@ -2324,17 +2071,10 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
             pyfmt::escape(title)
         )
     };
-    let gitlab_panel = format!(
-        "{}{}",
+    let mut cards = vec![
+        card(&t("Automation settings"), loop_settings_form),
         card(
-            &ctx.tf("{provider} projects", &[("provider", Provider::Gitlab.label())]),
-            format!(
-                "<p class='subtitle'>{}</p>{projects_html}{add_project_form}",
-                pyfmt::escape_text(&t("Turn on Track to let the issue automation work on a project. Leave the local checkout and target branch empty to track issues only: the automation reads, analyzes and replies, but never changes code. Give both to let it fix issues too; the agent works out each project's install, lint and test commands itself and logs what it used."))
-            )
-        ),
-        card(
-            &t("Connections"),
+            &ctx.tf("{provider} connections", &[("provider", Provider::Gitlab.label())]),
             format!(
                 "{}<details class='loop-settings source-connections'><summary>{}</summary><div class='loop-settings-body'><h3>{}</h3>{default_form}<h3>{}</h3>{instances_html}{add_instance_form}<h3>{}</h3><p class='subtitle'>{}</p>{bundles_html}{add_bundle_form}</div></details>",
                 connections_list(ctx, Provider::Gitlab),
@@ -2343,199 +2083,16 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
                 et("Instances"),
                 et("Access bundles"),
                 pyfmt::escape_text(&t("A project-specific GitLab token (and optional Slack webhook) for projects whose default instance token doesn't have full access."))
-            )
-        )
-    );
-    let all_panel = format!(
-        "{}{}",
-        card(&t("All projects"), all_projects_table(ctx, projects, tracked, &csrf)),
-        card(&t("Automation settings"), loop_settings_form)
-    );
-    let active = active_source(ctx);
-    let mut panels: Vec<(String, String, usize)> = vec![
-        (ALL_SOURCES.into(), all_panel, project_count(ctx, projects, tracked, None)),
-        (
-            Provider::Gitlab.kind().into(),
-            gitlab_panel,
-            project_count(ctx, projects, tracked, Some(Provider::Gitlab)),
+            ),
         ),
     ];
-    for provider in Provider::ALL.iter().copied().filter(|p| p.connected()) {
-        panels.push((
-            provider.kind().into(),
-            format!(
-                "{}{}",
-                card(
-                    &ctx.tf("{provider} projects", &[("provider", provider.label())]),
-                    connected_section(ctx, tracked, &csrf, provider),
-                ),
-                card(&t("Connections"), connections_list(ctx, provider))
-            ),
-            project_count(ctx, projects, tracked, Some(provider)),
-        ));
-    }
-    let tabs: String = panels
-        .iter()
-        .map(|(key, _, count)| {
-            let on = key == &active;
-            let label = Provider::from_kind(key).map_or_else(|| ctx.t("All"), |p| p.label().to_string());
-            format!(
-                "<button type='button' class='tab-button{}' data-tab-target='{key}' role='tab' aria-selected='{on}'>{} <span class='badge-count'>{count}</span></button>",
-                if on { " is-active" } else { "" },
-                pyfmt::escape(&label)
-            )
-        })
-        .collect();
-    let bodies: String = panels
-        .iter()
-        .map(|(key, body, _)| {
-            format!(
-                "<div data-tab-panel='{key}'{}><div class='grid'>{body}</div></div>",
-                if key == &active { "" } else { " hidden" }
-            )
-        })
-        .collect();
-    let mut scope = Scope::new(ctx.lang);
-    scope.var(
-        "body",
-        format!(
-            "<div data-tabs class='projects-tabs'><div class='tab-list' role='tablist' aria-label='{}'>{tabs}</div>{bodies}</div>",
-            esc_t(ctx, "Project sources")
-        ),
-    );
-    render("issue_projects_fragment", &scope)
-}
-
-/// The "all" tab of the Projects view.
-const ALL_SOURCES: &str = "all";
-
-/// The tab the Projects view opens on: `?source=` when it names a tab.
-fn active_source(ctx: &UiCtx) -> String {
-    let q = ctx.query();
-    let wanted = q.first("source").unwrap_or(ALL_SOURCES);
-    if wanted == ALL_SOURCES || Provider::from_kind(wanted).is_some() {
-        wanted.to_string()
-    } else {
-        ALL_SOURCES.to_string()
-    }
-}
-
-/// How many projects a tab lists (`None`: every source).
-fn project_count(ctx: &UiCtx, aliases: &Value, tracked: &Map<String, Value>, provider: Option<Provider>) -> usize {
-    project_rows(ctx, aliases, tracked)
-        .iter()
-        .filter(|r| provider.is_none() || r.provider == provider)
-        .count()
-}
-
-/// One project on the Projects view, whatever its source.
-struct ProjectRow {
-    alias: String,
-    provider: Option<Provider>,
-    /// The GitLab instance or connector account.
-    place: String,
-    repo: String,
-    repo_url: Option<String>,
-    tracked: Option<Value>,
-}
-
-/// Every project: the GitLab aliases (tracked or not), then the projects
-/// tracked through a connector account, then tracked GitLab projects whose
-/// alias is gone.
-fn project_rows(ctx: &UiCtx, aliases: &Value, tracked: &Map<String, Value>) -> Vec<ProjectRow> {
-    let accounts = connected_accounts(ctx);
-    let mut rows: Vec<ProjectRow> = aliases
-        .as_object()
-        .into_iter()
-        .flatten()
-        .map(|(alias, p)| ProjectRow {
-            alias: alias.clone(),
-            provider: Some(Provider::Gitlab),
-            place: text(p, "instance"),
-            repo: text(p, "project_id"),
-            repo_url: None,
-            tracked: tracked.get(alias.as_str()).cloned(),
-        })
-        .collect();
-    for (alias, project) in tracked {
-        if loopx_core::hosted::is_hosted(project) {
-            let account_id = text(&project["code_host"], "account");
-            let repo = text(&project["code_host"], "repo");
-            let account = accounts.iter().find(|a| a.id == account_id);
-            rows.push(ProjectRow {
-                alias: alias.clone(),
-                provider: account.map(|a| a.provider),
-                repo_url: account.and_then(|a| a.provider.repo_web_url(&a.api_url, &repo)),
-                place: account_id,
-                repo,
-                tracked: Some(project.clone()),
-            });
-        } else if aliases.get(alias.as_str()).is_none() {
-            rows.push(ProjectRow {
-                alias: alias.clone(),
-                provider: Some(Provider::Gitlab),
-                place: text(project, "instance"),
-                repo: text(project, "project_id"),
-                repo_url: None,
-                tracked: Some(project.clone()),
-            });
-        }
-    }
-    rows
-}
-
-/// What the loop does with a tracked project: work in its checkout, or
-/// handle its issues only.
-fn works_on(ctx: &UiCtx, project: &Value) -> String {
-    if is_issues_only(project) {
-        format!("<span class='pill'>{}</span>", esc_t(ctx, "Issues only"))
-    } else {
-        format!(
-            "<code>{}</code> &rarr; <code>{}</code>",
-            pyfmt::escape(&text(project, "local_path")),
-            pyfmt::escape(&text(project, "target_branch"))
+    cards.extend(Provider::ALL.iter().copied().filter(|p| p.connected()).map(|provider| {
+        card(
+            &ctx.tf("{provider} connections", &[("provider", provider.label())]),
+            connections_list(ctx, provider),
         )
-    }
-}
-
-/// The All tab's table: every project with its source; tracking is
-/// switched off here, and set up on the source's own tab.
-fn all_projects_table(ctx: &UiCtx, aliases: &Value, tracked: &Map<String, Value>, csrf: &str) -> String {
-    let et = |s: &str| esc_t(ctx, s);
-    let rows: Vec<String> = project_rows(ctx, aliases, tracked)
-        .iter()
-        .map(|r| {
-            let source = r.provider.map_or_else(|| et("Unknown account"), |p| pyfmt::escape(p.label()));
-            let repo = match &r.repo_url {
-                Some(url) => format!(
-                    "<a href='{}' target='_blank' rel='noopener'>{}</a>",
-                    pyfmt::escape(url),
-                    pyfmt::escape(&r.repo)
-                ),
-                None => pyfmt::escape(&r.repo),
-            };
-            let (work, state) = match &r.tracked {
-                Some(p) => (works_on(ctx, p), untrack_switch(ctx, &r.alias, csrf)),
-                None => (String::new(), format!("<span class='pill'>{}</span>", et("Not tracked"))),
-            };
-            format!(
-                "<tr><td>{}</td><td><span class='pill pill-grey'>{source}</span> <span class='result-time'>{}</span></td><td>{repo}</td><td>{work}</td><td>{state}</td></tr>",
-                pyfmt::escape(&r.alias),
-                pyfmt::escape(&r.place)
-            )
-        })
-        .collect();
-    let intro = format!(
-        "<p class='subtitle'>{}</p>",
-        pyfmt::escape_text(&ctx.t("Every project the issue automation can work on, from every source. Add projects and change their settings on each source's tab."))
-    );
-    if rows.is_empty() {
-        return format!("{intro}<p>{}</p>", et("No projects yet. Add one on a source's tab."));
-    }
-    format!(
-        "{intro}{}",
-        table(&[et("Project"), et("Source"), et("Repository"), et("Works on"), et("Tracked")], &rows)
-    )
+    }));
+    format!("<div class='grid'>{}</div>", cards.concat())
 }
 
 // ---------------------------------------------------------------------------
@@ -2639,63 +2196,39 @@ fn folder_info(ctx: &UiCtx) -> UiResponse {
     )
 }
 
-/// Every Projects form posts here and returns to the tab it came from.
+/// Every configuration form posts here and returns to the page it is on.
 fn flash_post(ctx: &UiCtx, f: impl Fn(&UiCtx, &Form) -> (bool, String)) -> UiResponse {
-    // Worked out first: a delete removes the project it is about.
-    let source = post_source(ctx);
     let (ok, message) = f(ctx, &ctx.form());
-    // A form saved in place by the page script (the project cards) wants the outcome, not a
-    // redirect that would reload the page and fold the card.
+    // A script that posts a form in place wants the outcome, not a redirect.
     if ctx.req.header("x-requested-with") == Some("fetch") {
         return UiResponse::json(200, &json!({"ok": ok, "message": message}));
     }
-    UiResponse::flash_redirect(ok, &message, &projects_url(&source))
+    UiResponse::flash_redirect(ok, &message, &after(ctx, ok))
 }
 
-/// The Projects view on `source`'s tab (`all` is the default tab).
-fn projects_url(source: &str) -> String {
-    if source == ALL_SOURCES {
-        PROJECTS_URL.to_string()
-    } else {
-        format!("{PROJECTS_URL}&source={}", pyfmt::quote(source, ""))
-    }
-}
-
-/// Which tab a Projects form belongs to.
-fn post_source(ctx: &UiCtx) -> String {
+/// Where a configuration form leads: a project's Settings, the list once it is deleted,
+/// the Add project form when it was refused, or Setup for what every project shares.
+fn after(ctx: &UiCtx, ok: bool) -> String {
     let path = ctx.req.path.as_str();
-    if path.starts_with("/settings/gitlab/") || path.starts_with("/settings/access-bundles") {
-        return Provider::Gitlab.kind().into();
-    }
-    if path == "/settings/loop-projects/connected" {
-        let account = ctx.form().first("account").unwrap_or("").trim().to_string();
-        return connected_accounts(ctx)
-            .into_iter()
-            .find(|a| a.id == account)
-            .map_or(ALL_SOURCES.into(), |a| a.provider.kind().into());
-    }
-    if path.starts_with("/settings/loop-projects/") {
-        let config = read_json_or_empty(&projects_path(ctx));
-        if let Some(project) = config.get("projects").and_then(|p| p.get(ctx.param("alias"))) {
-            return project_provider(ctx, project).map_or(ALL_SOURCES.into(), |p| p.kind().into());
+    let settings = |alias: &str| super::projects::href(alias, "settings");
+    if matches!(path, "/settings/gitlab/projects" | "/settings/loop-projects/connected") {
+        let form = ctx.form();
+        if ok {
+            return settings(form.first("alias").unwrap_or("").trim());
         }
-        // Not tracked yet (the Track button): a GitLab alias still belongs on the GitLab tab.
-        let gitlab = read_json_or_empty(&gitlab_config_path(ctx));
-        if has_key(&gitlab, "projects", ctx.param("alias")) {
-            return Provider::Gitlab.kind().into();
-        }
+        let account = form.first("account").unwrap_or("").trim();
+        let source = connected_accounts(ctx).into_iter().find(|a| a.id == account).map_or(Provider::Gitlab, |a| a.provider);
+        return super::projects::add_href(source.kind());
     }
-    ALL_SOURCES.into()
-}
-
-/// Where a tracked project's issues come from: its connector account's
-/// provider, or GitLab for a legacy (`project_id`) project.
-fn project_provider(ctx: &UiCtx, project: &Value) -> Option<Provider> {
-    if !loopx_core::hosted::is_hosted(project) {
-        return Some(Provider::Gitlab);
+    let of_project = path.starts_with("/settings/gitlab/projects/") || path.starts_with("/settings/loop-projects/");
+    if !of_project {
+        return SETUP_URL.into();
     }
-    let account = text(&project["code_host"], "account");
-    connected_accounts(ctx).into_iter().find(|a| a.id == account).map(|a| a.provider)
+    let deletes = path.starts_with("/settings/gitlab/projects/") || path.ends_with("/remove");
+    if ok && deletes {
+        return "/projects".into();
+    }
+    settings(ctx.param("alias"))
 }
 
 fn name_msg(ctx: &UiCtx, template: &str, name: &str) -> String {
@@ -3107,7 +2640,7 @@ fn connected_accounts(ctx: &UiCtx) -> Vec<ConnectedAccount> {
         .collect()
 }
 
-/// The read-only "Connections" list of a provider's tab: the connector accounts its projects can
+/// The read-only "Connections" list of a provider: the connector accounts its projects can
 /// use, with where each was added. Accounts are added and signed in under Connectors, never here,
 /// so no token or form is rendered.
 fn connections_list(ctx: &UiCtx, provider: Provider) -> String {
@@ -3214,76 +2747,6 @@ fn add_connected_project(ctx: &UiCtx, f: &ConnectedProjectForm<'_>) -> (bool, St
             entry["assignee_username"] = json!(assignee);
         }
     })
-}
-
-/// The connected trackers card on the Projects view: the projects tracked
-/// through a connector account and the form that adds one.
-fn connected_section(ctx: &UiCtx, tracked: &Map<String, Value>, csrf: &str, provider: Provider) -> String {
-    let et = |s: &str| esc_t(ctx, s);
-    let accounts: Vec<ConnectedAccount> = connected_accounts(ctx).into_iter().filter(|a| a.provider == provider).collect();
-    let rows = connected_cards(ctx, tracked, csrf, &accounts);
-    let list = if rows.is_empty() {
-        format!("<p>{}</p>", et("(no connected projects yet)"))
-    } else {
-        project_list(&rows)
-    };
-    let manage = format!(
-        " <a href='/connectors'>{}</a>",
-        pyfmt::escape(&ctx.tf("Manage {provider} accounts under Connectors", &[("provider", provider.label())]))
-    );
-    let form = if accounts.is_empty() {
-        format!(
-            "<p>{} <a href='/connectors'>{}</a></p>",
-            pyfmt::escape(&ctx.tf("Add a {provider} account to track its projects here.", &[("provider", provider.label())])),
-            et("Connectors")
-        )
-    } else {
-        connected_add_form(ctx, csrf, provider, &accounts, "")
-    };
-    format!(
-        "<p class='subtitle'>{}{manage}</p>{list}{form}",
-        pyfmt::escape_text(&ctx.t("Projects on a connected account, such as GitHub. The automation works the issues assigned to you there and opens pull requests, the same way it works GitLab issues. The login defaults to the account's own; leave the checkout and target branch empty to track issues only."))
-    )
-}
-
-/// The cards of the projects tracked through one of `accounts`.
-fn connected_cards(ctx: &UiCtx, tracked: &Map<String, Value>, csrf: &str, accounts: &[ConnectedAccount]) -> Vec<String> {
-    let options = account_options(accounts);
-    let mut rows = Vec::new();
-    for (alias, project) in tracked.iter().filter(|(_, p)| loopx_core::hosted::is_hosted(p)) {
-        let repo = text(&project["code_host"], "repo");
-        let account_id = text(&project["code_host"], "account");
-        let Some(account) = accounts.iter().find(|a| a.id == account_id) else {
-            continue; // another provider's project, or an account that is gone (listed under All)
-        };
-        let repo_html = match account.provider.repo_web_url(&account.api_url, &repo) {
-            Some(url) => format!(
-                "<a href='{}' target='_blank' rel='noopener'>{}</a>",
-                pyfmt::escape(&url),
-                pyfmt::escape(&repo)
-            ),
-            None => pyfmt::escape(&repo),
-        };
-        let tag = format!("{} \u{b7} {}", account.id, account.provider.label());
-        let subtitle = format!("{repo_html} <span class='pill pill-grey'>{}</span>", pyfmt::escape(&tag));
-        rows.push(project_card(
-            ctx,
-            &ProjectCard {
-                alias,
-                subtitle,
-                tracked: Some(project),
-                settings: connected_settings_form(ctx, alias, project, account.provider, &options, csrf),
-                delete: delete_form(
-                    ctx,
-                    &format!("/settings/loop-projects/{}/remove", pyfmt::quote(alias, "")),
-                    &ctx.tf("Delete project {alias}?", &[("alias", alias)]),
-                    csrf,
-                ),
-            },
-            csrf,
-        ));
-    }
-    rows
 }
 
 fn account_options(accounts: &[ConnectedAccount]) -> Vec<(String, String)> {
@@ -3528,9 +2991,6 @@ mod tests {
         let (ok, msg) = project_forms::save_settings(&sb.ctx(), "app", &form("pnpm install"));
         assert!(ok, "{msg}");
         assert_eq!(sb.saved()["projects"]["app"]["setup_cmd"], "pnpm install");
-        let html = settings_fragment_html(&sb.ctx());
-        assert!(html.contains("name='setup_cmd'"), "{html}");
-        assert!(html.contains("value='pnpm install'"), "{html}");
         let (ok, msg) = project_forms::save_settings(&sb.ctx(), "app", &form(""));
         assert!(ok, "{msg}");
         assert!(sb.saved()["projects"]["app"].get("setup_cmd").is_none(), "{}", sb.saved());
@@ -3648,11 +3108,6 @@ mod tests {
         );
         assert!(ok, "{msg}");
         assert!(set_project_worktree(&sb.ctx(), "hub", false).0);
-        let html = settings_fragment_html(&sb.ctx());
-        // The card has the same settings form, posting to the add handler with the alias.
-        assert!(html.contains("<input type='hidden' name='alias' value=\"hub\">"), "{html}");
-        // Only the Add project panel carries the hidden default; the card's form keeps "off".
-        assert_eq!(html.matches("<input type='hidden' name='use_worktree'").count(), 1, "{html}");
         let (ok, msg) = save_connected(&sb, "hub", "octo/web2", &repo, "dev", false);
         assert!(ok, "{msg}");
         let hub = &sb.saved()["projects"]["hub"];
@@ -3662,12 +3117,9 @@ mod tests {
     }
 
     #[test]
-    fn a_github_card_has_a_delete_button_that_removes_the_project() {
+    fn deleting_a_github_project_leaves_the_others() {
         let sb = Sandbox::new();
         two_sources(&sb);
-        let html = settings_fragment_html(&sb.ctx());
-        assert!(html.contains("action='/settings/loop-projects/hub/remove'"), "{html}");
-        assert!(html.contains("data-confirm=\"Delete project hub?\""), "{html}");
         assert_eq!(project_forms::delete_everywhere(&sb.ctx(), "hub"), (true, "Deleted project hub".to_string()));
         assert!(sb.saved()["projects"].get("hub").is_none());
         assert!(sb.saved()["projects"].get("app").is_some(), "the other project stays");
@@ -3773,19 +3225,6 @@ mod tests {
     }
 
     #[test]
-    fn issues_only_project_renders_without_checkout_or_worktree_switch() {
-        let sb = Sandbox::new();
-        assert!(sb.project("", "").0);
-        let html = settings_fragment_html(&sb.ctx());
-        assert!(html.contains("<h2>GitLab projects</h2>"), "{html}");
-        assert!(!html.contains("Project aliases"), "{html}");
-        assert!(html.contains("Issues only"), "{html}");
-        assert!(html.contains("action='/settings/loop-projects/app/delete'"), "{html}");
-        assert!(!html.contains("action='/settings/loop-projects/app/worktree/"), "{html}");
-        assert!(!html.contains("name='local_path' value='' placeholder='/abs/path/to/checkout' required"), "{html}");
-    }
-
-    #[test]
     fn worktree_switch_sets_flag() {
         let sb = Sandbox::new();
         let repo = sb.repo("repo", true);
@@ -3802,38 +3241,6 @@ mod tests {
         let sb = Sandbox::new();
         let repo = sb.repo("repo", true);
         assert_eq!(track_project(&sb.ctx(), "nope", &repo, "main", true), (false, "Unknown project: nope".to_string()));
-    }
-
-    #[test]
-    fn settings_render_has_track_switch_and_no_tracked_card() {
-        let sb = Sandbox::new();
-        let html = settings_fragment_html(&sb.ctx());
-        assert!(html.contains("action='/settings/loop-projects/app/track'"), "{html}");
-        // One worktree control (the switch on a tracked card), never a checkbox in the form.
-        assert!(!html.contains("name='use_worktree'"), "{html}");
-        assert!(html.contains("action='/settings/loop-projects/app/settings'"), "{html}");
-        assert!(!html.contains("Tracked Projects"), "{html}");
-        assert!(!html.contains("install command"), "{html}");
-        assert!(!html.contains("name='lint_cmd'"), "{html}");
-        assert!(!html.contains("action='/settings/loop-projects'"), "{html}");
-        assert!(html.contains("action='/settings/loop-config'"), "loop settings kept: {html}");
-        let repo = sb.repo("repo", true);
-        assert!(sb.project(&repo, "main").0);
-        let html = settings_fragment_html(&sb.ctx());
-        assert!(html.contains("action='/settings/loop-projects/app/worktree/off'"), "{html}");
-        assert!(html.contains("action='/settings/loop-projects/app/delete'"), "{html}");
-        assert!(!html.contains("name='use_worktree'"), "{html}");
-        assert_eq!(html.matches("class='proj-form'").count(), 1, "one settings form per project");
-    }
-
-    #[test]
-    fn orphan_alias_is_listed_with_track_off_only() {
-        let sb = Sandbox::new();
-        sb.seed_projects(json!({"projects": {"ghost": {"project_id": "x/ghost", "local_path": "/g", "target_branch": "main"}}}));
-        let html = settings_fragment_html(&sb.ctx());
-        assert!(html.contains("no matching GitLab alias"), "{html}");
-        assert!(html.contains("action='/settings/loop-projects/ghost/delete'"), "{html}");
-        assert!(!html.contains("action='/settings/loop-projects/ghost/track'"), "{html}");
     }
 
     #[test]
@@ -4053,19 +3460,16 @@ mod tests {
         assert_eq!(sb.saved()["projects"]["app"]["project_id"], "g/app");
     }
 
-    /// The Projects fragment, as the page at `query` loads it.
-    fn projects_fragment(sb: &Sandbox, query: &str) -> String {
-        let req = UiRequest::get(&format!("/settings/fragment{query}"));
-        settings_fragment_html(&UiCtx::new(&sb.state, &req))
+    /// One provider's connections card on Setup.
+    fn connections(sb: &Sandbox, provider: &str) -> String {
+        let html = settings_fragment_html(&sb.ctx());
+        let start = html.find(&format!("<h2>{provider} connections</h2>")).unwrap_or_else(|| panic!("no {provider} in {html}"));
+        html[start..].split("</section>").next().unwrap().to_string()
     }
 
-    /// The tab panel `key` of a rendered fragment.
-    fn panel<'a>(html: &'a str, key: &str) -> &'a str {
-        let open = format!("<div data-tab-panel='{key}'");
-        let start = html.find(&open).unwrap_or_else(|| panic!("no {key} panel in {html}"));
-        let rest = &html[start..];
-        let end = rest[1..].find("<div data-tab-panel=").map_or(rest.len(), |i| i + 1);
-        &rest[..end]
+    /// The Add project form of a source.
+    fn add_form(sb: &Sandbox, source: Provider) -> String {
+        project_forms::add_html(&sb.ctx(), source, "")
     }
 
     fn two_sources(sb: &Sandbox) {
@@ -4076,45 +3480,10 @@ mod tests {
     }
 
     #[test]
-    fn projects_have_a_tab_per_source_and_all_lists_every_project() {
+    fn the_github_card_lists_the_connector_accounts() {
         let sb = Sandbox::new();
         two_sources(&sb);
-        let html = projects_fragment(&sb, "");
-        for key in ["all", "gitlab", "github"] {
-            assert!(html.contains(&format!("data-tab-target='{key}'")), "{key}: {html}");
-        }
-        assert!(html.contains("data-tab-target='all' role='tab' aria-selected='true'"), "{html}");
-        assert!(panel(&html, "gitlab").starts_with("<div data-tab-panel='gitlab' hidden>"));
-        let all = panel(&html, "all");
-        assert!(!all.starts_with("<div data-tab-panel='all' hidden"), "{all}");
-        // Every project, with where it comes from.
-        assert!(all.contains("app") && all.contains("<span class='pill pill-grey'>GitLab</span>"), "{all}");
-        assert!(all.contains("hub") && all.contains("<span class='pill pill-grey'>GitHub</span>"), "{all}");
-        assert!(all.contains("<a href='https://ghe.example/octo/web'"), "{all}");
-        assert!(!html.contains("no matching GitLab alias"), "{html}");
-    }
-
-    #[test]
-    fn the_source_query_opens_its_tab() {
-        let sb = Sandbox::new();
-        two_sources(&sb);
-        let html = projects_fragment(&sb, "?source=github");
-        assert!(html.contains("data-tab-target='github' role='tab' aria-selected='true'"), "{html}");
-        assert!(panel(&html, "all").starts_with("<div data-tab-panel='all' hidden>"));
-        let gh = panel(&html, "github");
-        assert!(gh.contains("action='/settings/loop-projects/connected'"), "{gh}");
-        assert!(gh.contains("<option value='gh-work'"), "{gh}");
-        assert!(gh.contains("href='/connectors'"), "{gh}");
-        // An unknown source falls back to All.
-        assert!(projects_fragment(&sb, "?source=nope").contains("data-tab-target='all' role='tab' aria-selected='true'"));
-    }
-
-    #[test]
-    fn the_github_tab_lists_the_connector_accounts_under_connections() {
-        let sb = Sandbox::new();
-        two_sources(&sb);
-        let gh = panel(&projects_fragment(&sb, "?source=github"), "github").to_string();
-        let connections = &gh[gh.find("<h2>Connections</h2>").expect("a Connections card")..];
+        let connections = connections(&sb, "GitHub");
         assert!(connections.contains("Work GitHub (gh-work)"), "{connections}");
         assert!(connections.contains("https://ghe.example/api/v3"), "{connections}");
         assert!(connections.contains("href='/connectors'"), "{connections}");
@@ -4127,8 +3496,7 @@ mod tests {
     fn the_github_connections_card_points_to_connectors_when_there_is_no_account() {
         let sb = Sandbox::new();
         sb.seed_projects(json!({"projects": {}}));
-        let gh = panel(&projects_fragment(&sb, "?source=github"), "github").to_string();
-        let connections = &gh[gh.find("<h2>Connections</h2>").expect("a Connections card")..];
+        let connections = connections(&sb, "GitHub");
         assert!(connections.contains("No GitHub account yet."), "{connections}");
         assert!(connections.contains("href='/connectors'"), "{connections}");
     }
@@ -4144,8 +3512,7 @@ mod tests {
             r#"{"instances": {"work": {"url": "https://gl.example", "token": "glpat-secret"}}}"#,
         )
         .unwrap();
-        let gl = panel(&projects_fragment(&sb, ""), "gitlab").to_string();
-        let connections = &gl[gl.find("<h2>Connections</h2>").expect("a Connections card")..];
+        let connections = connections(&sb, "GitLab");
         let list = connections.find("https://gl.example").expect("the instance is listed");
         let editor = connections.find("<details class='loop-settings source-connections'>").expect("editor kept");
         assert!(list < editor, "{connections}");
@@ -4154,44 +3521,13 @@ mod tests {
     }
 
     #[test]
-    fn gitlab_connection_settings_are_folded_under_the_gitlab_tab() {
+    fn gitlab_connection_settings_are_folded() {
         let sb = Sandbox::new();
         two_sources(&sb);
-        let html = projects_fragment(&sb, "");
-        let gl = panel(&html, "gitlab");
-        assert!(gl.contains("action='/settings/gitlab/projects'"), "{gl}");
-        let connections = &gl[gl.find("<details class='loop-settings source-connections'>").expect("folded connections")..];
+        let gl = connections(&sb, "GitLab");
+        let folded = &gl[gl.find("<details class='loop-settings source-connections'>").expect("folded connections")..];
         for part in ["/settings/gitlab/instances", "/settings/gitlab/default", "/settings/access-bundles"] {
-            assert!(connections.contains(part), "{part}");
-        }
-        let all = panel(&html, "all");
-        assert!(!all.contains("/settings/gitlab/instances") && !all.contains("/settings/access-bundles"), "{all}");
-        assert!(all.contains("action='/settings/loop-config'"), "{all}");
-    }
-
-    #[test]
-    fn a_post_returns_to_its_sources_tab() {
-        let sb = Sandbox::new();
-        github_account(&sb);
-        let post = |path: &str, body: &str| {
-            let req = UiRequest::new(Method::POST, path).with_body(format!("csrf_token=tok&{body}").as_str());
-            sb.state.registry.dispatch(&sb.state, &req).unwrap()
-        };
-        let r = post("/settings/loop-projects/connected", "alias=hub&account=gh-work&repo=octo%2Fweb");
-        assert!(r.header("Location").unwrap().contains("source=github"), "{:?}", r.header("Location"));
-        let r = post("/settings/gitlab/projects", "alias=web&project_id=g%2Fweb&instance=g");
-        assert!(r.header("Location").unwrap().contains("source=gitlab"), "{:?}", r.header("Location"));
-        let r = post("/settings/loop-projects/hub/delete", "");
-        assert!(r.header("Location").unwrap().contains("source=github"), "{:?}", r.header("Location"));
-        // The Track button on a GitLab alias that is not tracked yet stays on the GitLab tab,
-        // and so do the card's other forms.
-        for path in [
-            "/settings/loop-projects/web/track",
-            "/settings/loop-projects/web/settings",
-            "/settings/loop-projects/web/instructions",
-        ] {
-            let r = post(path, "local_path=&target_branch=&project_id=g%2Fweb&instance=g");
-            assert!(r.header("Location").unwrap().contains("source=gitlab"), "{path}: {:?}", r.header("Location"));
+            assert!(folded.contains(part), "{part}");
         }
     }
 
@@ -4204,20 +3540,12 @@ mod tests {
         .unwrap();
     }
 
-    /// The Add project form of a rendered panel.
-    fn add_form(panel: &str) -> &str {
-        let marker = panel.find("class='proj-form proj-add'").unwrap_or_else(|| panic!("no Add project form: {panel}"));
-        let rest = &panel[panel[..marker].rfind("<form").unwrap()..];
-        &rest[..rest.find("</form>").unwrap()]
-    }
-
     #[test]
     fn a_gitlab_connector_account_adds_projects_without_an_instance() {
         let sb = Sandbox::new();
         gitlab_account(&sb);
         sb.seed_projects(json!({"projects": {}}));
-        let gl = panel(&projects_fragment(&sb, "?source=gitlab"), "gitlab").to_string();
-        let add = add_form(&gl);
+        let add = add_form(&sb, Provider::Gitlab);
         assert!(add.contains("action='/settings/loop-projects/connected' class='proj-form proj-add'"), "{add}");
         assert!(add.contains("<option value='gl-work'"), "{add}");
         assert!(add.contains("namespace/project"), "{add}");
@@ -4226,15 +3554,9 @@ mod tests {
         let (ok, msg) = add_github(&sb, &[("alias", "web"), ("account", "gl-work"), ("repo", "group/sub/web")]);
         assert!(ok, "{msg}");
         assert_eq!(sb.saved()["projects"]["web"]["code_host"], json!({"account": "gl-work", "repo": "group/sub/web"}));
-
-        let html = projects_fragment(&sb, "?source=gitlab");
-        assert!(html.contains("aria-selected='true'>GitLab <span class='badge-count'>2</span>"), "{html}");
-        let gl = panel(&html, "gitlab");
-        assert!(gl.contains("<li class='proj-card' data-alias=\"web\">"), "{gl}");
-        assert!(gl.contains("action='/settings/loop-projects/web/remove'"), "{gl}");
-        assert!(!gl.contains("no matching GitLab alias"), "{gl}");
-        let all = panel(&html, "all");
-        assert!(all.contains("<span class='pill pill-grey'>GitLab</span> <span class='result-time'>gl-work</span>"), "{all}");
+        let all = project_forms::all(&sb.ctx());
+        let web = all.iter().find(|p| p.alias == "web").unwrap();
+        assert_eq!((web.provider, web.place.as_str()), (Some(Provider::Gitlab), "gl-work"));
     }
 
     #[test]
@@ -4242,15 +3564,14 @@ mod tests {
         let sb = Sandbox::new();
         github_account(&sb);
         sb.seed_projects(json!({"projects": {}}));
-        let gl = panel(&projects_fragment(&sb, "?source=gitlab"), "gitlab").to_string();
-        let add = add_form(&gl);
+        let add = add_form(&sb, Provider::Gitlab);
         assert!(add.contains("action='/settings/gitlab/projects'"), "{add}");
         assert!(add.contains("name='instance'"), "{add}");
-        assert!(!gl.contains("<option value='gh-work'"), "{gl}");
+        assert!(!add.contains("<option value='gh-work'"), "{add}");
     }
 
     #[test]
-    fn a_gitlab_connector_project_returns_to_the_gitlab_tab_and_keeps_aliases_free() {
+    fn a_gitlab_connector_project_cannot_take_a_gitlab_alias() {
         let sb = Sandbox::new();
         gitlab_account(&sb);
         std::fs::write(
@@ -4260,10 +3581,6 @@ mod tests {
         .unwrap();
         let (ok, msg) = add_github(&sb, &[("alias", "app"), ("account", "gl-work"), ("repo", "g/app")]);
         assert!(!ok, "a GitLab alias is taken: {msg}");
-        let req = UiRequest::new(Method::POST, "/settings/loop-projects/connected")
-            .with_body("csrf_token=tok&alias=web&account=gl-work&repo=g%2Fweb");
-        let r = sb.state.registry.dispatch(&sb.state, &req).unwrap();
-        assert!(r.header("Location").unwrap().contains("source=gitlab"), "{:?}", r.header("Location"));
     }
 
     #[test]

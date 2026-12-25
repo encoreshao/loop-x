@@ -75,12 +75,13 @@ Views with `refresh=True` embed a `<meta http-equiv="refresh">` 30s auto-reload 
 | `/analytics` | `/insights` |
 | `/cost` | `/insights?view=cost` |
 | `/budget` | `/insights?view=budget` |
-| `/memory` | `/insights?view=memory` |
 | `/audit` | `/harness` |
 | `/settings/general` | `/settings` |
 | `/daemons` | `/settings?view=daemons` |
 | `/skills` | `/settings?view=skills` |
-| `/learnings` | `/insights?view=memory` (fixed target, query dropped) |
+| `/learnings` | `/projects` (fixed target, query dropped) |
+| `/memory`, `/insights?view=memory` | `/projects`; with a known `project`, `/projects?project=<alias>&view=memory[&page=<page>]`; with `graph=1`, `/projects?view=graph`. Anything else in the query is dropped |
+| `/loops/issue-loop?view=projects` | `/loops/issue-loop?view=setup` |
 
 If the original request has a query, it is appended with `?` or `&` depending on whether the target already has one. The legacy table is checked first, so e.g. `/loop-runs` (exact) redirects while `/loop-runs/<id>` is a real page.
 
@@ -89,6 +90,7 @@ If the original request has a query, it is appended with `?` or `&` depending on
 | Path | Params | Response |
 |---|---|---|
 | `/`, `/runs`, `/insights`, `/harness`, `/settings`, `/connectors` | see section 4 | HTML 200 |
+| `/projects` | `view` (`graph`, `add`), `source` (with `add`), `project`, then `view` (`memory`, `settings`), `page`, `flash`, `ok`, `notice` | HTML 200: every project, the project graph, the Add project form, or one project |
 | `/loops` | `flash`, `ok` | HTML 200 loops catalog |
 | `/loops/<name>` | `view`, `tab`, `flash`, `ok` | HTML 200; 404 if no such loop |
 | `/loops/<name>/history/<YYYY-MM-DD_HHMMSS.md>` | none | HTML 200 rendered markdown report; 404 if `<name>` is a built-in hub loop (gitlab/topic/inbox), unknown, filename fails `^\d{4}-\d{2}-\d{2}_\d{6}\.md$`, path escapes the loop's `history/` dir, or file missing |
@@ -204,18 +206,20 @@ All require `csrf_token` in the form body (section 2); missing/invalid returns 4
 | Route | Form | Redirect |
 |---|---|---|
 | `POST /settings/chat-tools` | `auto_approve` (repeatable tool names) | `/settings?view=chat`; `chat_tools.settings.save` |
-| `POST /settings/gitlab/default` | `instance` | `/loops/issue-loop?view=projects` |
+| `POST /settings/gitlab/default` | `instance` | `/loops/issue-loop?view=setup` |
 | `POST /settings/gitlab/instances` | `alias`, `url`, `token` | same (writes `~/.gitlab/config.json`) |
 | `POST /settings/gitlab/instances/<alias>/delete` | none | same |
-| `POST /settings/gitlab/projects` | `alias`, `project_id`, `instance`, `bundle` | same |
-| `POST /settings/gitlab/projects/<alias>/delete` | none | same |
-| `POST /settings/access-bundles` | `name`, `instance`, `token`, `webhook_url` | same (writes GitLab config and Slack config) |
+| `POST /settings/gitlab/projects` | `alias`, `project_id`, `instance`, `bundle` | `/projects?project=<alias>&view=settings`; refused: `/projects?view=add&source=gitlab` |
+| `POST /settings/gitlab/projects/<alias>/delete` | none | `/projects` (removes the alias, its settings and its tracking) |
+| `POST /settings/access-bundles` | `name`, `instance`, `token`, `webhook_url` | `/loops/issue-loop?view=setup` (writes GitLab config and Slack config) |
 | `POST /settings/access-bundles/<name>/delete` | none | same |
 | `POST /settings/access-bundles/<name>/clear-webhook` | none | same |
 | `POST /settings/loop-config` | `assignee_username`, `worktree_root`, `gitlab_instance` | same |
-| `POST /settings/loop-projects/<alias>/track` | `local_path`, `target_branch`, `use_worktree` (checkbox: present = true) | same (upsert in `projects.json` for the GitLab alias `<alias>`; `project_id`/`instance` come from `~/.gitlab/config.json`, other keys kept) |
+| `POST /settings/loop-projects/<alias>/track` | `local_path`, `target_branch`, `use_worktree` (checkbox: present = true) | `/projects?project=<alias>&view=settings` (upsert in `projects.json` for the GitLab alias `<alias>`; `project_id`/`instance` come from `~/.gitlab/config.json`, other keys kept) |
 | `POST /settings/loop-projects/<alias>/worktree/<on\|off>` | none | same (sets `use_worktree`) |
-| `POST /settings/loop-projects/<alias>/delete` | none | same (stop tracking) |
+| `POST /settings/loop-projects/<alias>/delete` | none | same (stop tracking; the settings are kept under `untracked` in `projects.json`) |
+| `POST /settings/loop-projects/<alias>/remove` | none | `/projects` (removes the project from LoopX) |
+| `POST /insights/memory/refresh` | `project`, `from` (`memory` or empty) | `/projects?project=<alias>[&view=memory]&notice=…`; rechecks out-of-date memory sections in the background, keeping an approval |
 | `POST /notifications/webhook` | `webhook_url` | `/settings?tab=notifications` (`~/.slack/config.json`) |
 | `POST /notifications/block-templates` | `name`, `original_name`, `notification_key`, `blocks_json` (default `[]`) | `/settings?tab=notifications` |
 | `POST /notifications/block-templates/<name>/delete` | none | same |

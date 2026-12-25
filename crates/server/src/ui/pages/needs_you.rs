@@ -1219,7 +1219,7 @@ mod tests {
         assert!(!s.contains("value='approve'") && !s.contains("value='request_changes'"), "{s}");
         assert!(s.contains("The page changed after this was proposed, so it can no longer be applied. Dismiss it and rebuild the page for a new proposal."), "{s}");
         assert!(s.contains("name='decision' value='deny'") && s.contains(">Dismiss<"), "{s}");
-        assert!(s.contains("href='/insights?view=memory&amp;project=ny-guide-stale&amp;page=proposals'"), "{s}");
+        assert!(s.contains("href='/projects?project=ny-guide-stale&amp;view=memory&amp;page=proposals'"), "{s}");
         // Dismissing it here records a denial and writes nothing.
         let r = post(&st, "/needs-you/approval", &format!("csrf_token=tok&id={stale}&decision=deny"));
         assert!(r.header("location").unwrap_or_default().contains("ok=1"));
@@ -1364,7 +1364,7 @@ mod tests {
         assert!(html.contains("Profile sync failed for web: checkout not found"), "{html}");
         assert!(html.contains("Profile sync failed for api: details hidden"), "{html}");
         assert!(!html.contains("glpat"));
-        assert!(html.contains("href='/insights?view=memory&amp;project=web'"), "{html}");
+        assert!(html.contains("href='/projects?project=web&amp;view=memory'"), "{html}");
         assert!(html.contains("value='profile_sync:web'"), "dismiss form");
         let r = post(&st, "/needs-you/dismiss", "csrf_token=tok&id=profile_sync:web");
         assert!(r.header("location").unwrap_or_default().contains("ok=1"));

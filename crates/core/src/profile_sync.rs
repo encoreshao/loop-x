@@ -2614,7 +2614,7 @@ mod tests {
         fn refresh(&self, agent: &dyn Agent) -> Refreshed {
             refresh_project_held(
                 &tp(self),
-                &[self.alias.clone()],
+                std::slice::from_ref(&self.alias),
                 agent,
                 now(),
                 Some(self.root.path()),

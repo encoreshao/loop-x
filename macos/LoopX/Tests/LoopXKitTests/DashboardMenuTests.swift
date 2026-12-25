@@ -12,7 +12,7 @@ import Testing
         #expect(loops.entries.map(\.title) == ["All Automations", "Issues", "MR Review", "Daily Digest"])
         #expect(loops.entries.map(\.path) == ["/loops", "/loops/issue-loop", "/loops/mr-review-loop", "/loops/daily-digest-loop"])
         #expect(loops.entries.first?.shortcut == .init("1"))
-        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Home", "Tasks", "Automations", "Creator", "Insights", "Settings"])
+        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Home", "Tasks", "Projects", "Automations", "Creator", "Insights", "Settings"])
     }
 
     @Test func loopsBeyondTheNinthShortcutStillGetAnEntry() {
@@ -49,12 +49,12 @@ import Testing
     }
 
     @Test func sectionsFollowTheSidebarViews() {
-        #expect(DashboardMenu.sections.map(\.title) == ["Home", "Tasks", "Automations", "Creator", "Insights", "Settings"])
+        #expect(DashboardMenu.sections.map(\.title) == ["Home", "Tasks", "Projects", "Automations", "Creator", "Insights", "Settings"])
     }
 
     @Test func everySidebarPageHasAnEntry() {
         let paths = Set(all.map(\.path))
-        for p in ["/tasks", "/needs-you", "/loops", "/runs", "/insights", "/harness", "/connectors", "/settings"] { #expect(paths.contains(p), "missing \(p)") }
+        for p in ["/tasks", "/projects", "/needs-you", "/loops", "/runs", "/insights", "/harness", "/connectors", "/settings"] { #expect(paths.contains(p), "missing \(p)") }
         #expect(DashboardMenu.home.path == "/?view=overview")
     }
 

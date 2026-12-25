@@ -22,6 +22,7 @@ struct Entry {
 /// Pages that are no hub: `(path, label, icon)`.
 const PAGES: &[(&str, &str, &str)] = &[
     ("/tasks", "Tasks", "task_alt"),
+    ("/projects", "Projects", "folder"),
     ("/needs-you", "Needs you", "bell"),
     ("/office", "Office", components::ICON_OFFICE),
     ("/terminal", "Terminal", "terminal"),
@@ -87,6 +88,19 @@ fn entries(state: &UiState) -> Vec<Entry> {
         icon: icons::icon(icon),
         top: true,
     }));
+    for (view, label) in [
+        ("", "Memory"),
+        ("?view=graph", "Graph"),
+        ("?view=add", "Add project"),
+    ] {
+        out.push(Entry {
+            href: format!("/projects{view}"),
+            label: label.to_string(),
+            parent: Some("Projects".to_string()),
+            icon: icons::icon("folder"),
+            top: false,
+        });
+    }
     let video = icons::icon("video");
     out.push(Entry {
         href: "/creator".to_string(),

@@ -1,13 +1,12 @@
-//! Insights → Memory (`/insights?view=memory`): what LoopX knows about each project.
+//! A project's memory: what LoopX knows about it. The Projects page (`projects.rs`)
+//! shows it: [`tab_html`] is a project's Memory tab, [`glances`] is what the list and
+//! the Overview tab say about it, [`list_controls`] is the weekly sync and
+//! [`graph_html`] the graph of all projects.
 //!
-//! Three levels, all read-only views of `<home>/memory/<alias>/` (`PROFILE.md`, the
-//! task memories, `SETUP.md`) plus the `profile-section` proposals in the approvals
-//! store and the weekly sync status in `profile_sync.json`:
-//!
-//! 1. overview (`/insights?view=memory`): a card per project, with a Memory/Graph toggle;
-//! 2. project page (`&project=<alias>`): one summary card per section;
-//! 3. sub-pages (`&project=<alias>&page=<slug>`): the full section, the lessons
-//!    (per-issue task memories, formerly this whole view) and the proposals.
+//! Views of `<home>/memory/<alias>/` (`PROFILE.md`, the task memories, `SETUP.md`) plus
+//! the `profile-section` proposals in the approvals store and the weekly sync status in
+//! `profile_sync.json`. The tab has a summary card per section, and sub-pages
+//! (`&page=<slug>`) with the full section, the lessons and the proposals.
 //!
 //! Every query value is untrusted: `project` must be one of the known aliases and
 //! `page` one of [`PAGES`], and nothing from the query is echoed back. Profile text
@@ -26,7 +25,7 @@
 use super::insights::{f_of, fixed, icon as ds_icon, n_of, truthy};
 use crate::ui::icons::icon;
 use crate::ui::markdown::{self, GitlabPrefixes};
-use crate::ui::pyfmt::{escape, escape_text, quote};
+use crate::ui::pyfmt::{escape, escape_text};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::state::ProfileAgent;
 use chrono::{DateTime, Duration, Local, Utc};
@@ -35,7 +34,7 @@ use loopx_core::profile_build;
 use loopx_core::profile_progress::{failure_reason, JobKind as ProfileJobKind, Progress, ProfileJob};
 use loopx_core::{guide_build, guide_proposal};
 use loopx_core::profile_notify::{self, BuildDone, Finished, RowResult};
-use loopx_core::profile_sync::{self, Freshness, Outcome, SyncStore, TrackedProject};
+use loopx_core::profile_sync::{self, Freshness, Outcome, Refreshed, SyncStore, TrackedProject};
 use loopx_core::project_profile::{self, contains_secret, Origin, Profile, Section, SectionKey, Status};
 use loopx_core::profile_scan::IssueDigest;
 use loopx_core::{approvals, learning, memory_store, profile_scan};
@@ -50,7 +49,8 @@ use std::sync::{Arc, Mutex};
 #[path = "memory/guide.rs"]
 mod guide;
 
-const BASE: &str = "/insights?view=memory";
+/// The list of all projects.
+const BASE: &str = "/projects";
 
 /// The sub-page slugs, in sub-nav order. `activity` holds Recent work and People;
 /// `guide` is the project guide (its own module, [`guide`]).
@@ -71,6 +71,7 @@ pub const PAGES: [&str; 12] = [
 
 pub fn register(r: &mut Registry) {
     r.post("/insights/memory/build", build);
+    r.post("/insights/memory/refresh", refresh_project);
     r.post("/insights/memory/approve", approve_profile);
     r.post("/insights/memory/section/save", save_section);
     r.post("/insights/memory/section/refresh", refresh_section);
@@ -94,36 +95,165 @@ pub fn register(r: &mut Registry) {
     r.get("/insights/memory/jobs", jobs_status);
 }
 
-pub fn render(ctx: &UiCtx) -> String {
-    let q = ctx.query();
-    let m = model(ctx);
-    let mut watched = None;
-    let body = match q.first("project") {
-        None => overview(ctx, &m, q.first("graph") == Some("1")),
-        Some(raw) => match m.projects.iter().find(|p| p.alias == raw) {
-            None => unknown_project(ctx),
-            Some(p) => {
-                watched = Some(p.alias.as_str());
-                match q.first("page") {
-                    None => project_page(ctx, p, &m),
-                    Some(page) => match PAGES.iter().find(|s| **s == page) {
-                        Some(slug) => sub_page(ctx, p, slug, &m),
-                        None => frame(ctx, p, None, &unknown_page(ctx, p), &m),
-                    },
-                }
-            }
+/// A project's Memory tab. `alias` is a known project, with memory or without.
+pub(super) fn tab_html(ctx: &UiCtx, alias: &str) -> String {
+    let mut m = model(ctx);
+    if !m.projects.iter().any(|p| p.alias == alias) {
+        m.projects.push(project_of(ctx, alias, &[], None));
+    }
+    let p = m.projects.iter().find(|p| p.alias == alias).expect("just added");
+    match ctx.query().first("page") {
+        None => project_page(ctx, p, &m),
+        Some(page) => match PAGES.iter().find(|s| **s == page) {
+            Some(slug) => sub_page(ctx, p, slug, &m),
+            None => frame(ctx, p, None, &unknown_page(ctx, p), &m),
         },
+    }
+}
+
+/// The graph of all projects.
+pub(super) fn graph_html(ctx: &UiCtx) -> String {
+    let m = model(ctx);
+    if m.projects.is_empty() {
+        return empty_card(&ctx.t("No projects configured yet, so there is no memory recorded."), None);
+    }
+    graph_view(ctx, &m)
+}
+
+/// The weekly sync's settings and buttons, and its last and next run.
+pub(super) fn list_controls(ctx: &UiCtx) -> String {
+    let store = sync_store(ctx);
+    format!(
+        "<section class='card mem-stack'><div class='prj-section-head'><h2>{}</h2>{}</div><div class='mem-actions'>{}</div></section>",
+        escape(&ctx.t("Memory sync")),
+        sync_line(ctx, &store),
+        overview_controls(ctx, &store)
+    )
+}
+
+/// The banner of the request's `notice`, and what the last or running job on `alias` says.
+pub(super) fn news_html(ctx: &UiCtx, alias: Option<&str>) -> String {
+    let job = alias.map(|a| job_line(ctx, a)).unwrap_or_default();
+    let news = format!("{}{job}", notice_html(ctx));
+    if news.is_empty() {
+        return news;
+    }
+    format!("<div class='mem-stack prj-news'>{news}</div>")
+}
+
+/// What the Projects page says about one project's memory without opening it.
+pub(super) struct Glance {
+    /// The profile's state as a pill: Up to date, Out of date, Needs review, Draft, No profile...
+    pub pill: String,
+    /// "3d ago", or empty when no sync or refresh looked at it yet.
+    pub synced: String,
+    /// Why the last one failed.
+    pub failure: Option<String>,
+    /// The profile's one line about the project.
+    pub summary: Option<String>,
+    pub lessons: usize,
+    pub proposals: usize,
+    /// The projects it is linked to.
+    pub links: Vec<String>,
+    pub busy: bool,
+}
+
+/// Every project with memory or tracking, by alias. `links`: also who links to whom,
+/// which reads every project's issue cache.
+pub(super) fn glances(ctx: &UiCtx, links_too: bool) -> BTreeMap<String, Glance> {
+    let m = model(ctx);
+    let store = sync_store(ctx).ok();
+    m.projects
+        .iter()
+        .map(|p| {
+            let last = store.as_ref().and_then(|s| s.status.per_project.get(&p.alias));
+            let failure = last.and_then(|s| match &s.outcome {
+                Outcome::Failed(e) => Some(shown_failure(ctx, e)),
+                _ => None,
+            });
+            let draft = matches!(&p.loaded, Loaded::Ready(profile) if profile.status == Status::Draft);
+            let pill = if draft { pill("stale", &ctx.t("Draft")) } else { verdict_pill(ctx, verdict(p)) };
+            let mut linked: Vec<String> = if links_too {
+                links(ctx, &m).get(&p.alias).into_iter().flatten().map(|(n, _)| n.clone()).collect()
+            } else {
+                Vec::new()
+            };
+            linked.sort();
+            linked.dedup();
+            let glance = Glance {
+                pill,
+                synced: last.map(|s| ago(ctx, s.at)).unwrap_or_default(),
+                failure,
+                summary: match &p.loaded {
+                    Loaded::Ready(profile) => {
+                        profile.sections.get(&SectionKey::Overview).and_then(safe_summary).map(str::to_string)
+                    }
+                    _ => None,
+                },
+                lessons: memory_store::list_task_memories(&p.alias, Some(&memory_root(ctx))).len(),
+                proposals: pending_for(&m, &p.alias),
+                links: linked,
+                busy: busy(ctx, &p.alias),
+            };
+            (p.alias.clone(), glance)
+        })
+        .collect()
+}
+
+/// The project folders under `memory/`, configured or not.
+pub(in crate::ui) fn remembered(state: &crate::ui::state::UiState) -> Vec<String> {
+    memory_store::all_aliases(Some(&state.home_dir.join("memory")))
+        .into_iter()
+        .filter(|a| !a.starts_with('.'))
+        .collect()
+}
+
+/// Refresh memory, or why it cannot run.
+pub(super) fn refresh_button(ctx: &UiCtx, alias: &str, from: &str, tracked: bool) -> String {
+    let label = escape(&ctx.t("Refresh memory"));
+    let off = |icon: &str, why: &str| {
+        format!("<button type='button' class='btn btn-primary prj-refresh' disabled title='{}'>{icon}{label}</button>", escape(why))
     };
-    format!("{STYLE}{body}{}", live_marker(ctx, watched))
+    if busy(ctx, alias) {
+        return off(spinner(), &ctx.t("Working…"));
+    }
+    if !tracked {
+        return off(&icon("autorenew"), &ctx.t("Turn Tracked on in Settings to refresh its memory."));
+    }
+    if checkout_of(ctx, alias).is_none() {
+        return off(&icon("autorenew"), &ctx.t("Set its local checkout in Settings to refresh its memory."));
+    }
+    format!(
+        "<form method='post' action='/insights/memory/refresh' class='prj-refresh-form'>{}{}{}\
+         <button type='submit' class='btn btn-primary prj-refresh' title='{}'>{}{label}</button></form>",
+        ctx.csrf_input(),
+        hidden("project", alias),
+        hidden("from", from),
+        escape(&ctx.t("Checks what changed in the repository and updates only that. An approved profile stays approved.")),
+        icon("autorenew"),
+    )
+}
+
+/// `/insights?view=memory`, `/memory` and `/learnings`, the addresses this had before.
+/// Only a known project and a known page are carried over.
+pub(super) fn moved(ctx: &UiCtx) -> UiResponse {
+    let q = ctx.query();
+    let page = q.first("page").and_then(|p| PAGES.iter().find(|s| **s == p)).copied();
+    let to = match known_alias(ctx, q.first("project")) {
+        Some(alias) => project_url(&alias, page),
+        None if q.first("graph") == Some("1") => format!("{BASE}?view=graph"),
+        None => BASE.to_string(),
+    };
+    UiResponse::redirect(301, &to)
 }
 
 // ------------------------------------------------------------------ live updates
 
-/// The marker `live.js` starts from, and the script itself, on every Memory page.
+/// The marker `live.js` starts from, and the script itself, on every Projects page.
 /// The script only polls when the page shows a running job (a `data-mem-job`
 /// element), or briefly after a Build or Refresh click sent the user here
 /// (`data-mem-watch`). `project` is a checked alias, never the raw query value.
-fn live_marker(ctx: &UiCtx, project: Option<&str>) -> String {
+pub(super) fn live_marker(ctx: &UiCtx, project: Option<&str>) -> String {
     let started = ctx
         .query()
         .first("notice")
@@ -131,7 +261,11 @@ fn live_marker(ctx: &UiCtx, project: Option<&str>) -> String {
         .is_some_and(|n| {
             matches!(
                 n,
-                Notice::BuildStarted | Notice::BuildAllStarted | Notice::RefreshStarted | Notice::GuideBuildStarted
+                Notice::BuildStarted
+                    | Notice::BuildAllStarted
+                    | Notice::RefreshStarted
+                    | Notice::MemoryRefreshStarted
+                    | Notice::GuideBuildStarted
             )
         });
     let project = project.map_or_else(String::new, |a| format!(" data-mem-project='{}'", escape(a)));
@@ -262,8 +396,6 @@ struct Model {
     proposals: Vec<Value>,
     /// The pending and approved `guide-page` proposals of every project.
     guide_proposals: Vec<Value>,
-    /// The banner for a whitelisted `notice` code, or empty.
-    notice: String,
     /// Each project's issue digest, read (through the process-wide digest cache)
     /// on first use.
     digests: OnceCell<BTreeMap<String, IssueDigest>>,
@@ -300,7 +432,6 @@ fn model(ctx: &UiCtx) -> Model {
         projects: projects(ctx),
         proposals: proposals(ctx),
         guide_proposals: guide::proposals(ctx),
-        notice: notice_html(ctx),
         digests: OnceCell::new(),
         links: OnceCell::new(),
         graph: OnceCell::new(),
@@ -370,47 +501,49 @@ fn projects(ctx: &UiCtx) -> Vec<Project> {
     let config = loopx_core::config::Config::load(&config_path).ok();
     alias_list(ctx, config.as_ref())
         .into_iter()
-        .map(|alias| {
-            let managed = tracked.iter().any(|t| t.alias == alias && t.managed);
-            let (instance, project_id, work_dir) = match tracked.iter().find(|t| t.alias == alias) {
-                Some(t) => (t.instance.clone(), t.project_id.clone(), Some(t.work_dir.clone())),
-                None => {
-                    let entry = config.as_ref().and_then(|c| c.project(&alias).ok());
-                    let text = |k: &str| {
-                        entry
-                            .as_ref()
-                            .and_then(|e| e.get(k))
-                            .map(n_of)
-                            .filter(|s| s != "None")
-                            .unwrap_or_default()
-                    };
-                    (text("instance"), text("project_id"), None)
-                }
-            };
-            let loaded = load(ctx, &alias);
-            let checkout = managed || work_dir.as_ref().is_some_and(|w| !w.as_os_str().is_empty() && w.is_dir());
-            let check = match loaded {
-                Loaded::Ready(_) => check_for(work_dir),
-                _ => Check { work_dir: None, head: None },
-            };
-            Project {
-                alias,
-                instance,
-                project_id,
-                loaded,
-                checkout,
-                managed,
-                check,
-            }
-        })
+        .map(|alias| project_of(ctx, &alias, &tracked, config.as_ref()))
         .collect()
+}
+
+fn project_of(ctx: &UiCtx, alias: &str, tracked: &[TrackedProject], config: Option<&loopx_core::config::Config>) -> Project {
+    let managed = tracked.iter().any(|t| t.alias == alias && t.managed);
+    let (instance, project_id, work_dir) = match tracked.iter().find(|t| t.alias == alias) {
+        Some(t) => (t.instance.clone(), t.project_id.clone(), Some(t.work_dir.clone())),
+        None => {
+            let entry = config.and_then(|c| c.project(alias).ok());
+            let text = |k: &str| {
+                entry
+                    .as_ref()
+                    .and_then(|e| e.get(k))
+                    .map(n_of)
+                    .filter(|s| s != "None")
+                    .unwrap_or_default()
+            };
+            (text("instance"), text("project_id"), None)
+        }
+    };
+    let loaded = load(ctx, alias);
+    let checkout = managed || work_dir.as_ref().is_some_and(|w| !w.as_os_str().is_empty() && w.is_dir());
+    let check = match loaded {
+        Loaded::Ready(_) => check_for(work_dir),
+        _ => Check { work_dir: None, head: None },
+    };
+    Project {
+        alias: alias.to_string(),
+        instance,
+        project_id,
+        loaded,
+        checkout,
+        managed,
+        check,
+    }
 }
 
 /// The aliases of `projects.json` in order, then the other memory directories.
 fn alias_list(ctx: &UiCtx, config: Option<&loopx_core::config::Config>) -> Vec<String> {
     let mut aliases: Vec<String> = config.and_then(|c| c.aliases().ok()).unwrap_or_default();
-    for alias in memory_store::all_aliases(Some(&memory_root(ctx))) {
-        if !alias.starts_with('.') && !aliases.contains(&alias) {
+    for alias in remembered(ctx.state) {
+        if !aliases.contains(&alias) {
             aliases.push(alias);
         }
     }
@@ -535,7 +668,7 @@ fn verdict_class(v: Verdict) -> &'static str {
     }
 }
 
-fn pill(class: &str, label: &str) -> String {
+pub(super) fn pill(class: &str, label: &str) -> String {
     format!("<span class='mem-pill mem-pill-{class}'>{}</span>", escape(label))
 }
 
@@ -580,22 +713,15 @@ fn neighbors(edges: &[Edge]) -> BTreeMap<String, Vec<(String, EdgeKind)>> {
     out
 }
 
-fn distinct_neighbors(list: Option<&Vec<(String, EdgeKind)>>) -> usize {
-    let mut names: Vec<&String> = list.into_iter().flatten().map(|(n, _)| n).collect();
-    names.sort();
-    names.dedup();
-    names.len()
-}
-
 fn sync_store(ctx: &UiCtx) -> Result<SyncStore, String> {
     profile_sync::load(&ctx.state.home_dir.join("profile_sync.json"))
 }
 
 // ------------------------------------------------------------------ helpers
 
-/// A project's Memory page (`page`: one of its sub-pages).
+/// A project's Memory tab (`page`: one of its sub-pages).
 pub(crate) fn project_url(alias: &str, page: Option<&str>) -> String {
-    let mut url = format!("{BASE}&project={}", quote(alias, ""));
+    let mut url = super::projects::href(alias, "memory");
     if let Some(page) = page {
         url.push_str("&page=");
         url.push_str(page);
@@ -769,60 +895,7 @@ fn empty_card(message: &str, link: Option<(&str, String)>) -> String {
     )
 }
 
-// ------------------------------------------------------------------ level 1
-
-fn overview(ctx: &UiCtx, m: &Model, graph: bool) -> String {
-    let projects = &m.projects;
-    let title = format!(
-        "<div class=\"page-title\">\n<h1>{}</h1>\n<p class=\"subtitle\">{}</p>\n</div>\n",
-        escape(&ctx.t("Project Memory")),
-        escape(&ctx.t("What LoopX knows about each project: its profile, the lessons from past runs and the updates waiting for review."))
-    );
-    if projects.is_empty() {
-        return format!(
-            "{title}<div class='empty-state'>\n<div class='empty-state-icon'>{}</div>\n\
-             <p class='empty-state-message'>{}</p>\n\
-             <a class='btn btn-primary empty-state-action' href='/loops/issue-loop?view=projects'>\n{} {}\n</a>\n</div>\n",
-            icon("folder_off"),
-            escape_text(&ctx.t("No projects configured yet, so there is no memory recorded.")),
-            icon("settings"),
-            escape_text(&ctx.t("Set up a project"))
-        );
-    }
-    let store = sync_store(ctx);
-    let bar = format!(
-        "<div class='mem-bar'>{}{}<div class='mem-actions'>{}</div></div>",
-        segmented(ctx, graph),
-        sync_line(ctx, &store),
-        overview_controls(ctx, &store)
-    );
-    let main = if graph {
-        graph_view(ctx, m)
-    } else {
-        let links = links(ctx, m);
-        let status = store.as_ref().ok();
-        let cards: String = projects
-            .iter()
-            .map(|p| project_card(ctx, p, pending_for(m, &p.alias), links, status))
-            .collect();
-        format!("<div class='mem-grid'>{cards}</div>")
-    };
-    format!("{title}<div class='mem-stack'>{}{bar}{main}</div>", m.notice)
-}
-
-fn segmented(ctx: &UiCtx, graph: bool) -> String {
-    let active = " class='is-active' aria-current='page'";
-    format!(
-        "<nav class='mem-seg' aria-label='{}'><a href='{}'{}>{}</a><a href='{}&amp;graph=1'{}>{}</a></nav>",
-        escape(&ctx.t("Memory view")),
-        escape(BASE),
-        if graph { "" } else { active },
-        escape(&ctx.t("Memory")),
-        escape(BASE),
-        if graph { active } else { "" },
-        escape(&ctx.t("Graph"))
-    )
-}
+// ------------------------------------------------------------------ the list
 
 fn sync_line(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
     let parts = match store {
@@ -868,7 +941,7 @@ fn chip(class: &str, icon_name: &str, label: &str, title: Option<&str>) -> Strin
     )
 }
 
-/// The one-line overview of a project, as its card shows it.
+/// The one-line overview of a project, as the graph shows it.
 fn overview_line(ctx: &UiCtx, p: &Project) -> String {
     match &p.loaded {
         Loaded::Missing => ctx.t("No profile yet"),
@@ -880,110 +953,6 @@ fn overview_line(ctx: &UiCtx, p: &Project) -> String {
             .map_or_else(|| ctx.t("No overview yet"), str::to_string),
     }
 }
-
-fn project_card(
-    ctx: &UiCtx,
-    p: &Project,
-    pending: usize,
-    links: &BTreeMap<String, Vec<(String, EdgeKind)>>,
-    status: Option<&SyncStore>,
-) -> String {
-    let total = SectionKey::ALL.len();
-    let v = verdict(p);
-    let (ring_class, good) = match v {
-        Verdict::Missing => ("none", 0),
-        Verdict::Unreadable => ("bad", 0),
-        Verdict::Ready { worst: State::Stale, good } => ("stale", good),
-        Verdict::Ready { worst: State::Review, good } => ("review", good),
-        Verdict::Ready { good, .. } => ("fresh", good),
-    };
-    let state_html = verdict_pill(ctx, v);
-    let line = overview_line(ctx, p);
-    let draft = matches!(&p.loaded, Loaded::Ready(profile) if profile.status == Status::Draft);
-    let pct = good * 100 / total;
-    let ring = format!(
-        "<span class='mem-ring mem-ring-{ring_class}' style='--p:{pct}' role='img' aria-label='{}'><span>{good}</span></span>",
-        escape(&ctx.tf(
-            "{n} of {total} sections up to date",
-            &[("n", &good.to_string()), ("total", &total.to_string())]
-        ))
-    );
-    let n_links = distinct_neighbors(links.get(&p.alias));
-    let tasks = memory_store::list_task_memories(&p.alias, Some(&memory_root(ctx)));
-    let review = tasks
-        .iter()
-        .filter(|t| t.to_value()["flag"].as_str() == Some("needs_review"))
-        .count();
-    let mut chips = Vec::new();
-    let live = busy(ctx, &p.alias).then(|| live_job(ctx, &p.alias));
-    if live.is_some() {
-        let working = ctx.t("Working…");
-        chips.push(format!(
-            "<span class='mem-chip mem-chip-accent'>{}<span data-mem-chip data-mem-base='{}'>{}</span></span>",
-            icon("autorenew"),
-            escape(&working),
-            escape(&working)
-        ));
-    }
-    if draft {
-        chips.push(chip(" mem-chip-warn", "edit_note", &ctx.t("Draft"), None));
-    }
-    if let Some(Outcome::Failed(msg)) = status
-        .and_then(|s| s.status.per_project.get(&p.alias))
-        .map(|s| &s.outcome)
-    {
-        let msg = shown_failure(ctx, msg);
-        chips.push(chip(" mem-chip-bad", "error", &ctx.t("Last sync failed"), Some(&msg)));
-    }
-    // Only when something waits; the project page always shows the count.
-    if pending > 0 {
-        let proposals_label = if pending == 1 {
-            ctx.t("1 pending proposal")
-        } else {
-            ctx.tf("{n} pending proposals", &[("n", &pending.to_string())])
-        };
-        chips.push(chip(" mem-chip-accent", "fact_check", &proposals_label, None));
-    }
-    let links_label = if n_links == 1 {
-        ctx.t("1 linked project")
-    } else {
-        ctx.tf("{n} linked projects", &[("n", &n_links.to_string())])
-    };
-    chips.push(chip("", "hub", &links_label, None));
-    if !tasks.is_empty() {
-        let lessons = if tasks.len() == 1 {
-            ctx.t("1 lesson")
-        } else {
-            ctx.tf("{n} lessons", &[("n", &tasks.len().to_string())])
-        };
-        chips.push(chip("", "lightbulb", &lessons, None));
-    }
-    if review > 0 {
-        chips.push(chip(
-            " mem-chip-bad",
-            "warning",
-            &format!("{} ({review})", ctx.t("Needs review")),
-            None,
-        ));
-    }
-    let (job_attr, bar) = match &live {
-        Some(j) => {
-            let step = j.as_ref().map_or_else(|| ctx.t("Starting"), |j| crate::ui::profile_jobs::step_detail(ctx, j));
-            let percent = j.as_ref().map_or(0, job_percent);
-            (format!(" data-mem-job='{}'", escape(&p.alias)), progress_bar(" mem-progress-card", percent, &step))
-        }
-        None => (String::new(), String::new()),
-    };
-    format!(
-        "<a class='card mem-card' href='{}'{job_attr}><div class='mem-card-top'>{ring}<div class='mem-card-name'><h3>{}</h3>{state_html}</div></div>\
-         <p class='mem-card-overview'>{}</p><div class='mem-chips'>{}</div>{bar}</a>",
-        escape(&project_url(&p.alias, None)),
-        escape(&p.alias),
-        escape(&line),
-        chips.concat()
-    )
-}
-
 
 // ------------------------------------------------------------------ the graph view
 
@@ -1464,43 +1433,9 @@ fn by_alias_of<'a>(m: &'a Model, alias: &str) -> Option<&'a Project> {
 
 // ------------------------------------------------------------------ levels 2 and 3
 
-fn unknown_project(ctx: &UiCtx) -> String {
-    format!(
-        "{}<div class=\"page-title\">\n<h1>{}</h1>\n</div>\n{}",
-        crumbs(ctx, None, None),
-        escape(&ctx.t("Project Memory")),
-        empty_card(&ctx.t("No project by that name has a profile or memory here."),
-            Some((BASE, ctx.t("All projects")))
-        )
-    )
-}
-
 fn unknown_page(ctx: &UiCtx, p: &Project) -> String {
     empty_card(&ctx.t("That page does not exist."),
         Some((&project_url(&p.alias, None), ctx.t("Project summary"))),
-    )
-}
-
-fn crumbs(ctx: &UiCtx, alias: Option<&str>, page: Option<&str>) -> String {
-    let mut parts = vec![format!(
-        "<a href='{}'>{}</a>",
-        escape(BASE),
-        escape(&ctx.t("Project Memory"))
-    )];
-    if let Some(alias) = alias {
-        parts.push(if page.is_some() {
-            format!("<a href='{}'>{}</a>", escape(&project_url(alias, None)), escape(alias))
-        } else {
-            format!("<span>{}</span>", escape(alias))
-        });
-    }
-    if let Some(page) = page {
-        parts.push(format!("<span>{}</span>", escape(&page_label(ctx, page))));
-    }
-    format!(
-        "<nav class='mem-crumbs' aria-label='{}'>{}</nav>",
-        escape(&ctx.t("Breadcrumb")),
-        parts.join("<span class='mem-crumb-sep' aria-hidden='true'>/</span>")
     )
 }
 
@@ -1545,27 +1480,12 @@ fn subnav(ctx: &UiCtx, p: &Project, current: Option<&str>, pending: usize) -> St
     )
 }
 
-/// The project frame: breadcrumb, title, the sub-nav and `content` beside it.
+/// The sub-nav and `content` beside it.
 fn frame(ctx: &UiCtx, p: &Project, page: Option<&str>, content: &str, m: &Model) -> String {
     let pending = pending_for(m, &p.alias);
-    let subtitle = [p.instance.as_str(), p.project_id.as_str()]
-        .iter()
-        .filter(|s| !s.is_empty())
-        .copied()
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let subtitle = if subtitle.is_empty() {
-        String::new()
-    } else {
-        format!("\n<p class=\"subtitle\">{}</p>", escape(&subtitle))
-    };
     format!(
-        "{}<div class=\"page-title\">\n<h1>{}</h1>{subtitle}\n</div>\n<div class='mem-layout'>{}<div class='mem-content'>{}{}{content}</div></div>",
-        crumbs(ctx, Some(&p.alias), page),
-        escape(&p.alias),
+        "<div class='mem-layout'>{}<div class='mem-content'>{content}</div></div>",
         subnav(ctx, p, page, pending),
-        m.notice,
-        job_line(ctx, &p.alias)
     )
 }
 
@@ -2338,9 +2258,10 @@ enum Notice {
     GuideProposalFailed,
     GuideOwnsFeatures,
     LessonRestored,
+    MemoryRefreshStarted,
 }
 
-const NOTICES: [(Notice, &str); 54] = [
+const NOTICES: [(Notice, &str); 55] = [
     (Notice::BuildStarted, "build-started"),
     (Notice::BuildAllStarted, "build-all-started"),
     (Notice::Busy, "busy"),
@@ -2395,6 +2316,7 @@ const NOTICES: [(Notice, &str); 54] = [
     (Notice::GuideProposalFailed, "guide-proposal-failed"),
     (Notice::GuideOwnsFeatures, "guide-owns-features"),
     (Notice::LessonRestored, "lesson-restored"),
+    (Notice::MemoryRefreshStarted, "memory-refresh-started"),
 ];
 
 impl Notice {
@@ -2416,6 +2338,7 @@ impl Notice {
                 | Notice::BuildAllStarted
                 | Notice::Saved
                 | Notice::RefreshStarted
+                | Notice::MemoryRefreshStarted
                 | Notice::Approved
                 | Notice::Dismissed
                 | Notice::SyncOn
@@ -2446,7 +2369,7 @@ impl Notice {
             Notice::BuildStarted => ctx.t("Building the profile in the background. It takes a few minutes; this page updates by itself."),
             Notice::BuildAllStarted => ctx.t("Building every tracked project's profile in the background, one after another."),
             Notice::Busy => ctx.t("A profile run for this project is already in progress. Try again when it finishes."),
-            Notice::NoCheckout => ctx.t("This project has no checkout to scan. Set its local path on the Projects page first."),
+            Notice::NoCheckout => ctx.t("This project has no checkout to scan. Set its local checkout in its Settings first."),
             Notice::NothingToBuild => ctx.t("No tracked project has a checkout to build a profile from."),
             Notice::NoAgent => ctx.t("This dashboard does not start AI runs, so nothing was started."),
             Notice::Saved => ctx.t("Section saved. It is now marked as written by a person."),
@@ -2462,6 +2385,7 @@ impl Notice {
             Notice::Changed => ctx.t("This section changed since the proposal was raised, so it was not applied. Refresh the section to get a new proposal."),
             Notice::GuideOwnsFeatures => ctx.t("This section is generated from the Guide, so the proposal was not applied. Dismiss it, or edit this section by hand to take it over."),
             Notice::LessonRestored => ctx.t("Lesson restored. Runs get it again, starting from a fresh score."),
+            Notice::MemoryRefreshStarted => ctx.t("Refreshing this project's memory in the background. This page updates by itself."),
             Notice::AlreadyDecided => ctx.t("That proposal was already decided."),
             Notice::ApplyFailed => ctx.t("The proposal could not be applied to the profile."),
             Notice::SyncOn => ctx.t("Weekly sync is on."),
@@ -2533,7 +2457,11 @@ fn notice_html(ctx: &UiCtx) -> String {
 
 /// Where a handler sends the user back to.
 enum Back<'a> {
+    /// All projects.
     Overview,
+    /// A project's Overview tab.
+    Home(&'a str),
+    /// Its Memory tab, or one page of it.
     Project(&'a str, Option<&'static str>),
     /// One guide page: a known alias and a slug that passed `check_slug`.
     GuidePage(&'a str, &'a str),
@@ -2542,10 +2470,11 @@ enum Back<'a> {
 fn back(to: Back<'_>, notice: Notice) -> UiResponse {
     let base = match to {
         Back::Overview => BASE.to_string(),
+        Back::Home(alias) => super::projects::href(alias, ""),
         Back::Project(alias, page) => project_url(alias, page),
         Back::GuidePage(alias, slug) => guide::page_url(alias, slug),
     };
-    UiResponse::redirect(303, &format!("{base}&notice={}", notice.code()))
+    UiResponse::redirect(303, &format!("{base}{}notice={}", if base.contains('?') { '&' } else { '?' }, notice.code()))
 }
 
 /// The form's `project` when it is a known alias (never the raw value).
@@ -2589,6 +2518,8 @@ static WRITES: Mutex<()> = Mutex::new(());
 enum JobKind {
     Build,
     Refresh(SectionKey),
+    /// Refresh memory: every section that needs it.
+    RefreshAll,
     /// A guide build or a one-page rebuild.
     Guide,
 }
@@ -2598,6 +2529,8 @@ enum JobOutcome {
     Built,
     Proposed,
     NothingNew,
+    /// What Refresh memory did.
+    Refreshed(Refreshed),
     /// A guide run that wrote something: how many pages were written, held for
     /// approval (an approved page gets a proposal instead) and failed. Counts only.
     GuideBuilt { saved: usize, held: usize, failed: usize },
@@ -2960,6 +2893,56 @@ fn refresh_section(ctx: &UiCtx) -> UiResponse {
         env.notify(&Finished::Refresh { alias: t.alias.clone(), section: key, result, took: began.elapsed() });
     });
     back(to(), Notice::RefreshStarted)
+}
+
+/// Refresh memory: what the weekly sync does, for one project, now. An approved
+/// profile stays approved.
+fn refresh_project(ctx: &UiCtx) -> UiResponse {
+    let form = ctx.form();
+    let Some(alias) = known_alias(ctx, form.first("project")) else {
+        return back(Back::Overview, Notice::BadInput);
+    };
+    let to = || match form.first("from") {
+        Some("memory") => Back::Project(&alias, None),
+        _ => Back::Home(&alias),
+    };
+    let Some(t) = checkout_of(ctx, &alias) else {
+        return back(to(), Notice::NoCheckout);
+    };
+    let Some(env) = job_env(ctx) else {
+        return back(to(), Notice::NoAgent);
+    };
+    let Some(slot) = profile_build::try_acquire(&alias) else {
+        return back(to(), Notice::Busy);
+    };
+    let aliases: Vec<String> = tracked_list(ctx).into_iter().map(|t| t.alias).collect();
+    forget(&ctx.state.home_dir, &alias);
+    std::thread::spawn(move || {
+        let _slot = slot;
+        let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            profile_sync::refresh_project_held(
+                &t,
+                &aliases,
+                &*env.agent,
+                env.now(),
+                Some(&env.root),
+                &env.approvals,
+                Some(&env.activity),
+            )
+        }))
+        .unwrap_or_else(|_| Refreshed::Failed("internal error".into()));
+        let last = profile_sync::ProjectSync { at: env.now(), outcome: done.outcome() };
+        // The page still has the result below when this cannot be saved.
+        let _ = profile_sync::with_store(&env.store, |s| {
+            s.status.per_project.insert(t.alias.clone(), last);
+        });
+        record(
+            &env.home,
+            &t.alias,
+            Job { at: env.now(), kind: JobKind::RefreshAll, outcome: JobOutcome::Refreshed(done) },
+        );
+    });
+    back(to(), Notice::MemoryRefreshStarted)
 }
 
 // ---- guide builds
@@ -3575,7 +3558,7 @@ fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
         };
         format!(
             "{}{}",
-            confirm_opener("mem-build-all", &format!("{BASE}&confirm=build-all"), "auto_awesome", &ctx.t("Build all profiles")),
+            confirm_opener("mem-build-all", &format!("{BASE}?confirm=build-all"), "auto_awesome", &ctx.t("Build all profiles")),
             confirm_dialog(
                 ctx,
                 "mem-build-all",
@@ -3655,7 +3638,7 @@ fn head_actions_inner(ctx: &UiCtx, p: &Project, profile: Option<&Profile>) -> St
     if !p.checkout {
         return format!(
             "<p class='mem-muted'>{}</p>",
-            escape(&ctx.t("Set this project's local checkout on the Projects page to build its profile."))
+            escape(&ctx.t("Set this project's local checkout in its Settings to build its profile."))
         );
     }
     if busy(ctx, &p.alias) {
@@ -3666,7 +3649,7 @@ fn head_actions_inner(ctx: &UiCtx, p: &Project, profile: Option<&Profile>) -> St
         );
     }
     let (icon_name, label) = if profile.is_some() {
-        ("autorenew", ctx.t("Refresh profile"))
+        ("autorenew", ctx.t("Rebuild profile"))
     } else {
         ("auto_awesome", ctx.t("Build profile"))
     };
@@ -3812,7 +3795,7 @@ fn profile_job_line(ctx: &UiCtx, alias: &str) -> String {
     let Some(job) = last_job(&ctx.state.home_dir, alias) else {
         return String::new();
     };
-    if matches!(job.outcome, JobOutcome::Failed(_)) && ctx.state.now() - job.at >= FAILURE_SHOWN_FOR {
+    if matches!(job.outcome, JobOutcome::Failed(_) | JobOutcome::Refreshed(Refreshed::Failed(_))) && ctx.state.now() - job.at >= FAILURE_SHOWN_FOR {
         return String::new();
     }
     let when = ago(ctx, job.at);
@@ -3839,6 +3822,36 @@ fn profile_job_line(ctx: &UiCtx, alias: &str) -> String {
             true,
             ctx.tf("Nothing new to propose for {section} ({when}).", &[("section", &section(*k)), ("when", &when)]),
         ),
+        (JobKind::RefreshAll, JobOutcome::Refreshed(done)) => match done {
+            Refreshed::UpToDate => (true, ctx.tf("Memory is already up to date ({when}).", &[("when", &when)])),
+            Refreshed::Checked => (true, ctx.tf("Memory checked {when}: nothing had to change.", &[("when", &when)])),
+            Refreshed::Drafted => {
+                (true, ctx.tf("Profile built {when}. Read it before agents rely on it.", &[("when", &when)]))
+            }
+            Refreshed::Changed { updated, proposed: 0 } => (
+                true,
+                ctx.tf("Memory refreshed {when}. Sections updated: {n}.", &[("when", &when), ("n", &updated.to_string())]),
+            ),
+            Refreshed::Changed { updated: 0, proposed } => (
+                true,
+                ctx.tf(
+                    "Memory refreshed {when}. Updates waiting under Proposals: {n}.",
+                    &[("when", &when), ("n", &proposed.to_string())],
+                ),
+            ),
+            Refreshed::Changed { updated, proposed } => (
+                true,
+                ctx.tf(
+                    "Memory refreshed {when}. Sections updated: {n}. Waiting under Proposals: {waiting}.",
+                    &[("when", &when), ("n", &updated.to_string()), ("waiting", &proposed.to_string())],
+                ),
+            ),
+            Refreshed::Failed(e) => (
+                false,
+                ctx.tf("Refreshing memory failed {when}: {error}", &[("when", &when), ("error", &error(e))]),
+            ),
+        },
+        (JobKind::RefreshAll, _) => return String::new(),
         // Guide results live in their own lane (see `guide_job_line`).
         (JobKind::Guide, _) => return String::new(),
     };
@@ -4108,7 +4121,7 @@ button.mg-kind:focus-visible{outline:2px solid var(--mg-focus);outline-offset:2p
 }
 </style>";
 
-const STYLE: &str = "<style>
+pub(super) const STYLE: &str = "<style>
 .mem-stack{display:flex;flex-direction:column;gap:1.25rem;min-width:0}
 .mem-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem;min-width:0}
 .mem-sync{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.3rem .5rem;min-width:0;font-size:.85rem;color:var(--md-on-surface-variant)}
@@ -4390,8 +4403,8 @@ mod tests {
         sb.save(&profile("alpha", &[(SectionKey::Overview, section("Alpha serves the shop.", "long"))]));
         // An alias with only a memory directory (no projects.json entry) is listed too.
         sb.save(&profile("orphan", &[(SectionKey::Overview, section("Orphan summary.", "x"))]));
-        let html = sb.get("/insights?view=memory");
-        assert!(html.contains("class='mem-grid'"), "{html}");
+        let html = sb.get("/projects");
+        assert!(html.contains("class='prj-row'"), "{html}");
         for alias in ["alpha", "beta", "orphan"] {
             assert!(html.contains(&format!("project={alias}'")), "missing {alias}");
         }
@@ -4399,10 +4412,9 @@ mod tests {
         assert!(html.contains("project=issues-only'"), "issues-only project is listed");
         // No proposals anywhere: no "0 pending proposals" noise.
         assert!(!html.contains("0 pending proposals"));
-        assert!(html.contains("Alpha serves the shop."));
-        assert!(html.contains("No profile yet"));
-        // The Memory/Graph segmented toggle and the weekly sync line.
-        assert!(html.contains("class='mem-seg'") && html.contains("graph=1"));
+        assert!(html.contains(">No profile<"));
+        // The Projects/Graph toggle and the weekly sync line.
+        assert!(html.contains("href='/projects?view=graph'"));
         assert!(html.contains("Next run"));
     }
 
@@ -4422,12 +4434,12 @@ mod tests {
         })
         .unwrap();
         propose(&sb, "alpha", "features", "old", "new");
-        let html = sb.get("/insights?view=memory");
-        assert!(html.contains("Last sync failed"), "{html}");
-        assert!(html.contains("checkout not found"));
-        assert!(html.contains("1 pending proposal"), "{html}");
-        assert!(html.contains("1 linked project"), "{html}");
-        assert!(html.contains("2d ago"));
+        let html = sb.get("/projects");
+        assert!(html.contains(">Failed<") && html.contains("2d ago"), "{html}");
+        let beta = sb.get("/projects?project=beta");
+        assert!(beta.contains("checkout not found") && beta.contains("href='/projects?project=alpha'"), "{beta}");
+        let alpha = sb.get("/projects?project=alpha");
+        assert!(alpha.contains("1 memory proposal to review") && alpha.contains("href='/projects?project=beta'"), "{alpha}");
     }
 
     fn propose(sb: &Sb, alias: &str, slug: &str, old: &str, new: &str) -> String {
@@ -4464,10 +4476,10 @@ mod tests {
         );
         a.links.push(Link { to: "beta".into(), kind: "calls".into(), evidence: "config/x.yml:1".into() });
         sb.save(&a);
-        let html = sb.get("/insights?view=memory&project=alpha");
+        let html = sb.get("/projects?project=alpha&view=memory");
         assert!(html.contains("Checkout and carts."));
         assert!(!html.contains("FEATURES-BODY-TEXT") && !html.contains("OVERVIEW-BODY-TEXT"));
-        assert!(html.contains("project=alpha&amp;page=features"), "More link to the sub-page");
+        assert!(html.contains("project=alpha&amp;view=memory&amp;page=features"), "More link to the sub-page");
         assert!(html.contains("More"));
         // Neighbor strip and the proposals card.
         assert!(html.contains("project=beta'"), "neighbor link");
@@ -4485,7 +4497,7 @@ mod tests {
         let mut a = profile("alpha", &[(SectionKey::Overview, section("A.", "a"))]);
         a.status = Status::Draft;
         sb.save(&a);
-        assert!(sb.get("/insights?view=memory&project=alpha").contains("This profile is a draft"));
+        assert!(sb.get("/projects?project=alpha&view=memory").contains("This profile is a draft"));
     }
 
     #[test]
@@ -4499,7 +4511,7 @@ mod tests {
         ];
         sb.save(&profile("alpha", &[(SectionKey::Features, f)]));
         assert!(wd.join("README.md").exists());
-        let html = sb.get("/insights?view=memory&project=alpha&page=features");
+        let html = sb.get("/projects?project=alpha&view=memory&page=features");
         assert!(html.contains("<strong>cart</strong>"), "{html}");
         assert!(html.contains("<code>app/cart</code>"));
         assert!(html.contains("README.md") && html.contains("app/cart.rb"));
@@ -4515,7 +4527,7 @@ mod tests {
         let sb = Sb::new(&[("alpha", true)]);
         sb.save(&profile("alpha", &[(SectionKey::Stack, section("Rails 7.", "Ruby **3.3**."))]));
         loopx_core::memory_store::save_setup_knowledge("alpha", "# Setup\n\nRun `bin/setup` first.\n", Some(&sb.root())).unwrap();
-        let html = sb.get("/insights?view=memory&project=alpha&page=stack");
+        let html = sb.get("/projects?project=alpha&view=memory&page=stack");
         assert!(html.contains("Ruby <strong>3.3</strong>."));
         assert!(html.contains("<code>bin/setup</code>"), "{html}");
     }
@@ -4527,7 +4539,7 @@ mod tests {
             "alpha",
             &[(SectionKey::Activity, section("Busy.", "RECENT-WORK-BODY")), (SectionKey::People, section("Two people.", "PEOPLE-BODY"))],
         ));
-        let html = sb.get("/insights?view=memory&project=alpha&page=activity");
+        let html = sb.get("/projects?project=alpha&view=memory&page=activity");
         assert!(html.contains("RECENT-WORK-BODY") && html.contains("PEOPLE-BODY"));
     }
 
@@ -4538,13 +4550,13 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let bytes = "not a profile <b>at all</b>\n";
         std::fs::write(&path, bytes).unwrap();
-        for url in ["/insights?view=memory&project=alpha", "/insights?view=memory&project=alpha&page=features"] {
+        for url in ["/projects?project=alpha&view=memory", "/projects?project=alpha&view=memory&page=features"] {
             let html = sb.get(url);
             assert!(html.contains("mem-error"), "{html}");
             assert!(html.contains("missing frontmatter"));
             assert!(!html.contains("<b>at all</b>"));
         }
-        let overview = sb.get("/insights?view=memory");
+        let overview = sb.get("/projects");
         assert!(overview.contains("Unreadable"), "{overview}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
     }
@@ -4565,12 +4577,12 @@ mod tests {
             );
         })
         .unwrap();
-        for url in ["/insights?view=memory", "/insights?view=memory&project=alpha", "/insights?view=memory&project=beta"] {
+        for url in ["/projects", "/projects?project=alpha&view=memory", "/projects?project=beta&view=memory"] {
             let html = sb.get(url);
             assert!(!html.contains("glpat-") && !html.contains("abcDEF"), "{url} leaked the token");
         }
-        assert!(sb.get("/insights?view=memory&project=alpha").contains("on line 4"));
-        assert!(sb.get("/insights?view=memory&project=beta").contains("details hidden"));
+        assert!(sb.get("/projects?project=alpha&view=memory").contains("on line 4"));
+        assert!(sb.get("/projects?project=beta&view=memory").contains("details hidden"));
     }
 
     #[test]
@@ -4581,56 +4593,39 @@ mod tests {
             "alpha",
             &[(SectionKey::Secrets, section(&format!("GITLAB_TOKEN is {secret}"), &format!("- `GITLAB_TOKEN` = {secret}")))],
         ));
-        for url in ["/insights?view=memory&project=alpha&page=secrets", "/insights?view=memory&project=alpha", "/insights?view=memory"] {
+        for url in ["/projects?project=alpha&view=memory&page=secrets", "/projects?project=alpha&view=memory", "/projects"] {
             let html = sb.get(url);
             assert!(!html.contains("glpat-"), "{url} leaked a value");
         }
-        let html = sb.get("/insights?view=memory&project=alpha&page=secrets");
+        let html = sb.get("/projects?project=alpha&view=memory&page=secrets");
         assert!(html.contains("looks like it contains a secret"), "{html}");
         assert!(html.contains("GitLab token"), "names the kind only");
         // A clean inventory renders normally.
         sb.save(&profile("alpha", &[(SectionKey::Secrets, section("Two names.", "- `GITLAB_TOKEN`: env, from 1Password"))]));
-        assert!(sb.get("/insights?view=memory&project=alpha&page=secrets").contains("<code>GITLAB_TOKEN</code>"));
+        assert!(sb.get("/projects?project=alpha&view=memory&page=secrets").contains("<code>GITLAB_TOKEN</code>"));
     }
 
     #[test]
     fn unknown_alias_and_page_are_safe_and_escaped() {
         let sb = Sb::new(&[("alpha", true)]);
         sb.save(&profile("alpha", &[(SectionKey::Overview, section("A.", "a"))]));
-        let html = sb.get("/insights?view=memory&project=%3Cscript%3Ealert(1)%3C%2Fscript%3E");
+        let html = sb.get("/projects?project=%3Cscript%3Ealert(1)%3C%2Fscript%3E&view=memory");
         assert!(!html.contains("<script>alert(1)"));
         assert!(html.contains("mem-empty"), "{html}");
-        let html = sb.get("/insights?view=memory&project=..%2F..%2Fetc");
+        let html = sb.get("/projects?project=..%2F..%2Fetc&view=memory");
         assert!(html.contains("mem-empty") && !html.contains("../../etc"));
-        let html = sb.get("/insights?view=memory&project=alpha&page=%3Cimg%20src%3Dx%3E");
+        let html = sb.get("/projects?project=alpha&view=memory&page=%3Cimg%20src%3Dx%3E");
         assert!(!html.contains("<img src=x>"));
         assert!(html.contains("That page does not exist"), "{html}");
     }
 
     #[test]
-    fn old_memory_url_still_renders_overview() {
-        let sb = Sb::new(&[("alpha", true)]);
-        let html = sb.get("/insights?view=memory");
-        assert!(html.contains("<h1>Project Memory</h1>"));
-        assert!(html.contains("class='mem-grid'"));
-        assert!(html.contains("aria-current='page'>Memory</a>"));
-    }
-
-    #[test]
-    fn no_projects_keeps_the_set_up_empty_state() {
-        let sb = Sb::new(&[]);
-        let html = sb.get("/insights?view=memory");
-        assert!(html.contains("No projects configured yet, so there is no memory recorded."));
-        assert!(html.contains("/loops/issue-loop?view=projects"));
-    }
-
-    #[test]
     fn graph_toggle_renders_the_graph_not_the_cards() {
         let sb = Sb::new(&[("alpha", true)]);
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         assert!(html.contains("class='mg-svg"), "{html}");
         assert!(!html.contains("mem-graph-soon"));
-        assert!(!html.contains("class='mem-grid'"));
+        assert!(!html.contains("class='prj-row'"));
     }
 
     #[test]
@@ -4642,7 +4637,7 @@ mod tests {
         // Flag one as needs_review the way the learning loop does.
         let id = added.lesson_id.unwrap();
         assert!(loopx_core::memory_store::set_score(&id, -3, "needs_review", Some("alpha"), Some(&root)).unwrap());
-        let html = sb.get("/insights?view=memory&project=alpha&page=lessons");
+        let html = sb.get("/projects?project=alpha&view=memory&page=lessons");
         assert!(html.contains("<input type=\"checkbox\" id=\"memory-filter-needs-review\">"), "{html}");
         assert!(html.contains("for=\"memory-filter-needs-review\">Needs review (1)</label>"), "{html}");
         assert!(html.contains("<li class='learning-item' data-needs-review='1'>"));
@@ -4653,11 +4648,11 @@ mod tests {
         // Both lessons have a lesson_id and no reuse events yet.
         assert_eq!(html.matches("<p class='learning-reuse-stats'>Not yet reused</p>").count(), 2, "{html}");
         // The overview card counts the lessons.
-        let overview = sb.get("/insights?view=memory");
-        assert!(overview.contains("2 lessons"), "{overview}");
+        let overview = sb.get("/projects?project=alpha");
+        assert!(overview.contains("<dt>Lessons</dt><dd>2</dd>"), "{overview}");
         // A project with none says so.
         let sb2 = Sb::new(&[("beta", true)]);
-        assert!(sb2.get("/insights?view=memory&project=beta&page=lessons").contains("(no task memory recorded yet)"));
+        assert!(sb2.get("/projects?project=beta&view=memory&page=lessons").contains("(no task memory recorded yet)"));
     }
 
 
@@ -4670,12 +4665,12 @@ mod tests {
             .lesson_id
             .unwrap();
         assert!(loopx_core::memory_store::retire(&id, "alpha", Some(&root)).unwrap());
-        let html = sb.get("/insights?view=memory&project=alpha&page=lessons");
+        let html = sb.get("/projects?project=alpha&view=memory&page=lessons");
         assert!(html.contains("<li class='learning-item' data-retired='1'>"), "{html}");
         assert!(html.contains(&format!("name='lesson_id' value='{id}'")), "{html}");
         let r = sb.post("/insights/memory/lesson/restore", &format!("project=alpha&lesson_id={id}"));
         assert_eq!(r.status, 303);
-        let html = sb.get("/insights?view=memory&project=alpha&page=lessons");
+        let html = sb.get("/projects?project=alpha&view=memory&page=lessons");
         assert!(!html.contains("data-retired='1'"), "{html}");
         let r = sb.post("/insights/memory/lesson/restore", "project=nope&lesson_id=x");
         assert_eq!(r.status, 303);
@@ -4691,9 +4686,9 @@ mod tests {
             json!({"_memory": {"fix_learnings": [{"lesson": "LEGACY-LESSON keep **this**", "issue_iid": 7, "tags": ["old"]}]}}).to_string(),
         )
         .unwrap();
-        let overview = sb.get("/insights?view=memory");
+        let overview = sb.get("/projects");
         assert!(overview.contains("project=legacy'"), "{overview}");
-        let html = sb.get("/insights?view=memory&project=legacy&page=lessons");
+        let html = sb.get("/projects?project=legacy&view=memory&page=lessons");
         assert!(html.contains("Legacy learnings"), "{html}");
         assert!(html.contains("LEGACY-LESSON keep <strong>this</strong>"));
         assert!(html.contains("<span class='pill pill-grey'>#7</span>") && html.contains("<span class='pill pill-grey'>old</span>"));
@@ -4714,7 +4709,7 @@ mod tests {
             json!({"_memory": {"fix_learnings": [{"lesson": "old xoxb-1234567890-abcdefghij token"}]}}).to_string(),
         )
         .unwrap();
-        let html = sb.get("/insights?view=memory&project=alpha&page=lessons");
+        let html = sb.get("/projects?project=alpha&view=memory&page=lessons");
         assert!(!html.contains("glpat-") && !html.contains("xoxb-"), "{html}");
         assert!(html.contains("looks like it contains a secret"));
         assert!(html.contains("A clean lesson."));
@@ -4742,7 +4737,7 @@ mod tests {
         let mut p = profile("alpha", &[(SectionKey::Overview, section("A.", "a"))]);
         p.head_sha = Some(head.clone());
         sb.save(&p);
-        let html = sb.get("/insights?view=memory&project=alpha");
+        let html = sb.get("/projects?project=alpha&view=memory");
         assert!(html.contains(&format!("Up to date with HEAD {}", &head[..8])), "{html}");
     }
 
@@ -4762,15 +4757,15 @@ mod tests {
             now(),
         )
         .unwrap();
-        let html = sb.get("/insights?view=memory&project=alpha&page=proposals");
+        let html = sb.get("/projects?project=alpha&view=memory&page=proposals");
         assert!(html.contains("OLD-FEATURES &lt;i&gt;x&lt;/i&gt;") && html.contains("NEW-FEATURES"), "{html}");
         assert!(html.contains("NEW-STACK"));
         assert!(!html.contains("NEW-GOTCHAS"), "denied ones are not listed");
         assert!(!html.contains("BETA-NEW") && !html.contains("MR-APPROVAL"));
         assert!(html.contains("Pending") && html.contains("Approved"));
         assert!(html.contains("new summary"));
-        let main = sb.get("/insights?view=memory&project=alpha");
-        assert!(main.contains("project=alpha&amp;page=proposals"));
+        let main = sb.get("/projects?project=alpha&view=memory");
+        assert!(main.contains("project=alpha&amp;view=memory&amp;page=proposals"));
     }
 
     // ---------------------------------------------------------------- Part B: actions
@@ -4895,7 +4890,8 @@ mod tests {
         panic!("{alias} is still running");
     }
 
-    const ROUTES: [&str; 20] = [
+    const ROUTES: [&str; 21] = [
+        "/insights/memory/refresh",
         "/insights/memory/build",
         "/insights/memory/approve",
         "/insights/memory/section/save",
@@ -4924,7 +4920,7 @@ mod tests {
         let mut a = profile("appr-a", &[(SectionKey::Overview, section("A.", "a"))]);
         a.status = Status::Draft;
         sb.save(&a);
-        let html = sb.get("/insights?view=memory&project=appr-a");
+        let html = sb.get("/projects?project=appr-a&view=memory");
         assert!(html.contains("action='/insights/memory/approve'"), "{html}");
         assert!(html.contains("Approve profile"));
         let loc = sb.post_to("/insights/memory/approve", "project=appr-a");
@@ -4932,7 +4928,7 @@ mod tests {
         let back = sb.load("appr-a");
         assert_eq!(back.status, Status::Approved);
         assert_eq!(back.sections, a.sections);
-        let html = sb.get("/insights?view=memory&project=appr-a");
+        let html = sb.get("/projects?project=appr-a&view=memory");
         assert!(!html.contains("This profile is a draft") && !html.contains("Approve profile"), "{html}");
         // Unknown project: nothing changes.
         assert!(sb.post_to("/insights/memory/approve", "project=nope").ends_with("notice=bad-input"));
@@ -4980,7 +4976,7 @@ mod tests {
             "/insights/memory/section/save",
             "project=save-a&section=features&summary=New+sum&body=Line+one%0D%0ALine+two",
         );
-        assert_eq!(loc, "/insights?view=memory&project=save-a&page=features&notice=saved");
+        assert_eq!(loc, "/projects?project=save-a&view=memory&page=features&notice=saved");
         let s = &sb.load("save-a").sections[&SectionKey::Features];
         assert_eq!(s.origin, Origin::Human);
         assert_eq!((s.summary.as_str(), s.body.as_str()), ("New sum", "Line one\nLine two"));
@@ -5006,9 +5002,9 @@ mod tests {
         sb.save(&profile("save-b", &[(SectionKey::Stack, section("S", "B"))]));
         let before = std::fs::read_to_string(project_profile::profile_path("save-b", Some(&sb.root()))).unwrap();
         let unknown = sb.post_to("/insights/memory/section/save", "project=ghost&section=stack&summary=a&body=b");
-        assert_eq!(unknown, "/insights?view=memory&notice=bad-input");
+        assert_eq!(unknown, "/projects?notice=bad-input");
         let slug = sb.post_to("/insights/memory/section/save", "project=save-b&section=lessons&summary=a&body=b");
-        assert_eq!(slug, "/insights?view=memory&project=save-b&notice=bad-input");
+        assert_eq!(slug, "/projects?project=save-b&view=memory&notice=bad-input");
         let long_sum = "a".repeat(301);
         let loc = sb.post_to("/insights/memory/section/save", &format!("project=save-b&section=stack&summary={long_sum}&body=b"));
         assert!(loc.ends_with("page=stack&notice=too-long"), "{loc}");
@@ -5029,20 +5025,20 @@ mod tests {
         let started = std::time::Instant::now();
         let loc = sb.post_to("/insights/memory/build", "project=build-a&from=project");
         assert!(started.elapsed() < std::time::Duration::from_secs(5), "the request did not wait for the agent");
-        assert_eq!(loc, "/insights?view=memory&project=build-a&notice=build-started");
+        assert_eq!(loc, "/projects?project=build-a&view=memory&notice=build-started");
         assert!(profile_build::is_running("build-a"));
         let page = sb.get(&loc);
         assert!(page.contains("Building the profile"), "{page}");
         assert!(page.contains("Working on this profile"), "{page}");
         // A second click while the first runs.
         let again = sb.post_to("/insights/memory/build", "project=build-a&from=overview");
-        assert_eq!(again, "/insights?view=memory&notice=busy");
+        assert_eq!(again, "/projects?notice=busy");
         release.send(()).unwrap();
         wait_idle("build-a");
         let p = sb.load("build-a");
         assert_eq!(p.status, Status::Draft);
         assert_eq!(agent.calls.load(Ordering::SeqCst), 1);
-        let page = sb.get("/insights?view=memory&project=build-a");
+        let page = sb.get("/projects?project=build-a&view=memory");
         assert!(page.contains("Profile built"), "{page}");
     }
 
@@ -5064,7 +5060,7 @@ mod tests {
         assert_eq!((job.kind.as_str(), job.step, job.steps), ("build", 3, 5));
         let agents = sb.get("/tasks/fragment");
         assert!(agents.contains("Asking the AI \\u00b7 step 3 of 5"), "{agents}");
-        let page = sb.get("/insights?view=memory&project=live-a");
+        let page = sb.get("/projects?project=live-a&view=memory");
         assert!(page.contains("Working on this profile") && page.contains("Asking the AI \u{b7} step 3 of 5"), "{page}");
         release.send(()).unwrap();
         wait_idle("live-a");
@@ -5095,13 +5091,13 @@ mod tests {
         sb.state = sb.state.with_profile_agent(Arc::new(FailingAgent("FileNotFoundError")));
         sb.post_to("/insights/memory/build", &format!("project={alias}&from=project"));
         wait_idle(alias);
-        let page = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let page = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(
             page.contains("The last build failed just now: the AI command could not be started \u{2014} check Settings \u{2192} AI CLI"),
             "{page}"
         );
         assert!(!page.contains("FileNotFoundError"), "{page}");
-        let req = crate::ui::routes::UiRequest::get(&format!("/insights?view=memory&project={alias}")).with_header("cookie", "loop_lang=fr");
+        let req = crate::ui::routes::UiRequest::get(&format!("/projects?project={alias}&view=memory")).with_header("cookie", "loop_lang=fr");
         let fr = String::from_utf8(sb.state.registry.dispatch(&sb.state, &req).unwrap().body).unwrap();
         assert!(fr.contains("La commande IA n&#x27;a pas pu"), "{fr}");
     }
@@ -5115,11 +5111,11 @@ mod tests {
         let base = loopx_core::agent_activity::beside(&sb.state.status_path_for_loop("issue-loop"));
         let job = ProfileJob::start(&base, ProfileJobKind::Build, alias);
         loopx_core::profile_progress::Progress::step(&job, 3, 5, loopx_core::profile_progress::Step::Ai);
-        let page = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let page = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(page.contains("Working on this profile") && page.contains("Asking the AI \u{b7} step 3 of 5"), "{page}");
         assert!(!page.contains("The last build failed"), "{page}");
         drop(job);
-        let page = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let page = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(page.contains("The last build failed 8m ago"), "{page}");
         assert!(!page.contains("Working on this profile"), "{page}");
     }
@@ -5132,7 +5128,7 @@ mod tests {
         failed_build(&sb, alias, now() - chrono::Duration::minutes(8));
         sb.post_to("/insights/memory/build", &format!("project={alias}&from=project"));
         assert!(last_job(&sb.state.home_dir, alias).is_none(), "the old failure is gone once a build starts");
-        let page = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let page = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(page.contains("Working on this profile") && !page.contains("The last build failed"), "{page}");
         release.send(()).unwrap();
         wait_idle(alias);
@@ -5143,9 +5139,9 @@ mod tests {
         let alias = "old-a";
         let sb = Sb::new(&[(alias, true)]);
         failed_build(&sb, alias, now() - chrono::Duration::hours(23));
-        assert!(sb.get(&format!("/insights?view=memory&project={alias}")).contains("The last build failed 23h ago"));
+        assert!(sb.get(&format!("/projects?project={alias}&view=memory")).contains("The last build failed 23h ago"));
         failed_build(&sb, alias, now() - chrono::Duration::hours(25));
-        let page = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let page = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(!page.contains("The last build failed"), "{page}");
     }
 
@@ -5177,9 +5173,9 @@ mod tests {
         let (agent, release) = FakeAgent::gated(full_reply("x", "Built"));
         let sb = Sb::new(&[("all-a", true), ("all-b", true), ("all-issues", false)]).with_agent(agent.clone());
         let loc = sb.post_to("/insights/memory/build", "project=all&from=overview");
-        assert_eq!(loc, "/insights?view=memory&notice=build-all-started");
-        assert_eq!(sb.post_to("/insights/memory/build", "project=all"), "/insights?view=memory&notice=busy");
-        assert!(sb.get("/insights?view=memory").contains("Building profiles"));
+        assert_eq!(loc, "/projects?notice=build-all-started");
+        assert_eq!(sb.post_to("/insights/memory/build", "project=all"), "/projects?notice=busy");
+        assert!(sb.get("/projects").contains("Building profiles"));
         release.send(()).unwrap();
         for _ in 0..400 {
             if project_profile::load("all-b", Some(&sb.root())).ok().flatten().is_some() {
@@ -5196,7 +5192,7 @@ mod tests {
     fn build_without_a_checkout_or_agent_is_refused() {
         let sb = Sb::new(&[("nock", false)]).with_agent(FakeAgent::new(String::new()));
         let loc = sb.post_to("/insights/memory/build", "project=nock&from=project");
-        assert_eq!(loc, "/insights?view=memory&project=nock&notice=no-checkout");
+        assert_eq!(loc, "/projects?project=nock&view=memory&notice=no-checkout");
         let plain = Sb::new(&[("noagent", true)]);
         let loc = plain.post_to("/insights/memory/build", "project=noagent&from=project");
         assert!(loc.ends_with("notice=no-agent"), "tests and goldens never start the real AI CLI: {loc}");
@@ -5210,7 +5206,7 @@ mod tests {
         human.origin = Origin::Human;
         sb.save(&profile("refresh-h", &[(SectionKey::Features, human)]));
         let loc = sb.post_to("/insights/memory/section/refresh", "project=refresh-h&section=features");
-        assert_eq!(loc, "/insights?view=memory&project=refresh-h&page=features&notice=refresh-started");
+        assert_eq!(loc, "/projects?project=refresh-h&view=memory&page=features&notice=refresh-started");
         wait_idle("refresh-h");
         let s = &sb.load("refresh-h").sections[&SectionKey::Features];
         assert_eq!((s.body.as_str(), s.origin), ("Written by me", Origin::Human), "not overwritten");
@@ -5218,11 +5214,95 @@ mod tests {
         assert_eq!(all.len(), 1);
         assert_eq!(all[0]["kind"], profile_sync::KIND);
         assert_eq!(all[0]["target"]["new"], "Agent text");
-        let page = sb.get("/insights?view=memory&project=refresh-h&page=proposals");
+        let page = sb.get("/projects?project=refresh-h&view=memory&page=proposals");
         assert!(page.contains("Agent text") && page.contains("action='/insights/memory/proposal/decide'"), "{page}");
         assert!(page.contains("Proposal raised"), "{page}");
         let bad = sb.post_to("/insights/memory/section/refresh", "project=refresh-h&section=nope");
         assert!(bad.ends_with("notice=bad-input"), "{bad}");
+    }
+
+    /// An approved profile whose one section came from an older README.
+    fn out_of_date(alias: &str) -> Profile {
+        let mut old = section("Old summary", "Old stack");
+        old.sources = vec![Source { path: "README.md".into(), sha256: "0".repeat(64) }];
+        // The others are hand-written, so nothing but Stack is asked about.
+        let mut all: Vec<(SectionKey, Section)> = SectionKey::ALL
+            .into_iter()
+            .map(|k| (k, Section { origin: Origin::Human, ..section("Mine", "Mine") }))
+            .collect();
+        all.retain(|(k, _)| *k != SectionKey::Stack);
+        all.push((SectionKey::Stack, old));
+        profile(alias, &all)
+    }
+
+    #[test]
+    fn refresh_memory_updates_what_changed_and_keeps_the_approval() {
+        let (agent, release) = FakeAgent::gated(one_section_reply("rm-a", SectionKey::Stack, "New stack"));
+        let sb = Sb::new(&[("rm-a", true)]).with_agent(agent.clone());
+        sb.save(&out_of_date("rm-a"));
+        assert!(sb.get("/projects?project=rm-a").contains("action='/insights/memory/refresh'"));
+        let loc = sb.post_to("/insights/memory/refresh", "project=rm-a&from=");
+        assert_eq!(loc, "/projects?project=rm-a&notice=memory-refresh-started");
+        let page = sb.get(&loc);
+        assert!(page.contains("data-mem-watch") && page.contains("data-mem-job='rm-a'"), "{page}");
+        assert!(!page.contains("action='/insights/memory/refresh'"), "no second click while it runs");
+        assert!(sb.get("/projects").contains("data-mem-job='rm-a'"));
+        let again = sb.post_to("/insights/memory/refresh", "project=rm-a&from=memory");
+        assert_eq!(again, "/projects?project=rm-a&view=memory&notice=busy");
+        release.send(()).unwrap();
+        wait_idle("rm-a");
+        let calls = agent.calls.load(Ordering::SeqCst);
+        assert_eq!(calls, 1);
+        let p = sb.load("rm-a");
+        assert_eq!((p.status, p.sections[&SectionKey::Stack].body.as_str()), (Status::Approved, "New stack"));
+        let store = profile_sync::load(&sb.store()).unwrap();
+        assert_eq!(store.status.per_project["rm-a"].outcome, profile_sync::Outcome::Updated(1));
+        assert!(store.status.last_run.is_none(), "the weekly sync itself did not run");
+        assert!(sb.get("/projects?project=rm-a").contains("Sections updated: 1."));
+        // Nothing changed since: no AI call, and it says so.
+        sb.post_to("/insights/memory/refresh", "project=rm-a&from=");
+        wait_idle("rm-a");
+        assert_eq!(agent.calls.load(Ordering::SeqCst), calls);
+        assert!(sb.get("/projects?project=rm-a").contains("Memory is already up to date"));
+    }
+
+    #[test]
+    fn refresh_memory_says_why_it_cannot_run() {
+        let sb = Sb::new(&[("rm-none", false), ("rm-ok", true)]);
+        let to = |alias: &str| sb.post_to("/insights/memory/refresh", &format!("project={alias}&from="));
+        assert_eq!(to("rm-none"), "/projects?project=rm-none&notice=no-checkout");
+        assert_eq!(to("rm-ok"), "/projects?project=rm-ok&notice=no-agent");
+        assert_eq!(to("ghost"), "/projects?notice=bad-input");
+        assert!(sb.get("/projects?project=rm-none").contains("Set its local checkout in Settings"));
+    }
+
+    #[test]
+    fn a_failed_refresh_shows_its_reason() {
+        let mut sb = Sb::new(&[("rm-bad", true)]);
+        sb.state = sb.state.with_profile_agent(Arc::new(FailingAgent("FileNotFoundError")));
+        sb.save(&out_of_date("rm-bad"));
+        sb.post_to("/insights/memory/refresh", "project=rm-bad&from=");
+        wait_idle("rm-bad");
+        let page = sb.get("/projects?project=rm-bad");
+        assert!(page.contains("Refreshing memory failed") && page.contains("the AI command could not be started"), "{page}");
+        // The profile itself is as good as before: the failure is said beside the last check.
+        let profile = page.split("<dt>Profile</dt>").nth(1).unwrap().split("</dd>").next().unwrap();
+        assert!(!profile.contains("Failed") && profile.contains("Stale"), "{profile}");
+        assert!(sb.get("/projects").contains(">Failed<"));
+    }
+
+    #[test]
+    fn untracking_a_project_while_its_profile_is_built_ends_cleanly() {
+        let (agent, release) = FakeAgent::gated(full_reply("rm-off", "Built"));
+        let sb = Sb::new(&[("rm-off", true)]).with_agent(agent);
+        sb.post_to("/insights/memory/refresh", "project=rm-off&from=");
+        let r = sb.post("/settings/loop-projects/rm-off/delete", "");
+        assert_eq!(r.status, 303);
+        release.send(()).unwrap();
+        wait_idle("rm-off");
+        let page = sb.get("/projects?project=rm-off");
+        assert!(page.contains("Not tracked") && page.contains("Turn Tracked on in Settings"), "{page}");
+        assert_eq!(sb.load("rm-off").status, Status::Draft);
     }
 
     fn real_proposal(sb: &Sb, alias: &str, key: SectionKey, new: &str) -> String {
@@ -5240,7 +5320,7 @@ mod tests {
         sb.save(&profile("decide-a", &[(SectionKey::Stack, section("Old", "Old stack")), (SectionKey::Gotchas, section("G", "Old gotchas"))]));
         let id = real_proposal(&sb, "decide-a", SectionKey::Stack, "New stack");
         let loc = sb.post_to("/insights/memory/proposal/decide", &format!("project=decide-a&id={id}&decision=approve"));
-        assert_eq!(loc, "/insights?view=memory&project=decide-a&page=proposals&notice=approved");
+        assert_eq!(loc, "/projects?project=decide-a&view=memory&page=proposals&notice=approved");
         let p = sb.load("decide-a");
         assert_eq!(p.sections[&SectionKey::Stack].body, "New stack");
         assert_eq!(approvals::get(&sb.approvals(), &id).unwrap()["status"], "approved");
@@ -5298,7 +5378,7 @@ mod tests {
     fn sync_settings_toggle_persists_and_corrupt_store_is_not_overwritten() {
         let sb = Sb::new(&[("alpha", true)]);
         let loc = sb.post_to("/insights/memory/sync/settings", "enabled=0&weekday=fri&hour=7");
-        assert_eq!(loc, "/insights?view=memory&notice=sync-off");
+        assert_eq!(loc, "/projects?notice=sync-off");
         let s = profile_sync::load(&sb.store()).unwrap().settings;
         assert_eq!((s.enabled, s.weekday, s.hour), (false, chrono::Weekday::Fri, 7));
         let loc = sb.post_to("/insights/memory/sync/settings", "enabled=on&weekday=fri&hour=7");
@@ -5323,7 +5403,7 @@ mod tests {
         let sb = Sb::new(&[("alpha", true)]);
         sb.post_to("/insights/memory/sync/settings", "enabled=0&weekday=mon&hour=9");
         let loc = sb.post_to("/insights/memory/sync/now", "");
-        assert_eq!(loc, "/insights?view=memory&notice=sync-requested");
+        assert_eq!(loc, "/projects?notice=sync-requested");
         let store = profile_sync::load(&sb.store()).unwrap();
         assert!(store.sync_requested && !store.settings.enabled, "works with the switch off");
     }
@@ -5349,7 +5429,7 @@ mod tests {
             seen.push(sb.post_to(url, &body));
         }
         for loc in seen {
-            assert!(loc.starts_with("/insights?view=memory"), "{loc}");
+            assert!(loc.starts_with("/projects"), "{loc}");
             for bad in ["<", ">", "\"", "script", "evil", "//"] {
                 assert!(!loc.contains(bad), "{loc}");
             }
@@ -5359,11 +5439,11 @@ mod tests {
     #[test]
     fn notices_are_whitelisted_and_translated() {
         let sb = Sb::new(&[("alpha", true)]);
-        let html = sb.get("/insights?view=memory&notice=sync-requested");
+        let html = sb.get("/projects?notice=sync-requested");
         assert!(html.contains("Sync requested"), "{html}");
-        let html = sb.get("/insights?view=memory&notice=%3Cb%3Ehello%3C%2Fb%3E");
+        let html = sb.get("/projects?notice=%3Cb%3Ehello%3C%2Fb%3E");
         assert!(!html.contains("class='mem-notice") && !html.contains("hello"), "unknown codes show nothing");
-        let req = crate::ui::routes::UiRequest::get("/insights?view=memory&notice=sync-requested").with_header("cookie", "loop_lang=fr");
+        let req = crate::ui::routes::UiRequest::get("/projects?notice=sync-requested").with_header("cookie", "loop_lang=fr");
         let r = sb.state.registry.dispatch(&sb.state, &req).unwrap();
         let fr = String::from_utf8(r.body).unwrap();
         assert!(fr.contains("class='mem-notice") && !fr.contains("Sync requested. It starts within a minute."), "{fr}");
@@ -5374,7 +5454,7 @@ mod tests {
         let sb = Sb::new(&[("alpha", true), ("beta", true)]);
         sb.save(&profile("alpha", &[(SectionKey::Stack, section("S <b>", "Body"))]));
         let id = propose(&sb, "alpha", "stack", "Body", "New");
-        let overview = sb.get("/insights?view=memory");
+        let overview = sb.get("/projects");
         for needle in [
             "action='/insights/memory/sync/settings'",
             "role='switch'",
@@ -5386,17 +5466,17 @@ mod tests {
         ] {
             assert!(overview.contains(needle), "{needle}: {overview}");
         }
-        let bar = &overview[overview.find("class='mem-bar'").unwrap()..];
-        let bar = &bar[..bar.find("class='mem-grid'").unwrap()];
+        let bar = &overview[overview.find("<h2>Memory sync</h2>").unwrap()..];
+        let bar = &bar[..bar.find("</section>").unwrap()];
         assert!(!bar.contains("daemon-action-form"), "{bar}");
-        let main = sb.get("/insights?view=memory&project=alpha");
-        assert!(main.contains("action='/insights/memory/build'") && main.contains("Refresh profile"), "{main}");
-        assert!(sb.get("/insights?view=memory&project=beta").contains("Build profile"));
-        let sub = sb.get("/insights?view=memory&project=alpha&page=stack");
+        let main = sb.get("/projects?project=alpha&view=memory");
+        assert!(main.contains("action='/insights/memory/build'") && main.contains("Rebuild profile"), "{main}");
+        assert!(sb.get("/projects?project=beta&view=memory").contains("Build profile"));
+        let sub = sb.get("/projects?project=alpha&view=memory&page=stack");
         assert!(sub.contains("action='/insights/memory/section/save'") && sub.contains("class='mem-input'") && sub.contains("class='mem-textarea'"), "{sub}");
         assert!(sub.contains("value='S &lt;b&gt;'"), "prefilled and escaped: {sub}");
         assert!(sub.contains("action='/insights/memory/section/refresh'"), "{sub}");
-        let props = sb.get("/insights?view=memory&project=alpha&page=proposals");
+        let props = sb.get("/projects?project=alpha&view=memory&page=proposals");
         assert!(props.contains(&format!("name='id' value='{id}'")) && props.contains("value='approve'") && props.contains("value='dismiss'"), "{props}");
     }
 
@@ -5404,7 +5484,7 @@ mod tests {
     fn a_redacted_section_editor_is_not_prefilled() {
         let sb = Sb::new(&[("alpha", true)]);
         sb.save(&profile("alpha", &[(SectionKey::Secrets, section("names", "TOKEN glpat-abcdefghijklmnop1234"))]));
-        let html = sb.get("/insights?view=memory&project=alpha&page=secrets");
+        let html = sb.get("/projects?project=alpha&view=memory&page=secrets");
         assert!(!html.contains("glpat-"), "{html}");
         assert!(html.contains("action='/insights/memory/section/save'"));
     }
@@ -5414,11 +5494,11 @@ mod tests {
     #[test]
     fn build_all_asks_for_confirmation_first() {
         let sb = Sb::new(&[("conf-a", true), ("conf-b", true), ("conf-issues", false)]);
-        let html = sb.get("/insights?view=memory");
-        let bar = &html[html.find("class='mem-bar'").unwrap()..];
-        let bar = &bar[..bar.find("class='mem-grid'").unwrap()];
+        let html = sb.get("/projects");
+        let bar = &html[html.find("<h2>Memory sync</h2>").unwrap()..];
+        let bar = &bar[..bar.find("</section>").unwrap()];
         // The opener is a link (no JS: it opens the dialog server-side), not a POST.
-        assert!(bar.contains("href='/insights?view=memory&amp;confirm=build-all'"), "{bar}");
+        assert!(bar.contains("href='/projects?confirm=build-all'"), "{bar}");
         let dialog = &bar[bar.find("<dialog").expect("a confirm dialog")..];
         let before_dialog = &bar[..bar.find("<dialog").unwrap()];
         assert!(!before_dialog.contains("name='project' value='all'"), "Build all does not post directly");
@@ -5426,7 +5506,7 @@ mod tests {
         assert!(dialog.contains("2 tracked projects"), "{dialog}");
         assert!(dialog.contains("Cancel"));
         assert!(!bar.contains("<dialog id='mem-build-all' class='mem-dialog' open"), "closed until asked");
-        let asked = sb.get("/insights?view=memory&confirm=build-all");
+        let asked = sb.get("/projects?confirm=build-all");
         assert!(asked.contains("<dialog id='mem-build-all' class='mem-dialog' open"), "{asked}");
         // The route itself is unchanged and still needs CSRF.
         let req = crate::ui::routes::UiRequest::new(Method::POST, "/insights/memory/build")
@@ -5442,12 +5522,12 @@ mod tests {
         let mut d = profile("conf-draft", &[(SectionKey::Stack, section("S", "B"))]);
         d.status = Status::Draft;
         sb.save(&d);
-        let approved = sb.get("/insights?view=memory&project=conf-ok");
+        let approved = sb.get("/projects?project=conf-ok&view=memory");
         assert!(approved.contains("id='mem-build-project'") && approved.contains("confirm=build'"), "{approved}");
         assert!(approved.contains("back to Draft"), "{approved}");
-        assert!(sb.get("/insights?view=memory&project=conf-ok&confirm=build").contains("<dialog id='mem-build-project' class='mem-dialog' open"));
+        assert!(sb.get("/projects?project=conf-ok&view=memory&confirm=build").contains("<dialog id='mem-build-project' class='mem-dialog' open"));
         for alias in ["conf-draft", "conf-none"] {
-            let html = sb.get(&format!("/insights?view=memory&project={alias}"));
+            let html = sb.get(&format!("/projects?project={alias}&view=memory"));
             assert!(!html.contains("id='mem-build-project'"), "{alias}");
             assert!(html.contains(&format!("name='project' value='{alias}'")), "{alias} posts directly");
         }
@@ -5463,14 +5543,14 @@ mod tests {
             approvals::decide(&sb.approvals(), id, "approve", "me", now()).unwrap();
         }
         sb.post_to("/insights/memory/section/save", "project=unapplied&section=gotchas&summary=Mine&body=Hand");
-        let html = sb.get("/insights?view=memory&project=unapplied&page=proposals");
+        let html = sb.get("/projects?project=unapplied&view=memory&page=proposals");
         assert_eq!(html.matches("Approved, not applied").count(), 2, "{html}");
         assert!(html.contains("value='approve'"), "the one that still fits keeps Apply");
         assert!(html.contains("changed after this was approved"), "{html}");
-        assert!(html.contains("href='/insights?view=memory&amp;project=unapplied&amp;page=gotchas'"), "{html}");
+        assert!(html.contains("href='/projects?project=unapplied&amp;view=memory&amp;page=gotchas'"), "{html}");
         // Applied ones are plain Approved.
         sb.post_to("/insights/memory/proposal/decide", &format!("project=unapplied&id={fits}&decision=approve"));
-        let html = sb.get("/insights?view=memory&project=unapplied&page=proposals");
+        let html = sb.get("/projects?project=unapplied&view=memory&page=proposals");
         assert_eq!(html.matches("Approved, not applied").count(), 1, "{html}");
     }
 
@@ -5503,7 +5583,7 @@ mod tests {
         assert!(!sb.get(&loc).contains("glpat-"));
         // A successful save drops the kept draft.
         sb.post_to("/insights/memory/section/save", "project=keep&section=stack&summary=Done&body=Saved");
-        let html = sb.get("/insights?view=memory&project=keep&page=stack");
+        let html = sb.get("/projects?project=keep&view=memory&page=stack");
         assert!(!html.contains(&long) && !html.contains("<details class='mem-edit' open>"), "{html}");
     }
 
@@ -5565,7 +5645,7 @@ mod tests {
         sb.save(&profile("oversize", &[(SectionKey::Stack, section("Stored summary", "Stored body"))]));
         let small = "z".repeat(301);
         sb.post_to("/insights/memory/section/save", &format!("project=oversize&section=stack&summary={small}&body=b"));
-        assert!(sb.get("/insights?view=memory&project=oversize&page=stack").contains(&small));
+        assert!(sb.get("/projects?project=oversize&view=memory&page=stack").contains(&small));
         let huge = "q".repeat(super::DRAFT_MAX_ENTRY_BYTES + 1);
         let loc = sb.post_to("/insights/memory/section/save", &format!("project=oversize&section=stack&summary=s&body={huge}"));
         assert!(loc.ends_with("notice=too-long"), "{loc}");
@@ -5575,7 +5655,7 @@ mod tests {
         // A secret is still never stored.
         let secret = "glpat-abcdefghijklmnop1234";
         sb.post_to("/insights/memory/section/save", &format!("project=oversize&section=stack&summary={small}&body={secret}"));
-        assert!(!sb.get("/insights?view=memory&project=oversize&page=stack").contains("glpat-"));
+        assert!(!sb.get("/projects?project=oversize&view=memory&page=stack").contains("glpat-"));
     }
 
     // ------------------------------------------------------------------ graph view
@@ -5613,7 +5693,7 @@ mod tests {
         let sb = Sb::new(&[("alpha", true), ("beta", true), ("gamma", false)]);
         sb.save(&profile("alpha", &[(SectionKey::Overview, section("A.", "a"))]));
         sb.save(&profile("orphan", &[(SectionKey::Overview, section("O.", "o"))]));
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         let svg = svg_of(&html);
         assert_eq!(count(svg, "<g class='mg-node "), 4, "{svg}");
         for alias in ["alpha", "beta", "gamma", "orphan"] {
@@ -5638,7 +5718,7 @@ mod tests {
         sb.save(&a);
         sb.save(&profile("beta", &[(SectionKey::Overview, section("B.", "b"))]));
         sb.save(&profile("gamma", &[(SectionKey::Overview, section("G.", "g"))]));
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         let svg = svg_of(&html);
         assert_eq!(count(svg, "<path class='mg-edge "), 1, "{svg}");
         assert!(svg.contains("data-kind='depends-on'"));
@@ -5655,7 +5735,7 @@ mod tests {
             put_issue(&sb, pid, iid, json!({"title": "t", "author": {"username": "ann"},
                 "assignees": [{"username": "bob"}], "updated_at": "2026-11-01T00:00:00Z"}));
         }
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         let svg = svg_of(&html);
         assert!(svg.contains("data-kind='shares-people'"), "{svg}");
         // The svg starts with the people kind hidden, and its chip is off.
@@ -5672,7 +5752,7 @@ mod tests {
         let mut a = profile("alpha", &[(SectionKey::Overview, section("A.", "a"))]);
         a.links.push(link("beta", "calls", "config/services.yml: BETA_URL"));
         sb.save(&a);
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         let start = html.find("class='mem-graph-list").expect("list view");
         let list = &html[start..];
         assert!(list.starts_with("class='mem-graph-list"));
@@ -5680,7 +5760,7 @@ mod tests {
         assert!(html[..start].ends_with("<details "), "{}", &html[start - 40..start + 60]);
         assert!(list.contains("config/services.yml: BETA_URL"));
         assert!(list.contains(">calls<"), "{list}");
-        assert!(list.contains("project=beta'"));
+        assert!(list.contains("project=beta&amp;view=memory'"));
         assert!(list.contains(" open>"));
     }
 
@@ -5690,14 +5770,14 @@ mod tests {
         sb.save(&profile("beta", &[(SectionKey::Overview, section("B.", "b"))]));
         put_issue(&sb, "group/alpha", 7, json!({"title": "Checkout fails",
             "description": "Blocked by group/beta#4", "updated_at": "2026-11-01T00:00:00Z"}));
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         let svg = svg_of(&html);
         assert!(svg.contains("data-kind='issue-link'"), "{svg}");
         assert!(svg.contains("data-from='alpha' data-to='beta'"), "{svg}");
         assert!(html.contains("issues #7"));
-        // The overview and the project page count the issue link too.
-        assert!(sb.get("/insights?view=memory").contains("1 linked project"));
-        let page = sb.get("/insights?view=memory&project=beta");
+        // The project's Overview and Memory tabs name the issue link too.
+        assert!(sb.get("/projects?project=beta").contains("<dt>Linked projects</dt>"));
+        let page = sb.get("/projects?project=beta&view=memory");
         assert!(page.contains("linked issues"), "{page}");
         // Activity sizes the node: alpha has one recent issue, beta none.
         assert!(svg.contains("data-alias='alpha' data-activity='1'"), "{svg}");
@@ -5720,7 +5800,7 @@ mod tests {
         h.origin = Origin::Human;
         let human: Vec<(SectionKey, Section)> = SectionKey::ALL.into_iter().map(|k| (k, h.clone())).collect();
         sb.save(&profile("gamma", &human));
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         let svg = svg_of(&html);
         let class_of = |alias: &str| {
             let at = svg.find(&format!("data-alias='{alias}'")).unwrap();
@@ -5755,7 +5835,7 @@ mod tests {
                 (SectionKey::Secrets, section("names", "- `SHARED_API_KEY`")),
             ],
         ));
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         assert!(!html.contains("glpat-"), "a secret value leaked");
         assert!(!html.contains("<script>alert(1)"));
         assert!(!html.contains("<img src=x"));
@@ -5768,16 +5848,16 @@ mod tests {
     #[test]
     fn graph_with_no_projects_shows_the_empty_state() {
         let sb = Sb::new(&[]);
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         assert!(!html.contains("<svg class='mg-svg"));
-        assert!(html.contains("No projects configured yet"), "{html}");
+        assert!(html.contains("No projects yet"), "{html}");
     }
 
     #[test]
     fn graph_with_one_project_centres_it_and_has_no_edges() {
         let sb = Sb::new(&[("solo", true)]);
         sb.save(&profile("solo", &[(SectionKey::Overview, section("S.", "s"))]));
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         let svg = svg_of(&html);
         assert_eq!(count(svg, "<g class='mg-node "), 1);
         assert!(svg.contains("transform='translate(800 500)'"), "{svg}");
@@ -5797,7 +5877,7 @@ mod tests {
             }
             sb.save(&p);
         }
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         let svg = svg_of(&html);
         assert_eq!(count(svg, "<path class='mg-edge "), super::MAX_DRAWN_EDGES, "cap");
         assert!(html.contains("Showing the 2000 strongest of 2450 links."), "notice");
@@ -5808,11 +5888,11 @@ mod tests {
     fn graph_ignores_unknown_query_values() {
         let sb = Sb::new(&[("alpha", true)]);
         sb.save(&profile("alpha", &[(SectionKey::Overview, section("A.", "a"))]));
-        let html = sb.get("/insights?view=memory&graph=1&kind=%3Cscript%3E&zoom=NaN&select=..%2F..");
+        let html = sb.get("/projects?view=graph&kind=%3Cscript%3E&zoom=NaN&select=..%2F..");
         assert!(html.contains("<svg class='mg-svg"));
         assert!(!html.contains("<script>'") && !html.contains("../.."));
-        // Not "1": the cards, not the graph.
-        assert!(sb.get("/insights?view=memory&graph=%3Cb%3E").contains("class='mem-grid'"));
+        // Not "graph": the list, not the graph.
+        assert!(sb.get("/projects?view=%3Cb%3E").contains("class='prj-row'"));
     }
 
     #[test]
@@ -5821,7 +5901,7 @@ mod tests {
         let mut a = profile("alpha", &[(SectionKey::Overview, section("A.", "a"))]);
         a.links.push(link("beta", "calls", "x"));
         sb.save(&a);
-        let req = crate::ui::routes::UiRequest::get("/insights?view=memory&graph=1")
+        let req = crate::ui::routes::UiRequest::get("/projects?view=graph")
             .with_header("cookie", "loop_lang=fr");
         let r = sb.state.registry.dispatch(&sb.state, &req).unwrap();
         let html = String::from_utf8(r.body).unwrap();
@@ -5837,10 +5917,10 @@ mod tests {
         a.links.push(link("beta", "calls", "x"));
         sb.save(&a);
         let before = runs();
-        assert!(sb.get("/insights?view=memory").contains("1 linked project"));
-        assert!(sb.get("/insights?view=memory&project=alpha").contains("project=beta'"));
+        assert!(sb.get("/projects?project=alpha").contains("<dt>Linked projects</dt>"));
+        assert!(sb.get("/projects?project=alpha&view=memory").contains("project=beta'"));
         assert_eq!(runs(), before, "counts need edges, not a layout");
-        sb.get("/insights?view=memory&graph=1");
+        sb.get("/projects?view=graph");
         assert_eq!(runs(), before + 1, "the graph lays out once per request");
     }
 
@@ -5861,9 +5941,9 @@ mod tests {
             }
         }
         let t = std::time::Instant::now();
-        let html = sb.get("/insights?view=memory");
+        let html = sb.get("/projects");
         let took = t.elapsed();
-        assert!(html.contains("class='mem-grid'"));
+        assert!(html.contains("class='prj-row'"));
         eprintln!("overview, 200 projects: {took:?}");
         assert!(took < std::time::Duration::from_secs(3), "{took:?}");
     }
@@ -5874,7 +5954,7 @@ mod tests {
         let mut a = profile("alpha", &[(SectionKey::Overview, section("A.", "a"))]);
         a.links.push(link("beta", "calls", "x"));
         sb.save(&a);
-        let html = sb.get("/insights?view=memory&graph=1");
+        let html = sb.get("/projects?view=graph");
         // The inspector announces its content and takes focus (tabindex -1).
         assert!(html.contains("class='mg-inspector mg-hide-shares-people' aria-live='polite'"), "{html}");
         // In a node's inspector, each link's kind is a button that opens that link.
@@ -6003,14 +6083,14 @@ mod tests {
         let alias = "slack-s";
         let (sb, out) = Sb::new(&[(alias, true)]).with_agent(FakeAgent::new(full_reply(alias, "Built"))).with_outbox();
         let loc = sb.post_to("/insights/memory/sync/slack", "notify=0");
-        assert_eq!(loc, "/insights?view=memory&notice=slack-off");
+        assert_eq!(loc, "/projects?notice=slack-off");
         let s = profile_sync::load(&sb.store()).unwrap().settings;
         assert!(!s.notify_slack && s.enabled, "only the Slack switch changed");
         assert!(sb.get(&loc).contains("Slack messages for profile jobs are off."));
         sb.post_to("/insights/memory/build", &format!("project={alias}&from=project"));
         wait_idle(alias);
         assert!(out.titles().is_empty(), "switched off: nothing sent");
-        assert_eq!(sb.post_to("/insights/memory/sync/slack", "notify=on"), "/insights?view=memory&notice=slack-on");
+        assert_eq!(sb.post_to("/insights/memory/sync/slack", "notify=on"), "/projects?notice=slack-on");
         assert!(profile_sync::load(&sb.store()).unwrap().settings.notify_slack);
         for bad in ["notify=maybe", "", "notify="] {
             assert!(sb.post_to("/insights/memory/sync/slack", bad).ends_with("notice=bad-input"), "{bad}");
@@ -6023,7 +6103,7 @@ mod tests {
     #[test]
     fn the_overview_shows_the_slack_switch_and_a_hint_without_a_webhook() {
         let sb = Sb::new(&[("slack-v", true)]);
-        let html = sb.get("/insights?view=memory");
+        let html = sb.get("/projects");
         assert!(html.contains("action='/insights/memory/sync/slack'"), "{html}");
         assert!(html.contains("aria-label='Slack messages for profile jobs'"), "{html}");
         assert!(html.contains("No Slack webhook configured"), "{html}");
@@ -6031,10 +6111,10 @@ mod tests {
         let slack = sb.state.user_home.join(".slack");
         std::fs::create_dir_all(&slack).unwrap();
         std::fs::write(slack.join("config.json"), r#"{"webhook_url": "keychain:loop/slack"}"#).unwrap();
-        let html = sb.get("/insights?view=memory");
+        let html = sb.get("/projects");
         assert!(!html.contains("No Slack webhook configured"), "{html}");
         sb.post_to("/insights/memory/sync/slack", "notify=0");
-        let off = sb.get("/insights?view=memory");
+        let off = sb.get("/projects");
         let form = off.split("action='/insights/memory/sync/slack'").nth(1).unwrap();
         assert!(form.split("</form>").next().unwrap().contains("aria-checked='false'"), "{off}");
     }
@@ -6042,14 +6122,14 @@ mod tests {
     #[test]
     fn the_slack_switch_and_hint_are_translated() {
         let sb = Sb::new(&[("slack-fr", true)]);
-        let req = crate::ui::routes::UiRequest::get("/insights?view=memory").with_header("cookie", "loop_lang=fr");
+        let req = crate::ui::routes::UiRequest::get("/projects").with_header("cookie", "loop_lang=fr");
         let fr = String::from_utf8(sb.state.registry.dispatch(&sb.state, &req).unwrap().body).unwrap();
         assert!(!fr.contains("Slack messages for profile jobs"), "{fr}");
         assert!(!fr.contains("No Slack webhook configured"), "{fr}");
         assert!(fr.contains("aria-label='Messages Slack pour les tâches de profil'"), "{fr}");
         assert!(fr.contains("Aucun webhook Slack configuré — configurez-le dans Connecteurs"), "{fr}");
         sb.post_to("/insights/memory/sync/slack", "notify=0");
-        let req = crate::ui::routes::UiRequest::get("/insights?view=memory&notice=slack-off").with_header("cookie", "loop_lang=fr");
+        let req = crate::ui::routes::UiRequest::get("/projects?notice=slack-off").with_header("cookie", "loop_lang=fr");
         let fr = String::from_utf8(sb.state.registry.dispatch(&sb.state, &req).unwrap().body).unwrap();
         assert!(fr.contains("Les messages Slack pour les tâches de profil sont désactivés."), "{fr}");
     }
@@ -6191,28 +6271,28 @@ mod tests {
     fn memory_pages_carry_the_live_script_and_the_running_markers() {
         let sb = Sb::new(&[("mark-j", true)]);
         let base = activity_base(&sb);
-        let idle = sb.get("/insights?view=memory&project=mark-j");
+        let idle = sb.get("/projects?project=mark-j&view=memory");
         assert!(idle.contains("data-mem-live") && idle.contains("data-mem-project='mark-j'"), "{idle}");
         assert!(!idle.contains("data-mem-job="), "{idle}");
         let job = ProfileJob::start(&base, ProfileJobKind::Build, "mark-j");
         loopx_core::profile_progress::Progress::step(&job, 2, 5, loopx_core::profile_progress::Step::Issues);
-        let project = sb.get("/insights?view=memory&project=mark-j");
+        let project = sb.get("/projects?project=mark-j&view=memory");
         assert!(project.contains("data-mem-job='mark-j'"), "{project}");
         assert!(project.contains("data-mem-step"), "{project}");
         assert!(project.contains("role='progressbar' aria-valuemin='0' aria-valuemax='100' aria-valuenow='40'"), "{project}");
         assert!(project.contains("Reading issues \u{b7} step 2 of 5"), "{project}");
         assert!(project.contains("This page updates by itself while it runs."), "{project}");
         assert!(!project.contains("reload the page to see the result"), "{project}");
-        let sub = sb.get("/insights?view=memory&project=mark-j&page=stack");
+        let sub = sb.get("/projects?project=mark-j&view=memory&page=stack");
         assert!(sub.contains("data-mem-job='mark-j'") && sub.contains("data-mem-live"), "{sub}");
-        let overview = sb.get("/insights?view=memory");
+        let overview = sb.get("/projects");
         assert!(overview.contains("data-mem-job='mark-j'") && overview.contains("data-mem-live"), "{overview}");
         assert!(overview.contains("data-mem-progress"), "{overview}");
         // The overview has no per-project filter.
         assert!(!overview.contains("data-mem-project='"), "{overview}");
         let sync = ProfileJob::start(&base, ProfileJobKind::Sync, "");
         sync.project(1, 2, "mark-j");
-        let overview = sb.get("/insights?view=memory");
+        let overview = sb.get("/projects");
         assert!(overview.contains("data-mem-job='sync'") && overview.contains("Profile sync \u{2014} mark-j (1/2)"), "{overview}");
         drop((job, sync));
         // Other pages never get it.
@@ -6223,11 +6303,11 @@ mod tests {
     #[test]
     fn a_started_notice_asks_the_script_to_watch() {
         let sb = Sb::new(&[("watch-j", true)]);
-        let page = sb.get("/insights?view=memory&project=watch-j&notice=build-started");
+        let page = sb.get("/projects?project=watch-j&view=memory&notice=build-started");
         assert!(page.contains("data-mem-watch"), "{page}");
-        assert!(!sb.get("/insights?view=memory&project=watch-j&notice=saved").contains("data-mem-watch data-mem-finished"));
-        assert!(!sb.get("/insights?view=memory&project=watch-j").contains("data-mem-watch data-mem-finished"));
-        let page = sb.get("/insights?view=memory&notice=build-all-started");
+        assert!(!sb.get("/projects?project=watch-j&view=memory&notice=saved").contains("data-mem-watch data-mem-finished"));
+        assert!(!sb.get("/projects?project=watch-j&view=memory").contains("data-mem-watch data-mem-finished"));
+        let page = sb.get("/projects?notice=build-all-started");
         assert!(page.contains("data-mem-watch"), "{page}");
     }
 
@@ -6280,7 +6360,7 @@ mod tests {
         let alias = "mgd-all";
         let sb = Sb::new(&[("mgd-all-user", true)]).with_agent(FakeAgent::new(full_reply("x", "Built")));
         sb.add_managed(alias);
-        assert_eq!(sb.post_to("/insights/memory/build", "project=all"), "/insights?view=memory&notice=build-all-started");
+        assert_eq!(sb.post_to("/insights/memory/build", "project=all"), "/projects?notice=build-all-started");
         for _ in 0..400 {
             if project_profile::load(alias, Some(&sb.root())).ok().flatten().is_some() {
                 break;
@@ -6295,10 +6375,10 @@ mod tests {
     fn the_project_page_labels_a_managed_clone_and_offers_reclone_only_there() {
         let sb = Sb::new(&[("mgd-plain", true)]);
         sb.add_managed("mgd-label");
-        let managed = sb.get("/insights?view=memory&project=mgd-label");
+        let managed = sb.get("/projects?project=mgd-label&view=memory");
         assert!(managed.contains("Cloned for Memory"), "{managed}");
         assert!(managed.contains("action='/insights/memory/checkout/reclone'"), "{managed}");
-        let plain = sb.get("/insights?view=memory&project=mgd-plain");
+        let plain = sb.get("/projects?project=mgd-plain&view=memory");
         assert!(!plain.contains("Cloned for Memory") && !plain.contains("checkout/reclone"), "{plain}");
     }
 
@@ -6322,15 +6402,15 @@ mod tests {
     fn the_clone_switch_saves_on_click_and_hides_managed_projects_when_off() {
         let sb = Sb::new(&[("sw-user", true)]);
         sb.add_managed("sw-mgd");
-        let html = sb.get("/insights?view=memory");
+        let html = sb.get("/projects");
         assert!(html.contains("action='/insights/memory/sync/clone'"), "{html}");
         assert!(html.contains("aria-label='Clone projects without a local checkout'"), "{html}");
         let loc = sb.post_to("/insights/memory/sync/clone", "clone=0");
-        assert_eq!(loc, "/insights?view=memory&notice=clone-off");
+        assert_eq!(loc, "/projects?notice=clone-off");
         let s = profile_sync::load(&sb.store()).unwrap().settings;
         assert!(!s.clone_for_memory && s.enabled && s.notify_slack, "only the clone switch changed");
         assert!(!profile_sync::tracked_projects_in(&sb.state.home_dir.join("projects.json")).iter().any(|t| t.managed));
-        assert_eq!(sb.post_to("/insights/memory/sync/clone", "clone=on"), "/insights?view=memory&notice=clone-on");
+        assert_eq!(sb.post_to("/insights/memory/sync/clone", "clone=on"), "/projects?notice=clone-on");
         assert!(profile_sync::load(&sb.store()).unwrap().settings.clone_for_memory);
         for bad in ["clone=maybe", "", "clone="] {
             assert!(sb.post_to("/insights/memory/sync/clone", bad).ends_with("notice=bad-input"), "{bad}");
@@ -6380,7 +6460,7 @@ mod tests {
         assert_eq!(pages[0].content, "Restart with make up.");
         let queued = profile_sync::load(&sb.store()).unwrap().queued;
         assert!(queued[alias].iter().any(|q| q.section == "overview" && q.forced), "{queued:?}");
-        let html = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let html = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(html.contains("Page Runbook"), "{html}");
         assert!(html.contains("action='/insights/memory/wiki/remove'"), "{html}");
         // The same text again changes nothing.
@@ -6412,21 +6492,21 @@ mod tests {
         wiki_sandbox(&sb, alias, "wiki-inst-rm", "text");
         sb.post_to("/insights/memory/wiki/add", &format!("project={alias}&url={}", enc(&wiki_link(alias))));
         let id = loopx_core::profile_wiki::list(alias, Some(&sb.root()))[0].id.clone();
-        assert!(sb.post_to("/insights/memory/wiki/remove", &format!("project={alias}&page=..%2Fx")).ends_with("notice=bad-input"));
-        let loc = sb.post_to("/insights/memory/wiki/remove", &format!("project={alias}&page={id}"));
+        assert!(sb.post_to("/insights/memory/wiki/remove", &format!("project={alias}&view=memory&page=..%2Fx")).ends_with("notice=bad-input"));
+        let loc = sb.post_to("/insights/memory/wiki/remove", &format!("project={alias}&view=memory&page={id}"));
         assert!(loc.ends_with("notice=wiki-removed"), "{loc}");
         assert!(loopx_core::profile_wiki::list(alias, Some(&sb.root())).is_empty());
-        assert!(sb.post_to("/insights/memory/wiki/remove", &format!("project=nope&page={id}")).ends_with("notice=bad-input"));
+        assert!(sb.post_to("/insights/memory/wiki/remove", &format!("project=nope&view=memory&page={id}")).ends_with("notice=bad-input"));
     }
 
     #[test]
     fn the_project_page_offers_the_wiki_form_with_or_without_a_profile() {
         let sb = Sb::new(&[("wiki-form", true)]);
-        let html = sb.get("/insights?view=memory&project=wiki-form");
+        let html = sb.get("/projects?project=wiki-form&view=memory");
         assert!(html.contains("action='/insights/memory/wiki/add'"), "{html}");
         assert!(html.contains("name='url'"), "{html}");
         sb.save(&profile("wiki-form", &[(SectionKey::Overview, section("S.", "B"))]));
-        assert!(sb.get("/insights?view=memory&project=wiki-form").contains("action='/insights/memory/wiki/add'"));
+        assert!(sb.get("/projects?project=wiki-form&view=memory").contains("action='/insights/memory/wiki/add'"));
     }
 
     // ------------------------------------------------------------------ the guide reader
@@ -6472,7 +6552,7 @@ mod tests {
     }
 
     fn guide_url(alias: &str, slug: Option<&str>) -> String {
-        let mut url = format!("/insights?view=memory&project={alias}&page=guide");
+        let mut url = format!("/projects?project={alias}&view=memory&page=guide");
         if let Some(s) = slug {
             url.push_str("&guide=");
             url.push_str(s);
@@ -6525,7 +6605,7 @@ mod tests {
         let html = sb.get(&guide_url("gd-nock", None));
         assert!(html.contains("about 15 pages"));
         assert!(!html.contains("action='/insights/memory/guide/build'"), "{html}");
-        assert!(html.contains("Set this project&#x27;s local checkout on the Projects page to build its guide."), "{html}");
+        assert!(html.contains("Set this project&#x27;s local checkout in its Settings to build its guide."), "{html}");
     }
 
     #[test]
@@ -6640,7 +6720,7 @@ mod tests {
         let page = &html[page_at..];
         assert!(page.contains("<h3>Associations</h3>"), "{page}");
         assert!(
-            page.contains("<a href=\"/insights?view=memory&amp;project=gd-assoc&amp;page=guide&amp;guide=feature-cart\">Cart</a>"),
+            page.contains("<a href=\"/projects?project=gd-assoc&amp;view=memory&amp;page=guide&amp;guide=feature-cart\">Cart</a>"),
             "{page}"
         );
         // A slug with no page is not turned into a guide link (only its label is kept);
@@ -6754,7 +6834,7 @@ mod tests {
         );
         let html = sb.get(&guide_url(alias, Some("feature-orders")));
         let page = &html[html.find("class='card gd-page'").unwrap()..];
-        let link = "<a href=\"/insights?view=memory&amp;project=gd-links&amp;page=guide&amp;guide=feature-cart\">Cart</a>";
+        let link = "<a href=\"/projects?project=gd-links&amp;view=memory&amp;page=guide&amp;guide=feature-cart\">Cart</a>";
         // A part that is not Associations is rewritten too: twice (What it does, after the fence).
         assert_eq!(page.matches(link).count(), 2, "{page}");
         assert!(page.contains("Fills a ") && page.contains(" or a Ghost."), "{page}");
@@ -6786,7 +6866,7 @@ mod tests {
             // The list is still there.
             assert!(html.contains("guide=architecture'"), "{raw}");
         }
-        let html = sb.get("/insights?view=memory&project=nope&page=guide&guide=%3Cscript%3Ex");
+        let html = sb.get("/projects?project=nope&view=memory&page=guide&guide=%3Cscript%3Ex");
         assert!(html.contains("No project by that name"), "{html}");
         assert!(!html.contains("<script>x") && !html.contains("&lt;script&gt;x"));
     }
@@ -6963,12 +7043,12 @@ mod tests {
     }
 
     fn guide_back(alias: &str, notice: &str) -> String {
-        format!("/insights?view=memory&project={alias}&page=guide&notice={notice}")
+        format!("/projects?project={alias}&view=memory&page=guide&notice={notice}")
     }
 
     /// Where a page rebuild sends the user back to: the page itself.
     fn page_back(alias: &str, slug: &str, notice: &str) -> String {
-        format!("/insights?view=memory&project={alias}&page=guide&guide={slug}&notice={notice}")
+        format!("/projects?project={alias}&view=memory&page=guide&guide={slug}&notice={notice}")
     }
 
     #[test]
@@ -7004,7 +7084,7 @@ mod tests {
         assert!(!page.contains("action='/insights/memory/guide/build'"), "no second Build while it runs: {page}");
         assert!(page.contains("Working…"), "{page}");
         // Another frame page shows the strip too.
-        let project = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let project = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(project.contains(&format!("data-mem-guide-job='{alias}'")), "{project}");
         release.send(()).unwrap();
         wait_guide_idle(alias);
@@ -7062,9 +7142,9 @@ mod tests {
             };
             assert_eq!(loc, want, "{url}");
             let loc = sb.post_to(url, &format!("project=ghost{extra}"));
-            assert_eq!(loc, "/insights?view=memory&notice=bad-input", "{url}");
+            assert_eq!(loc, "/projects?notice=bad-input", "{url}");
             let loc = sb.post_to(url, extra.trim_start_matches('&'));
-            assert_eq!(loc, "/insights?view=memory&notice=bad-input", "{url}");
+            assert_eq!(loc, "/projects?notice=bad-input", "{url}");
         }
         let page = sb.get(&guide_back("gb-nock", "no-checkout"));
         assert!(page.contains("This project has no checkout to scan."), "{page}");
@@ -7156,7 +7236,7 @@ mod tests {
     /// No page, job line, jobs JSON or trace line of `alias` holds the secret or the
     /// agent's own words. The trace must exist: a run always writes one.
     fn assert_no_leak(sb: &Sb, alias: &str, page: &str) {
-        let project = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let project = sb.get(&format!("/projects?project={alias}&view=memory"));
         let (_, jobs) = jobs_json(sb, &format!("/insights/memory/jobs?project={alias}"), None);
         let (_, all) = jobs_json(sb, "/insights/memory/jobs", None);
         let trace = std::fs::read_to_string(activity_base(sb).with_file_name("agent-trace.jsonl")).expect("the run wrote a trace");
@@ -7315,11 +7395,11 @@ mod tests {
         sb.save(&profile(alias, &[(SectionKey::Stack, section("Rust.", "Rust body"))]));
         // The guide slot held: the profile's Refresh buttons are still there.
         let guide_slot = loopx_core::guide_build::try_acquire(alias).unwrap();
-        let project = sb.get(&format!("/insights?view=memory&project={alias}"));
-        assert!(project.contains("action='/insights/memory/build'") && project.contains("Refresh profile"), "{project}");
+        let project = sb.get(&format!("/projects?project={alias}&view=memory"));
+        assert!(project.contains("action='/insights/memory/build'") && project.contains("Rebuild profile"), "{project}");
         assert!(!project.contains("data-mem-job="), "no profile strip: {project}");
         assert!(project.contains(&format!("data-mem-guide-job='{alias}'")), "{project}");
-        let stack = sb.get(&format!("/insights?view=memory&project={alias}&page=stack"));
+        let stack = sb.get(&format!("/projects?project={alias}&view=memory&page=stack"));
         assert!(stack.contains("action='/insights/memory/section/refresh'"), "{stack}");
         let guide = sb.get(&guide_url(alias, None));
         assert!(!guide.contains("action='/insights/memory/guide/build'") && guide.contains("Working…"), "{guide}");
@@ -7328,7 +7408,7 @@ mod tests {
         let profile_slot = profile_build::try_acquire(alias).unwrap();
         let guide = sb.get(&guide_url(alias, None));
         assert!(guide.contains("action='/insights/memory/guide/build'"), "{guide}");
-        let project = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let project = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(!project.contains("action='/insights/memory/build'"), "the profile itself is busy: {project}");
         let loc = sb.post_to("/insights/memory/guide/build", &format!("project={alias}"));
         assert_eq!(loc, guide_back(alias, "guide-build-started"));
@@ -7359,7 +7439,7 @@ mod tests {
         // A guide result does not replace the profile's own last result, and vice versa.
         failed_build(&sb, alias, now());
         assert!(last_job(&sb.state.home_dir, alias).is_some_and(|j| matches!(j.kind, JobKind::Build)));
-        let html = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let html = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(html.contains("The last build failed") && html.contains("Guide built just now: 3 pages written, 1 waiting for approval, 2 failed."), "{html}");
     }
 
@@ -7456,7 +7536,7 @@ mod tests {
         assert!(list.contains("Approve all drafts"), "{list}");
 
         let loc = sb.post_to(APPROVE_ALL, &format!("project={alias}"));
-        assert_eq!(loc, format!("/insights?view=memory&project={alias}&page=guide&approved=3&notice=guide-all-approved"));
+        assert_eq!(loc, format!("/projects?project={alias}&view=memory&page=guide&approved=3&notice=guide-all-approved"));
         for slug in ["architecture", "feature-a", "feature-b", "roadmap"] {
             assert_eq!(gd_load(&sb, alias, slug).unwrap().status, Status::Approved, "{slug}");
         }
@@ -7648,7 +7728,7 @@ mod tests {
         let shown = format!("{}-{}-{} {}:{}:{} UTC", &ts[0..4], &ts[4..6], &ts[6..8], &ts[9..11], &ts[11..13], &ts[13..15]);
         assert!(main.contains(&shown), "{shown}: {main}");
         assert!(!main.contains("Version"), "{main}");
-        assert!(main.contains(&format!("href='/insights?view=memory&amp;project={alias}&amp;page=guide&amp;guide=feature-orders'")), "back link: {main}");
+        assert!(main.contains(&format!("href='/projects?project={alias}&amp;view=memory&amp;page=guide&amp;guide=feature-orders'")), "back link: {main}");
 
         let loc = sb.post_to(RESTORE, &format!("project={alias}&slug=feature-orders&snapshot={}", snaps[1]));
         assert_eq!(loc, page_back(alias, "feature-orders", "guide-restored"));
@@ -7660,7 +7740,7 @@ mod tests {
         assert_eq!(sb.post_to(DELETE, &format!("project={alias}&slug=feature-orders")), guide_back(alias, "guide-deleted"));
         assert!(gd_load(&sb, alias, "feature-orders").is_none());
         let html = sb.get(&guide_url(alias, None));
-        assert!(html.contains(&format!("href='/insights?view=memory&amp;project={alias}&amp;page=guide&amp;history=feature-orders'")), "{html}");
+        assert!(html.contains(&format!("href='/projects?project={alias}&amp;view=memory&amp;page=guide&amp;history=feature-orders'")), "{html}");
         let html = sb.get(&history_url(alias, "feature-orders"));
         let snaps = gd_history(&sb, alias, "feature-orders");
         assert_eq!(html.matches(&format!("action='{RESTORE}'")).count(), snaps.len(), "{html}");
@@ -7694,7 +7774,7 @@ mod tests {
             (RESTORE, format!("project={alias}&slug=feature-orders"), on_page.clone()),
             (RESTORE, format!("project={alias}&slug=..%2Fx&snapshot=x.md"), index.clone()),
         ];
-        let unknown = "/insights?view=memory&notice=bad-input".to_string();
+        let unknown = "/projects?notice=bad-input".to_string();
         let mut all = cases;
         for route in [APPROVE, APPROVE_ALL, EDIT, DELETE, RESTORE] {
             all.push((route, "project=nope&slug=feature-orders&part=what&body=Hi&snapshot=x.md".into(), unknown.clone()));
@@ -7876,7 +7956,7 @@ mod tests {
         put_page(&sb, alias, "feature-b", "B", Status::Draft, &[("what", "Text.", Origin::Agent)]);
         std::fs::write(gd_file(&sb, alias, "feature-x"), "not a page").unwrap();
         let loc = sb.post_to(APPROVE_ALL, &format!("project={alias}"));
-        assert_eq!(loc, format!("/insights?view=memory&project={alias}&page=guide&approved=2&notice=guide-failed"));
+        assert_eq!(loc, format!("/projects?project={alias}&view=memory&page=guide&approved=2&notice=guide-failed"));
         for slug in ["feature-a", "feature-b"] {
             assert_eq!(gd_load(&sb, alias, slug).unwrap().status, Status::Approved, "{slug}");
         }
@@ -7899,7 +7979,7 @@ mod tests {
     const GP_DECIDE: &str = "/insights/memory/guide/proposal/decide";
 
     fn proposals_url(alias: &str) -> String {
-        format!("/insights?view=memory&project={alias}&page=proposals")
+        format!("/projects?project={alias}&view=memory&page=proposals")
     }
 
     fn proposals_back(alias: &str, notice: &str) -> String {
@@ -7961,7 +8041,7 @@ mod tests {
         let html = sb.get(&proposals_url(alias));
         assert!(html.contains("<span class='mem-subnav-badge'>2</span>"), "{html}");
         assert!(html.contains("NEW-STACK") && html.contains("NEW-WHAT"), "{html}");
-        let summary = sb.get(&format!("/insights?view=memory&project={alias}"));
+        let summary = sb.get(&format!("/projects?project={alias}&view=memory"));
         assert!(summary.contains("<p class='mem-count'>2</p>"), "{summary}");
     }
 
@@ -8108,9 +8188,9 @@ mod tests {
         }
         // An unknown project goes to the overview; nothing is echoed.
         let loc = sb.post_to(GP_DECIDE, &format!("project=%3Cscript%3E&id={mine}&decision=approve"));
-        assert_eq!(loc, "/insights?view=memory&notice=bad-input");
+        assert_eq!(loc, "/projects?notice=bad-input");
         let loc = sb.post_to(GP_DECIDE, &format!("project=gp-nope&id={mine}&decision=approve"));
-        assert_eq!(loc, "/insights?view=memory&notice=bad-input");
+        assert_eq!(loc, "/projects?notice=bad-input");
         for id in [&profile_id, &foreign, &mine] {
             assert_eq!(gp_status(&sb, id), "pending", "{id}");
         }
@@ -8160,13 +8240,13 @@ mod tests {
         ));
         put_plan(&sb, alias, &["feature-orders"]);
         assert!(loopx_core::guide_features::owns_features(alias, Some(&sb.root())));
-        let html = sb.get(&format!("/insights?view=memory&project={alias}&page=features"));
+        let html = sb.get(&format!("/projects?project={alias}&view=memory&page=features"));
         assert!(!refresh_form_for(&html, "features"), "no refresh for features: {html}");
         assert!(html.contains(&crate::ui::pyfmt::escape(GUIDE_NOTE)), "{html}");
-        assert!(html.contains(&format!("href='/insights?view=memory&amp;project={alias}&amp;page=guide'")), "{html}");
+        assert!(html.contains(&format!("href='/projects?project={alias}&amp;view=memory&amp;page=guide'")), "{html}");
         assert!(html.contains("Open the Guide"));
         assert!(html.contains("action='/insights/memory/section/save'"), "Edit stays");
-        let stack = sb.get(&format!("/insights?view=memory&project={alias}&page=stack"));
+        let stack = sb.get(&format!("/projects?project={alias}&view=memory&page=stack"));
         assert!(refresh_form_for(&stack, "stack"), "other sections keep Refresh: {stack}");
         assert!(!stack.contains(&crate::ui::pyfmt::escape(GUIDE_NOTE)));
     }
@@ -8178,7 +8258,7 @@ mod tests {
         sb.save(&profile(alias, &[(SectionKey::Features, section("old summary", "old"))]));
         let id = propose(&sb, alias, "features", "old", "new");
         put_plan(&sb, alias, &["feature-orders"]);
-        let html = sb.get(&format!("/insights?view=memory&project={alias}&page=proposals"));
+        let html = sb.get(&format!("/projects?project={alias}&view=memory&page=proposals"));
         assert!(html.contains("value='dismiss'"), "{html}");
         assert!(!html.contains("value='approve'"), "no Approve/Apply: {html}");
         assert!(html.contains(&crate::ui::pyfmt::escape(GUIDE_NOTE)), "{html}");
@@ -8197,7 +8277,7 @@ mod tests {
         // Approved elsewhere (the Mac island) but not applied: no Apply either.
         let id2 = propose(&sb, alias, "features", "old", "newer");
         approvals::decide(&sb.approvals(), &id2, "approve", "island", now()).unwrap();
-        let html = sb.get(&format!("/insights?view=memory&project={alias}&page=proposals"));
+        let html = sb.get(&format!("/projects?project={alias}&view=memory&page=proposals"));
         assert!(!html.contains("value='approve'"), "no Apply: {html}");
         assert!(html.contains(&crate::ui::pyfmt::escape(GUIDE_NOTE)), "{html}");
         let loc = sb.post_to("/insights/memory/proposal/decide", &format!("project={alias}&id={id2}&decision=approve"));
@@ -8211,12 +8291,12 @@ mod tests {
         let sb = Sb::new(&[(alias, true)]);
         sb.save(&profile(alias, &[(SectionKey::Features, section("old summary", "old"))]));
         assert!(!loopx_core::guide_features::owns_features(alias, Some(&sb.root())));
-        let html = sb.get(&format!("/insights?view=memory&project={alias}&page=features"));
+        let html = sb.get(&format!("/projects?project={alias}&view=memory&page=features"));
         assert!(refresh_form_for(&html, "features"), "{html}");
         assert!(!html.contains(&crate::ui::pyfmt::escape(GUIDE_NOTE)));
         assert!(!html.contains("Open the Guide"));
         let id = propose(&sb, alias, "features", "old", "new");
-        let html = sb.get(&format!("/insights?view=memory&project={alias}&page=proposals"));
+        let html = sb.get(&format!("/projects?project={alias}&view=memory&page=proposals"));
         assert!(html.contains("value='dismiss'") && html.contains("value='approve'"), "{html}");
         assert!(!html.contains(&crate::ui::pyfmt::escape(GUIDE_NOTE)));
         let loc = sb.post_to("/insights/memory/proposal/decide", &format!("project={alias}&id={id}&decision=approve"));
@@ -8248,10 +8328,10 @@ mod tests {
         f.origin = Origin::Human;
         sb.save(&profile(alias, &[(SectionKey::Features, f)]));
         put_plan(&sb, alias, &["feature-orders"]);
-        let html = sb.get(&format!("/insights?view=memory&project={alias}&page=features"));
+        let html = sb.get(&format!("/projects?project={alias}&view=memory&page=features"));
         assert!(html.contains("You wrote this section by hand, so the Guide leaves it alone."), "{html}");
         assert!(!html.contains("generated from the Guide"), "{html}");
-        assert!(html.contains(&format!("href='/insights?view=memory&amp;project={alias}&amp;page=guide'")));
+        assert!(html.contains(&format!("href='/projects?project={alias}&amp;view=memory&amp;page=guide'")));
         assert!(!refresh_form_for(&html, "features"));
         assert!(html.contains("action='/insights/memory/section/save'"), "Edit stays");
     }

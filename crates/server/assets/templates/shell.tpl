@@ -1369,12 +1369,8 @@
   });
 })();
 (function() {
-  // Project cards (Settings -> Projects). A card form marked data-ajax-card (Project settings,
-  // Custom instructions) saves in place: it posts with fetch, shows the server's message as
-  // a toast, then swaps in the card's fresh markup with the same sections open - no reload,
-  // nothing folds. A [data-pick-folder] button opens a folder picker that fills the card's
-  // checkout, repository and branch.
-  var cardFailed = ⟦json.dumps(_t('Could not save'))⟧;
+  // A [data-pick-folder] button opens a folder picker that fills its form's checkout,
+  // repository and branch.
   var T = {
     title: ⟦json.dumps(_t('Choose a folder'))⟧, use: ⟦json.dumps(_t('Use this folder'))⟧,
     up: ⟦json.dumps(_t('Up one level'))⟧, cancel: ⟦json.dumps(_t('Cancel'))⟧,
@@ -1387,39 +1383,6 @@
     return fetch(url, { method: 'POST', headers: { 'X-Requested-With': 'fetch' }, body: new URLSearchParams(data) })
       .then(function(r) { return r.json(); });
   }
-  function refreshCard(card) {
-    var alias = card.getAttribute('data-alias');
-    var open = [];
-    card.querySelectorAll('details.proj-section').forEach(function(d, i) { if (d.open) open.push(i); });
-    return fetch('/settings/fragment', { cache: 'no-store', credentials: 'same-origin' })
-      .then(function(r) { return r.text(); })
-      .then(function(html) {
-        var doc = new DOMParser().parseFromString(html, 'text/html');
-        var fresh = null;
-        doc.querySelectorAll('li.proj-card').forEach(function(li) {
-          if (!fresh && li.getAttribute('data-alias') === alias) fresh = li;
-        });
-        if (!fresh) return;
-        fresh.querySelectorAll('details.proj-section').forEach(function(d, i) { if (open.indexOf(i) >= 0) d.open = true; });
-        card.replaceWith(document.importNode(fresh, true));
-      });
-  }
-  document.addEventListener('submit', function(ev) {
-    var form = ev.target;
-    if (!form.matches || !form.matches('form[data-ajax-card]')) return;
-    ev.preventDefault();
-    var button = form.querySelector('button[type="submit"]');
-    var card = form.closest('.proj-card');
-    if (button) button.disabled = true;
-    post(form.getAttribute('action'), new FormData(form))
-      .then(function(res) {
-        toast(res.message, !!res.ok);
-        if (res.ok && card) return refreshCard(card);
-      })
-      .catch(function() { toast(cardFailed, false); })
-      .then(function() { if (button) button.disabled = false; });
-  });
-
   // The folder picker: a Finder-style sheet. Favorites on the left, a path bar and filter on
   // top, folders in the middle (click selects, double-click opens, Enter opens), Choose at
   // the bottom picks the selected folder, or the open one when none is selected.

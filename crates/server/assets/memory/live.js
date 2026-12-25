@@ -77,7 +77,7 @@
     // The "Building…" notice in the address would greet the finished page: drop it.
     try {
       var u = new URL(location.href);
-      if (/^((build|refresh)(-all)?|guide-build)-started$/.test(u.searchParams.get('notice') || '')) {
+      if (/^((build|refresh)(-all)?|guide-build|memory-refresh)-started$/.test(u.searchParams.get('notice') || '')) {
         u.searchParams.delete('notice');
         history.replaceState(null, '', u.pathname + u.search + u.hash);
       }
