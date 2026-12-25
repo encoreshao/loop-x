@@ -377,6 +377,31 @@ pub fn propose_refresh_held_with_progress(
     res
 }
 
+/// The agent found that `old` still holds: its sources are the ones just read, so the
+/// same question is not asked (and paid for) again. A section a person wrote, or one
+/// changed meanwhile, is left as it is.
+fn mark_checked(
+    alias: &str,
+    key: SectionKey,
+    old: Option<&Section>,
+    sources: Vec<Source>,
+    now: DateTime<Utc>,
+    root: Option<&Path>,
+) -> Result<(), String> {
+    let Some(old) = old.filter(|o| o.origin != Origin::Human) else {
+        return Ok(());
+    };
+    project_profile::update_locked(alias, root, |existing| {
+        let mut p = existing.ok_or_else(|| format!("{alias} has no profile"))?;
+        if let Some(cur) = p.sections.get_mut(&key).filter(|cur| *cur == old) {
+            cur.sources = sources;
+            cur.last_verified = Some(now);
+        }
+        Ok(p)
+    })
+    .map(|_| ())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn propose_inner(
     alias: &str,
@@ -414,6 +439,7 @@ fn propose_inner(
     let reply = agent.run(&prompt)?;
     step(3, Step::Check);
     if reply.trim() == NO_CHANGE {
+        mark_checked(alias, key, old, sources, now, root)?;
         return Ok(None);
     }
     let mut drafted = project_profile::parse(&reply)
@@ -425,6 +451,7 @@ fn propose_inner(
     if old
         .is_some_and(|o| o.body.trim() == new.body.trim() && o.summary.trim() == new.summary.trim())
     {
+        mark_checked(alias, key, old, sources, now, root)?;
         return Ok(None);
     }
     // The same secret check a saved profile gets, before anything is raised.
@@ -1501,28 +1528,83 @@ fn sync_project(
     approvals_dir: &Path,
     activity: Option<&Path>,
 ) -> Outcome {
+    // Busy with another run: a benign skip, not a failure line. Taken before any
+    // clone so two jobs for one project never clone it at once.
+    let missing = !p.managed && !p.work_dir.is_dir();
+    let slot = profile_build::try_acquire(&p.alias);
+    if slot.is_none() && !missing {
+        return Outcome::Skipped;
+    }
+    match refresh_held(
+        p,
+        all_aliases,
+        agent,
+        now,
+        root,
+        approvals_dir,
+        activity,
+        false,
+    ) {
+        Refreshed::Checked => Outcome::Updated(0),
+        done => done.outcome(),
+    }
+}
+
+/// Bring one project's profile up to date because a person asked: what the weekly sync
+/// does for it, and it also asks about the sections that need review, which have no
+/// source to compare. An approved profile stays approved. The caller holds the alias's
+/// single-flight slot ([`profile_build::try_acquire`]).
+pub fn refresh_project_held(
+    p: &TrackedProject,
+    all_aliases: &[String],
+    agent: &dyn Agent,
+    now: DateTime<Utc>,
+    root: Option<&Path>,
+    approvals_dir: &Path,
+    activity: Option<&Path>,
+) -> Refreshed {
+    refresh_held(
+        p,
+        all_aliases,
+        agent,
+        now,
+        root,
+        approvals_dir,
+        activity,
+        true,
+    )
+}
+
+/// `asked`: a person asked for it, so nothing is skipped in silence.
+#[allow(clippy::too_many_arguments)]
+fn refresh_held(
+    p: &TrackedProject,
+    all_aliases: &[String],
+    agent: &dyn Agent,
+    now: DateTime<Utc>,
+    root: Option<&Path>,
+    approvals_dir: &Path,
+    activity: Option<&Path>,
+    asked: bool,
+) -> Refreshed {
     let job = |kind| activity.map(|b| ProfileJob::start(b, kind, &p.alias));
     // A failure before any job starts is still one line in the trace.
     let early = |err: &str| {
         if let Some(b) = activity {
             profile_progress::log_failure(b, JobKind::Build, &p.alias, err);
         }
+        Refreshed::Failed(safe_failure_line(err))
     };
     if !p.managed && !p.work_dir.is_dir() {
-        early("checkout not found");
-        return Outcome::Failed("checkout not found".into());
+        return early("checkout not found");
     }
-    // Busy with another run: a benign skip, not a failure line. Taken before any
-    // clone so two jobs for one project never clone it at once.
-    let Some(_slot) = profile_build::try_acquire(&p.alias) else {
-        return Outcome::Skipped;
-    };
     // Saved wiki pages first: a changed page queues its sections, and the check
     // below must not hide it.
     refresh_wiki(p, root, &store_path_for(root), now);
     // A managed project whose remote branch has not moved since the profile was
     // written has nothing new: no clone, no fetch, no scan.
-    if p.managed
+    if !asked
+        && p.managed
         && project_profile::load(&p.alias, root)
             .ok()
             .flatten()
@@ -1536,7 +1618,7 @@ fn sync_project(
                 )
             })
     {
-        return Outcome::Skipped;
+        return Refreshed::UpToDate;
     }
     let cloned;
     let p = if p.managed {
@@ -1548,21 +1630,17 @@ fn sync_project(
                 };
                 &cloned
             }
-            Err(e) if crate::profile_checkout::is_access_problem(&e) => return Outcome::Skipped,
-            Err(e) => {
-                early(&e);
-                return failure(&e);
+            Err(e) if !asked && crate::profile_checkout::is_access_problem(&e) => {
+                return Refreshed::UpToDate
             }
+            Err(e) => return early(&e),
         }
     } else {
         p
     };
     let profile = match project_profile::load(&p.alias, root) {
         Ok(p) => p,
-        Err(e) => {
-            early(&e);
-            return failure(&e);
-        }
+        Err(e) => return early(&e),
     };
     let Some(profile) = profile else {
         let job = job(JobKind::Build);
@@ -1577,27 +1655,28 @@ fn sync_project(
             root,
             job.as_ref().map(|j| j as &dyn Progress),
         ) {
-            Ok(_) => Outcome::Drafted,
-            Err(e) => failure(&e),
+            Ok(_) => Refreshed::Drafted,
+            Err(e) => Refreshed::Failed(safe_failure_line(&e)),
         };
     };
     let head = profile_scan::head_sha(&p.work_dir);
-    let stale: Vec<SectionKey> = SectionKey::ALL
+    let due: Vec<SectionKey> = SectionKey::ALL
         .into_iter()
         .filter(|k| {
             !guide_owned(&p.alias, *k, root)
-                && matches!(
-                    section_freshness(&profile, *k, &p.work_dir, head.as_deref()),
-                    Freshness::Stale(_)
-                )
+                && match section_freshness(&profile, *k, &p.work_dir, head.as_deref()) {
+                    Freshness::Stale(_) => true,
+                    Freshness::NeedsReview => asked,
+                    _ => false,
+                }
         })
         .collect();
-    if stale.is_empty() {
-        return Outcome::Skipped;
+    if due.is_empty() {
+        return Refreshed::UpToDate;
     }
     let (mut applied, mut pending, mut first_err) = (0, 0, None);
     let digest = profile_scan::digest_for(&p.instance, &p.project_id, &p.alias, root);
-    for key in stale {
+    for key in due {
         let job = job(JobKind::Refresh(key));
         match refresh_and_apply_held(
             &p.alias,
@@ -1618,10 +1697,61 @@ fn sync_project(
             }
         }
     }
+    // Everything that needed review was looked at in this commit. With a failure or a
+    // proposal still waiting, it was not.
+    if asked && first_err.is_none() && pending == 0 && !has_pending(approvals_dir, &p.alias) {
+        if let Some(head) = head {
+            let res = project_profile::update_locked(&p.alias, root, |existing| {
+                let mut p = existing.ok_or("the profile is gone")?;
+                p.head_sha = Some(head);
+                Ok(p)
+            });
+            first_err = res.err();
+        }
+    }
     match first_err {
-        Some(e) if applied + pending == 0 => failure(&e),
-        _ if pending > 0 => Outcome::Proposed(pending),
-        _ => Outcome::Updated(applied),
+        Some(e) if applied + pending == 0 => Refreshed::Failed(safe_failure_line(&e)),
+        _ if applied + pending == 0 => Refreshed::Checked,
+        _ => Refreshed::Changed {
+            updated: applied,
+            proposed: pending,
+        },
+    }
+}
+
+/// A section proposal for `alias` waits for a decision.
+fn has_pending(approvals_dir: &Path, alias: &str) -> bool {
+    approvals::all(approvals_dir)
+        .iter()
+        .any(|a| a["kind"] == KIND && a["project"] == alias && a["status"] == "pending")
+}
+
+/// What a refresh a person asked for did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Refreshed {
+    /// No section was out of date: nothing was asked.
+    UpToDate,
+    /// Something was looked at, and nothing had to change.
+    Checked,
+    /// The project's first profile was written.
+    Drafted,
+    Changed {
+        updated: usize,
+        proposed: usize,
+    },
+    Failed(String),
+}
+
+impl Refreshed {
+    /// How the project's last sync records it.
+    pub fn outcome(&self) -> Outcome {
+        match self {
+            Refreshed::UpToDate | Refreshed::Checked => Outcome::Skipped,
+            Refreshed::Drafted => Outcome::Drafted,
+            Refreshed::Changed { proposed, .. } if *proposed > 0 => Outcome::Proposed(*proposed),
+            Refreshed::Changed { updated, .. } => Outcome::Updated(*updated),
+            Refreshed::Failed(e) => Outcome::Failed(e.clone()),
+        }
     }
 }
 
@@ -2399,7 +2529,8 @@ mod tests {
         f.touch_cargo("[package]\nname = \"app2\"\n");
         let mut same = Fake::new("Old stack text.");
         same.reply = same.reply.replace("summary: Rust two", "summary: Rust");
-        for agent in [Fake::raw(NO_CHANGE), same] {
+        for (i, agent) in [Fake::raw(NO_CHANGE), same].into_iter().enumerate() {
+            f.touch_cargo(&format!("[package]\nname = \"app-{i}\"\n"));
             assert_eq!(
                 run_sync(&f, &agent),
                 vec![(f.alias.clone(), Outcome::Updated(0))]
@@ -2410,6 +2541,185 @@ mod tests {
         assert_eq!(
             f.profile().sections[&SectionKey::Stack].body,
             "Old stack text."
+        );
+    }
+
+    #[test]
+    fn no_change_records_the_sources_as_checked() {
+        let f = Fx::new(Origin::Agent);
+        let mut same = Fake::new("Old stack text.");
+        same.reply = same.reply.replace("summary: Rust two", "summary: Rust");
+        for (i, agent) in [Fake::raw(NO_CHANGE), same].into_iter().enumerate() {
+            f.touch_cargo(&format!("[package]\nname = \"app-{i}\"\n"));
+            run_sync(&f, &agent);
+            assert_eq!(
+                section_freshness(&f.profile(), SectionKey::Stack, f.work.path(), None),
+                Freshness::Fresh
+            );
+            assert_eq!(
+                run_sync(&f, &agent),
+                vec![(f.alias.clone(), Outcome::Skipped)]
+            );
+            assert_eq!(agent.calls(), 1, "the same question is not asked again");
+        }
+        let p = f.profile();
+        assert_eq!(p.sections[&SectionKey::Stack].body, "Old stack text.");
+        assert_eq!(p.status, project_profile::Status::Approved);
+    }
+
+    #[test]
+    fn no_change_never_writes_a_section_a_person_wrote() {
+        let f = Fx::new(Origin::Human);
+        f.touch_cargo("[package]\nname = \"app2\"\n");
+        let before = f.profile();
+        assert!(f.propose(&Fake::raw(NO_CHANGE)).unwrap().is_none());
+        assert_eq!(f.profile(), before);
+    }
+
+    /// Writes whichever section it is asked for.
+    #[derive(Default)]
+    struct Writer(RefCell<Vec<String>>);
+
+    impl Agent for Writer {
+        fn run(&self, prompt: &str) -> Result<String, String> {
+            let slug = prompt
+                .split("Section to write: ")
+                .nth(1)
+                .and_then(|s| s.lines().next())
+                .unwrap()
+                .to_string();
+            self.0.borrow_mut().push(slug.clone());
+            Ok(Fake::new(&format!("New {slug} text."))
+                .for_section(&slug)
+                .reply)
+        }
+    }
+
+    impl Fx {
+        /// A git checkout whose profile has every section, all from Cargo.toml but
+        /// Gotchas, which has no source to compare.
+        fn complete(&self) {
+            self.sourceless();
+            let mut p = self.profile();
+            let stack = p.sections[&SectionKey::Stack].clone();
+            for key in SectionKey::ALL {
+                p.sections.entry(key).or_insert_with(|| stack.clone());
+            }
+            p.head_sha = self.head();
+            project_profile::save(&p, Some(self.root.path())).unwrap();
+        }
+        fn head(&self) -> Option<String> {
+            profile_scan::head_sha(self.work.path())
+        }
+        fn refresh(&self, agent: &dyn Agent) -> Refreshed {
+            refresh_project_held(
+                &tp(self),
+                &[self.alias.clone()],
+                agent,
+                now(),
+                Some(self.root.path()),
+                self.apr.path(),
+                None,
+            )
+        }
+    }
+
+    #[test]
+    fn a_manual_refresh_updates_stale_sections_and_keeps_the_approval() {
+        let f = Fx::new(Origin::Agent);
+        f.complete();
+        let mut p = f.profile();
+        for key in SectionKey::ALL {
+            if !matches!(key, SectionKey::Stack | SectionKey::Gotchas) {
+                p.sections.get_mut(&key).unwrap().origin = Origin::Human;
+            }
+        }
+        project_profile::save(&p, Some(f.root.path())).unwrap();
+        assert_eq!(f.refresh(&Boom), Refreshed::UpToDate, "nothing to ask");
+        f.touch_cargo("[package]\nname = \"app2\"\n");
+        let agent = Writer::default();
+        assert_eq!(
+            f.refresh(&agent),
+            Refreshed::Changed {
+                updated: 1,
+                proposed: 0
+            }
+        );
+        assert_eq!(*agent.0.borrow(), ["stack"]);
+        let p = f.profile();
+        assert_eq!(p.sections[&SectionKey::Stack].body, "New stack text.");
+        assert_eq!(p.status, project_profile::Status::Approved);
+        assert_eq!(f.refresh(&Boom), Refreshed::UpToDate);
+    }
+
+    #[test]
+    fn a_manual_refresh_rechecks_what_needs_review_and_clears_it() {
+        let f = Fx::new(Origin::Agent);
+        f.complete();
+        f.commit("two.txt");
+        assert_eq!(
+            run_sync(&f, &Boom),
+            vec![(f.alias.clone(), Outcome::Skipped)],
+            "the weekly sync leaves it"
+        );
+        let agent = Fake::raw(NO_CHANGE);
+        assert_eq!(f.refresh(&agent), Refreshed::Checked);
+        assert_eq!(agent.calls(), 1);
+        assert_eq!(f.profile().head_sha, f.head());
+        assert_eq!(f.refresh(&Boom), Refreshed::UpToDate);
+    }
+
+    #[test]
+    fn a_waiting_proposal_keeps_needs_review() {
+        let f = Fx::new(Origin::Agent);
+        f.complete();
+        let one = f.propose_gotchas(&Fake::new("Gotcha text.").for_section("gotchas"));
+        assert!(one.unwrap().is_some());
+        let before = f.profile().head_sha;
+        f.commit("two.txt");
+        assert_eq!(f.refresh(&Boom), Refreshed::Checked);
+        assert_eq!(approvals::all(f.apr.path()).len(), 1);
+        assert_eq!(f.profile().head_sha, before);
+    }
+
+    #[test]
+    fn a_failed_section_keeps_needs_review() {
+        let f = Fx::new(Origin::Agent);
+        f.complete();
+        let before = f.profile().head_sha;
+        f.commit("two.txt");
+        assert!(matches!(f.refresh(&Refuse), Refreshed::Failed(m) if m.contains("not signed in")));
+        assert_eq!(f.profile().head_sha, before);
+    }
+
+    #[test]
+    fn a_manual_refresh_drafts_a_first_profile_and_reports_a_missing_checkout() {
+        let f = Fx::new(Origin::Agent);
+        fs::remove_dir_all(f.root.path().join(&f.alias)).unwrap();
+        assert_eq!(f.refresh(&Fake::new("Rust stack.")), Refreshed::Drafted);
+        let gone = TrackedProject {
+            work_dir: f.work.path().join("gone"),
+            ..tp(&f)
+        };
+        let r = refresh_project_held(
+            &gone,
+            &[],
+            &Boom,
+            now(),
+            Some(f.root.path()),
+            f.apr.path(),
+            None,
+        );
+        assert_eq!(r, Refreshed::Failed("checkout not found".into()));
+        assert_eq!(r.outcome(), Outcome::Failed("checkout not found".into()));
+        assert_eq!(Refreshed::Checked.outcome(), Outcome::Skipped);
+        assert_eq!(
+            Refreshed::Changed {
+                updated: 2,
+                proposed: 1
+            }
+            .outcome(),
+            Outcome::Proposed(1)
         );
     }
 
