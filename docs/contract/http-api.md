@@ -215,7 +215,7 @@ All require `csrf_token` in the form body (section 2); missing/invalid returns 4
 | `POST /settings/access-bundles/<name>/delete` | none | same |
 | `POST /settings/access-bundles/<name>/clear-webhook` | none | same |
 | `POST /settings/loop-config` | `assignee_username`, `worktree_root`, `gitlab_instance` | same |
-| `POST /settings/loop-projects/<alias>/track` | `local_path`, `target_branch`, `use_worktree` (checkbox: present = true) | `/projects?project=<alias>&view=settings` (upsert in `projects.json` for the GitLab alias `<alias>`; `project_id`/`instance` come from `~/.gitlab/config.json`, other keys kept) |
+| `POST /settings/loop-projects/<alias>/track` | none | `/projects?project=<alias>&view=settings` (back from `untracked` with its settings; a GitLab alias that never was tracked starts as issues only; already tracked: no change) |
 | `POST /settings/loop-projects/<alias>/worktree/<on\|off>` | none | same (sets `use_worktree`) |
 | `POST /settings/loop-projects/<alias>/delete` | none | same (stop tracking; the settings are kept under `untracked` in `projects.json`) |
 | `POST /settings/loop-projects/<alias>/remove` | none | `/projects` (removes the project from LoopX) |

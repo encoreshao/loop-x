@@ -2336,6 +2336,18 @@ fn delete_instance(ctx: &UiCtx, alias: &str) -> (bool, String) {
 }
 
 fn upsert_project(ctx: &UiCtx, alias: &str, project_id: &str, instance: &str, bundle: &str) -> (bool, String) {
+    write_alias(ctx, alias, project_id, instance, bundle, false)
+}
+
+/// `may_default`: `instance` may be empty, for a project that uses the default one.
+fn write_alias(
+    ctx: &UiCtx,
+    alias: &str,
+    project_id: &str,
+    instance: &str,
+    bundle: &str,
+    may_default: bool,
+) -> (bool, String) {
     let (alias, project_id, instance, bundle) = (alias.trim(), project_id.trim(), instance.trim(), bundle.trim());
     if alias.is_empty() {
         return (false, ctx.t("Project alias is required"));
@@ -2345,14 +2357,15 @@ fn upsert_project(ctx: &UiCtx, alias: &str, project_id: &str, instance: &str, bu
     }
     let path = gitlab_config_path(ctx);
     let mut config = read_json_or_empty(&path);
-    if !has_key(&config, "instances", instance) {
+    let on_default = may_default && instance.is_empty();
+    if !on_default && !has_key(&config, "instances", instance) {
         return (false, name_msg(ctx, "Unknown instance: {name}", instance));
     }
     if !bundle.is_empty() {
         let Some(entry) = config.get("bundles").and_then(|b| b.get(bundle)) else {
             return (false, name_msg(ctx, "Unknown bundle: {name}", bundle));
         };
-        if entry.get("instance").and_then(Value::as_str) != Some(instance) {
+        if !on_default && entry.get("instance").and_then(Value::as_str) != Some(instance) {
             let bi = entry.get("instance").map(pydumps::py_str).unwrap_or_else(|| "None".into());
             return (
                 false,
@@ -2367,7 +2380,7 @@ fn upsert_project(ctx: &UiCtx, alias: &str, project_id: &str, instance: &str, bu
     let is_new = !projects.contains_key(alias);
     let mut entry = projects.get(alias).cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
     entry["project_id"] = json!(project_id);
-    entry["instance"] = json!(instance);
+    set_instance(&mut entry, instance);
     if bundle.is_empty() {
         entry.as_object_mut().expect("object").shift_remove("bundle");
     } else {

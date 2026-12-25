@@ -2773,5 +2773,6 @@
   "Turn Tracked on in Settings to refresh its memory.": "メモリを更新するには、「設定」で「追跡中」をオンにしてください。",
   "{file} is not valid JSON, so its projects are missing here. Fix the file first.": "{file} は有効な JSON ではないため、そのプロジェクトはここに表示されません。先にファイルを修正してください。",
   "{file} is not valid JSON, so nothing was saved. Fix the file first.": "{file} は有効な JSON ではないため、何も保存されませんでした。先にファイルを修正してください。",
-  "{provider} connections": "{provider} の接続"
+  "{provider} connections": "{provider} の接続",
+  "Memory was only partly refreshed {when}. Sections done: {n}. The rest failed: {error}": "メモリは一部だけ更新されました（{when}）。完了したセクション：{n}。残りは失敗しました：{error}"
 }

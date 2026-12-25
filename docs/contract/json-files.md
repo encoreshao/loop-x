@@ -81,7 +81,7 @@ are listed per file.
   on missing/corrupt), `gitlab_issue_url_prefixes`.
 - **Writers:** dashboard Settings page only
   (`update_loop_project_settings`, `upsert_tracked_project`,
-  `delete_tracked_project`) via strategy 1 (atomic, 0600). The installer
+  `untrack_project`, `retrack_project`, `delete_everywhere`) via strategy 1 (atomic, 0600). The installer
   copies the template once.
 
 ### Schema
@@ -94,6 +94,7 @@ Top level: JSON **object**.
 | `assignee_username` | string | yes | GitLab username whose assigned issues are tracked. Non-empty on dashboard save. |
 | `worktree_root` | string | yes | Absolute path; per-issue worktrees at `<worktree_root>/<repo>-issue-<iid>`. Non-empty on dashboard save. |
 | `projects` | object alias -> project | yes (loop side) | Alias is the identity key (history, dedup, worktree names); treat as fixed. May be `{}`. |
+| `untracked` | object alias -> project | optional | Projects whose Tracked switch is off, with the settings they had; same shape as `projects`. No automation reads it. Turning tracking on moves the entry back; an alias in both is tracked. |
 
 Project object:
 

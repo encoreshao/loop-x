@@ -2773,5 +2773,6 @@
   "Turn Tracked on in Settings to refresh its memory.": "请在“设置”中打开“已跟踪”，以刷新其记忆。",
   "{file} is not valid JSON, so its projects are missing here. Fix the file first.": "{file} 不是有效的 JSON，因此其中的项目未在此显示。请先修复该文件。",
   "{file} is not valid JSON, so nothing was saved. Fix the file first.": "{file} 不是有效的 JSON，因此未保存任何内容。请先修复该文件。",
-  "{provider} connections": "{provider} 连接"
+  "{provider} connections": "{provider} 连接",
+  "Memory was only partly refreshed {when}. Sections done: {n}. The rest failed: {error}": "记忆仅部分刷新（{when}）。已完成部分：{n}。其余失败：{error}"
 }

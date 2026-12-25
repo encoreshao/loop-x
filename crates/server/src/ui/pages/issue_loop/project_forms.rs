@@ -89,7 +89,7 @@ pub(in crate::ui::pages) fn all(ctx: &UiCtx) -> Vec<ProjectInfo> {
                 let from = gitlab.as_ref().unwrap_or(&entry);
                 ProjectInfo {
                     provider: Some(Provider::Gitlab),
-                    place: text(from, "instance"),
+                    place: instance_of(gitlab.as_ref(), &entry),
                     repo: text(from, "project_id"),
                     repo_url: None,
                     alias,
@@ -100,6 +100,12 @@ pub(in crate::ui::pages) fn all(ctx: &UiCtx) -> Vec<ProjectInfo> {
             }
         })
         .collect()
+}
+
+/// The GitLab instance a project names, or "" when it uses the default one.
+fn instance_of(alias: Option<&Value>, entry: &Value) -> String {
+    let own = alias.map(|a| text(a, "instance")).unwrap_or_default();
+    if own.is_empty() { text(entry, "instance") } else { own }
 }
 
 /// The config files that exist and are not JSON, by name.
@@ -160,8 +166,11 @@ pub(super) fn untrack_project(ctx: &UiCtx, alias: &str) -> (bool, String) {
 pub(super) fn retrack_project(ctx: &UiCtx, alias: &str) -> (bool, String) {
     let path = projects_path(ctx);
     let mut config = read_json_or_empty(&path);
-    if section_of(&config, alias) != Some(UNTRACKED) {
-        return track_project(ctx, alias, "", "", true);
+    match section_of(&config, alias) {
+        Some(UNTRACKED) => {}
+        // A second click, or an old tab: it is on already, with its settings.
+        Some(_) => return (true, name_msg(ctx, "Tracking project {name}", alias)),
+        None => return track_project(ctx, alias, "", "", true),
     }
     let mut entry = obj_mut(&mut config, UNTRACKED).shift_remove(alias).unwrap_or(Value::Null);
     // The GitLab alias may have changed meanwhile.
@@ -273,7 +282,9 @@ pub(super) fn save_settings(ctx: &UiCtx, alias: &str, f: &Form) -> (bool, String
         set_or_remove(&mut entry, "assignee_username", &get("assignee_username"));
     } else {
         // The alias checks its own fields before it writes, and it writes first.
-        let (ok, message) = upsert_project(ctx, alias, &get("project_id"), &get("instance"), &get("bundle"));
+        let gitlab = read_json_or_empty(&gitlab_path);
+        let on_default = instance_of(gitlab.get("projects").and_then(|p| p.get(alias)), &entry).is_empty();
+        let (ok, message) = write_alias(ctx, alias, &get("project_id"), &get("instance"), &get("bundle"), on_default);
         if !ok {
             return (false, message);
         }
@@ -379,10 +390,17 @@ fn source_fields(ctx: &UiCtx, p: &ProjectInfo) -> String {
     }
     let config = read_json_or_empty(&gitlab_config_path(ctx));
     let bundle = p.gitlab.as_ref().map(|g| text(g, "bundle")).unwrap_or_default();
+    // What the project has stays the chosen one, so a save never moves it to another server.
+    let mut instances = keys_of(&config, "instances");
+    if !p.place.is_empty() && !instances.contains(&p.place) {
+        instances.insert(0, p.place.clone());
+    }
+    let default = ctx.t("Default GitLab instance");
+    let unset = p.place.is_empty().then_some(default.as_str());
     format!(
         "{}{}{}",
         proj_field(ctx, "Repository", 2, input_text("project_id", &p.repo, "namespace/project", " required")),
-        proj_field(ctx, "Instance", 2, custom_select_plain("instance", &keys_of(&config, "instances"), Some(&p.place), None)),
+        proj_field(ctx, "Instance", 2, custom_select_plain("instance", &instances, Some(&p.place), unset)),
         proj_field(
             ctx,
             "Bundle",

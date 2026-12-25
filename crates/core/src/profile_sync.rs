@@ -1546,6 +1546,15 @@ fn sync_project(
         false,
     ) {
         Refreshed::Checked => Outcome::Updated(0),
+        // The sync reports what it did; what failed is due again next time.
+        Refreshed::Changed {
+            updated, proposed, ..
+        } => Refreshed::Changed {
+            updated,
+            proposed,
+            failed: None,
+        }
+        .outcome(),
         done => done.outcome(),
     }
 }
@@ -1712,9 +1721,10 @@ fn refresh_held(
     match first_err {
         Some(e) if applied + pending == 0 => Refreshed::Failed(safe_failure_line(&e)),
         _ if applied + pending == 0 => Refreshed::Checked,
-        _ => Refreshed::Changed {
+        first_err => Refreshed::Changed {
             updated: applied,
             proposed: pending,
+            failed: first_err.map(|e| safe_failure_line(&e)),
         },
     }
 }
@@ -1738,6 +1748,8 @@ pub enum Refreshed {
     Changed {
         updated: usize,
         proposed: usize,
+        /// Why the other sections that were due could not be refreshed.
+        failed: Option<String>,
     },
     Failed(String),
 }
@@ -1748,6 +1760,9 @@ impl Refreshed {
         match self {
             Refreshed::UpToDate | Refreshed::Checked => Outcome::Skipped,
             Refreshed::Drafted => Outcome::Drafted,
+            Refreshed::Changed {
+                failed: Some(e), ..
+            } => Outcome::Failed(e.clone()),
             Refreshed::Changed { proposed, .. } if *proposed > 0 => Outcome::Proposed(*proposed),
             Refreshed::Changed { updated, .. } => Outcome::Updated(*updated),
             Refreshed::Failed(e) => Outcome::Failed(e.clone()),
@@ -2642,7 +2657,8 @@ mod tests {
             f.refresh(&agent),
             Refreshed::Changed {
                 updated: 1,
-                proposed: 0
+                proposed: 0,
+                failed: None
             }
         );
         assert_eq!(*agent.0.borrow(), ["stack"]);
@@ -2650,6 +2666,31 @@ mod tests {
         assert_eq!(p.sections[&SectionKey::Stack].body, "New stack text.");
         assert_eq!(p.status, project_profile::Status::Approved);
         assert_eq!(f.refresh(&Boom), Refreshed::UpToDate);
+    }
+
+    /// Answers for Stack only.
+    struct StackOnly;
+    impl Agent for StackOnly {
+        fn run(&self, prompt: &str) -> Result<String, String> {
+            if prompt.contains("Section to write: stack\n") {
+                Ok(Fake::new("New stack text.").for_section("stack").reply)
+            } else {
+                Err("the AI CLI is not signed in".into())
+            }
+        }
+    }
+
+    #[test]
+    fn a_partly_failed_manual_refresh_says_so() {
+        let f = Fx::new(Origin::Agent);
+        f.complete();
+        f.touch_cargo("[package]\nname = \"app2\"\n");
+        let done = f.refresh(&StackOnly);
+        assert!(
+            matches!(&done, Refreshed::Changed { updated: 1, proposed: 0, failed: Some(e) } if e.contains("not signed in")),
+            "{done:?}"
+        );
+        assert!(matches!(done.outcome(), Outcome::Failed(e) if e.contains("not signed in")));
     }
 
     #[test]
@@ -2716,7 +2757,8 @@ mod tests {
         assert_eq!(
             Refreshed::Changed {
                 updated: 2,
-                proposed: 1
+                proposed: 1,
+                failed: None
             }
             .outcome(),
             Outcome::Proposed(1)

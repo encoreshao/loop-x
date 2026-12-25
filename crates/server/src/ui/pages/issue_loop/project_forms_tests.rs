@@ -254,3 +254,41 @@ fn a_broken_config_file_is_never_overwritten() {
         assert_eq!(std::fs::read(f.gitlab()).unwrap(), gitlab, "{path}");
     }
 }
+
+#[test]
+fn a_second_click_on_track_changes_nothing() {
+    let f = fx();
+    let before = f.read(&f.projects());
+    assert!(f.post("/settings/loop-projects/app/delete", &[]).0);
+    for _ in 0..2 {
+        let (ok, msg) = f.post("/settings/loop-projects/app/track", &[]);
+        assert!(ok, "{msg}");
+        assert_eq!(f.read(&f.projects())["projects"]["app"], before["projects"]["app"]);
+    }
+}
+
+#[test]
+fn a_project_without_its_own_instance_stays_on_the_default_one() {
+    let f = fx();
+    let mut gitlab = f.read(&f.gitlab());
+    gitlab["instances"] = json!({"a": {"url": "https://a.example", "token": "t"}, "g": {"url": "https://g.example", "token": "t"}});
+    gitlab["projects"]["app"].as_object_mut().unwrap().remove("instance");
+    f.write(&f.gitlab(), &gitlab);
+    let mut config = f.read(&f.projects());
+    config["projects"]["app"].as_object_mut().unwrap().remove("instance");
+    f.write(&f.projects(), &config);
+    let page = f.state.registry.dispatch(&f.state, &UiRequest::get("/projects?project=app&view=settings")).unwrap().body_text();
+    assert!(page.contains("<option value='' selected>Default GitLab instance</option>"), "the form shows no instance as chosen: {page}");
+    let fields = |instance: &'static str| [("project_id", "g/app"), ("instance", instance), ("custom_instructions", "New.")];
+    let (ok, msg) = f.post("/settings/loop-projects/app/settings", &fields(""));
+    assert!(ok, "{msg}");
+    assert!(f.read(&f.gitlab())["projects"]["app"].get("instance").is_none());
+    let app = f.read(&f.projects())["projects"]["app"].clone();
+    assert!(app.get("instance").is_none() && app["custom_instructions"] == "New.", "{app}");
+    // One that names its instance cannot lose it, and a gone one is not swapped for another.
+    assert!(!f.post("/settings/loop-projects/idle/settings", &fields("")).0);
+    gitlab["projects"]["idle"]["instance"] = json!("gone");
+    f.write(&f.gitlab(), &gitlab);
+    let page = f.state.registry.dispatch(&f.state, &UiRequest::get("/projects?project=idle&view=settings")).unwrap().body_text();
+    assert!(page.contains("<option value='gone' selected>"), "{page}");
+}

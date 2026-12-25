@@ -2773,5 +2773,6 @@
   "Turn Tracked on in Settings to refresh its memory.": "Activez Suivi dans Paramètres pour actualiser sa mémoire.",
   "{file} is not valid JSON, so its projects are missing here. Fix the file first.": "{file} n'est pas un JSON valide, ses projets manquent donc ici. Corrigez d'abord le fichier.",
   "{file} is not valid JSON, so nothing was saved. Fix the file first.": "{file} n'est pas un JSON valide, rien n'a donc été enregistré. Corrigez d'abord le fichier.",
-  "{provider} connections": "Connexions {provider}"
+  "{provider} connections": "Connexions {provider}",
+  "Memory was only partly refreshed {when}. Sections done: {n}. The rest failed: {error}": "La mémoire n'a été actualisée qu'en partie {when}. Sections traitées : {n}. Échec pour le reste : {error}"
 }

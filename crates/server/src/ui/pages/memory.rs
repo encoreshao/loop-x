@@ -301,8 +301,9 @@ fn progress_bar(class: &str, percent: usize, label: &str) -> String {
 /// build or refresh (dropped after 24h). Steps are translated for the request. An
 /// unknown `project` filter matches nothing and is never echoed.
 fn jobs_status(ctx: &UiCtx) -> UiResponse {
-    let config = loopx_core::config::Config::load(&ctx.state.home_dir.join("projects.json")).ok();
-    let aliases = alias_list(ctx, config.as_ref());
+    // Every project that has a page, tracked or not: a job outlives untracking.
+    let (mut aliases, remembered) = super::projects::names(ctx.state);
+    aliases.extend(remembered);
     let wanted = ctx.query().first("project").map(str::to_string);
     let shown = |alias: &str| match &wanted {
         None => true,
@@ -3828,18 +3829,25 @@ fn profile_job_line(ctx: &UiCtx, alias: &str) -> String {
             Refreshed::Drafted => {
                 (true, ctx.tf("Profile built {when}. Read it before agents rely on it.", &[("when", &when)]))
             }
-            Refreshed::Changed { updated, proposed: 0 } => (
+            Refreshed::Changed { updated, proposed, failed: Some(e) } => (
+                false,
+                ctx.tf(
+                    "Memory was only partly refreshed {when}. Sections done: {n}. The rest failed: {error}",
+                    &[("when", &when), ("n", &(updated + proposed).to_string()), ("error", &error(e))],
+                ),
+            ),
+            Refreshed::Changed { updated, proposed: 0, .. } => (
                 true,
                 ctx.tf("Memory refreshed {when}. Sections updated: {n}.", &[("when", &when), ("n", &updated.to_string())]),
             ),
-            Refreshed::Changed { updated: 0, proposed } => (
+            Refreshed::Changed { updated: 0, proposed, .. } => (
                 true,
                 ctx.tf(
                     "Memory refreshed {when}. Updates waiting under Proposals: {n}.",
                     &[("when", &when), ("n", &proposed.to_string())],
                 ),
             ),
-            Refreshed::Changed { updated, proposed } => (
+            Refreshed::Changed { updated, proposed, .. } => (
                 true,
                 ctx.tf(
                     "Memory refreshed {when}. Sections updated: {n}. Waiting under Proposals: {waiting}.",
@@ -5298,6 +5306,9 @@ mod tests {
         sb.post_to("/insights/memory/refresh", "project=rm-off&from=");
         let r = sb.post("/settings/loop-projects/rm-off/delete", "");
         assert_eq!(r.status, 303);
+        // The page says it runs, so its poll must too: else the page reloads over and over.
+        assert!(sb.get("/projects?project=rm-off&view=settings").contains("data-mem-job='rm-off'"));
+        assert!(sb.get("/insights/memory/jobs?project=rm-off").contains("\"alias\":\"rm-off\""));
         release.send(()).unwrap();
         wait_idle("rm-off");
         let page = sb.get("/projects?project=rm-off");
