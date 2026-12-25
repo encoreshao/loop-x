@@ -35,10 +35,12 @@ export HOME=$(mktemp -d)                    # connectors read ~/.gitlab and ~/.s
 export LOOPX_ROOT=$(mktemp -d)              # outputs/, launchd/, logs/
 export LOOP_UPDATE_DIR=$(mktemp -d)         # update check does a real `git fetch`
 export LOOP_EVENTS_DIR=$(mktemp -d)
-cargo run -p loopx -- serve --port 18420 &  # any free port, never the live one
-sleep 1; curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:18420/<page>; kill %1
+cargo build -p loopx && { target/debug/loopx serve --port 18420 & echo $! > "$LOOPX_ROOT/serve.pid"; }  # any free port, never the live one
+sleep 1; curl -s -o /dev/null -w "HTTP %{http_code}\n" http://127.0.0.1:18420/<page>
+kill "$(cat "$LOOPX_ROOT/serve.pid")"   # by PID: %1 is gone in the next shell
 ```
 
+- Stop every debug server you started, by PID, when you finish debugging and before a new build. As a safety net, a debug build in a sandbox quits by itself when its binary is rebuilt or after 30 minutes without a request (`crates/server/src/debug_exit.rs`).
 - `bin/scripts/*.sh` do NOT read `LOOP_ENGINEERING_HOME`: never run `install-loopx.sh`/`uninstall-loopx.sh` bare; pass `--dir`/`--project-dir`/`--launch-agents-dir` to a scratch dir.
 - Unit tests use `loopx_core::keychain::MemoryStore`, never a real Keychain. A scratch `HOME` stops "Send test message" posting to real Slack.
 - Touch the real install only to confirm an already-merged change, and only when asked. The server does not hot-reload; restart the daemon.

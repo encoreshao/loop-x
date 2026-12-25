@@ -6,6 +6,7 @@ pub mod api_island;
 pub mod api_voice;
 pub mod chat_tool;
 pub mod chat_tool_mcp;
+pub mod debug_exit;
 pub mod lock;
 pub mod oauth_routes;
 pub mod profile_tick;
@@ -153,7 +154,8 @@ pub async fn run_on(
     state: Arc<AppState>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ServeError> {
-    run_on_with_grace(listener, state, shutdown, SHUTDOWN_GRACE).await
+    let app = router(state.clone());
+    run_on_with_grace(listener, state, app, shutdown, SHUTDOWN_GRACE).await
 }
 
 /// How long open connections get to finish once shutdown starts. A dashboard tab keeps an
@@ -164,12 +166,13 @@ const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
 async fn run_on_with_grace(
     listener: tokio::net::TcpListener,
     state: Arc<AppState>,
+    app: axum::Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
     grace: Duration,
 ) -> Result<(), ServeError> {
-    let _watcher = spawn_watcher(state.clone())?;
+    let _watcher = spawn_watcher(state)?;
     let (begun_tx, begun_rx) = tokio::sync::oneshot::channel::<()>();
-    let serving = axum::serve(listener, router(state)).with_graceful_shutdown(async move {
+    let serving = axum::serve(listener, app).with_graceful_shutdown(async move {
         shutdown.await;
         let _ = begun_tx.send(());
     });
@@ -213,7 +216,26 @@ pub async fn serve(opts: ServeOptions, on_ready: impl FnOnce(u16)) -> Result<(),
         &opts.root.join("outputs").join("status.json"),
     ));
     on_ready(port);
-    run_on(listener, state, termination()).await
+    let Some(limits) = debug_exit::limits_from_env() else {
+        return run_on(listener, state, termination()).await;
+    };
+    let activity = Arc::<debug_exit::Activity>::default();
+    let app = debug_exit::count(router(state.clone()), activity.clone());
+    let exe = std::env::current_exe()?;
+    let seen = state.clone();
+    let shutdown = async move {
+        let running = || {
+            serde_json::from_str::<serde_json::Value>(&seen.snapshot_text())
+                .is_ok_and(|s| s["app_state"] == "running")
+        };
+        tokio::select! {
+            _ = termination() => {}
+            why = debug_exit::wait(limits, exe, activity, running) => {
+                eprintln!("loopx: this debug server stops itself: {why}");
+            }
+        }
+    };
+    run_on_with_grace(listener, state, app, shutdown, SHUTDOWN_GRACE).await
 }
 
 /// How often finished Creator jobs are looked for.
@@ -262,7 +284,8 @@ mod tests {
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
         let server = tokio::spawn(run_on_with_grace(
             listener,
-            state,
+            state.clone(),
+            router(state),
             async move {
                 let _ = stop_rx.await;
             },
