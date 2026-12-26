@@ -9,7 +9,7 @@
 //! * A page no Rust route claims is reported as pending, not failed.
 //! * Normalization (the only one): `127.0.0.1:<port>` becomes `127.0.0.1:PORT` on
 //!   both sides. Everything else is pinned instead: the clock (`clock.txt`), the
-//!   CSRF token, file mtimes (clock minus one hour) and the `@PID@` placeholder.
+//!   time zone (`TIME_ZONE`), the CSRF token, file mtimes (clock minus one hour) and the `@PID@` placeholder.
 //! * `<style>`/`<script>` bodies over 1 KiB are stored once in `expected/_blobs`
 //!   as `<!--@blob:HASH-->`; they are expanded before comparing.
 //!
@@ -27,6 +27,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+/// Pages show local times, so the snapshots hold only in the zone they were made in.
+/// It is not UTC, so a page that forgets to convert to local time still fails here.
+const TIME_ZONE: &str = "Asia/Shanghai";
 
 const LANGS: [&str; 4] = ["en", "ja", "zh", "fr"];
 
@@ -69,6 +73,8 @@ struct Fixture {
 }
 
 fn build_fixture(overlay: Option<&str>, now: DateTime<Utc>, token: &str) -> Fixture {
+    static ZONE: std::sync::Once = std::sync::Once::new();
+    ZONE.call_once(|| std::env::set_var("TZ", TIME_ZONE));
     let tmp = tempfile::tempdir().unwrap();
     let g = golden_dir();
     for name in ["checkout", "home", "userhome", "update", "events"] {
