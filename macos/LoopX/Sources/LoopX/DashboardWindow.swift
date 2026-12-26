@@ -16,6 +16,8 @@ final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDeleg
     var statusProvider: () -> (text: String, failed: Bool) = { ("Starting the backend…", false) }
     /// Asked to bring a backend up when the window opens without one.
     var onNeedsBackend: () -> Void = {}
+    /// The Update page's "Install update"; nil when this build has no updater, and the page then offers the download.
+    var onInstallUpdate: (() -> Void)?
     /// Shown in the placeholder's footer.
     var appVersion = ""
     /// The start screen plays once per launch, backend or not; `introPending` holds the page back until it ends.
@@ -140,6 +142,7 @@ final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDeleg
         cfg.userContentController.add(self, name: TitlebarChrome.messageName)
         cfg.userContentController.add(self, name: "loopxSave")
         cfg.userContentController.add(self, name: "loopxShare")
+        if onInstallUpdate != nil { cfg.userContentController.add(self, name: "loopxUpdate") }
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = self
         wv.uiDelegate = self
@@ -174,6 +177,7 @@ final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDeleg
             if let request = ShareRequest.parse(message.body, root: root) { share(request) }
             return
         }
+        if message.name == "loopxUpdate" { onInstallUpdate?(); return }
         guard let w = window, let kind = message.body as? String else { return }
         switch kind {
         case "drag": if let e = NSApp.currentEvent { w.performDrag(with: e) }

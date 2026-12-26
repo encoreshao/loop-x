@@ -102,6 +102,8 @@ pub struct UiState {
     pub fixed_now: Option<DateTime<Utc>>,
     /// Does `POST /update/check` run a real `git fetch`?
     pub update_fetch: bool,
+    /// This copy of LoopX and where to look up releases, for `/update`.
+    pub about: super::release::About,
     /// Command prefix that starts one loop run (`<loopx> run`, the loop name is
     /// appended); empty means "Run now" starts nothing.
     pub run_cmd: Vec<String>,
@@ -203,6 +205,7 @@ impl UiState {
                 .and_then(|v| DateTime::parse_from_rfc3339(&v).ok())
                 .map(|d| d.with_timezone(&Utc)),
             update_fetch: true,
+            about: super::release::About::from_env(),
             run_cmd: vec![
                 std::env::current_exe()
                     .map(|p| p.display().to_string())
@@ -255,6 +258,7 @@ impl UiState {
             policy: RoutePolicy::default(),
             fixed_now,
             update_fetch: false,
+            about: super::release::About::pinned(),
             run_cmd: Vec::new(),
             launchctl: Vec::new(),
             cli_pinned: Some(vec!["claude".to_string()]),

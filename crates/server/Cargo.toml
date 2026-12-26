@@ -21,10 +21,10 @@ regex.workspace = true
 chrono.workspace = true
 libc.workspace = true
 thiserror.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
 serde_norway.workspace = true
 tempfile = "3"
 sha2 = "0.10"
 tower.workspace = true
-ureq.workspace = true

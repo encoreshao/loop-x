@@ -38,6 +38,7 @@ pub mod office;
 pub mod pages;
 pub mod profile_jobs;
 pub mod pyfmt;
+pub mod release;
 pub mod routes;
 pub mod search;
 pub mod shell;

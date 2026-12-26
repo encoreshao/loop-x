@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dashboard.onTheme = { [weak self] a, m in self?.settingsModel.applyTheme(accent: a, colorMode: m) }
         settingsModel.onThemeChange = { [weak self] in self?.applySettingsAppearance() }
         settingsModel.onOpenPage = { [weak self] p in self?.dashboard.open(path: p) }
+        if updater.isEnabled { dashboard.onInstallUpdate = { [weak self] in self?.updater.checkForUpdates() } }
         if updater.isEnabled { settingsModel.onCheckForUpdates = { [weak self] in self?.updater.checkForUpdates() } }
         status.onOpenSettings = { [weak self] in self?.showSettings() }
         status.onOpenPage = { [weak self] p in self?.dashboard.open(path: p) }

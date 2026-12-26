@@ -315,6 +315,10 @@ failure text); the document also has a top-level `ai_cli_warning`.
 `outputs/inbox-triage/status.json` has an `ai_cli_warning` per inbox and
 `outputs/update/status.json` is a different, unrelated document.
 
+`outputs/update/release.json` is what `/update` last learned about the newest release:
+`{"tried_at", "checked_at", "version", "published_at", "notes", "error"}`. A failed check sets
+`error` and `tried_at` and keeps the rest from the last success.
+
 ### Example
 
 ```json

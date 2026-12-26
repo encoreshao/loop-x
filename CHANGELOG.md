@@ -16,6 +16,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - Tasks page: every issue, orchestration and Fix now job in one list, grouped by project, with the step it is on and what needs you first. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. While you are in Tasks, the sidebar lists each project's tasks with the step they are on.
 - Projects in the sidebar: every project in one list, quiet and untracked ones included. Open one for what needs you, its tasks, its memory and its settings. Old links to Memory and to project settings lead there.
 - Refresh memory, on each project: updates only the parts whose sources changed, and an approved profile stays approved. The full rebuild is now "Rebuild profile" on the project's Memory tab.
+- Update page: the installed version and build, the latest release, how LoopX was installed, when it last checked, and what is new in each version. In the Mac app, "Install update" opens the updater; a browser gets the download link.
 
 ### Changed
 
@@ -35,6 +36,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - LoopX lets the Mac sleep when macOS reports serious heat, even with "Always stay awake on power" on or a run in progress, and keeps it awake again after 5 cooler minutes. This covers the app, automation runs and the Slack listener.
 - Scheduled and event-triggered automations wait while the Mac is seriously hot, in Low Power Mode or on battery below 20%, also when the app is closed. Run now always starts.
 - The dashboard server uses far less CPU, idle and with a page such as Terminal open: event files are read again only when they change.
+
+### Fixed
+
+- The Update page checks the latest release on GitHub, when you click "Check now" and when you open it after 6 hours. Before, an installed LoopX was never checked and the page always said it was up to date.
 
 ## [0.26.0] - 2026-12-25
 

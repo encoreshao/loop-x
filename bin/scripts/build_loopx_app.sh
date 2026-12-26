@@ -71,6 +71,10 @@ SHORT_VERSION="${VERSION%%-*}"
 BUILD_NUMBER="${LOOPX_BUILD_NUMBER:-$(git -C "$LOOP_DIR" rev-list --count HEAD 2>/dev/null || echo 0)}"
 case "$BUILD_NUMBER" in ''|*[!0-9]*) echo "error: LOOPX_BUILD_NUMBER must be a non-negative integer (got '$BUILD_NUMBER')" >&2; exit 2 ;; esac
 BUNDLE_VERSION="$SHORT_VERSION.$BUILD_NUMBER"
+# The dashboard's Update page tells a local build from a release by these. Without the release's tag
+# (a shallow clone) the count stays empty and the build reads as a release.
+BUILD_COMMIT="$(git -C "$LOOP_DIR" rev-parse --short HEAD 2>/dev/null || true)"
+CHANGES_SINCE_RELEASE="$(git -C "$LOOP_DIR" rev-list --count "refs/tags/v$VERSION..HEAD" 2>/dev/null || true)"
 
 echo "==> building LoopX (release, $ARCH)"
 swift build -c release --package-path "$PKG" "${ARCH_FLAGS[@]}" --product LoopX
@@ -146,6 +150,8 @@ $ICON_KEY
   <key>CFBundleShortVersionString</key><string>$SHORT_VERSION</string>
   <key>CFBundleVersion</key><string>$BUNDLE_VERSION</string>
   <key>LoopXBundledVersion</key><string>$VERSION</string>
+  <key>LoopXCommit</key><string>$BUILD_COMMIT</string>
+  <key>LoopXChangesSinceRelease</key><string>$CHANGES_SINCE_RELEASE</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>CFBundleURLTypes</key>
   <array><dict>

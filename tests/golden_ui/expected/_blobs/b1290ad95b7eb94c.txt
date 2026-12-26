@@ -1,0 +1,36 @@
+
+.upd{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;max-width:860px}
+/* An accent fixes the cards' lightness whatever the colour mode, so the tones follow the accent. */
+[data-accent]:not([data-accent='dark']) .upd .card{--md-success:#1F6B35;--md-error:#8C2A24}
+[data-accent='dark'] .upd .card{--md-success:#8CE6A1;--md-error:#FF8A84}
+.upd>*{margin:0;min-width:0}
+.upd .card{margin:0;padding:1.1rem 1.25rem}
+.upd-head{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem}
+.upd-icon{flex:none;display:grid;color:var(--md-on-surface-variant)}
+.upd-icon .icon{width:32px;height:32px}
+.upd-head.is-done .upd-icon{color:var(--md-success)}
+.upd-head.is-new .upd-icon{color:var(--md-primary)}
+.upd-head.is-failed .upd-icon{color:var(--md-error)}
+.upd-title{flex:1 1 260px;min-width:0}
+.upd-title h2{margin:0;font-size:1.15rem;font-weight:600;overflow-wrap:anywhere}
+.upd-title p{margin:.2rem 0 0;font-size:.9rem;color:var(--md-on-surface-variant);overflow-wrap:anywhere}
+.upd-title .upd-checking:empty{display:none}
+.upd-title .upd-problem{color:var(--md-error)}
+.upd-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem}
+.upd-actions form{margin:0}
+.upd-actions .btn{height:36px;box-sizing:border-box}
+.upd-actions .btn[hidden]{display:none}
+.upd-cmd{padding:.45rem .7rem;border-radius:8px;background:var(--md-surface-container-high);font-size:.85rem}
+.upd-facts{display:grid;grid-template-columns:minmax(9rem,max-content) minmax(0,1fr);gap:.55rem 1.25rem;margin:0;font-size:.92rem}
+.upd-facts dt{color:var(--md-on-surface-variant)}
+.upd-facts dd{margin:0;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.upd-notes h2{margin:0;font-size:1.05rem;font-weight:600}
+.upd-notes h3{margin:1rem 0 0;font-size:.9rem;font-weight:600}
+.upd-notes h3 span{font-weight:400;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+.upd-notes ul{margin:.4rem 0 0;padding-left:1.15rem}
+.upd-notes li{margin:.35rem 0;font-size:.92rem;line-height:1.5;overflow-wrap:anywhere}
+.upd-notes summary{display:inline-flex;align-items:center;min-height:32px;font-size:.88rem;color:var(--md-primary);cursor:pointer}
+.upd-notes details[open] summary{color:var(--md-on-surface-variant)}
+.upd-all{display:inline-flex;align-items:center;gap:.35rem;justify-self:start;font-size:.9rem;color:var(--md-primary)}
+.upd-all .icon{width:16px;height:16px}
+@media (max-width:560px){.upd-facts{grid-template-columns:minmax(0,1fr);gap:.1rem}.upd-facts dd+dt{margin-top:.5rem}}

@@ -9,6 +9,7 @@ everything falls back to the real path, which is exactly why it must be set befo
 running anything in dev/verification. `LOOPX_ROOT` is the per-checkout root
 (`outputs/`, `launchd/`, `logs/`); `LOOP_EVENTS_DIR`, `LOOP_EVALS_DIR` and
 `LOOP_UPDATE_DIR` redirect the event ledger, eval results and update state.
+`LOOPX_RELEASE_URL=` (empty) stops the Update page from asking GitHub for the latest release.
 
 The Keychain service names (`loop-engineering.mail`, `loop-engineering.connectors`)
 get a `.sandbox-<hash>` suffix whenever `LOOP_ENGINEERING_HOME` is set, so a

@@ -1,6 +1,6 @@
 //! Self-update state and UI (the update check's
 //! side, and `bin/web/update_pages.py`): the topbar chip, the banner above every
-//! page, the `/update` body, and the `git fetch` check behind `POST /update/check`.
+//! page, the pieces of `/update`, and the `git fetch` check behind `POST /update/check`.
 //!
 //! State lives in `<update_dir>/status.json` (what is new on origin) and
 //! `progress.json` (the running upgrade), both written by the Python tools in
@@ -24,8 +24,8 @@ const STEP_ORDER: [&str; 6] = [
     "restart_dashboard",
     "relaunch",
 ];
-const IN_FLIGHT: [&str; 2] = ["starting", "running"];
-const TERMINAL: [&str; 3] = ["done", "failed", "refused"];
+pub(super) const IN_FLIGHT: [&str; 2] = ["starting", "running"];
+pub(super) const TERMINAL: [&str; 3] = ["done", "failed", "refused"];
 /// The loop rewrites PROGRESS.md on every run; it must not block an upgrade.
 const IGNORED_DIRTY_FILES: [&str; 1] = ["PROGRESS.md"];
 
@@ -79,11 +79,11 @@ pub fn read_both(dir: &Path) -> (Value, Value) {
     (read_status(dir), read_progress(dir))
 }
 
-fn text(v: &Value, key: &str) -> String {
+pub(super) fn text(v: &Value, key: &str) -> String {
     v.get(key).map(pydumps::py_str).unwrap_or_default()
 }
 
-fn truthy(v: &Value, key: &str) -> bool {
+pub(super) fn truthy(v: &Value, key: &str) -> bool {
     v.get(key).is_some_and(py_truthy)
 }
 
@@ -107,7 +107,7 @@ fn step_label(lang: Lang, name: &str) -> String {
     }
 }
 
-fn summary(lang: Lang, status: &Value) -> String {
+pub(super) fn summary(lang: Lang, status: &Value) -> String {
     if truthy(status, "new_release") && truthy(status, "latest_tag") {
         return i18n::t(
             lang,
@@ -142,7 +142,7 @@ pub fn render_chip(lang: Lang, status: &Value) -> String {
     )
 }
 
-fn blocker(lang: Lang, status: &Value) -> Option<String> {
+pub(super) fn blocker(lang: Lang, status: &Value) -> Option<String> {
     if !flag(status, "clean") {
         return Some(i18n::t(
             lang,
@@ -203,7 +203,7 @@ pub fn render_banner(lang: Lang, status: &Value, progress: &Value, csrf_input: &
     )
 }
 
-fn steps_html(lang: Lang, progress: &Value) -> String {
+pub(super) fn steps_html(lang: Lang, progress: &Value) -> String {
     let steps: Vec<Value> = match progress
         .get("steps")
         .filter(|s| py_truthy(s))
@@ -247,60 +247,11 @@ fn steps_html(lang: Lang, progress: &Value) -> String {
     format!("<ol id='update-steps'>{items}</ol>")
 }
 
-fn poll_script() -> String {
+pub(super) fn poll_script() -> String {
     let terminal = pydumps::dumps(&TERMINAL.to_vec());
     format!(
         "<script>(function(){{var terminal={terminal};function render(d){{var steps=(d.progress&&d.progress.steps)||[];steps.forEach(function(s){{var li=document.querySelector(\"[data-step='\"+s.name+\"']\");if(!li)return;li.className='step-'+s.status;var pre=li.querySelector('pre');if(pre)pre.textContent=s.log||'';}});if(d.progress&&terminal.indexOf(d.progress.state)>=0){{location.reload();return false;}}return true;}}function poll(){{fetch('/update/progress',{{cache:'no-store'}}).then(function(r){{return r.json();}}).then(function(d){{if(render(d))setTimeout(poll,1000);}}).catch(function(){{setTimeout(poll,1500);}});}}poll();}})();</script>"
     )
-}
-
-/// `render_update_body`.
-pub fn render_update_body(lang: Lang, status: &Value, progress: &Value) -> String {
-    let state = progress.get("state").and_then(Value::as_str).unwrap_or("");
-    let mut out = format!("<div class='card'><h1>{}</h1>", esc_t(lang, "Update"));
-    if state == "done" && !truthy(status, "behind") {
-        let to = progress.get("to").map_or_else(String::new, pydumps::py_str);
-        out.push_str(&format!(
-            "<p>{}</p>",
-            pyfmt::escape(&i18n::t(lang, "Updated to {version}", &[("version", &to)]))
-        ));
-    } else if state == "failed" || state == "refused" {
-        let error = progress
-            .get("error")
-            .filter(|e| py_truthy(e))
-            .map(pydumps::py_str)
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "<p class='flash flash-danger'>{}</p>",
-            pyfmt::escape(&error)
-        ));
-    } else if IN_FLIGHT.contains(&state) {
-        out.push_str(&format!(
-            "<p>{}</p>",
-            esc_t(
-                lang,
-                "Upgrading LoopX - this window will relaunch when it is done."
-            )
-        ));
-    } else if truthy(status, "behind") {
-        out.push_str(&format!("<p>{}</p>", summary(lang, status)));
-        if let Some(b) = blocker(lang, status) {
-            out.push_str(&format!("<p>{}</p>", pyfmt::escape(&b)));
-        }
-    } else {
-        out.push_str(&format!("<p>{}</p>", esc_t(lang, "LoopX is up to date.")));
-    }
-    out.push_str("</div>");
-    if truthy(progress, "steps") || IN_FLIGHT.contains(&state) || TERMINAL.contains(&state) {
-        out.push_str(&format!(
-            "<div class='card'>{}</div>",
-            steps_html(lang, progress)
-        ));
-    }
-    if IN_FLIGHT.contains(&state) {
-        out.push_str(&poll_script());
-    }
-    out
 }
 
 // ---- the write side: `POST /update/check` and `POST /update/start` ----
@@ -501,21 +452,6 @@ mod tests {
         assert_eq!(p["state"], "failed");
         assert_eq!(p["error"], "Upgrade was interrupted");
         assert_eq!(read_progress(&d.path().join("nope")), json!({}));
-    }
-
-    #[test]
-    fn body_states() {
-        let up = render_update_body(Lang::En, &json!({}), &json!({}));
-        assert!(up.contains("LoopX is up to date.") && !up.contains("update-steps"));
-        let failed = render_update_body(
-            Lang::En,
-            &json!({}),
-            &json!({"state": "failed", "error": "boom"}),
-        );
-        assert!(failed.contains("flash flash-danger'>boom") && failed.contains("update-steps"));
-        let running = render_update_body(Lang::En, &json!({}), &json!({"state": "running"}));
-        assert!(running
-            .contains("<script>(function(){var terminal=[\"done\", \"failed\", \"refused\"];"));
     }
 
     #[test]

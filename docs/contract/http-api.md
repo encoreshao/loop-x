@@ -244,7 +244,7 @@ All require `csrf_token` in the form body (section 2); missing/invalid returns 4
 | Route | Form | Response |
 |---|---|---|
 | `POST /update/start` | none | `update_runner.start_detached()` (fetch, `git pull --ff-only`, build app/DMG, replace app, restart dashboard daemon, relaunch; refuses on dirty/diverged checkout, reflected in progress state). `303` to `/update`, no flash. |
-| `POST /update/check` | none | `update_check.check()` (synchronous `git fetch` + compare). `303` to `/update`. |
+| `POST /update/check` | `auto` (optional) | Reads the newest GitHub release into `release.json`. In a source checkout, and without `auto`, also a synchronous `git fetch` + compare into `status.json`. `303` to `/update?checked=1`. The page posts `auto=1` itself when the last try is over 6 hours old. |
 
 State lives in `outputs/update/` (override `LOOP_UPDATE_DIR`).
 
