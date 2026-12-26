@@ -365,7 +365,7 @@ pub fn real_launch(runs_dir: &Path, exe: &str) -> impl Fn(&str) -> Result<i64, S
             "run".into(),
             id.to_string(),
         ];
-        crate::creator::spawn::spawn_agent(
+        crate::agent_spawn::spawn_agent(
             &argv,
             &crate::runner_util::repo_root(),
             &logs.join("coordinator.log"),
@@ -576,8 +576,7 @@ mod tests {
         let argv: Vec<String> = ["sh", "-c", "trap '' TERM; sleep 30"]
             .map(String::from)
             .into();
-        let pgid =
-            crate::creator::spawn::spawn_agent(&argv, d.path(), &d.path().join("log")).unwrap();
+        let pgid = crate::agent_spawn::spawn_agent(&argv, d.path(), &d.path().join("log")).unwrap();
         put(d.path(), id, Phase::Working, Some(pgid));
         std::thread::sleep(Duration::from_millis(300));
         assert!(group_alive(pgid));

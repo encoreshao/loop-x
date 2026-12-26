@@ -38,14 +38,6 @@ const SETTINGS_TABS: &[(&str, &str)] = &[
     ("voice", "Voice"),
 ];
 
-const CREATOR_TABS: &[(&str, &str)] = &[
-    ("discover", "Discover"),
-    ("library", "Library"),
-    ("showcase", "Showcase"),
-    ("videos", "Videos"),
-    ("jobs", "Jobs"),
-];
-
 fn push_tabs(out: &mut Vec<Entry>, path: &str, parent: &str, icon: &str, tabs: &[(&str, &str)]) {
     out.extend(tabs.iter().map(|(key, label)| Entry {
         href: format!("{path}?tab={key}"),
@@ -101,15 +93,6 @@ fn entries(state: &UiState) -> Vec<Entry> {
             top: false,
         });
     }
-    let video = icons::icon("video");
-    out.push(Entry {
-        href: "/creator".to_string(),
-        label: "Creator".to_string(),
-        parent: None,
-        icon: video.clone(),
-        top: true,
-    });
-    push_tabs(&mut out, "/creator", "Creator", &video, CREATOR_TABS);
     out.push(Entry {
         href: "/loops".to_string(),
         label: "All automations".to_string(),
@@ -215,7 +198,6 @@ mod tests {
             "/insights?view=cost",
             "/settings?view=daemons",
             "/settings?tab=ai-cli",
-            "/creator?tab=videos",
             "/tasks",
             "/loops",
             "/loops/issue-loop?view=worktrees",
@@ -246,7 +228,7 @@ mod tests {
         let labels = PAGES
             .iter()
             .map(|p| p.1)
-            .chain(SETTINGS_TABS.iter().chain(CREATOR_TABS).map(|t| t.1))
+            .chain(SETTINGS_TABS.iter().map(|t| t.1))
             .filter(|l| *l != "AI CLI");
         for label in labels {
             assert!(i18n::has_translation(Lang::Fr, label), "{label}");

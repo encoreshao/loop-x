@@ -152,29 +152,20 @@ pub fn render(result: &Value) -> String {
 }
 
 /// The tools registry's environment (also what the chat page approves with).
-/// Creator writes start agent jobs only where the dashboard itself would
-/// (`spawn_processes`), under the same user home.
+/// Orchestrations start agent jobs only where the dashboard itself would
+/// (`spawn_processes`).
 pub fn tools_env(state: &UiState) -> ToolsEnv {
-    ToolsEnv::new(&state.repo_root, &state.home_dir)
-        .with_user_home(&state.user_home)
-        .with_creator_spawn(
-            state
-                .spawn_processes
-                .then(loopx_core::chat_tools::creator::real_spawn),
-        )
-        .with_orchestrate_launch(
-            state
-                .spawn_processes
-                .then(loopx_core::chat_tools::orchestrate::real_launch),
-        )
+    ToolsEnv::new(&state.repo_root, &state.home_dir).with_orchestrate_launch(
+        state
+            .spawn_processes
+            .then(loopx_core::chat_tools::orchestrate::real_launch),
+    )
 }
 
 /// The env for `loopx chat-tool call`: the model's own subprocess never starts
 /// an agent job, only the dashboard's Approve route does.
 fn cli_env(state: &UiState) -> ToolsEnv {
-    let mut env = tools_env(state)
-        .with_creator_spawn(None)
-        .with_orchestrate_launch(None);
+    let mut env = tools_env(state).with_orchestrate_launch(None);
     env.from_slack = std::env::var("LOOP_CHAT_ORIGIN").is_ok_and(|v| v == "slack");
     env
 }
@@ -819,24 +810,6 @@ mod tests {
     fn call(state: &UiState, action: &str, args: &[&str]) -> Result<Value, String> {
         let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
         run(state, action, &args, "")
-    }
-
-    #[test]
-    fn the_cli_call_path_can_never_start_a_creator_job() {
-        let d = tempfile::tempdir().unwrap();
-        let mut s = state(d.path());
-        s.spawn_processes = true;
-        // The Approve route may start jobs here; the `call` subprocess may not.
-        assert!(tools_env(&s).creator_spawn.is_some());
-        assert!(cli_env(&s).creator_spawn.is_none());
-        assert_eq!(cli_env(&s).user_home, s.user_home);
-        let args = vec![
-            "creator.generate".to_string(),
-            r#"{"url": "https://example.com/v", "rights_confirmed": true}"#.to_string(),
-        ];
-        let out = run(&s, "call", &args, "s1").unwrap();
-        assert_eq!(out["status"], "pending_approval", "{out}");
-        assert!(!loopx_core::creator::jobs::jobs_dir(&s.home_dir).exists());
     }
 
     #[test]

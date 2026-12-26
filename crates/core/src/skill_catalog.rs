@@ -105,9 +105,13 @@ impl Plugin {
 /// The Claude Code profile plugins go to (`CLAUDE_CONFIG_DIR` inside this home,
 /// else `~/.claude`).
 pub fn config_dir(user_home: &Path) -> PathBuf {
-    crate::creator::skills::config_dirs(user_home)
-        .into_iter()
-        .next()
+    config_dir_from(user_home, std::env::var_os("CLAUDE_CONFIG_DIR").as_deref())
+}
+
+/// Only a profile inside this home: a sandboxed or test home never reads the real one.
+fn config_dir_from(user_home: &Path, env: Option<&std::ffi::OsStr>) -> PathBuf {
+    env.map(PathBuf::from)
+        .filter(|dir| dir.starts_with(user_home) && dir != user_home)
         .unwrap_or_else(|| user_home.join(".claude"))
 }
 
@@ -505,6 +509,17 @@ pub fn run_job(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_configured_profile_counts_only_inside_this_home() {
+        let home = Path::new("/Users/u");
+        let dir = |env: &str| config_dir_from(home, Some(std::ffi::OsStr::new(env)));
+        assert_eq!(dir("/Users/u/.claude-loopx"), home.join(".claude-loopx"));
+        assert_eq!(dir("/Users/u/.claude"), home.join(".claude"));
+        assert_eq!(dir("/Users/u"), home.join(".claude"));
+        assert_eq!(dir("/Users/other/.claude"), home.join(".claude"));
+        assert_eq!(config_dir_from(home, None), home.join(".claude"));
+    }
 
     /// A profile with one added marketplace holding `plugins`, and `installed`.
     fn profile(plugins: Value, installed: &[&str]) -> tempfile::TempDir {

@@ -98,11 +98,7 @@ pub fn pending_for(loop_name: &str, pending_total: usize) -> usize {
     }
 }
 
-fn reason(ctx: &UiCtx, state: OfficeState) -> String {
-    reason_with(ctx, state, true)
-}
-
-fn reason_with(ctx: &UiCtx, state: OfficeState, approval: bool) -> String {
+fn reason(ctx: &UiCtx, state: OfficeState, approval: bool) -> String {
     match state {
         OfficeState::Disabled => ctx.t("Disabled"),
         OfficeState::Waiting if !approval => ctx.t("Waiting for you"),
@@ -120,47 +116,6 @@ fn run_now_url(name: &str) -> String {
         "inbox-triage-loop" => "/inbox/run-now".to_string(),
         _ => format!("/loops/{}/run-now", pyfmt::quote(name, "")),
     }
-}
-
-/// The Creator's Find videos and Generate video jobs as office entries (`kind: "creator"`).
-/// They have no schedule, Run now or toggle; the office hands them to its video colleague.
-fn creator_entries(ctx: &UiCtx) -> Vec<Value> {
-    let state = ctx.state;
-    let dir = loopx_core::creator::jobs::jobs_dir(&state.home_dir);
-    loopx_core::creator::notify::current_statuses(&dir, &state.user_home, chrono::Utc::now())
-        .into_iter()
-        .map(|(name, doc)| {
-            let run_state = doc.get("state").and_then(Value::as_str).unwrap_or("idle");
-            let os = office_state(true, run_state, 0);
-            let title = if name == loopx_core::creator::notify::FIND_LOOP {
-                ctx.t("Find videos")
-            } else {
-                ctx.t("Generate video")
-            };
-            json!({
-                "name": name,
-                "title": title,
-                "enabled": true,
-                "state": os.as_str(),
-                "reason": reason(ctx, os),
-                "last_run": doc.get("updated_at").and_then(Value::as_str),
-                "step": (os == OfficeState::Working)
-                    .then(|| doc.get("current_step").and_then(Value::as_str).filter(|s| !s.is_empty()))
-                    .flatten(),
-                "next_run": Value::Null,
-                "history": [],
-                "run_now_url": Value::Null,
-                "toggle_url": Value::Null,
-                "pending_approvals": 0,
-                "stage": Value::Null,
-                "stage_label": Value::Null,
-                "stage_scope": Value::Null,
-                "needs_you": [],
-                "kind": "creator",
-                "href": "/creator",
-            })
-        })
-        .collect()
 }
 
 /// The `/office/state` document: one entry per registered loop.
@@ -238,7 +193,7 @@ pub fn build_office_state(ctx: &UiCtx) -> Value {
             "title": ctx.t(&label),
             "enabled": enabled,
             "state": os.as_str(),
-            "reason": reason_with(ctx, os, pending > 0),
+            "reason": reason(ctx, os, pending > 0),
             "last_run": status.get("updated_at").and_then(Value::as_str),
             "stage": stage.as_ref().map(|(s, _)| s.as_str()),
             "stage_label": stage.as_ref().map(|(s, _)| stage_label(ctx, *s)),
@@ -256,7 +211,6 @@ pub fn build_office_state(ctx: &UiCtx) -> Value {
             "kind": "loop",
         }));
     }
-    entries.extend(creator_entries(ctx));
     json!({
         "loops": entries,
         "names": loopx_core::chat_tools::office::names(&state.home_dir),

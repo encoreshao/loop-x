@@ -295,7 +295,7 @@ mod tests {
                 vec![crate::topic_runner::disallowed_tools("/Users/me", EXE)],
             ),
         ));
-        let fence = crate::creator::spawn::Fence {
+        let fence = crate::agent_spawn::Fence {
             cwd: Path::new("/wt/repo-mr-7"),
             user_home: Path::new("/Users/u"),
             loopx_home: Path::new("/sandbox/lx"),

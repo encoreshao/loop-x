@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks the Office details card of a colleague: selecting E1, E2 or E3 opens a card
+# Checks the Office details card of a colleague: selecting E1, E2, E3 or E4 opens a card
 # with their persona's name, role and bio, translated state and one row per loop (link, state, Run now,
 # Enable/Disable); Escape and a click on empty space close it and return focus; a real
 # click on a person (projected to screen) selects them and the camera eases to them;
@@ -115,12 +115,12 @@ def rect(c, sel):
 def overlaps(a, b):
     return a["l"] < b["r"] and b["l"] < a["r"] and a["t"] < b["b"] and b["t"] < a["b"]
 
-# The sandbox's five loops, dealt out in name order to E1, E2 and E3.
+# The sandbox's five loops, dealt out in name order to E1-E4.
 FIXTURE = {"issue-loop": "waiting", "busy-loop": "working", "broken-loop": "failed",
            "quiet-loop": "idle", "off-loop": "disabled"}
-DEALT = {"E1": ["broken-loop", "off-loop"], "E2": ["busy-loop", "quiet-loop"], "E3": ["issue-loop"]}
-STATE = {"E1": "failed", "E2": "working", "E3": "waiting"}
-PERSONA = {"E1": ("Maya Chen", "Senior Software Engineer"), "E2": ("Daniel Okafor", "Software Engineer"), "E3": ("Sofia Martins", "QA Engineer")}
+DEALT = {"E1": ["broken-loop", "quiet-loop"], "E2": ["busy-loop"], "E3": ["issue-loop"], "E4": ["off-loop"]}
+STATE = {"E1": "failed", "E2": "working", "E3": "waiting", "E4": "idle"}
+PERSONA = {"E1": ("Maya Chen", "Senior Software Engineer"), "E2": ("Daniel Okafor", "Software Engineer"), "E3": ("Sofia Martins", "QA Engineer"), "E4": ("Kenji Watanabe", "Video Producer")}
 
 with Chrome() as c:
     try:
@@ -237,7 +237,7 @@ with Chrome() as c:
 
     # 6. Enable / Disable really toggle the sandbox loop; the card and the colleague follow.
     load(c)
-    js(c, "window.__office.select('E2')")
+    js(c, "window.__office.select('E1')")
     wait_open(c, "toggle")
     js(c, f"{row('quiet-loop')}.querySelector('[data-act=toggle]').click()")
     try:

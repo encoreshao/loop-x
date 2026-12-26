@@ -23,7 +23,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 - The sidebar changes with what you are doing: Home, Tasks, Projects, Automations, Insights and Settings are always one click away, and the list below them shows what belongs to the one you are in. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you. The Mac app's menus follow the same grouping.
 - With the sidebar collapsed, or in a narrow window, point at a view's icon to see its name and its list beside it. Right Arrow goes into the list, Escape comes back, and on a touch screen the first tap opens it.
-- Home no longer repeats Overview and Activity as tabs, and Creator is no longer listed under Automations in the sidebar; it is in search and in the Mac app's Creator menu.
+- Home no longer repeats Overview and Activity as tabs.
 - Chat history opens inside the main view instead of covering the whole window.
 - Dashboard is now called Home, the Tasks tab on Issues is now Assigned, and Connectors is under Settings.
 - The progress pill in the top bar shows only when something is running, waiting or has failed.
@@ -38,9 +38,15 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - LoopX lets the Mac sleep when macOS reports serious heat, even with "Always stay awake on power" on or a run in progress, and keeps it awake again after 5 cooler minutes. This covers the app, automation runs and the Slack listener.
 - Scheduled and event-triggered automations wait while the Mac is seriously hot, in Low Power Mode or on battery below 20%, also when the app is closed. Run now always starts.
 - The dashboard server uses far less CPU, idle and with a page such as Terminal open: event files are read again only when they change.
+- Office: Kenji shares the automations with Maya, Daniel and Sofia.
+
+### Removed
+
+- Creator (Find videos, Generate, Showcase, Library, Videos and Jobs) is now a separate app, Cutroo. Its page, chat tools, Slack messages, Office entries, skills on the Skills page and Mac app menu are gone from LoopX. Your videos, search results and job history in `~/.loopx/creator` stay on disk, and Cutroo can import them.
 
 ### Fixed
 
+- Office: going from a colleague who waits on you straight to another one keeps the keyboard focus in the card.
 - Panels that slide in from the right (New automation, meeting notes, an automation's log) stay inside the page and no longer cover the top bar and the status bar.
 - On Automations, a long "when it runs" text wraps inside its card instead of running out of it.
 - Issues: running an escalated issue again no longer posts the same report twice. If it stops on the same kind of problem and nobody has commented since, the earlier comment is updated instead.

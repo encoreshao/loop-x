@@ -330,7 +330,7 @@ pub fn spawn_runner(log: &Path, exe: &str, job_id: &str) -> Result<i64, String> 
         .map(|s| s.to_string())
         .collect();
     let cwd = log.parent().unwrap_or_else(|| Path::new("."));
-    crate::creator::spawn::spawn_agent(&argv, cwd, log)
+    crate::agent_spawn::spawn_agent(&argv, cwd, log)
 }
 
 #[cfg(test)]

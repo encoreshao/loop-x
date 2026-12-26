@@ -12,7 +12,7 @@ import Testing
         #expect(loops.entries.map(\.title) == ["All Automations", "Issues", "MR Review", "Daily Digest"])
         #expect(loops.entries.map(\.path) == ["/loops", "/loops/issue-loop", "/loops/mr-review-loop", "/loops/daily-digest-loop"])
         #expect(loops.entries.first?.shortcut == .init("1"))
-        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Home", "Tasks", "Projects", "Automations", "Creator", "Insights", "Settings"])
+        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Home", "Tasks", "Projects", "Automations", "Insights", "Settings"])
     }
 
     @Test func loopsBeyondTheNinthShortcutStillGetAnEntry() {
@@ -49,7 +49,7 @@ import Testing
     }
 
     @Test func sectionsFollowTheSidebarViews() {
-        #expect(DashboardMenu.sections.map(\.title) == ["Home", "Tasks", "Projects", "Automations", "Creator", "Insights", "Settings"])
+        #expect(DashboardMenu.sections.map(\.title) == ["Home", "Tasks", "Projects", "Automations", "Insights", "Settings"])
     }
 
     @Test func everySidebarPageHasAnEntry() {
@@ -69,11 +69,6 @@ import Testing
         #expect(byTitle["Daemons"] == "/settings?view=daemons")
         #expect(byTitle["Cost"] == "/insights?view=cost")
         #expect(byTitle["Issues"] == "/loops/issue-loop")
-    }
-
-    @Test func creatorTabsDeepLinkIntoTheirPanel() {
-        let creator = DashboardMenu.sections.first { $0.title == "Creator" }
-        #expect(creator?.entries.map(\.path) == ["discover", "library", "showcase", "videos", "jobs"].map { "/creator?tab=\($0)" })
     }
 
     @Test func theShortcutsPeopleKnowKeepTheirPages() {

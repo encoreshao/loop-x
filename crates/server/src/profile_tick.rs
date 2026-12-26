@@ -176,7 +176,7 @@ pub fn tick_with_notify(
 /// `outputs/agent-activity.json`, which the Agents and Terminal pages and the Mac
 /// app read).
 pub fn start_profile_sync(activity: std::path::PathBuf) {
-    // Finished passes go to the default Slack webhook, like Creator jobs; with
+    // Finished passes go to the default Slack webhook; with
     // none configured nothing is sent.
     let notify = profile_notify::slack_sender(loopx_core::slack::default_config_path());
     // A job cut short by the last server's exit left its record: drop it now, so

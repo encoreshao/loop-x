@@ -133,11 +133,7 @@ fn spawn_watcher(state: Arc<AppState>) -> Result<notify::RecommendedWatcher, Ser
     }
     // Best effort: whatever cannot be watched shows up with the next refresh.
     let _ = watcher.watch(&home, RecursiveMode::NonRecursive);
-    let jobs = [
-        &paths.creator_jobs_dir,
-        &paths.release_jobs_dir,
-        &paths.mr_fix_jobs_dir,
-    ];
+    let jobs = [&paths.release_jobs_dir, &paths.mr_fix_jobs_dir];
     for dir in jobs {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -235,7 +231,6 @@ pub async fn serve(opts: ServeOptions, on_ready: impl FnOnce(u16)) -> Result<(),
     lock::spawn_keeper(opts.lock_path.clone(), info.clone());
 
     let state = AppState::new(opts.root.clone(), token);
-    start_creator_slack_notifier(&state);
     todos_tick::start_todos_sync();
     profile_tick::start_profile_sync(loopx_core::agent_activity::beside(
         &opts.root.join("outputs").join("status.json"),
@@ -258,30 +253,6 @@ pub async fn serve(opts: ServeOptions, on_ready: impl FnOnce(u16)) -> Result<(),
         }
     };
     run_on_with_grace(listener, state, app, shutdown, SHUTDOWN_GRACE).await
-}
-
-/// How often finished Creator jobs are looked for.
-const CREATOR_NOTIFY_EVERY: Duration = Duration::from_secs(15);
-
-/// A Slack message for every Creator job that finishes (done, failed, or nothing
-/// produced), from the dashboard server, which is always running, so it covers jobs
-/// started from the page and from chat alike. Best effort: with no Slack webhook
-/// configured the jobs are simply recorded as seen.
-fn start_creator_slack_notifier(state: &AppState) {
-    let dir = state.paths.creator_jobs_dir.clone();
-    let notified = dir.join("..").join("notified.json");
-    let user_home = state.paths.user_home.clone();
-    std::thread::spawn(move || loop {
-        loopx_core::creator::notify::notify_finished(&dir, &notified, &user_home, &|report| {
-            let configured = loopx_core::slack::load_webhook_url(
-                &loopx_core::slack::default_config_path(),
-                None,
-            )
-            .is_ok();
-            configured && loopx_core::slack_report::send(report, None)
-        });
-        std::thread::sleep(CREATOR_NOTIFY_EVERY);
-    });
 }
 
 pub fn crate_name() -> &'static str {

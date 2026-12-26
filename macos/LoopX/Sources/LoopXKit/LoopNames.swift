@@ -15,9 +15,6 @@ public enum LoopNames {
         "release-mr": "Release MR",
         "mr-fix": "Fix now",
         "profile-sync": "Profile sync",
-        // The Creator page's jobs, shown beside the loops while they run (see the snapshot's creator entries).
-        "creator-find-videos": "Find Videos",
-        "creator-generate-video": "Generate Video",
     ]
 
     private static let words: [String: String] = [
@@ -25,10 +22,10 @@ public enum LoopNames {
         "mr": "MR", "rss": "RSS", "ai": "AI", "ci": "CI", "pr": "PR",
     ]
 
-    /// Jobs listed beside the loops but not runnable as loops: the Creator page's (Find videos, Generate video)
-    /// and the MR Review page's release MR, which needs a project and two branches.
-    public static func isCreatorJob(_ id: String) -> Bool {
-        id.hasPrefix("creator-") || id == "release-mr" || id == "mr-fix" || isProfileJob(id)
+    /// Jobs listed beside the loops but not runnable as loops: Fix now, the MR Review page's release MR (which
+    /// needs a project and two branches) and project profile jobs.
+    public static func isJob(_ id: String) -> Bool {
+        id == "release-mr" || id == "mr-fix" || isProfileJob(id)
     }
 
     /// A running project profile job: a build or section refresh (`profile:<alias>`) or the weekly sync.
@@ -67,8 +64,6 @@ public enum LoopNames {
         "linkedin-autopilot-loop": "person.2.wave.2",
         "meeting-prep-loop": "calendar.badge.clock",
         "stale-sweeper-loop": "wind",
-        "creator-find-videos": "magnifyingglass",
-        "creator-generate-video": "film",
     ]
 
     /// The SF Symbol a loop's tile shows on the island; any other loop gets a generic one.

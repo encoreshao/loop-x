@@ -128,19 +128,10 @@ fn outside_gitlab_run(ctx: &UiCtx, snap: &Snapshot) -> Option<serde_json::Value>
     live_status(ctx, "issue-loop")
 }
 
-/// The Creator's running Find videos / Generate video jobs (started from the Creator
-/// page or the chat), as `(loop name, status)` with the job's current stage. They run
-/// outside the queue, so the pill and the page add them here.
-fn creator_running(ctx: &UiCtx) -> Vec<(String, serde_json::Value)> {
-    let dir = loopx_core::creator::jobs::jobs_dir(&ctx.state.home_dir);
-    let mut out: Vec<(String, serde_json::Value)> =
-        loopx_core::creator::notify::current_statuses(&dir, &ctx.state.user_home, chrono::Utc::now())
-            .into_iter()
-            .filter(|(_, doc)| {
-                doc.get("state").and_then(serde_json::Value::as_str) == Some("running")
-            })
-            .collect();
-    out.extend(mr_fix_running(ctx));
+/// The running Fix now and Release MR jobs, as `(loop name, status)` with the job's
+/// current step. They run outside the queue, so the pill and the page add them here.
+fn jobs_running(ctx: &UiCtx) -> Vec<(String, serde_json::Value)> {
+    let mut out = mr_fix_running(ctx);
     out.extend(release_running(ctx));
     out
 }
@@ -167,14 +158,14 @@ fn mr_fix_running(ctx: &UiCtx) -> Vec<(String, serde_json::Value)> {
 
 /// What a running loop is doing right now, from its status file: the GitLab loop
 /// first (it also runs outside the queue), then each running queue entry, then a
-/// running Creator job, then a project profile job. A profile job not shown is
+/// running Fix now or Release MR job, then a project profile job. A profile job not shown is
 /// counted ("· +1 more").
 fn running_progress(ctx: &UiCtx, snap: &Snapshot) -> Option<String> {
     let profiles = profile_jobs::running(ctx);
     let (shown, rest) = match std::iter::once("issue-loop")
         .chain(snap.running.iter().map(|e| e.loop_name.as_str()))
         .find_map(|name| live_status(ctx, name))
-        .or_else(|| creator_running(ctx).into_iter().next().map(|(_, doc)| doc))
+        .or_else(|| jobs_running(ctx).into_iter().next().map(|(_, doc)| doc))
         .map(|status| progress_text(ctx.lang, &status))
     {
         Some(text) => (text, profiles.len()),
@@ -192,7 +183,7 @@ fn running_progress(ctx: &UiCtx, snap: &Snapshot) -> Option<String> {
 }
 
 /// One line per running loop or job, as the topbar pill sees them: the GitLab
-/// loop, each running queue entry, and the Creator / Fix now / Release MR jobs.
+/// loop, each running queue entry, and the Fix now / Release MR jobs.
 /// `Loop name  progress`; used by the Terminal's running strip.
 pub fn running_summaries(ctx: &UiCtx) -> Vec<String> {
     let snap = queue_for(ctx.state).snapshot(1);
@@ -221,7 +212,7 @@ pub fn running_summaries(ctx: &UiCtx) -> Vec<String> {
             None => {}
         }
     }
-    out.extend(creator_running(ctx).iter().map(|(name, status)| line(name, status)));
+    out.extend(jobs_running(ctx).iter().map(|(name, status)| line(name, status)));
     out.extend(profile_jobs::running(ctx).iter().map(|j| profile_jobs::progress_text(ctx, j)));
     out
 }
@@ -290,7 +281,7 @@ fn pill_href(ctx: &UiCtx, class: &str, snap: &Snapshot) -> String {
         Kind::Issue
     } else if snap.running.iter().any(|e| live_status(ctx, &e.loop_name).is_some()) {
         return RUNNING_HREF.into();
-    } else if creator_running(ctx).first().is_some_and(|(name, _)| name == "mr-fix") {
+    } else if jobs_running(ctx).first().is_some_and(|(name, _)| name == "mr-fix") {
         Kind::MrFix
     } else {
         return RUNNING_HREF.into();
@@ -375,9 +366,6 @@ fn loop_name_html(ctx: &UiCtx, name: &str) -> String {
     if name == "release-mr" {
         return format!("<a href='/loops/mr-review-loop'>{}</a>", pyfmt::escape(&ctx.t("Release MR")));
     }
-    if name.starts_with("creator-") {
-        return format!("<a href='/creator?tab=jobs'>{}</a>", pyfmt::escape(name));
-    }
     format!(
         "<a href='/loops/{}'>{}</a>",
         pyfmt::quote(name, ""),
@@ -440,7 +428,7 @@ fn profile_row(ctx: &UiCtx, job: &loopx_core::profile_progress::JobView) -> Stri
     )
 }
 
-/// Everything that runs or waits: automations, Creator and release jobs, and project
+/// Everything that runs or waits: automations, release jobs, and project
 /// profile builds. Fix now jobs are tasks (`loopx_core::work`). Empty when there is nothing.
 fn rows(ctx: &UiCtx) -> String {
     let snap = &queue_for(ctx.state).snapshot(1);
@@ -463,8 +451,7 @@ fn rows(ctx: &UiCtx) -> String {
         let progress = with_agent_activity(ctx, "issue-loop", progress_text(ctx.lang, &status));
         row(ctx, &e, &progress, "")
     });
-    let jobs = creator_running(ctx).into_iter().filter(|(name, _)| name != "mr-fix");
-    let creator = jobs.map(|(name, status)| {
+    let releases = release_running(ctx).into_iter().map(|(name, status)| {
         let e = Entry {
             id: String::new(),
             loop_name: name,
@@ -494,7 +481,7 @@ fn rows(ctx: &UiCtx) -> String {
     });
     let running: String = outside
         .into_iter()
-        .chain(creator)
+        .chain(releases)
         .chain(snap.running.iter().map(|e| {
             let progress = live_status(ctx, &e.loop_name)
                 .map(|s| with_agent_activity(ctx, &e.loop_name, progress_text(ctx.lang, &s)));
@@ -674,29 +661,6 @@ mod tests {
         let path = dir.join("outputs").join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, body).unwrap();
-    }
-
-    #[test]
-    fn a_running_creator_job_shows_its_stage_in_the_pill_and_on_the_page() {
-        let d = tempfile::tempdir().unwrap();
-        let st = state(d.path());
-        let jobs = d.path().join("creator/jobs");
-        std::fs::create_dir_all(&jobs).unwrap();
-        let id = "20261022T115800-gen000000";
-        let started = chrono::Utc::now().to_rfc3339();
-        std::fs::write(
-            jobs.join(format!("{id}.json")),
-            serde_json::json!({"id": id, "kind": "generate", "key": "https://www.ted.com/talks/x", "state": "running",
-                   "pid": i64::from(std::process::id()), "started_at": started})
-            .to_string(),
-        )
-        .unwrap();
-        std::fs::write(jobs.join(format!("{id}.log")), "").unwrap();
-        let pill = st.registry.dispatch(&st, &UiRequest::get("/queue/pill")).unwrap().body_text();
-        assert!(pill.contains("Processing") && pill.contains("pill-blue"), "{pill}");
-        let html = running(&st, "en");
-        assert!(html.contains("creator-generate-video") && html.contains("running for"), "{html}");
-        assert!(!html.is_empty());
     }
 
     #[test]

@@ -1,9 +1,9 @@
 //! `loopx mr fix <account:project!iid>` (the runner "Fix now" launches) and
 //! `loopx _mr-fix announce <plan-file>` (what the fix agent runs before it edits).
 
+use loopx_core::agent_spawn::Fence;
 use loopx_core::config::{default_config_path, home_dir, Config};
 use loopx_core::connectors_config::ConfigConnectors;
-use loopx_core::creator::spawn::Fence;
 use loopx_core::loop_plugins::mr_review::list_my_mrs;
 use loopx_core::mr_fix::{
     agent::{self, ClaudeAgent, PLAN_ENV},

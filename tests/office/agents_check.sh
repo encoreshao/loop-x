@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks the Office colleagues: always exactly five personas (Maya, Daniel and Sofia share the
-# loops, Kenji owns the Creator's video jobs, Priya answers the chat), each seated at their own
+# Checks the Office colleagues: always exactly five personas (Maya, Daniel, Sofia and Kenji share
+# the loops, Priya answers the chat), each seated at their own
 # desk whatever the loop count, every loop dealt to exactly one of them, their state following
 # their loops (working > waiting > failed > idle), a chat question putting Priya to work until it
 # is answered, neighbours talking (and stopping when one gets work), the details card listing a
@@ -63,18 +63,11 @@ def loop(name, state, stage=None):
         d.update(stage=stage, stage_label=stage.title(), stage_scope="web #12")
     return d
 
-def job(name, state):
-    d = loop(name, state)
-    d.update(kind="creator", href="/creator", run_now_url=None, toggle_url=None)
-    return d
-
-IDLE = [loop("a-loop", "idle"), loop("b-loop", "idle"), loop("c-loop", "idle")]
+IDLE = [loop("a-loop", "idle"), loop("b-loop", "idle"), loop("c-loop", "idle"), loop("d-loop", "idle")]
 
 def give_work(c, who):
-    """Puts `who` (a debug() entry) to work: a loop for E1-E3, a Creator job for E4, the chat for E5."""
-    if who["name"] == "E4":
-        set_loops(c, IDLE + [job("creator-generate-video", "working")])
-    elif who["name"] == "E5":
+    """Puts `who` (a debug() entry) to work: a loop for E1-E4, the chat for E5."""
+    if who["name"] == "E5":
         set_loops(c, IDLE)
         c.evaluate("window.__office.chatBusy(true, 'E5')")
     else:
@@ -146,7 +139,7 @@ with Chrome() as c:
     c.pump(3)
     c.screenshot(f"{out}/fixture.png")
 
-    # 2. Any loop count keeps five people; loops are dealt out evenly to the engineers.
+    # 2. Any loop count keeps five people; loops are dealt out evenly to the four who share them.
     set_loops(c, [])
     c.pump(0.5)
     d = debug(c)
@@ -156,8 +149,8 @@ with Chrome() as c:
     set_loops(c, [loop(f"loop-{i:02d}", "working" if i == 7 else "idle") for i in range(40)])
     d = debug(c)
     check_seated(d, "40 loops")
-    if sorted(len(a["loops"]) for a in d) != [0, 0, 13, 13, 14]:
-        fails.append(f"40 loops: loops dealt {sorted(len(a['loops']) for a in d)}, expected [0, 0, 13, 13, 14]")
+    if sorted(len(a["loops"]) for a in d) != [0, 10, 10, 10, 10]:
+        fails.append(f"40 loops: loops dealt {sorted(len(a['loops']) for a in d)}, expected [0, 10, 10, 10, 10]")
     if [a["state"] for a in d].count("working") != 1:
         fails.append(f"40 loops: only the owner of the running loop should work: {d}")
 
@@ -172,13 +165,6 @@ with Chrome() as c:
         fails.append("chat: a tool call must not put a second colleague to work")
     c.evaluate("document.dispatchEvent(new CustomEvent('loopx:chat', {detail: {busy: false}}))")
     wait(c, "window.__office.debug().every(a => a.state === 'idle')", "chat answered: never idle again", timeout=10, interval=0.25)
-
-    # 3b. Creator video jobs belong to Kenji (E4).
-    set_loops(c, [loop("a-loop", "idle"), job("creator-find-videos", "idle"), job("creator-generate-video", "working")])
-    d = debug(c)
-    e4 = next(a for a in d if a["name"] == "E4")
-    if sorted(e4["loops"]) != ["creator-find-videos", "creator-generate-video"] or [a["name"] for a in d if a["state"] == "working"] != ["E4"]:
-        fails.append(f"video: only Kenji should own and work on the Creator jobs: {d}")
 
     # 4. Neighbours at their desks talk, and stop when one gets work.
     set_loops(c, IDLE)
@@ -373,6 +359,6 @@ if fails:
     for f in fails:
         print("  - " + f)
     sys.exit(1)
-print("PASS: five personas at their desks, loops dealt out, states from loops, video and chat colleagues, talking, card, hostile name, errands, lunch, stand-up, pairing, breaks from the card, reduced motion")
+print("PASS: five personas at their desks, loops dealt out, states from loops, chat colleague, talking, card, hostile name, errands, lunch, stand-up, pairing, breaks from the card, reduced motion")
 PY
 echo "screenshots in $OUT"

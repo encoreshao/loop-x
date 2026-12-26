@@ -14329,7 +14329,7 @@ mod mcp_tests {
         let fix = crate::mr_fix::agent::fix_argv(
             "claude",
             "P",
-            &crate::creator::spawn::Fence {
+            &crate::agent_spawn::Fence {
                 cwd: Path::new("/wt"),
                 user_home: Path::new("/Users/u"),
                 loopx_home: Path::new("/lx"),

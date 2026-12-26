@@ -30,17 +30,6 @@ import Testing
         #expect(row("topic:ai-agents", "ai-agents", .idle) == nil, "topics run together, from Topic Monitor")
     }
 
-    @Test func creatorJobsHaveNoRunButton() {
-        // A search needs a topic and a generation a source: neither can be run from the island.
-        for (id, name) in [("loop:creator-find-videos", "creator-find-videos"), ("loop:creator-generate-video", "creator-generate-video")] {
-            for state in [NotchTask.State.idle, .failed] {
-                #expect(IslandStarts.runnableLoop(for: NotchTask(id: id, name: name, state: state, detail: nil)) == nil)
-            }
-        }
-        let failed = NotchTask(id: "loop:creator-generate-video", name: "creator-generate-video", state: .failed, detail: nil)
-        #expect(IslandDetail.make(task: failed, events: [], attention: nil).chips == [.openDashboard])
-    }
-
     @Test func aDisabledLoopHasNoStartButton() {
         let starts = IslandStarts.available(tasks: [], disabled: ["topic-loop", "rss-watch-loop"])
         #expect(starts.map(\.loop) == ["issue-loop", "inbox-triage-loop"])
@@ -48,14 +37,14 @@ import Testing
 
     @Test func theFixNowJobHasNoRunButtonAndAReadableName() {
         #expect(LoopNames.display("mr-fix") == "Fix now")
-        #expect(LoopNames.isCreatorJob("mr-fix"))
+        #expect(LoopNames.isJob("mr-fix"))
         let task = NotchTask(id: "loop:mr-fix", name: "mr-fix", state: .failed, detail: nil)
         #expect(IslandStarts.runnableLoop(for: task) == nil)
     }
 
     @Test func theReleaseMRJobHasNoRunButtonAndAReadableName() {
         #expect(LoopNames.display("release-mr") == "Release MR")
-        #expect(LoopNames.isCreatorJob("release-mr"), "listed beside the loops, never started from the island")
+        #expect(LoopNames.isJob("release-mr"), "listed beside the loops, never started from the island")
         for state in [NotchTask.State.idle, .failed] {
             let task = NotchTask(id: "loop:release-mr", name: "release-mr", state: state, detail: nil)
             #expect(IslandStarts.runnableLoop(for: task) == nil)

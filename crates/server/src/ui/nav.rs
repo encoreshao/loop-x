@@ -91,7 +91,7 @@ impl View {
             "overview" | "needs-you" | "office" => View::Home,
             "tasks" => View::Tasks,
             "projects" => View::Projects,
-            "loops" | "creator" => View::Automations,
+            "loops" => View::Automations,
             "runs" | "insights" | "harness" | "terminal" => View::Insights,
             "connectors" | "settings" | "update" => View::Settings,
             _ => return None,

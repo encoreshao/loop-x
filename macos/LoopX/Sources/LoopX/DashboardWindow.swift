@@ -141,7 +141,6 @@ final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDeleg
                                                              injectionTime: .atDocumentStart, forMainFrameOnly: true))
         cfg.userContentController.add(self, name: TitlebarChrome.messageName)
         cfg.userContentController.add(self, name: "loopxSave")
-        cfg.userContentController.add(self, name: "loopxShare")
         if onInstallUpdate != nil { cfg.userContentController.add(self, name: "loopxUpdate") }
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.navigationDelegate = self
@@ -171,12 +170,6 @@ final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDeleg
                let text = body["text"] as? String { saveExport(name: name, text: text) }
             return
         }
-        if message.name == "loopxShare" {
-            // The Creator page's Share buttons: a finished video and/or its caption to the native share sheet.
-            let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".inspire-video/output")
-            if let request = ShareRequest.parse(message.body, root: root) { share(request) }
-            return
-        }
         if message.name == "loopxUpdate" { onInstallUpdate?(); return }
         guard let w = window, let kind = message.body as? String else { return }
         switch kind {
@@ -184,16 +177,6 @@ final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDeleg
         case "zoom": w.performZoom(nil)
         default: break
         }
-    }
-
-    /// The system share sheet, opened next to the button the user clicked (the page sends its rectangle; the web
-    /// view is flipped, so page coordinates are view coordinates). Without one it opens at the middle.
-    private func share(_ request: ShareRequest) {
-        guard let wv = webView, !request.items.isEmpty else { return }
-        let picker = NSSharingServicePicker(items: request.items)
-        let fallback = NSRect(x: wv.bounds.midX, y: wv.bounds.midY, width: 1, height: 1)
-        let anchor = request.anchor.map { $0.intersection(wv.bounds) }.flatMap { $0.isNull || $0.isEmpty ? nil : $0 } ?? fallback
-        picker.show(relativeTo: anchor, of: wv, preferredEdge: .maxY)
     }
 
     private func saveExport(name: String, text: String) {

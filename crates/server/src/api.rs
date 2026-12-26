@@ -49,13 +49,12 @@ impl AppState {
         Self::with_home(root, token, loopx_core::config::home_dir())
     }
 
-    /// [`AppState::new`] with the per-machine home (`~/.loopx`) named, where the Creator's
+    /// [`AppState::new`] with the per-machine home (`~/.loopx`) named, where the
     /// job records live; tests give it a temporary one.
     pub fn with_home(root: PathBuf, token: String, home: PathBuf) -> Shared {
         let (tx, _) = broadcast::channel(16);
         let root_for_ui = root.clone();
         let mut paths = Paths::for_root(&root);
-        paths.creator_jobs_dir = loopx_core::creator::jobs::jobs_dir(&home);
         paths.release_jobs_dir = loopx_core::release_mr::job::jobs_dir(&home);
         paths.mr_fix_jobs_dir = loopx_core::mr_fix::jobs::jobs_dir(&home);
         Arc::new(Self {

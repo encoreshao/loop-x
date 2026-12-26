@@ -9,8 +9,8 @@
 //! nothing here: it re-validates the plan and gates the push on its own checks.
 
 use super::run::{parse_handoff, parse_plan, Agent, AgentHandoff, Announce};
-pub use crate::creator::spawn::McpArgs;
-use crate::creator::spawn::{claude_argv, common_denied, Fence, JobFence};
+pub use crate::agent_spawn::McpArgs;
+use crate::agent_spawn::{claude_argv, common_denied, Fence, JobFence};
 use crate::mcp_run::McpAttach;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -72,7 +72,7 @@ const GIT_DENIED: [&str; 29] = [
 ];
 
 /// Credential files outside the worktree, under the user's home (on top of
-/// the Creator list, which already has `.ssh`, `.aws`, `.config/gh`, ...).
+/// the shared list, which already has `.ssh`, `.aws`, `.config/gh`, ...).
 const HOME_SECRETS: [&str; 9] = [
     ".git-credentials",
     ".config/git/credentials",
@@ -174,7 +174,7 @@ fn codex_fix_argv(
     crate::agents::codex::job_command(&prompt, &roots, &read_only, &extra)
 }
 
-/// `claude -p` for one fix session, sealed like the Creator jobs (no MCP, no
+/// `claude -p` for one fix session, sealed by `claude_argv` (no MCP, no
 /// user settings, hooks off, spend cap), with:
 /// - reads and edits only in the worktree (`f.cwd`) and the job's `scratch` dir;
 /// - git limited to status/diff/log/show/add/commit, `git push` and every
@@ -906,20 +906,6 @@ mod tests {
                 "{secret} is readable"
             );
         }
-        // Creator keeps its blanket deny.
-        let creator = crate::creator::spawn::scout_argv(
-            "claude",
-            "P",
-            &Fence {
-                cwd: Path::new("/Users/u/.video-scout"),
-                user_home: Path::new("/Users/u"),
-                loopx_home: Path::new("/Users/u/.loopx"),
-                exe: EXE,
-            },
-            Path::new("/Users/u/.claude/skills/video-scout"),
-        )
-        .unwrap();
-        assert!(rules(flag(&creator, "--disallowedTools")).contains(&"Read(//Users/u/.loopx/**)"));
     }
 
     #[test]
@@ -1349,19 +1335,6 @@ mod mcp_tests {
             );
         }
         assert_eq!(flag(&a, "--tools"), FIX_TOOLS);
-    }
-
-    #[test]
-    fn creator_jobs_stay_sealed() {
-        let a = crate::creator::spawn::scout_argv(
-            "claude",
-            "P",
-            &fence(Path::new("/Users/u/.video-scout")),
-            Path::new("/Users/u/.claude/skills/video-scout"),
-        )
-        .unwrap();
-        assert_eq!(flag(&a, "--mcp-config"), r#"{"mcpServers": {}}"#);
-        assert!(!a.join(" ").contains("mcp__playwright"));
     }
 
     fn run_job(

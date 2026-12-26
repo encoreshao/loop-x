@@ -50,9 +50,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     actions.className = "office-panel-actions";
     actions.append(run, toggle);
     for (const b of [run, toggle]) b.addEventListener("click", () => act(b.dataset.act, loop, b));
-    // Creator jobs have no Run now or toggle: they start from the Creator page or the chat.
-    li.append(a, chip);
-    if (loop.kind !== "creator") li.append(actions);
+    li.append(a, chip, actions);
     return li;
   }
 
@@ -254,6 +252,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
   }
 
   function render(who) {
+    const focused = el.contains(document.activeElement);
     current = who;
     q(".office-panel-name").textContent = String(who.title || who.name);
     const role = q(".office-panel-role");
@@ -290,6 +289,8 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
       next.focus();
       if (wasOpen && topicMenu) topicMenu.open("");
     }
+    // What had the focus may be gone (the "Needs you" link of the colleague shown before).
+    if (focused && !el.contains(document.activeElement)) q(".office-panel-close").focus();
   }
 
   async function act(kind, loop, button) {

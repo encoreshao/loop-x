@@ -114,7 +114,7 @@ pub fn loop_command(
     argv(own_sandbox_args(roots))
 }
 
-/// The command of a job Claude would hold to a tool list (Fix now, Creator, the
+/// The command of a job Claude would hold to a tool list (Fix now, the
 /// feedback and orchestration workers): Codex without the user's settings, apps
 /// or plugins, in LoopX's stricter job sandbox. It may write in `roots` except
 /// `read_only`; `extra` goes before the prompt.

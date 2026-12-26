@@ -11,7 +11,6 @@
 
 pub mod automation;
 pub mod calendar;
-pub mod creator;
 pub mod documents;
 pub mod gdocs;
 pub(crate) mod gfiles;
@@ -335,15 +334,6 @@ pub struct Env {
     pub session: String,
     /// The chat is in Slack, which has no Approve card for `automation.*`.
     pub from_slack: bool,
-    /// The user's home (`~`): where the Creator skills keep their scout catalogs
-    /// and finished videos.
-    pub user_home: PathBuf,
-    /// Where `creator.*` reads video-scout catalogs and finished videos.
-    pub creator_scout_dir: PathBuf,
-    pub creator_videos_dir: PathBuf,
-    /// Starts an approved Creator agent job; `None` (the default) means this
-    /// process does not start agent jobs, like the dashboard's `spawn_processes`.
-    pub creator_spawn: Option<Arc<creator::CreatorSpawn>>,
     /// Starts an orchestration's coordinator; `None` (the default) means this process
     /// does not start agent jobs.
     pub orchestrate_launch: Option<Arc<orchestrate::OrchestrateLaunch>>,
@@ -360,16 +350,11 @@ impl Env {
             ..Paths::default()
         };
         let inbox_path = paths.inbox();
-        let user_home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
         Self {
             repo_root,
             home_dir,
             session: String::new(),
             from_slack: false,
-            creator_scout_dir: crate::creator::scout::scout_root(&user_home),
-            creator_videos_dir: crate::creator::videos::videos_root(&user_home),
-            user_home,
-            creator_spawn: None,
             orchestrate_launch: None,
             provider: Arc::new(ConfigProvider::new(paths)),
             inbox_provider: Arc::new(move |id| {
@@ -386,21 +371,6 @@ impl Env {
 
     pub fn with_session(mut self, session: &str) -> Self {
         self.session = session.to_string();
-        self
-    }
-
-    /// The user's home, with the Creator folders resolved under it the way the
-    /// Creator page resolves them.
-    pub fn with_user_home(mut self, user_home: impl Into<PathBuf>) -> Self {
-        self.user_home = user_home.into();
-        self.creator_scout_dir = crate::creator::scout::scout_root(&self.user_home);
-        self.creator_videos_dir = crate::creator::videos::videos_root(&self.user_home);
-        self
-    }
-
-    /// Lets approved `creator.*` writes start agent jobs (`None`: they refuse).
-    pub fn with_creator_spawn(mut self, spawn: Option<Arc<creator::CreatorSpawn>>) -> Self {
-        self.creator_spawn = spawn;
         self
     }
 
@@ -515,7 +485,6 @@ pub fn tools() -> &'static [Tool] {
         let mut all = Vec::new();
         all.extend(automation::tools());
         all.extend(calendar::tools());
-        all.extend(creator::tools());
         all.extend(documents::tools());
         all.extend(gdocs::tools());
         all.extend(github::tools());
@@ -544,7 +513,6 @@ fn precheck(name: &str) -> Option<Check> {
         .get_or_init(|| {
             let mut all = gdocs::checks();
             all.extend(automation::checks());
-            all.extend(creator::checks());
             all.extend(gitlab::checks());
             all.extend(gsheets::checks());
             all.extend(orchestrate::checks());
@@ -1410,7 +1378,7 @@ mod tests {
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);
-        assert_eq!(names.len(), 53);
+        assert_eq!(names.len(), 49);
         assert!(text.contains(
             "calendar.create_event (write): Create a Google Calendar event (start/end: ISO date-time WITH a UTC offset; attendees: comma-separated emails who will be invited; needs the user's approval). Args: summary, start, end, attendees (optional), description (optional), location (optional)"
         ));
@@ -1450,8 +1418,6 @@ mod tests {
                 "automation.create",
                 "automation.update",
                 "calendar.create_event",
-                "creator.generate",
-                "creator.start_scout",
                 "gdocs.create",
                 "gdocs.create_from_template",
                 "gdocs.edit",
@@ -1478,8 +1444,7 @@ mod tests {
         let mut names: Vec<&str> = gdocs::checks().into_iter().map(|(n, _)| n).collect();
         names.extend(gsheets::checks().into_iter().map(|(n, _)| n));
         names.extend(slides::checks().into_iter().map(|(n, _)| n));
-        names.extend(creator::checks().into_iter().map(|(n, _)| n));
-        assert_eq!(names.len(), 9);
+        assert_eq!(names.len(), 7);
         for n in names {
             assert_eq!(tool_mode(n), Some(Mode::Write), "{n}");
             assert!(precheck(n).is_some(), "{n}");

@@ -1,6 +1,5 @@
-// The office's five colleagues (persona.js): the engineers Maya, Daniel and Sofia share
-// the loops (sorted by name, dealt out in turn), Kenji at the studio's edit desk owns the
-// Creator's video jobs (the `creator` entries of the state feed) and Priya answers the chat.
+// The office's five colleagues (persona.js): Maya, Daniel, Sofia and Kenji (at the studio's edit
+// desk) share the loops (sorted by name, dealt out in turn) and Priya answers the chat.
 // While one of their loops runs they type at their screen, while one waits for you they raise a
 // hand, while one failed they hold their head; the screen shows the same colour.
 //
@@ -29,7 +28,8 @@ const [{ rng, freezeStatic }, { buildLayout, furnish }, { buildPerson }, plan, {
 const { STOPS, OBSTACLES, planPath, pairSpot } = plan;
 
 export const NAMES = PERSONAS.map((p) => p.id);
-const LOOP_STAFF = 3, VIDEO = 3, CHAT = 4;
+// The first LOOP_STAFF own the loops; the first ENGINEERS sit at the desk pods and pair on reviews.
+const LOOP_STAFF = 4, ENGINEERS = 3, STUDIO = 3, CHAT = 4;
 
 const COLORS = { working: 0x3ddc84, waiting: 0xffb020, idle: 0x7d8590, failed: 0xff5252 };
 const GLYPHS = { working: "⌨️", waiting: "✋", failed: "⚠️" };
@@ -365,8 +365,8 @@ export function createAgents(ctx) {
     }
     const w = { ...EVERYDAY };
     for (const [k, v] of Object.entries(a.persona.likes)) w[k] = (w[k] || 0) + v;
-    if (a.idx >= LOOP_STAFF) delete w.whiteboard;
-    if (a.idx !== VIDEO) delete w.studio;
+    if (a.idx >= ENGINEERS) delete w.whiteboard;
+    if (a.idx !== STUDIO) delete w.studio;
     const options = Object.entries(w).filter(([k]) => freeStops(k, a).length);
     let r = R() * options.reduce((s, [, v]) => s + v, 0);
     for (const [k, v] of options) {
@@ -420,10 +420,10 @@ export function createAgents(ctx) {
         if (p.state !== "working" || !p.stage || !PAIR_STAGES.has(p.stage.key)) backToDesk(h);
       }
     }
-    for (const p of people.slice(0, LOOP_STAFF)) {
+    for (const p of people.slice(0, ENGINEERS)) {
       if (p.state !== "working" || !p.stage || !PAIR_STAGES.has(p.stage.key)) continue;
       if (people.some((h) => h.errand && h.errand.kind === "pair" && h.errand.with === p)) continue;
-      const helper = people.slice(0, LOOP_STAFF).find((h) => h !== p && free(h));
+      const helper = people.slice(0, ENGINEERS).find((h) => h !== p && free(h));
       if (!helper) continue;
       const s = pairSpot(p.seat);
       startErrand(helper, "pair", { ...s, pose: "lean", kind: "pair" }, { stay: Infinity, with: p });
@@ -434,7 +434,7 @@ export function createAgents(ctx) {
   /// The line `a` gives at the stand-up: where their first loop is, or their role's own update.
   function standupLine(a) {
     const l = a.loops.find((x) => x.state === "failed") || a.loops.find((x) => x.state === "waiting") || a.loops[0];
-    if (!l) return t(a.idx === VIDEO ? "standup_video" : a.idx === CHAT ? "standup_chat" : "standup_none");
+    if (!l) return t(a.idx === CHAT ? "standup_chat" : "standup_none");
     const title = typeof l.title === "string" && l.title ? l.title : l.name;
     const key = l.state === "failed" ? "standup_failed" : l.state === "waiting" ? "standup_waiting" : l.state === "disabled" ? "standup_disabled" : "standup_ok";
     return t(key, { loop: title });
@@ -752,8 +752,8 @@ export function createAgents(ctx) {
   refreshStates();
 
   return {
-    /// Takes `/office/state`'s `loops`: Creator jobs to Kenji, the rest sorted by name and dealt
-    /// out to the three engineers in turn.
+    /// Takes `/office/state`'s `loops`, sorted by name and dealt out in turn to those who share
+    /// them.
     sync(next) {
       const seen = new Set();
       loops = (Array.isArray(next) ? next : []).filter((l) => {
@@ -763,8 +763,7 @@ export function createAgents(ctx) {
       });
       const byName = (x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
       for (const a of people) a.loops = [];
-      people[VIDEO].loops.push(...loops.filter((l) => l.kind === "creator").sort(byName));
-      loops.filter((l) => l.kind !== "creator").sort(byName).forEach((l, i) => people[i % LOOP_STAFF].loops.push(l));
+      [...loops].sort(byName).forEach((l, i) => people[i % LOOP_STAFF].loops.push(l));
       for (const a of people) a.stage = stageFor(a);
       refreshStates();
       for (const a of people) showStage(a);

@@ -56,8 +56,8 @@ import Testing
     }
 
     @Test func profileJobsAreNotRunnableLoopsAndPostNoNotifications() throws {
-        #expect(LoopNames.isCreatorJob("profile:web"))
-        #expect(LoopNames.isCreatorJob("profile-sync"))
+        #expect(LoopNames.isJob("profile:web"))
+        #expect(LoopNames.isJob("profile-sync"))
         #expect(LoopNames.symbol("profile:web") == "person.text.rectangle")
         let running = try Snapshot.decode(Data(Self.json.utf8))
         let idle = Snapshot()

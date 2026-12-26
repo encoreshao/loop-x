@@ -99,7 +99,6 @@ fn every_page_has_the_same_views_and_marks_its_own() {
         ("/loops", "/loops"),
         ("/loops/issue-loop", "/loops"),
         ("/loops/rss-watch-loop", "/loops"),
-        ("/creator", "/loops"),
         ("/insights", "/insights"),
         ("/runs?view=logs", "/insights"),
         ("/harness", "/insights"),

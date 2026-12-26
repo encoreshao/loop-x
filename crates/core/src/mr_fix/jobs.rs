@@ -324,7 +324,7 @@ pub fn spawn_runner(log: &Path, exe: &str, mr_ref: &str, extra: &[String]) -> Re
         .chain(extra.iter().cloned())
         .collect();
     let cwd = log.parent().unwrap_or_else(|| Path::new("."));
-    crate::creator::spawn::spawn_agent(&argv, cwd, log)
+    crate::agent_spawn::spawn_agent(&argv, cwd, log)
 }
 
 #[cfg(test)]

@@ -58,7 +58,7 @@ public struct IslandDetail: Equatable, Sendable {
             }
             if a.kind != .mrOpened { steps = Array((a.steps ?? []).suffix(maxSteps)) }
         }
-        if task.state != .running, !LoopNames.isCreatorJob(task.name) { chips.append(.runAgain(loop: loopName(for: task))) }
+        if task.state != .running, !LoopNames.isJob(task.name) { chips.append(.runAgain(loop: loopName(for: task))) }
         chips.append(.openDashboard)
         return IslandDetail(rows: Array(rows), result: result, steps: steps, chips: chips)
     }

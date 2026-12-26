@@ -317,7 +317,7 @@ pub fn child_main(argv: &[String]) -> i32 {
         crate::mr_fix::agent::fix_argv(
             &crate::ai_cli_config::selected_cli(),
             prompt,
-            &crate::creator::spawn::Fence {
+            &crate::agent_spawn::Fence {
                 cwd: &worktree,
                 user_home: &user_home,
                 loopx_home: &loopx_home,
