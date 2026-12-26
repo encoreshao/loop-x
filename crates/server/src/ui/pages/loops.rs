@@ -1772,7 +1772,7 @@ fn catalog_body(ctx: &UiCtx, flash: Option<&str>, ok: bool) -> String {
             " data-section='available'"
         )
     );
-    format!("{head}{list}")
+    format!("{head}{}{list}", super::queue::running_section(ctx))
 }
 
 fn catalog_page(ctx: &UiCtx) -> UiResponse {

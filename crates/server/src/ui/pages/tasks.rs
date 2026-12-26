@@ -1,13 +1,12 @@
-//! Tasks: `/tasks` lists every task (`loopx_core::work`) grouped by project, what needs
-//! you first, with the automations that belong to no project under their own heading
-//! and the planned and closed ones folded below. `?project=` shows one project;
+//! Tasks: `/tasks` lists every task (`loopx_core::work`): what is being worked on, then
+//! what needs you, with the planned and closed ones folded below. Automations are not
+//! tasks; their runs are on the Automations page (`queue`). `?project=` shows one project;
 //! `?task=` opens a task's details beside the list (`detail`). The page asks
 //! `/tasks/fragment` again every 3 seconds.
 
 #[path = "tasks/detail.rs"]
 mod detail;
 
-use super::queue;
 use super::runs::stop_message;
 use crate::ui::badge::default_badge;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
@@ -150,9 +149,7 @@ fn task_row(ctx: &UiCtx, t: &Task, project: &str, open: &str) -> String {
         Kind::Orchestration => Some(ctx.t("Orchestration")),
         Kind::MrFix => Some(ctx.t("Fix now")),
     };
-    // The heading says the project, except in the lists that mix them.
-    let mixed = project.is_empty() && matches!(t.group, Group::Planned | Group::Closed);
-    let of: Vec<String> = kind.into_iter().chain(t.project.clone().filter(|_| mixed)).collect();
+    let of: Vec<String> = kind.into_iter().chain(t.project.clone().filter(|_| project.is_empty())).collect();
     let of = if of.is_empty() {
         String::new()
     } else {
@@ -169,20 +166,6 @@ fn task_row(ctx: &UiCtx, t: &Task, project: &str, open: &str) -> String {
     )
 }
 
-fn heading(ctx: &UiCtx, alias: &str, project: &str, active: usize) -> String {
-    let name = if project.is_empty() {
-        format!("<a href='{}'>{}</a>", h(&href(alias, "")), h(alias))
-    } else {
-        h(alias)
-    };
-    let count = if active == 0 {
-        String::new()
-    } else {
-        format!("<span>{}</span>", h(&ctx.tf("{count} active", &[("count", &active.to_string())])))
-    };
-    format!("<div class='work-group-head'><h2>{name}</h2>{count}</div>")
-}
-
 fn fold(ctx: &UiCtx, key: &str, label: &str, rows: &[String], open: bool) -> String {
     if rows.is_empty() {
         return String::new();
@@ -197,85 +180,47 @@ fn fold(ctx: &UiCtx, key: &str, label: &str, rows: &[String], open: bool) -> Str
     )
 }
 
-/// When the next enabled automation runs: "Issues · 2026-12-26 10:00".
+/// When the Issues automation looks for work again: "Issues · 2026-12-26 10:00".
 fn next_run(ctx: &UiCtx) -> Option<String> {
+    const NAME: &str = "issue-loop";
     let due = ctx.t("Due now");
-    nav::registered_loops(ctx.state)
+    let on = nav::registered_loops(ctx.state)
         .iter()
-        .filter(|l| nav::loop_is_visible(ctx.state, l))
-        .filter_map(|l| l["name"].as_str())
-        .filter_map(|name| {
-            let (at, _) = super::loops::next_run_tile(ctx, name)?;
-            let order = match &at {
-                a if *a == due => String::new(),
-                a if a.starts_with(|c: char| c.is_ascii_digit()) => a.clone(),
-                _ => return None,
-            };
-            Some((order, format!("{} · {at}", loopx_core::loops_config::display_name(name))))
-        })
-        .min()
-        .map(|(_, text)| text)
+        .any(|l| l["name"].as_str() == Some(NAME) && nav::loop_is_visible(ctx.state, l));
+    let (at, _) = super::loops::next_run_tile(ctx, NAME).filter(|_| on)?;
+    (at == due || at.starts_with(|c: char| c.is_ascii_digit()))
+        .then(|| format!("{} · {at}", loopx_core::loops_config::display_name(NAME)))
 }
 
 fn list_html(ctx: &UiCtx, all: &[Task], project: &str, open: &str) -> String {
     let shown: Vec<&Task> =
         all.iter().filter(|t| project.is_empty() || t.project.as_deref() == Some(project)).collect();
-    // The issue run is left out of the automations once one of its issues is a row.
-    let listed = all
-        .iter()
-        .any(|t| t.kind == Kind::Issue && matches!(t.group, Group::InProgress | Group::Planned));
-    let rows = queue::rows(ctx, listed);
     let task = |t: &&Task| task_row(ctx, t, project, open);
-    let active = |t: &&&Task| matches!(t.group, Group::NeedsYou | Group::InProgress);
-
-    // Projects in the order of their first task: needs you first, then newest.
-    let mut groups: Vec<(String, Vec<String>)> = Vec::new();
-    let mut other: Vec<String> = Vec::new();
-    let mut put = |alias: Option<&str>, html: String| match alias {
-        None => other.push(html),
-        Some(a) => match groups.iter_mut().find(|(g, _)| g == a) {
-            Some((_, rows)) => rows.push(html),
-            None => groups.push((a.to_string(), vec![html])),
-        },
-    };
-    for t in shown.iter().filter(active) {
-        put(t.project.as_deref(), task(t));
-    }
-    for (alias, html) in rows.running {
-        if project.is_empty() || alias.as_deref() == Some(project) {
-            put(alias.as_deref(), html);
-        }
-    }
-    let group = |head: String, rows: &[String]| {
-        format!("<section class='card work-group'>{head}{}</section>", rows.concat())
-    };
-    let mut out: Vec<String> =
-        groups.iter().map(|(alias, rows)| group(heading(ctx, alias, project, rows.len()), rows)).collect();
-    if !other.is_empty() {
-        let head = format!("<div class='work-group-head'><h2>{}</h2></div>", h(&ctx.t("Other automations")));
-        out.push(group(head, &other));
-    }
-    let idle = out.is_empty();
-    if idle {
+    let of = |g: Group| shown.iter().filter(move |t| t.group == g).map(task).collect::<Vec<_>>();
+    let active = [of(Group::InProgress), of(Group::NeedsYou)].concat();
+    let (planned, closed) = (of(Group::Planned), of(Group::Closed));
+    let idle = active.is_empty();
+    let top = if idle {
         let next = next_run(ctx)
             .map(|n| format!("<p>{}</p>", h(&ctx.tf("Next: {run}", &[("run", &n)]))))
             .unwrap_or_default();
-        out.push(format!(
-            "<section class='card work-empty'><h2>{}</h2>{next}</section>",
-            h(&ctx.t("Nothing in progress"))
-        ));
-    }
-    let of = |g: Group| shown.iter().filter(move |t| t.group == g).map(task).collect::<Vec<_>>();
-    let (mut planned, mut closed) = (of(Group::Planned), of(Group::Closed));
-    if project.is_empty() {
-        planned.extend(rows.queued);
-        closed.extend(rows.recent);
-    }
+        format!("<section class='card work-empty'><h2>{}</h2>{next}</section>", h(&ctx.t("Nothing in progress")))
+    } else {
+        format!(
+            "<section class='card work-group'><div class='work-group-head'><h2>{}</h2><span>{}</span></div>{}</section>",
+            h(&ctx.t("In progress")),
+            active.len(),
+            active.concat()
+        )
+    };
     // Both labels are spelled out for the translation check.
     let _ = (ctx.t("Planned"), ctx.t("Closed"));
-    out.push(fold(ctx, "planned", "Planned", &planned, false));
-    out.push(fold(ctx, "closed", "Closed", &closed, idle));
-    out.concat()
+    [
+        top,
+        fold(ctx, "planned", "Planned", &planned, false),
+        fold(ctx, "closed", "Closed", &closed, idle),
+    ]
+    .concat()
 }
 
 struct View {

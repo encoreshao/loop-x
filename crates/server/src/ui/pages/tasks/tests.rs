@@ -106,12 +106,52 @@ fn issues_are_listed_under_their_project_with_the_step_they_are_on() {
     let (list, detail) = f.fragment("");
     assert!(list.contains("Fix Pay button") && list.contains("Slow search"), "{list}");
     assert!(list.contains("/tasks?task=issue%3Aweb%3A41") && list.contains("/tasks?task=issue%3Aapi%3A41"), "{list}");
-    assert!(list.contains(">web</a></h2>") && list.contains(">1 active<"), "{list}");
+    assert!(list.contains("<h2>In progress</h2><span>2</span>"), "{list}");
+    assert!(list.contains("<span class='work-of'>web</span>") && list.contains("<span class='work-of'>api</span>"), "{list}");
     assert!(list.contains(">Understand<"), "{list}");
-    assert!(!list.contains("Other automations"), "its issues stand for the run: {list}");
     assert_eq!(detail, "");
     let (only, _) = f.fragment("?project=api");
     assert!(only.contains("Slow search") && !only.contains("Fix Pay button"), "{only}");
+    assert!(!only.contains("work-of"), "the page's title says the project: {only}");
+}
+
+#[test]
+fn work_under_way_comes_before_what_needs_you() {
+    let f = Fx::new();
+    f.orch("awaiting_approval");
+    f.running(me());
+    f.queued("web", 41, "Fix Pay button");
+    let (list, _) = f.fragment("");
+    let at = |s: &str| list.find(s).unwrap_or_else(|| panic!("{s}: {list}"));
+    assert!(at("Fix Pay button") < at("Add a CSV export"), "{list}");
+}
+
+#[test]
+fn automations_are_not_tasks() {
+    use loopx_core::run_queue::{Reason, RunQueue};
+    let f = Fx::new();
+    let q = RunQueue::new(f.d.path().join("run_queue.json"));
+    for name in ["rss-watch-loop", "topic-loop", "inbox-triage-loop"] {
+        q.enqueue(name, Reason::Scheduled, "2026-12-25T11:00:00").unwrap();
+    }
+    let done = q.claim_next("2026-12-25T11:00:01", 1).unwrap().unwrap();
+    q.finish(&done.id, "done", Some(0), None, "2026-12-25T11:01:00").unwrap();
+    q.claim_next("2026-12-25T11:02:00", 1).unwrap();
+    let (list, _) = f.fragment("");
+    assert!(list.contains("Nothing in progress"), "{list}");
+    assert!(!list.contains("/loops/") && !list.contains("<details"), "{list}");
+}
+
+#[test]
+fn the_pill_opens_the_issue_it_describes() {
+    let f = Fx::new();
+    let href = || serde_json::from_str::<Value>(&f.page("/queue/pill")).unwrap()["href"].clone();
+    f.running(me());
+    assert_eq!(href(), "/loops#running", "no issue has started yet");
+    f.queued("web", 41, "Fix Pay button");
+    assert_eq!(href(), "/tasks?task=issue%3Aweb%3A41");
+    let page = f.page("/tasks?task=issue%3Aweb%3A41");
+    assert!(page.contains("is-active' id='queue-pill' href='/tasks?task=issue%3Aweb%3A41'"), "{page}");
 }
 
 #[test]
@@ -281,6 +321,6 @@ fn a_fix_names_its_merge_request() {
     loopx_core::mr_fix::jobs::start(&jobs, "work:42!7", "Fix", &|_| Ok(me())).unwrap();
     let id = loopx_core::mr_fix::jobs::list(&jobs)[0].id.clone();
     let (list, d) = f.fragment(&format!("?task=fix:{id}"));
-    assert!(list.contains(">web</a>") && list.contains("Fix now"), "{list}");
+    assert!(list.contains("Fix now · web"), "{list}");
     assert!(d.contains("work:42!7") && d.contains("href='/loops/mr-review-loop'"), "{d}");
 }

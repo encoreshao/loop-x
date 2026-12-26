@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Inter:wght@400;500;700&family=Open+Sans:wght@400;500;700&family=Nunito+Sans:wght@400;500;700&family=Source+Sans+3:wght@400;500;700&family=IBM+Plex+Sans:wght@400;500;700&display=swap" rel="stylesheet">
-<style><!--@blob:f7776dc8fff74dfd--></style>
+<style><!--@blob:ae138bfdf7804a4f--></style>
 <script><!--@blob:a73310e7b7e6e3f8--></script>
 </head>
 <body>
@@ -123,7 +123,7 @@
 <div class="topbar-progress-bar"></div>
 <div class="topbar-lead">
 <span class="topbar-page-title" id="topbar-page-title"></span>
-<a class='topbar-agents pill pill-blue' id='queue-pill' href='/tasks' title='プロフィール · proj — AI に問い合わせ中 (3/5) · ほか 1 件'><span class='md-spinner md-spinner-pill' aria-hidden='true'></span><span>プロフィール · proj — AI に問い合わせ中 (3/5) · ほか 1 件</span></a>
+<a class='topbar-agents pill pill-blue' id='queue-pill' href='/loops#running' title='プロフィール · proj — AI に問い合わせ中 (3/5) · ほか 1 件'><span class='md-spinner md-spinner-pill' aria-hidden='true'></span><span>プロフィール · proj — AI に問い合わせ中 (3/5) · ほか 1 件</span></a>
 </div>
 <div class="header-right">
 
@@ -209,7 +209,8 @@
   function refresh() {
     if (document.hidden) return;
     fetch('/queue/pill').then(function(r) { return r.json(); }).then(function(d) {
-      pill.className = 'topbar-agents ' + d.class + (location.pathname === '/tasks' ? ' is-active' : '');
+      pill.className = 'topbar-agents ' + d.class + (location.pathname === d.href.split(/[?#]/)[0] ? ' is-active' : '');
+      pill.setAttribute('href', d.href);
       pill.innerHTML = d.icon + '<span></span>';
       pill.lastChild.textContent = d.label;
       pill.title = d.title || d.label;

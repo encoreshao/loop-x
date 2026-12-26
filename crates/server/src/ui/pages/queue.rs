@@ -1,22 +1,22 @@
-//! The run queue as the Tasks page shows it: a row for every loop that is running,
-//! waiting for its turn or just finished, with Stop / Move to front / Remove. The
-//! topbar pill (`pill_html`) links to that page and polls `/queue/pill`. The queue
-//! itself lives in `loopx_core::run_queue`; this module only reads it and presses
+//! The run queue as the Automations page shows it ("Running now"): a row for every
+//! loop or job that is running or waiting for its turn, with Stop / Move to front /
+//! Remove. The topbar pill (`pill_html`) leads to the task it describes, or to those
+//! rows, and polls `/queue/pill`. The queue itself lives in `loopx_core::run_queue`; this module only reads it and presses
 //! its buttons.
 
 use crate::ui::badge::progress_text;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::state::UiState;
-use crate::ui::{consts, icons, profile_jobs, pyfmt};
+use crate::ui::{consts, icons, profile_jobs, pyfmt, tasks};
 use chrono::{Local, NaiveDateTime};
 use loopx_core::run_queue::{self, Entry, RunQueue, Snapshot};
+use loopx_core::work::{Group, Kind};
 use serde_json::json;
-
-const RECENT: usize = 50;
 
 pub fn register(r: &mut Registry) {
     r.get("/queue", super::tasks::moved);
     r.get("/queue/pill", pill);
+    r.get("/queue/running", running_rows);
     r.post("/queue/stop", post_stop);
     r.post("/queue/front", post_front);
 }
@@ -275,7 +275,37 @@ fn pill_icon(busy: bool) -> String {
     }
 }
 
-/// The topbar link to Tasks, which says what a running loop is doing;
+/// The rows of running and waiting automations.
+const RUNNING_HREF: &str = "/loops#running";
+
+/// Where the pill leads: the task it describes, else what it counts.
+fn pill_href(ctx: &UiCtx, class: &str, snap: &Snapshot) -> String {
+    match class {
+        PILL_IDLE => return "/tasks".into(),
+        "pill pill-red" => return "/runs".into(),
+        _ => {}
+    }
+    // In the order `running_progress` picks what the pill says.
+    let kind = if live_status(ctx, "issue-loop").is_some() {
+        Kind::Issue
+    } else if snap.running.iter().any(|e| live_status(ctx, &e.loop_name).is_some()) {
+        return RUNNING_HREF.into();
+    } else if creator_running(ctx).first().is_some_and(|(name, _)| name == "mr-fix") {
+        Kind::MrFix
+    } else {
+        return RUNNING_HREF.into();
+    };
+    let active = tasks::active(ctx.state, &[]);
+    let newest = active
+        .projects
+        .iter()
+        .flat_map(|(_, list)| list)
+        .filter(|t| t.kind == kind && t.group == Group::InProgress)
+        .max_by_key(|t| loopx_core::needs_you::parse_time(&t.updated_at));
+    newest.map_or_else(|| RUNNING_HREF.into(), |t| super::tasks::href("", &t.id))
+}
+
+/// The topbar link that says what a running loop is doing;
 /// `JS in shell.tpl` keeps it current.
 pub fn pill_html(ctx: &UiCtx) -> String {
     let snap = queue_for(ctx.state).snapshot(1);
@@ -283,11 +313,18 @@ pub fn pill_html(ctx: &UiCtx) -> String {
     let label = pyfmt::escape(&clip_pill(&full));
     let title = pyfmt::escape(&full);
     let hidden = if class == PILL_IDLE { " hidden" } else { "" };
-    let active = if ctx.req.path == "/tasks" { " is-active" } else { "" };
+    let href = pill_href(ctx, class, &snap);
+    let active = if on_page(&ctx.req.path, &href) { " is-active" } else { "" };
+    let href = pyfmt::escape(&href);
     format!(
-        "<a class='topbar-agents {class}{active}' id='queue-pill' href='/tasks' title='{title}'{hidden}>{}<span>{label}</span></a>",
+        "<a class='topbar-agents {class}{active}' id='queue-pill' href='{href}' title='{title}'{hidden}>{}<span>{label}</span></a>",
         pill_icon(busy),
     )
+}
+
+/// Whether the pill leads to the page that is open; `shell.tpl` asks the same.
+fn on_page(path: &str, href: &str) -> bool {
+    href.split(['?', '#']).next() == Some(path)
 }
 
 fn pill(ctx: &UiCtx) -> UiResponse {
@@ -295,7 +332,7 @@ fn pill(ctx: &UiCtx) -> UiResponse {
     let (class, full, busy) = pill_parts(ctx, &snap);
     UiResponse::json(
         200,
-        &json!({"class": class, "label": clip_pill(&full), "title": full, "icon": pill_icon(busy), "hidden": class == PILL_IDLE}),
+        &json!({"class": class, "label": clip_pill(&full), "title": full, "icon": pill_icon(busy), "href": pill_href(ctx, class, &snap), "hidden": class == PILL_IDLE}),
     )
 }
 
@@ -351,17 +388,13 @@ fn loop_name_html(ctx: &UiCtx, name: &str) -> String {
 fn row(ctx: &UiCtx, e: &Entry, detail: &str, actions: &str) -> String {
     let (pill_class, state_label) = match e.state.as_str() {
         "running" => ("pill-blue", ctx.t("Running")),
-        "queued" => ("pill-outline", ctx.t("Waiting")),
-        "done" => ("pill-green", ctx.t("Done")),
-        "failed" => ("pill-red", ctx.t("Failed")),
-        "cancelled" => ("pill-outline", ctx.t("Cancelled")),
-        _ => ("pill-outline", ctx.t("Skipped")),
+        _ => ("pill-outline", ctx.t("Waiting")),
     };
     format!(
-        "<div class='work-row'><div class='work-row-head'><strong>{}{}</strong>\
+        "<div class='queue-item'><div class='queue-item-head'><strong>{}{}</strong>\
          <div class='pill-row'><span class='pill {pill_class}'>{}</span><span class='pill pill-outline'>{}</span></div>\
          <div class='queue-actions'>{actions}</div></div>\
-         <p class='work-row-sub'>{}</p></div>",
+         <p class='queue-item-sub'>{}</p></div>",
         loop_name_html(ctx, &e.loop_name),
         match e.args.as_slice() {
             [alias, iid] => pyfmt::escape(&format!(" \u{b7} {alias} #{iid}")),
@@ -396,9 +429,9 @@ fn profile_row(ctx: &UiCtx, job: &loopx_core::profile_progress::JobView) -> Stri
         String::new()
     };
     format!(
-        "<div class='work-row'><div class='work-row-head'><strong><a href='{}'>{}</a></strong>\
+        "<div class='queue-item'><div class='queue-item-head'><strong><a href='{}'>{}</a></strong>\
          <div class='pill-row'><span class='pill pill-blue'>{}</span><span class='pill pill-outline'>{}</span></div></div>\
-         <p class='work-row-sub'>{}</p>{bar}</div>",
+         <p class='queue-item-sub'>{}</p>{bar}</div>",
         pyfmt::escape(&profile_jobs::href(job)),
         pyfmt::escape(&profile_jobs::title(ctx, job)),
         pyfmt::escape(&ctx.t("Running")),
@@ -407,20 +440,11 @@ fn profile_row(ctx: &UiCtx, job: &loopx_core::profile_progress::JobView) -> Stri
     )
 }
 
-/// The rows for work that is no task of its own (`loopx_core::work`): automations,
-/// Creator and release jobs, and project profile builds.
-pub(super) struct Rows {
-    /// With the project a profile build is for.
-    pub running: Vec<(Option<String>, String)>,
-    pub queued: Vec<String>,
-    /// The latest finished run of each automation.
-    pub recent: Vec<String>,
-}
-
-/// `issues_listed`: the issue automation's run is left out, its issues are rows already.
-pub(super) fn rows(ctx: &UiCtx, issues_listed: bool) -> Rows {
-    let snap = &queue_for(ctx.state).snapshot(RECENT);
-    let outside = outside_gitlab_run(ctx, snap).filter(|_| !issues_listed).map(|status| {
+/// Everything that runs or waits: automations, Creator and release jobs, and project
+/// profile builds. Fix now jobs are tasks (`loopx_core::work`). Empty when there is nothing.
+fn rows(ctx: &UiCtx) -> String {
+    let snap = &queue_for(ctx.state).snapshot(1);
+    let outside = outside_gitlab_run(ctx, snap).map(|status| {
         let e = Entry {
             id: String::new(),
             loop_name: "issue-loop".into(),
@@ -468,17 +492,10 @@ pub(super) fn rows(ctx: &UiCtx, issues_listed: bool) -> Rows {
         };
         row(ctx, &e, &detail, "")
     });
-    let profiles: Vec<(Option<String>, String)> = profile_jobs::running(ctx)
-        .iter()
-        .map(|j| {
-            let project = (!j.is_sync() && !j.alias.is_empty()).then(|| j.alias.clone());
-            (project, profile_row(ctx, j))
-        })
-        .collect();
-    let running = outside
+    let running: String = outside
         .into_iter()
         .chain(creator)
-        .chain(snap.running.iter().filter(|e| !issues_listed || e.loop_name != "issue-loop").map(|e| {
+        .chain(snap.running.iter().map(|e| {
             let progress = live_status(ctx, &e.loop_name)
                 .map(|s| with_agent_activity(ctx, &e.loop_name, progress_text(ctx.lang, &s)));
             let elapsed = ctx.tf(
@@ -491,10 +508,9 @@ pub(super) fn rows(ctx: &UiCtx, issues_listed: bool) -> Rows {
             };
             row(ctx, e, &detail, &action_button(ctx, "stop", "btn-danger", &e.id, &ctx.t("Stop"), "close"))
         }))
-        .map(|html| (None, html))
-        .chain(profiles)
+        .chain(profile_jobs::running(ctx).iter().map(|j| profile_row(ctx, j)))
         .collect();
-    let queued = snap
+    let queued: String = snap
         .queued
         .iter()
         .enumerate()
@@ -514,23 +530,28 @@ pub(super) fn rows(ctx: &UiCtx, issues_listed: bool) -> Rows {
             row(ctx, e, &detail, &actions)
         })
         .collect();
-    let mut named = std::collections::BTreeSet::new();
-    let recent = snap
-        .recent
-        .iter()
-        .filter(|e| named.insert(e.loop_name.as_str()))
-        .filter(|e| age_secs(e.finished_at.as_deref()) <= loopx_core::work::CLOSED_DAYS * 86_400)
-        .map(|e| {
-            let ago = short_age(age_secs(e.finished_at.as_deref()));
-            let detail = match &e.note {
-                Some(n) => format!("{} · {n}", ctx.tf("finished {time} ago", &[("time", &ago)])),
-                None => ctx.tf("finished {time} ago", &[("time", &ago)]),
-            };
-            row(ctx, e, &detail, "")
-        })
-        .collect();
-    Rows { running, queued, recent }
+    running + &queued
 }
+
+/// The Automations page's "Running now" section; it stays in the page, hidden, while
+/// nothing runs or waits, and asks `/queue/running` every 3 seconds.
+pub(super) fn running_section(ctx: &UiCtx) -> String {
+    let rows = rows(ctx);
+    let hidden = if rows.is_empty() { " hidden" } else { "" };
+    format!(
+        "{STYLE}<section class='card queue-now' id='running'{hidden}>{}<div class='section-header'><h2>{}</h2></div>\
+         <div id='queue-rows'>{rows}</div>{SCRIPT}</section>",
+        ctx.csrf_input(),
+        pyfmt::escape(&ctx.t("Running now")),
+    )
+}
+
+fn running_rows(ctx: &UiCtx) -> UiResponse {
+    UiResponse::json(200, &json!({"rows": rows(ctx)}))
+}
+
+const STYLE: &str = include_str!("queue/style.html");
+const SCRIPT: &str = include_str!("queue/script.html");
 
 // ----- the buttons -----
 
@@ -563,12 +584,12 @@ mod tests {
         UiState::explicit(dir, dir, dir, &dir.join("update"), "tok", None)
     }
 
-    /// The Tasks page's rows.
-    fn work_list(st: &UiState, lang: &str) -> String {
-        let req = UiRequest::get("/tasks/fragment").with_header("cookie", &format!("loop_lang={lang}"));
+    /// The rows under "Running now" on the Automations page.
+    fn running(st: &UiState, lang: &str) -> String {
+        let req = UiRequest::get("/queue/running").with_header("cookie", &format!("loop_lang={lang}"));
         let v: serde_json::Value =
             serde_json::from_str(&st.registry.dispatch(st, &req).unwrap().body_text()).unwrap();
-        v["list"].as_str().unwrap().to_string()
+        v["rows"].as_str().unwrap().to_string()
     }
 
     fn post(st: &UiState, path: &str, body: &str) -> crate::ui::routes::UiResponse {
@@ -581,10 +602,9 @@ mod tests {
     fn an_empty_queue_says_so_and_the_pill_is_idle() {
         let d = tempfile::tempdir().unwrap();
         let st = state(d.path());
-        let page = st.registry.dispatch(&st, &UiRequest::get("/tasks")).unwrap();
-        assert_eq!(page.status, 200);
-        let html = page.body_text();
-        assert!(html.contains("Nothing in progress") && !html.contains("<details class='work-fold'"), "{html}");
+        assert_eq!(running(&st, "en"), "");
+        let page = get(&st, "/loops", "en");
+        assert!(page.contains("id='running' hidden>"), "{page}");
         let pill = st.registry.dispatch(&st, &UiRequest::get("/queue/pill")).unwrap();
         assert!(pill.body_text().contains("\"hidden\": true"));
     }
@@ -608,7 +628,7 @@ mod tests {
         q.enqueue("topic-loop", Reason::Scheduled, "2026-10-27T10:00:01").unwrap();
         q.enqueue("inbox-triage-loop", Reason::Scheduled, "2026-10-27T10:00:02").unwrap();
         q.claim_next("2026-10-27T10:00:05", 1).unwrap();
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("issue-loop") && html.contains("topic-loop") && html.contains("inbox-triage-loop"));
         assert!(html.contains("#2 in line"), "{html}");
         assert!(html.contains("data-toast-ok='Stopping the run'"), "{html}");
@@ -619,6 +639,9 @@ mod tests {
         assert!(pill.contains("1 running") && pill.contains("2 queued"), "{pill}");
         let shell = st.registry.dispatch(&st, &UiRequest::get("/tasks")).unwrap().body_text();
         assert!(shell.contains("id='queue-pill'") && shell.contains("1 running · 2 queued"));
+        let page = get(&st, "/loops", "en");
+        assert!(page.contains("id='running'>") && page.contains("#2 in line"), "{page}");
+        assert!(page.contains("is-active' id='queue-pill' href='/loops#running'"), "{page}");
     }
 
     #[test]
@@ -629,7 +652,7 @@ mod tests {
         let args = ["web".to_string(), "7".to_string()];
         q.enqueue_with_args("issue-loop", &args, Reason::Approval, "2026-10-27T10:00:00")
             .unwrap();
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("issue-loop") && html.contains(" · web #7</strong>"), "{html}");
         assert!(html.contains(">Approval<"), "{html}");
     }
@@ -640,10 +663,10 @@ mod tests {
         let st = state(d.path());
         let q = RunQueue::new(d.path().join("run_queue.json"));
         q.enqueue("mr-autofix-loop", Reason::Event, "2026-10-27T10:00:00").unwrap();
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains(">Event<"), "{html}");
         assert!(!html.contains(">Scheduled<"), "{html}");
-        let ja = work_list(&st, "ja");
+        let ja = running(&st, "ja");
         assert!(!ja.contains(">Event<"), "{ja}");
     }
 
@@ -671,9 +694,9 @@ mod tests {
         std::fs::write(jobs.join(format!("{id}.log")), "").unwrap();
         let pill = st.registry.dispatch(&st, &UiRequest::get("/queue/pill")).unwrap().body_text();
         assert!(pill.contains("Processing") && pill.contains("pill-blue"), "{pill}");
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("creator-generate-video") && html.contains("running for"), "{html}");
-        assert!(!html.contains("Nothing in progress"), "{html}");
+        assert!(!html.is_empty());
     }
 
     #[test]
@@ -685,12 +708,12 @@ mod tests {
         loopx_core::release_mr::job::set_step(&dir, &j.id, 1, "42 commits").unwrap();
         let pill = st.registry.dispatch(&st, &UiRequest::get("/queue/pill")).unwrap().body_text();
         assert!(pill.contains("Reading the changes") && pill.contains("pill-blue"), "{pill}");
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("Release MR") && html.contains("href='/loops/mr-review-loop'"), "{html}");
         assert!(html.contains("Reading the changes") && html.contains("42 commits") && html.contains("running for"), "{html}");
-        assert!(!html.contains("Nothing in progress"), "{html}");
+        assert!(!html.is_empty());
         loopx_core::release_mr::job::update(&dir, &j.id, |j| j.state = "ready".into()).unwrap();
-        let after = work_list(&st, "en");
+        let after = running(&st, "en");
         assert!(!after.contains("Reading the changes"), "a settled job is no longer an agent: {after}");
     }
 
@@ -702,10 +725,10 @@ mod tests {
         loopx_core::mr_fix::jobs::start(&dir, "work:9!1", "Fix <login>", &|_| Ok(i64::from(std::process::id()))).unwrap();
         let pill = st.registry.dispatch(&st, &UiRequest::get("/queue/pill")).unwrap().body_text();
         assert!(pill.contains("work:9!1") && pill.contains("pill-blue"), "{pill}");
-        let html = work_list(&st, "en");
-        assert!(html.contains("Fix now") && html.contains("Fix &lt;login&gt;"), "{html}");
-        assert!(html.contains("Reading the merge request") && html.contains("step 1 of 6"), "{html}");
-        assert!(!html.contains("Nothing in progress"), "{html}");
+        let html = running(&st, "en");
+        assert_eq!(html, "", "a Fix now job is a task");
+        let v: serde_json::Value = serde_json::from_str(&pill).unwrap();
+        assert!(v["href"].as_str().unwrap().starts_with("/tasks?task=fix%3A"), "{v}");
     }
 
     #[test]
@@ -750,7 +773,7 @@ mod tests {
         let pill: serde_json::Value = serde_json::from_str(&pill).unwrap();
         assert_eq!(pill["label"], "Processing g/p!7 \u{2014} Fix login \u{2014} Reviewing");
         assert!(pill["icon"].as_str().unwrap().contains("md-spinner"), "{pill}");
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(
             html.contains("mr-review-loop") && html.contains("Processing g/p!7 \u{2014} Fix login \u{2014} Reviewing \u{b7} running for"),
             "{html}"
@@ -766,7 +789,7 @@ mod tests {
         let shell = st.registry.dispatch(&st, &UiRequest::get("/runs")).unwrap().body_text();
         assert!(!shell.contains("<img src=x"), "raw tag in the shell: {shell}");
         assert!(shell.contains("&lt;img src=x onerror=1&gt; &amp; more"), "{shell}");
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(!html.contains("<img src=x"), "{html}");
         assert!(html.contains("&lt;img src=x onerror=1&gt; &amp; more"), "{html}");
         // JSON carries plain text (the page sets it with textContent), clipped for the header;
@@ -780,7 +803,7 @@ mod tests {
         assert_eq!(label.chars().count(), 60, "{label}");
         assert!(label.ends_with('\u{2026}'), "{label}");
         assert!(pill["title"].as_str().unwrap().contains(&"w".repeat(120)), "{pill}");
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains(&"w".repeat(120)), "the Agents row shows the full text");
     }
 
@@ -793,8 +816,8 @@ mod tests {
             "status.json",
             r#"{"state": "running", "current_issue": "web #10", "current_step": "running_verification"}"#,
         );
-        let html = work_list(&st, "en");
-        assert!(!html.contains("Nothing in progress"), "{html}");
+        let html = running(&st, "en");
+        assert!(!html.is_empty());
         assert!(html.contains("issue-loop") && html.contains("Processing web #10"), "{html}");
     }
 
@@ -809,14 +832,14 @@ mod tests {
             "agent-activity.json",
             &serde_json::json!({"at": at, "label": "web #10", "event": "PreToolUse", "tool": "Bash", "detail": "cargo test <x>"}).to_string(),
         );
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("Agent is running Bash: cargo test &lt;x&gt; · 1m ago"), "{html}");
         write_status(
             d.path(),
             "agent-activity.json",
             &serde_json::json!({"at": chrono::Utc::now().to_rfc3339(), "label": "web #10", "event": "Notification", "tool": null, "detail": "needs permission"}).to_string(),
         );
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("Agent is waiting: needs permission"), "{html}");
     }
 
@@ -836,7 +859,7 @@ mod tests {
             "agent-activity/api-2.json",
             &serde_json::json!({"at": now, "label": "api #2", "event": "Start", "tool": null, "detail": null}).to_string(),
         );
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("web #10: Agent is running Bash: cargo test"), "{html}");
         assert!(html.contains("api #2: Agent is starting"), "{html}");
     }
@@ -851,7 +874,7 @@ mod tests {
             "agent-activity.json",
             r#"{"at": "2026-10-31T09:00:00+00:00", "label": "web #10", "event": "Stop", "tool": null, "detail": null}"#,
         );
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(!html.contains("Agent "), "{html}");
     }
 
@@ -863,7 +886,7 @@ mod tests {
         q.enqueue("issue-loop", Reason::Scheduled, "2026-10-27T10:00:00").unwrap();
         q.claim_next("2026-10-27T10:00:05", 1).unwrap();
         write_status(d.path(), "status.json", r#"{"state": "running", "current_step": "analyzing"}"#);
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert_eq!(html.matches("href='/loops/issue-loop'").count(), 1, "{html}");
         assert!(html.contains("Analyzing"), "{html}");
     }
@@ -904,15 +927,13 @@ mod tests {
     fn the_section_headings_and_empty_states_are_translated() {
         let d = tempfile::tempdir().unwrap();
         let st = state(d.path());
-        let empty = work_list(&st, "ja");
         let q = RunQueue::new(d.path().join("run_queue.json"));
         for name in ["topic-loop", "rss-watch-loop"] {
             q.enqueue(name, Reason::Scheduled, "2026-10-27T10:00:00").unwrap();
         }
         q.claim_next("2026-10-27T10:00:05", 1).unwrap();
-        let html = empty + &work_list(&st, "ja");
-        assert!(html.contains("data-work-fold='planned'"), "{html}");
-        for english in ["Nothing in progress", "Other automations", "Planned", ">Running<", ">Waiting<"] {
+        let html = running(&st, "ja") + &get(&st, "/loops", "ja");
+        for english in ["Running now", ">Running<", ">Waiting<"] {
             assert!(!html.contains(english), "{english} left untranslated: {html}");
         }
     }
@@ -926,8 +947,8 @@ mod tests {
         assert_eq!(pill["label"], "Profile \u{b7} web \u{2014} Asking the AI (3/5)");
         assert_eq!(pill["class"], "pill pill-blue");
         assert!(pill["icon"].as_str().unwrap().contains("md-spinner"), "{pill}");
-        let html = work_list(&st, "en");
-        assert!(!html.contains("Nothing in progress"), "{html}");
+        let html = running(&st, "en");
+        assert!(!html.is_empty());
         assert!(html.contains("href='/projects?project=web&amp;view=memory'"), "{html}");
         assert!(html.contains("Profile \u{b7} web") && html.contains("Profile build"), "{html}");
         assert!(html.contains("Asking the AI \u{b7} step 3 of 5"), "{html}");
@@ -946,7 +967,7 @@ mod tests {
         guide.step(2, 5, Step::Page);
         let pill = get(&st, "/queue/pill", "en");
         assert!(!pill.contains("Profile"), "{pill}");
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(!html.contains("Profile build") && !html.contains("Profile \u{b7} web"), "{html}");
         drop(guide);
     }
@@ -958,7 +979,7 @@ mod tests {
         let _job = profile_job(d.path(), "web", 3);
         let pill: serde_json::Value = serde_json::from_str(&get(&st, "/queue/pill", "fr")).unwrap();
         assert_eq!(pill["label"], "Profil \u{b7} web \u{2014} Interrogation de l'IA (3/5)");
-        let html = work_list(&st, "fr");
+        let html = running(&st, "fr");
         assert!(!html.contains("Asking the AI") && !html.contains("Profile build"), "{html}");
         assert!(html.contains("Interrogation de l&#x27;IA \u{b7} étape 3 sur 5"), "escaped in the page: {html}");
     }
@@ -971,7 +992,7 @@ mod tests {
         let _b = profile_job(d.path(), "api", 1);
         let pill: serde_json::Value = serde_json::from_str(&get(&st, "/queue/pill", "en")).unwrap();
         assert!(pill["title"].as_str().unwrap().ends_with(" \u{b7} +1 more"), "{pill}");
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert_eq!(html.matches("Profile build").count(), 2, "{html}");
     }
 
@@ -988,14 +1009,14 @@ mod tests {
                 "alias": "web", "step": 2, "steps": 5, "step_code": "issues", "pid": std::process::id()})
             .to_string(),
         );
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("Reading issues \u{b7} step 2 of 5"), "{html}");
         assert!(!html.contains("README") && !html.contains("img src"), "{html}");
         assert!(!html.contains("Agent is"), "a profile job is not one of the issue loop's agents: {html}");
-        let gone = work_list(&st, "en");
+        let gone = running(&st, "en");
         assert!(gone.contains("Profile build"));
         std::fs::remove_file(d.path().join("outputs/agent-activity/profile.web.json")).unwrap();
-        assert!(!work_list(&st, "en").contains("Profile build"));
+        assert!(!running(&st, "en").contains("Profile build"));
     }
 
     #[test]
@@ -1015,8 +1036,8 @@ mod tests {
         );
         let pill: serde_json::Value = serde_json::from_str(&get(&st, "/queue/pill", "en")).unwrap();
         assert_eq!(pill["hidden"], true, "{pill}");
-        let html = work_list(&st, "en");
-        assert!(html.contains("Nothing in progress") && !html.contains("Profile"), "{html}");
+        let html = running(&st, "en");
+        assert_eq!(html, "");
         let term: serde_json::Value = serde_json::from_str(&get(&st, "/terminal/lines", "en")).unwrap();
         assert_eq!(term["running"], serde_json::json!([]), "{term}");
     }
@@ -1040,7 +1061,7 @@ mod tests {
             pill["label"], "Profile \u{b7} web \u{2014} Asking the AI (3/5) \u{b7} +1 more",
             "the project's own step beats the sync's count"
         );
-        let html = work_list(&st, "en");
+        let html = running(&st, "en");
         assert!(html.contains("<span class='pill pill-outline'>Profile sync</span>"), "{html}");
         assert!(!html.contains("Weekly sync"), "a Sync now run is not the weekly one: {html}");
     }

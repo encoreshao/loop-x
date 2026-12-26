@@ -94,21 +94,6 @@
 
   root.addEventListener('click', function(ev) {
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.button) return;
-    var act = ev.target.closest('[data-queue-action]');
-    if (act) {
-      act.disabled = true;
-      var token = document.querySelector("input[name='csrf_token']");
-      var body = new URLSearchParams({ id: act.dataset.id, csrf_token: token ? token.value : '' });
-      fetch('/queue/' + act.dataset.queueAction, { method: 'POST', body: body, credentials: 'same-origin' })
-        .then(function(r) { return r.ok ? r.json() : { ok: false }; })
-        .catch(function() { return { ok: false }; })
-        .then(function(r) {
-          if (window.loopxToast) window.loopxToast(r.ok ? act.dataset.toastOk : act.dataset.toastFail, !!r.ok);
-          act.disabled = false;
-          load(false).catch(function() {});
-        });
-      return;
-    }
     var row = ev.target.closest('[data-work-task]');
     if (row) { ev.preventDefault(); go(row.href, true); return; }
     if (ev.target.closest('[data-work-close]')) { ev.preventDefault(); close(); }

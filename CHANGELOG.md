@@ -13,7 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
-- Tasks page: every issue, orchestration and Fix now job in one list, grouped by project, with the step it is on and what needs you first. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. While you are in Tasks, the sidebar lists each project's tasks with the step they are on.
+- Tasks page: every issue, orchestration and Fix now job in one list, with its project and the step it is on. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. While you are in Tasks, the sidebar lists each project's tasks with the step they are on.
 - Projects in the sidebar: every project in one list, quiet and untracked ones included. Open one for what needs you, its tasks, its memory and its settings. Old links to Memory and to project settings lead there.
 - Refresh memory, on each project: updates only the parts whose sources changed, and an approved profile stays approved. The full rebuild is now "Rebuild profile" on the project's Memory tab.
 - Update page: the installed version and build, the latest release, how LoopX was installed, when it last checked, and what is new in each version. In the Mac app, "Install update" opens the updater; a browser gets the download link.
@@ -26,7 +26,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - Chat history opens inside the main view instead of covering the whole window.
 - Dashboard is now called Home, the Tasks tab on Issues is now Assigned, and Connectors is under Settings.
 - The progress pill in the top bar shows only when something is running, waiting or has failed.
-- The Agents page is now part of Tasks: running and waiting automations are listed there, and `/queue` leads to it.
+- The Agents page is gone. Tasks lists only issues, orchestrations and Fix now jobs, in one In progress list; running and waiting automations are under "Running now" on Automations, with Stop, Move to front and Remove. `/queue` leads to Tasks.
+- The progress pill in the top bar opens the issue or Fix now job it describes, or Automations when an automation is running.
 - Turning a project's Tracked switch off keeps its settings, so turning it on again restores them. Before, they were erased.
 - Deleting a project removes it from LoopX completely, whatever its source. The repository, the folder and its saved memory stay.
 - Memory asks the AI once, not at every sync, about a section it already found up to date.
@@ -40,7 +41,6 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Fixed
 
 - The Update page checks the latest release on GitHub, when you click "Check now" and when you open it after 6 hours. Before, an installed LoopX was never checked and the page always said it was up to date.
-
 ## [0.26.0] - 2026-12-25
 
 ### Added

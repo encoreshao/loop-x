@@ -1815,7 +1815,8 @@
   function refresh() {
     if (document.hidden) return;
     fetch('/queue/pill').then(function(r) { return r.json(); }).then(function(d) {
-      pill.className = 'topbar-agents ' + d.class + (location.pathname === '/tasks' ? ' is-active' : '');
+      pill.className = 'topbar-agents ' + d.class + (location.pathname === d.href.split(/[?#]/)[0] ? ' is-active' : '');
+      pill.setAttribute('href', d.href);
       pill.innerHTML = d.icon + '<span></span>';
       pill.lastChild.textContent = d.label;
       pill.title = d.title || d.label;

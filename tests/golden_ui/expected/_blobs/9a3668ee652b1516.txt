@@ -1,0 +1,48 @@
+
+(function() {
+  var section = document.getElementById('running');
+  var rows = document.getElementById('queue-rows');
+  if (!section || !rows) return;
+  var last = null;
+  var turn = 0;
+
+  // Rows move as runs start and end: the same button or link keeps the keyboard.
+  function same(was) {
+    return Array.prototype.find.call(rows.querySelectorAll('a,button'), function(el) {
+      return was.dataset.id ? el.dataset.id === was.dataset.id && el.dataset.queueAction === was.dataset.queueAction
+        : el.getAttribute('href') === was.getAttribute('href') && !el.dataset.id;
+    });
+  }
+  function load() {
+    var mine = ++turn;
+    return fetch('/queue/running', { credentials: 'same-origin' })
+      .then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function(v) {
+        if (mine !== turn || v.rows === last) return;
+        last = v.rows;
+        var was = rows.contains(document.activeElement) ? document.activeElement : null;
+        rows.innerHTML = v.rows;
+        section.hidden = !v.rows;
+        var el = was && same(was);
+        if (el) el.focus({ preventScroll: true });
+      })
+      .catch(function() {});
+  }
+  rows.addEventListener('click', function(ev) {
+    var act = ev.target.closest('[data-queue-action]');
+    if (!act) return;
+    act.disabled = true;
+    var token = section.querySelector("input[name='csrf_token']");
+    var body = new URLSearchParams({ id: act.dataset.id, csrf_token: token ? token.value : '' });
+    fetch('/queue/' + act.dataset.queueAction, { method: 'POST', body: body, credentials: 'same-origin' })
+      .then(function(r) { return r.ok ? r.json() : { ok: false }; })
+      .catch(function() { return { ok: false }; })
+      .then(function(r) {
+        if (window.loopxToast) window.loopxToast(r.ok ? act.dataset.toastOk : act.dataset.toastFail, !!r.ok);
+        act.disabled = false;
+        load();
+      });
+  });
+  document.addEventListener('visibilitychange', function() { if (!document.hidden) load(); });
+  setInterval(function() { if (!document.hidden) load(); }, 3000);
+})();

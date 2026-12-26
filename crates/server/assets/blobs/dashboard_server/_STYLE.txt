@@ -3444,13 +3444,8 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
   @keyframes loading-dots-fade { 0%, 80%, 100% { opacity: 0; } 40% { opacity: 1; } }
 }
 
-/* An automation's row on Tasks (pages/queue.rs): one bordered row per run, its buttons below the detail line. */
-.queue-row { border: 1px solid var(--md-outline-variant); border-radius: 12px; padding: 0.75rem 1rem; }
-.queue-row + .queue-row { margin-top: 0.6rem; }
 .queue-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-left: auto; }
 #queue-pill { text-decoration: none; }
-.queue-root { display: flex; flex-direction: column; gap: 1.25rem; }
-.queue-root > .card { margin: 0; }
 .pill-outline { background: transparent; color: var(--md-primary); }
 .topbar #queue-pill { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: 100%; }
 /* Centred, so a long progress label is cut short rather than running under the

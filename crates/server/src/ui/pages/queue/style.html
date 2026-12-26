@@ -1,0 +1,13 @@
+<style>
+.queue-now[hidden]{display:none}
+.queue-item{padding:.75rem 0}
+.queue-item+.queue-item{border-top:1px solid var(--md-outline-variant)}
+.queue-item:last-child{padding-bottom:0}
+.queue-item-head{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .75rem;font-size:.92rem}
+.queue-item-head strong{font-weight:500}
+.queue-item-head strong a{color:inherit}
+.queue-item-head .queue-actions{display:flex;gap:.5rem;margin-left:auto}
+.queue-item-sub{margin:.25rem 0 0;font-size:.82rem;color:var(--md-on-surface-variant);overflow-wrap:anywhere}
+.queue-progress{height:4px;margin-top:.6rem;border-radius:999px;background:var(--md-surface-container-highest);overflow:hidden}
+.queue-progress>span{display:block;height:100%;border-radius:inherit;background:var(--md-primary);transition:width .3s cubic-bezier(.32,.72,0,1)}
+</style>
