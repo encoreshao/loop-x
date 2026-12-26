@@ -227,6 +227,9 @@ pub fn generic_loop_page(
 }
 
 fn nav_icon_glyph(name: &str) -> Option<String> {
+    if loopx_core::custom_loops::is_custom(name) {
+        return Some("auto_awesome".into());
+    }
     consts::value("dashboard_server", "_LOOP_NAV_ICONS")?
         .get(name)?
         .as_str()

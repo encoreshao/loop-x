@@ -41,6 +41,7 @@ const VISIBLE: &[&str] = &[
 const HIDDEN: &[&str] = &[
     "queue-worker",
     "chat-tool",
+    "automation-tool",
     "app",
     "_entry",
     "scheduler",
@@ -1877,5 +1878,46 @@ fn dead_hidden_spellings_are_gone_and_loop_ledger_backfill_still_works() {
         ],
         &["event", "backfill", "--results-dir", r, "--events-dir", e],
         "event backfill",
+    );
+}
+
+#[test]
+fn automation_tool_does_nothing_but_call_an_allowed_tool() {
+    let d = sandbox();
+    std::fs::create_dir_all(d.path().join("loopx")).unwrap();
+    std::fs::write(
+        d.path().join("loopx/loops.json"),
+        r#"[{"name": "custom-a", "entry_point": "custom:custom-a", "enabled": false,
+             "custom": {"instructions": "x", "tools": ["mail.search"], "budget_usd": 1.0}}]"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut all = vec!["automation-tool"];
+        all.extend(args);
+        lx(d.path(), &all)
+    };
+    // Everything chat can do besides `call`.
+    for action in [
+        "status",
+        "daemon-enable",
+        "daemon-list",
+        "run-now",
+        "run-issue",
+        "project-save",
+        "topic-save",
+        "loop-enable",
+        "history-delete",
+        "memory",
+        "connector-list",
+    ] {
+        let o = run(&["custom-a", action, "x"]);
+        assert_eq!(o.status.code(), Some(1), "{action}");
+        assert!(err(&o).contains("Usage:"), "{action}: {}", err(&o));
+    }
+    assert!(err(&run(&["rss-watch-loop", "call", "mail.search", "{}"]))
+        .contains("no custom automation"));
+    // Outside a run it does nothing even for an allowed tool.
+    assert!(
+        out(&run(&["custom-a", "call", "mail.search", "{}"])).contains("inside an automation run")
     );
 }

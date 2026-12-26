@@ -19,6 +19,7 @@ use crate::ui::state::UiState;
 use chrono::{DateTime, Datelike, Duration, FixedOffset, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use loopx_core::connectors::{self as connectors, Account, Field};
 use loopx_core::connectors_config as cc;
+use loopx_core::custom_loops::is_custom_entry;
 use loopx_core::loops_config::{self, py_truthy};
 use loopx_core::pydumps::py_str;
 use serde_json::{json, Map, Value};
@@ -284,7 +285,7 @@ pub fn page_of(name: &str, loop_: &Value) -> Hub {
 }
 
 fn generic_page(name: &str, loop_: &Value) -> Hub {
-    hub::generic_loop_page(name, Some(loop_), !loop_settings_fields(Some(loop_)).is_empty())
+    hub::generic_loop_page(name, Some(loop_), is_custom_entry(loop_) || !loop_settings_fields(Some(loop_)).is_empty())
 }
 
 fn output_dir(state: &UiState, name: &str) -> PathBuf {
@@ -366,6 +367,12 @@ fn status_card(ctx: &UiCtx, name: &str, status: &Value, last: Option<&Map<String
     } else {
         run_now_action_html(ctx, &format!("/loops/{safe_name}/run-now"), &ctx.csrf_input(), None)
     };
+    // A trial run starts turned off, so its page is where it gets turned on.
+    let switch = get_loop(ctx.state, name)
+        .filter(is_custom_entry)
+        .map(|l| toggle_html(ctx, &l, &ctx.csrf_input(), &loop_location(name), true))
+        .unwrap_or_default();
+    let run_now = if switch.is_empty() { run_now } else { format!("<div class='auto-actions'>{switch}{run_now}</div>") };
     let head = format!(
         "<div class='status-head'><div class='section-header'><h2>{}</h2>{}</div>{run_now}</div>",
         h(&ctx.t("Status")),
@@ -587,6 +594,15 @@ fn meetings_today_card(ctx: &UiCtx, name: &str) -> String {
     format!("<section class='card'>{head}{note}<ul class='meeting-list'>{rows}</ul></section>")
 }
 
+/// The newest saved report in full, and the run it is from (a custom automation's results are Markdown).
+fn latest_report_card(ctx: &UiCtx, name: &str) -> (String, String) {
+    loopx_core::content_archive::load(&output_dir(ctx.state, name).join("content.json"))
+        .iter()
+        .find(|r| r.pointer("/data/markdown").is_some())
+        .map(|r| (content_record_html(ctx, r, None, &Default::default()), field_str(r, "run_id")))
+        .unwrap_or_default()
+}
+
 fn live_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> String {
     let status = read_status(ctx.state, name);
     let last = read_json_obj(&output_dir(ctx.state, name).join("last-run.json"));
@@ -596,6 +612,16 @@ fn live_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> String {
         out.push_str(&meetings_today_card(ctx, name));
     } else if name == super::mr_review::LOOP {
         out.push_str(&super::mr_review::latest_results_card(ctx, last.as_ref()));
+    } else if loopx_core::custom_loops::is_custom(name) {
+        // The report says it all; the outcome row is only news when there is no
+        // report from that run.
+        let (report, from) = latest_report_card(ctx, name);
+        let last_id = last.as_ref().and_then(|l| l.get("run_id")?.as_str()).unwrap_or("");
+        let current = !report.is_empty() && from == last_id;
+        if !current {
+            out.push_str(&latest_results_card(ctx, last.as_ref()));
+        }
+        out.push_str(&report);
     } else {
         out.push_str(&latest_results_card(ctx, last.as_ref()));
     }
@@ -647,6 +673,7 @@ fn content_record_html(
         _ => &empty,
     };
     let brief = data.get("brief").filter(|b| b.is_object());
+    let markdown = data.get("markdown").and_then(Value::as_str);
     let label = if truthy_key(record, "label") { field_str(record, "label") } else { gs(record, "item_key", "") };
     let mut title = h(&label);
     let url = if truthy_key(record, "url") { field_str(record, "url") } else { String::new() };
@@ -721,6 +748,8 @@ fn content_record_html(
             })
             .collect();
         parts.push(content_list(&ctx.t("Highlights"), &hl));
+    } else if let Some(text) = markdown {
+        parts.push(format!("<div class='markdown'>{}</div>", render_markdown(text, &GitlabPrefixes::new())));
     } else if truthy_key(record, "summary") {
         parts.push(text_p(field_str(record, "summary")));
     }
@@ -1211,14 +1240,28 @@ fn loop_page(ctx: &UiCtx) -> UiResponse {
         "people" => people_body(ctx, name, f, ok),
         "mrs" => super::mr_review::mrs_body(ctx, f, ok),
         "release" => super::release_mr::view_body(ctx, f, ok),
+        "settings" if is_custom_entry(&loop_) => {
+            format!("{}{}", flash_html(f, ok), super::custom_loop::settings_view(ctx, name, &loop_))
+        }
         "settings" => settings_body(ctx, name, f, ok),
         _ => live_body(ctx, name, f, ok),
     };
+    body.insert_str(0, &super::custom_loop::off_note(ctx, &loop_));
     if name == MEETING_LOOP && matches!(current.as_str(), "live" | "content") {
         body.push_str(&meeting_notes_sheet(ctx, &current));
     }
     let badge = status_badge_markup(ctx.lang, &read_status(ctx.state, name));
     UiResponse::html(render_loop_page(ctx, &page, name, view, &body, Some(&badge)))
+}
+
+/// The Settings view of the custom automation `name` with `body` in it.
+pub(crate) fn custom_page(ctx: &UiCtx, name: &str, body: &str) -> UiResponse {
+    let Some(loop_) = get_loop(ctx.state, name) else {
+        return UiResponse::not_found(ctx.lang);
+    };
+    let badge = status_badge_markup(ctx.lang, &read_status(ctx.state, name));
+    let page = generic_page(name, &loop_);
+    UiResponse::html(render_loop_page(ctx, &page, name, Some("settings"), body, Some(&badge)))
 }
 
 fn history_file(ctx: &UiCtx) -> UiResponse {
@@ -1277,74 +1320,11 @@ pub(crate) fn schedule_summary(ctx: &UiCtx, loop_: &Value) -> String {
                 ctx.t("Runs when Pipeline Doctor diagnoses a failure on an automation merge request")
             }
             Some(_) => ctx.t("Runs when a matching event happens"),
+            None if is_custom_entry(loop_) => ctx.t("Only when you run it"),
             None => ctx.t("No schedule"),
         };
     };
-    let frequency = match schedule.get("frequency").and_then(Value::as_str) {
-        Some(f @ ("daily" | "weekly" | "monthly" | "hourly")) => f,
-        _ => {
-            if schedule.get("weekdays").and_then(Value::as_str) == Some("all") {
-                "daily"
-            } else {
-                "weekly"
-            }
-        }
-    };
-    let time_value = match (
-        to_int(Some(schedule.get("hour").unwrap_or(&json!(9)))),
-        to_int(Some(schedule.get("minute").unwrap_or(&json!(0)))),
-    ) {
-        (Some(hh), Some(mm)) => format!("{hh:02}:{mm:02}"),
-        _ => "09:00".to_string(),
-    };
-    let truthy = |k: &str| schedule.get(k).is_some_and(py_truthy);
-    if frequency == "hourly" {
-        if truthy("interval_minutes") {
-            return ctx.tf("Every {minutes} minutes", &[("minutes", &py_str(&schedule["interval_minutes"]))]);
-        }
-        let hours = if truthy("interval_hours") { py_str(&schedule["interval_hours"]) } else { "4".to_string() };
-        if hours == "1" {
-            return ctx.t("Every hour");
-        }
-        return ctx.tf("Every {hours} hours", &[("hours", &hours)]);
-    }
-    if frequency == "monthly" {
-        let day = if truthy("day") { py_str(&schedule["day"]) } else { "1".to_string() };
-        return ctx.tf("Monthly on day {day} at {time}", &[("day", &day), ("time", &time_value)]);
-    }
-    let daily = || ctx.tf("Daily at {time}", &[("time", &time_value)]);
-    let Some(Value::Array(weekdays)) = schedule.get("weekdays") else {
-        return daily();
-    };
-    if frequency == "daily" {
-        return daily();
-    }
-    let mut days: Vec<i64> = Vec::new();
-    for d in weekdays {
-        match to_int(Some(d)) {
-            Some(n) => days.push(n),
-            None => return daily(),
-        }
-    }
-    days.sort_unstable();
-    days.dedup();
-    if days == [1, 2, 3, 4, 5, 6, 7] {
-        return daily();
-    }
-    if days == [1, 2, 3, 4, 5] {
-        return ctx.tf("Weekdays at {time}", &[("time", &time_value)]);
-    }
-    if days.is_empty() {
-        return ctx.t("No days selected");
-    }
-    let names = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    let labels = days
-        .iter()
-        .filter(|d| (1..=7).contains(*d))
-        .map(|d| ctx.t(names[*d as usize]))
-        .collect::<Vec<_>>()
-        .join(", ");
-    ctx.tf("{days} at {time}", &[("days", &labels), ("time", &time_value)])
+    loopx_core::custom_loops::describe::schedule_text(schedule, &|text, vars| ctx.tf(text, vars))
 }
 
 fn return_to_input(return_to: &str) -> String {
@@ -1575,11 +1555,20 @@ fn requirement_chips(ctx: &UiCtx, missing: &[String]) -> String {
 }
 
 fn is_visible(state: &UiState, loop_: &Value) -> bool {
-    if loop_.get("enabled").is_none_or(py_truthy) {
+    if is_custom_entry(loop_) || loop_.get("enabled").is_none_or(py_truthy) {
         return true;
     }
     let name = loop_.get("name").map_or_else(|| "?".to_string(), py_str);
     state.status_path_for_loop(&name).exists()
+}
+
+fn toggle_html(ctx: &UiCtx, loop_: &Value, csrf: &str, return_to: &str, met: bool) -> String {
+    let enabled = loop_.get("enabled").is_none_or(py_truthy);
+    format!(
+        "<div class='loop-toggle'>{}<span class='loop-toggle-text'>{}</span></div>",
+        loop_action_html(loop_, csrf, return_to, met),
+        h(&if enabled { ctx.t("On") } else { ctx.t("Off") })
+    )
 }
 
 struct Parts {
@@ -1613,23 +1602,28 @@ fn catalog_parts(ctx: &UiCtx, loop_: &Value, csrf: &str, notify_accounts: &[Acco
     let missing = requirements_missing(loop_, accounts);
     let met = missing.is_empty();
     let href = format!("/loops/{}", pyfmt::quote(&name, "/"));
-    let settings = format!(
+    let own = is_custom_entry(loop_);
+    let settings = if own {
+        format!(
+            "<div class='loop-settings'>{}<a class='auto-link' href='{}?view=settings'>{}</a></div>",
+            super::custom_loop::off_text(ctx, loop_)
+                .map_or_else(String::new, |t| format!("<p class='auto-hint'>{}</p>", h(&t))),
+            h(&href),
+            h(&ctx.t("Edit"))
+        )
+    } else { format!(
         "<details class='loop-settings'><summary><svg class='icon' aria-hidden='true'><use href='#i-tune'/></svg>{}</summary>\
 <div class='loop-settings-body'>{}{}</div></details>",
         h(&ctx.t("Edit schedule")),
         schedule_form_html(ctx, loop_, csrf, "/loops"),
         notify_form_html(ctx, loop_, csrf, notify_accounts)
-    );
-    let enabled = loop_.get("enabled").is_none_or(py_truthy);
-    let toggle = format!(
-        "<div class='loop-toggle'>{}<span class='loop-toggle-text'>{}</span></div>",
-        loop_action_html(loop_, csrf, "/loops", met),
-        h(&if enabled { ctx.t("On") } else { ctx.t("Off") })
-    );
+    ) };
+    let toggle = toggle_html(ctx, loop_, csrf, "/loops", met);
+    let kind = if own { format!("<span class='auto-kind'>{}</span>", h(&ctx.t("Custom"))) } else { String::new() };
     Parts {
         safe_name: h(&name),
         icon: page.icon.clone(),
-        title: format!("<a class='loop-title' href='{}'><span class='loop-label'>{label}</span></a>", h(&href)),
+        title: format!("<a class='loop-title' href='{}'><span class='loop-label'>{label}</span></a>{kind}", h(&href)),
         description_html: if description.is_empty() {
             String::new()
         } else {
@@ -1751,8 +1745,9 @@ fn catalog_body(ctx: &UiCtx, flash: Option<&str>, ok: bool) -> String {
         .collect();
     let tiles: String = available.iter().map(|l| catalog_tile(ctx, l, &csrf, &notify, &accounts)).collect();
     let head = format!(
-        "<div class='page-title'><h1>{}</h1></div>{}",
+        "<div class='page-title auto-page-title'><h1>{}</h1>{}</div>{}",
         h(&ctx.t("Automations")),
+        super::custom_loop::new_button(ctx),
         flash_html(flash, ok)
     );
     let list = format!(
@@ -1776,16 +1771,21 @@ fn catalog_body(ctx: &UiCtx, flash: Option<&str>, ok: bool) -> String {
 }
 
 fn catalog_page(ctx: &UiCtx) -> UiResponse {
+    UiResponse::html(catalog_with(ctx, &super::custom_loop::requested_sheet(ctx)))
+}
+
+/// The Automations page with `sheet` over it.
+pub(crate) fn catalog_with(ctx: &UiCtx, sheet: &str) -> String {
     let (flash, ok) = ctx.flash();
-    let body = catalog_body(ctx, flash.as_deref(), ok);
-    UiResponse::html(render_shell(
+    let body = format!("{}{sheet}", catalog_body(ctx, flash.as_deref(), ok));
+    render_shell(
         ctx,
         "Automations · LoopX Engineering",
         "loops",
         &default_badge(ctx),
         &body,
         ShellOpts::default(),
-    ))
+    )
 }
 
 // ---- POSTs ---------------------------------------------------------------------------------------------

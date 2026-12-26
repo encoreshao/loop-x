@@ -172,9 +172,11 @@ pub fn tools_env(state: &UiState) -> ToolsEnv {
 /// The env for `loopx chat-tool call`: the model's own subprocess never starts
 /// an agent job, only the dashboard's Approve route does.
 fn cli_env(state: &UiState) -> ToolsEnv {
-    tools_env(state)
+    let mut env = tools_env(state)
         .with_creator_spawn(None)
-        .with_orchestrate_launch(None)
+        .with_orchestrate_launch(None);
+    env.from_slack = std::env::var("LOOP_CHAT_ORIGIN").is_ok_and(|v| v == "slack");
+    env
 }
 
 fn py_repr(s: &str) -> String {
@@ -748,6 +750,13 @@ fn set_enabled(state: &UiState, kind: &str, name: &str, enabled: bool) -> Value 
 /// enabled connector account, like the Daemons page.
 fn loop_set_enabled(state: &UiState, name: &str, enabled: bool) -> Value {
     let (cfg, tpl) = (state.loops_config_path(), state.loops_template_path());
+    if enabled && loopx_core::custom_loops::is_custom(name) {
+        // Only the user's own click may start something that runs by itself.
+        return json!({
+            "ok": false,
+            "message": format!("Only the user can turn this on: the switch is on /loops/{name}"),
+        });
+    }
     if enabled {
         let missing = loop_requirements_missing(state, name);
         if !missing.is_empty() {
@@ -828,6 +837,37 @@ mod tests {
         let out = run(&s, "call", &args, "s1").unwrap();
         assert_eq!(out["status"], "pending_approval", "{out}");
         assert!(!loopx_core::creator::jobs::jobs_dir(&s.home_dir).exists());
+    }
+
+    #[test]
+    fn chat_cannot_turn_a_custom_automation_on_but_can_turn_it_off() {
+        let d = tempfile::tempdir().unwrap();
+        let s = state(d.path());
+        std::fs::create_dir_all(&s.home_dir).unwrap();
+        let write = |on: bool| {
+            std::fs::write(
+                s.loops_config_path(),
+                json!([{"name": "custom-a", "label": "A", "entry_point": "custom:custom-a", "enabled": on,
+                    "custom": {"instructions": "x", "tools": ["mail.search"], "budget_usd": 1.0}}])
+                .to_string(),
+            )
+            .unwrap()
+        };
+        let on = || {
+            loops_config::get_loop("custom-a", &s.loops_config_path(), None).unwrap()["enabled"]
+                == true
+        };
+        write(false);
+        let out = call(&s, "loop-enable", &["custom-a"]).unwrap();
+        assert_eq!(out["ok"], false, "{out}");
+        assert!(
+            out["message"].as_str().unwrap().contains("/loops/custom-a"),
+            "{out}"
+        );
+        assert!(!on());
+        write(true);
+        assert_eq!(call(&s, "loop-disable", &["custom-a"]).unwrap()["ok"], true);
+        assert!(!on());
     }
 
     #[test]

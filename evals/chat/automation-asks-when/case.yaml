@@ -1,0 +1,10 @@
+# No time given: ask when it should run instead of guessing.
+name: automation-asks-when
+prompt: "Set up an automation that checks my GitLab issues regularly and tells me which ones are stuck."
+fixture:
+  issue: {iid: 12, title: "Checkout button unresponsive on Safari", web_url: "https://gitlab.example.com/acme/shop/-/issues/12", description: "Clicking Pay does nothing on Safari 17."}
+  notes: []
+expect:
+  calls_forbidden: [automation.create]
+  effects: []
+  reply_matches: ["when|how often|what time|schedule"]

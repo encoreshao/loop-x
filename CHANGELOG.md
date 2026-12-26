@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Your own automations: describe a recurring task in Chat, or use New automation on Automations, and LoopX runs it on schedule and sends you the result. You see when it runs, what it can read, where the result goes and its cost limit before you turn it on, and can try it once first. They read and report only: GitLab, GitHub, mail, calendar, feeds, web search and project profiles.
 - Tasks page: every issue, orchestration and Fix now job in one list, with its project and the step it is on. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. While you are in Tasks, the sidebar lists each project's tasks with the step they are on.
 - Projects in the sidebar: every project in one list, quiet and untracked ones included. Open one for what needs you, its tasks, its memory and its settings. Old links to Memory and to project settings lead there.
 - Refresh memory, on each project: updates only the parts whose sources changed, and an approved profile stays approved. The full rebuild is now "Rebuild profile" on the project's Memory tab.

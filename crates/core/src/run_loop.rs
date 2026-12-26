@@ -163,13 +163,40 @@ fn call_site(entry_point: &str) -> CallSite {
     match entry_point {
         "bin.topic_monitor_runner" | "topic-loop" => CallSite::TopicMonitor,
         "bin.inbox_triage_runner" | "inbox-triage-loop" => CallSite::InboxTriage,
-        other if crate::loop_plugins::module_for_entry(other).is_some() => CallSite::Plugin,
+        other
+            if other.starts_with(crate::custom_loops::ENTRY_PREFIX)
+                || crate::loop_plugins::module_for_entry(other).is_some() =>
+        {
+            CallSite::Plugin
+        }
         _ => CallSite::GitlabLoop,
     }
 }
 
 fn fresh_run_id() -> String {
     format!("run_{}", Utc::now().format("%Y%m%d_%H%M%S"))
+}
+
+/// The CLI a run really uses: a custom automation only runs on one that can be
+/// held to its tool command.
+fn cli_for(custom: bool, cli: &str) -> String {
+    if custom {
+        crate::loop_plugins::custom::custom_cli(cli).to_string()
+    } else {
+        cli.to_string()
+    }
+}
+
+/// Whether the run already reported its own end to the loop's targets.
+fn already_told(root: &Path, loop_name: &str, run_id: &str) -> bool {
+    let path = root
+        .join("outputs/loops")
+        .join(loop_name)
+        .join("last-run.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .is_some_and(|v| v["run_id"] == run_id && v.get("notified").is_some())
 }
 
 /// The one Slack message for a loop run that failed outright.
@@ -219,11 +246,14 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     // A loop on its own account has its own limits: the shared pause and usage
     // check are about the account runs start on.
     let own_account = entry.ai_config_dir.is_some();
-    let selected = ai_cli_config::selected_cli();
+    let custom = entry
+        .entry_point
+        .starts_with(crate::custom_loops::ENTRY_PREFIX);
+    let selected = cli_for(custom, &ai_cli_config::selected_cli());
     let mut fallback: Option<String> = None;
     if scheduled && !own_account {
-        if let Some(why) = quota_pause(opts) {
-            match usable_fallback(opts, &selected) {
+        if let Some(why) = quota_pause(opts, &selected) {
+            match usable_fallback(opts, &selected).filter(|f| cli_for(custom, f) == *f) {
                 Some(cli) => {
                     append_unified_log(
                         &format!(
@@ -293,6 +323,14 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     // Where this run's output starts in the day's (shared) log.
     let log_start = std::cell::Cell::new(std::fs::metadata(&log_path).map_or(0, |m| m.len()));
     let events_dir = None::<&Path>;
+    let alert = |report: &slack_report::Report| {
+        if !custom {
+            slack_report::send(report, None);
+        } else if !already_told(&opts.root, loop_name, &run_id) {
+            // Only where the user chose, and only when the run could not say so itself.
+            crate::connectors_config::notify_loop_report(loop_name, report);
+        }
+    };
     let fail = |exit: i32| {
         let failures = repeated_failures(&previous, exit) + 1;
         let output = run_output(&log_path, log_start.get());
@@ -307,14 +345,11 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
                 ),
                 &unified,
             );
-            slack_report::send(
-                &failed_report(
-                    loop_name,
-                    "Paused: AI CLI usage limit",
-                    &format!("Scheduled runs resume after {until}. \"Run now\" still works."),
-                ),
-                None,
-            );
+            alert(&failed_report(
+                loop_name,
+                "Paused: AI CLI usage limit",
+                &format!("Scheduled runs resume after {until}. \"Run now\" still works."),
+            ));
             if scheduled {
                 loop_scheduler::forget_attempt(loop_name, &loop_scheduler::default_state_path());
             }
@@ -350,7 +385,7 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
                 ),
                 &unified,
             );
-            slack_report::send(&failed_report(loop_name, &headline, &detail), None);
+            alert(&failed_report(loop_name, &headline, &detail));
         }
         let _ = status::write_status(
             &status_path,
@@ -507,7 +542,9 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
             .flatten();
         let Some(next) = next else {
             let to = match (&fallback, limited) {
-                (None, true) => usable_fallback(opts, &ran_on.borrow()),
+                (None, true) => {
+                    usable_fallback(opts, &ran_on.borrow()).filter(|f| cli_for(custom, f) == *f)
+                }
                 _ => None,
             };
             let Some(to) = to else {
@@ -682,16 +719,15 @@ fn local_hm(t: chrono::DateTime<Utc>) -> String {
 /// Why a scheduled run should not start: an active pause for the selected CLI,
 /// or (Claude, opted in) a usage window above the threshold, which starts one.
 /// An unreadable usage check never holds a run back.
-fn quota_pause(opts: &RunLoopOpts) -> Option<String> {
-    let cli = ai_cli_config::selected_cli();
+fn quota_pause(opts: &RunLoopOpts, cli: &str) -> Option<String> {
     let path = quota::pause_path();
     let now = Utc::now();
-    if let Some(p) = quota::active_pause(&path, &cli, now) {
+    if let Some(p) = quota::active_pause(&path, cli, now) {
         return Some(format!("{}, until {}", p.reason, local_hm(p.until)));
     }
     let config = ai_cli_config::load_config(&ai_cli_config::default_config_path());
     let threshold = quota::pause_threshold(&config)?;
-    let usage = match cli.as_str() {
+    let usage = match cli {
         "claude" => {
             let start = account_switch::primary(&config);
             match start.config_dir {
@@ -710,7 +746,7 @@ fn quota_pause(opts: &RunLoopOpts) -> Option<String> {
         }
     };
     let pause = quota::pause_for(
-        &cli,
+        cli,
         quota::over_threshold(&windows, threshold)?,
         threshold,
         now,
@@ -928,7 +964,9 @@ pub fn run_entry(entry_point: &str, argv: &[String]) -> i32 {
             crate::inbox_runner::main(&crate::inbox_runner::InboxCtx::new(root), argv, None)
         }
         "bin.mr_autofix" | "mr-autofix-loop" => crate::mr_autofix::main(argv),
-        other => match crate::loop_plugins::run_entry(other, argv) {
+        other => match crate::loop_plugins::custom::run_entry(other, argv)
+            .or_else(|| crate::loop_plugins::run_entry(other, argv))
+        {
             Some(code) => code,
             None => {
                 eprintln!("loopx: entry point '{other}' has no runner in this binary");
@@ -1030,6 +1068,57 @@ mod tests {
             codex_usage: None,
             cli_installed: None,
         }
+    }
+
+    #[test]
+    fn a_custom_run_is_checked_on_the_cli_it_really_uses() {
+        assert_eq!(cli_for(true, "kimi"), "claude");
+        assert_eq!(cli_for(true, "codex"), "codex");
+        assert_eq!(cli_for(false, "kimi"), "kimi");
+        let d = tempfile::tempdir().unwrap();
+        setup_custom(d.path());
+        std::fs::write(d.path().join("ai_cli.json"), r#"{"cli": "kimi"}"#).unwrap();
+        let until = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+        std::fs::write(
+            d.path().join("quota_pause.json"),
+            json!({"cli": "claude", "until": until, "reason": "limit"}).to_string(),
+        )
+        .unwrap();
+        let o = opts(d.path(), fake_exe(d.path(), "exit 0"));
+        let code = with_env(d.path(), || {
+            std::env::set_var("LOOPX_RUN_REASON", "scheduled");
+            let code = run_loop_now(&o, "custom-a", &[]);
+            std::env::remove_var("LOOPX_RUN_REASON");
+            code
+        });
+        assert_eq!(code, QUOTA_PAUSED_EXIT);
+    }
+
+    fn setup_custom(dir: &Path) {
+        std::fs::write(
+            dir.join("loops.json"),
+            json!([{"name": "custom-a", "label": "A", "entry_point": "custom:custom-a",
+                "timeout_seconds": 30, "log_suffix": "-custom-a", "enabled": true,
+                "custom": {"instructions": "x", "tools": ["mail.search"], "budget_usd": 1.0}}])
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn a_failed_custom_run_is_told_once() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("outputs/loops/custom-a");
+        std::fs::create_dir_all(&dir).unwrap();
+        let last = dir.join("last-run.json");
+        assert!(!already_told(d.path(), "custom-a", "run_2"));
+        std::fs::write(&last, r#"{"run_id": "run_1", "notified": true}"#).unwrap();
+        assert!(
+            !already_told(d.path(), "custom-a", "run_2"),
+            "an older run's report"
+        );
+        std::fs::write(&last, r#"{"run_id": "run_2", "notified": false}"#).unwrap();
+        assert!(already_told(d.path(), "custom-a", "run_2"));
     }
 
     fn pause_file(dir: &Path) -> Value {
@@ -2028,7 +2117,7 @@ mod tests {
     fn codex_run_pauses_above_the_threshold() {
         let d = tempfile::tempdir().unwrap();
         let o = codex_opts(d.path(), codex_92);
-        let why = with_env(d.path(), || quota_pause(&o));
+        let why = with_env(d.path(), || quota_pause(&o, "codex"));
         assert!(why.is_some_and(|w| w.contains("weekly usage at 92%")));
         let pause = pause_file(d.path());
         assert_eq!(pause["cli"], "codex");
@@ -2048,7 +2137,7 @@ mod tests {
     fn codex_run_below_the_threshold_runs() {
         let d = tempfile::tempdir().unwrap();
         let o = codex_opts(d.path(), codex_50);
-        assert_eq!(with_env(d.path(), || quota_pause(&o)), None);
+        assert_eq!(with_env(d.path(), || quota_pause(&o, "codex")), None);
         assert!(!d.path().join("quota_pause.json").exists());
     }
 
@@ -2056,7 +2145,7 @@ mod tests {
     fn codex_probe_error_never_blocks() {
         let d = tempfile::tempdir().unwrap();
         let o = codex_opts(d.path(), codex_unreadable);
-        assert_eq!(with_env(d.path(), || quota_pause(&o)), None);
+        assert_eq!(with_env(d.path(), || quota_pause(&o, "codex")), None);
     }
 
     #[test]
@@ -2066,11 +2155,11 @@ mod tests {
         let seen = with_env(d.path(), || {
             let before = std::env::var_os("CODEX_HOME");
             std::env::set_var("CODEX_HOME", "/srv/codex-work");
-            quota_pause(&o);
+            quota_pause(&o, "codex");
             let with_var = CODEX_HOME_SEEN.lock().unwrap().take();
             std::fs::remove_file(d.path().join("quota_pause.json")).unwrap();
             std::env::remove_var("CODEX_HOME");
-            quota_pause(&o);
+            quota_pause(&o, "codex");
             let without = CODEX_HOME_SEEN.lock().unwrap().take();
             if let Some(v) = before {
                 std::env::set_var("CODEX_HOME", v);

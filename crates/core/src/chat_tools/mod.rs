@@ -9,6 +9,7 @@
 //! pending record that only the dashboard's approve route executes, through
 //! [`execute_tool`].
 
+pub mod automation;
 pub mod calendar;
 pub mod creator;
 pub mod documents;
@@ -107,6 +108,8 @@ pub type ToolResult = Result<Value, ToolError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArgKind {
+    /// A number, or a string holding one.
+    Num,
     Str,
     Int,
     /// Structured data: a JSON array or object, or a string holding one
@@ -170,6 +173,14 @@ impl Arg {
         Self {
             name,
             kind: ArgKind::Json,
+            required: false,
+            help: "",
+        }
+    }
+    pub const fn opt_num(name: &'static str) -> Self {
+        Self {
+            name,
+            kind: ArgKind::Num,
             required: false,
             help: "",
         }
@@ -322,6 +333,8 @@ pub struct Env {
     /// The chat session a call runs in ("" outside a chat). Handlers use it to
     /// check [`crate::file_grants`].
     pub session: String,
+    /// The chat is in Slack, which has no Approve card for `automation.*`.
+    pub from_slack: bool,
     /// The user's home (`~`): where the Creator skills keep their scout catalogs
     /// and finished videos.
     pub user_home: PathBuf,
@@ -352,6 +365,7 @@ impl Env {
             repo_root,
             home_dir,
             session: String::new(),
+            from_slack: false,
             creator_scout_dir: crate::creator::scout::scout_root(&user_home),
             creator_videos_dir: crate::creator::videos::videos_root(&user_home),
             user_home,
@@ -499,6 +513,7 @@ pub fn tools() -> &'static [Tool] {
     static TOOLS: OnceLock<Vec<Tool>> = OnceLock::new();
     TOOLS.get_or_init(|| {
         let mut all = Vec::new();
+        all.extend(automation::tools());
         all.extend(calendar::tools());
         all.extend(creator::tools());
         all.extend(documents::tools());
@@ -528,6 +543,7 @@ fn precheck(name: &str) -> Option<Check> {
     CHECKS
         .get_or_init(|| {
             let mut all = gdocs::checks();
+            all.extend(automation::checks());
             all.extend(creator::checks());
             all.extend(gitlab::checks());
             all.extend(gsheets::checks());
@@ -633,6 +649,12 @@ fn validate(tool: &Tool, raw: &str) -> Result<Map<String, Value>, String> {
             ArgKind::Str => {
                 if !value.is_string() {
                     return Err(format!("{} must be a string", arg.name));
+                }
+            }
+            ArgKind::Num => {
+                let text = value.as_str().map(|s| s.trim().parse::<f64>().is_ok());
+                if !text.unwrap_or(value.is_number()) {
+                    return Err(format!("{} must be a number", arg.name));
                 }
             }
             ArgKind::Json => {
@@ -861,6 +883,7 @@ pub(crate) fn run_in(
         .find_map(Value::as_str)
         .map(|s| s.chars().take(80).collect())
         .unwrap_or_default();
+    let summary = automation::summary(env, tool.name, &args).unwrap_or(summary);
     let args = Value::Object(args);
     match pending::create(env, tool.name, &args, session, &summary, None) {
         Ok(id) => json!({"status": "pending_approval", "tool": tool.name, "summary": summary,
@@ -1387,7 +1410,7 @@ mod tests {
         let mut sorted = names.clone();
         sorted.sort();
         assert_eq!(names, sorted);
-        assert_eq!(names.len(), 50);
+        assert_eq!(names.len(), 53);
         assert!(text.contains(
             "calendar.create_event (write): Create a Google Calendar event (start/end: ISO date-time WITH a UTC offset; attendees: comma-separated emails who will be invited; needs the user's approval). Args: summary, start, end, attendees (optional), description (optional), location (optional)"
         ));
@@ -1424,6 +1447,8 @@ mod tests {
         assert_eq!(
             write_tool_names(),
             [
+                "automation.create",
+                "automation.update",
                 "calendar.create_event",
                 "creator.generate",
                 "creator.start_scout",

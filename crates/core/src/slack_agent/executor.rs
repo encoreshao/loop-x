@@ -629,6 +629,16 @@ fn gerund(verb: &str) -> Option<&'static str> {
 /// `[label](url)` becomes `<url|label>`. Code spans and fenced blocks pass
 /// through untouched (apart from escaping).
 pub(crate) fn to_mrkdwn(text: &str) -> String {
+    convert(text, escape_mrkdwn)
+}
+
+/// [`to_mrkdwn`] without the escaping, for text a [`crate::slack_report`] section
+/// escapes itself.
+pub(crate) fn to_slack_text(text: &str) -> String {
+    convert(text, str::to_string)
+}
+
+fn convert(text: &str, escape: fn(&str) -> String) -> String {
     static BOLD: OnceLock<Regex> = OnceLock::new();
     static LINK: OnceLock<Regex> = OnceLock::new();
     static HEAD: OnceLock<Regex> = OnceLock::new();
@@ -640,11 +650,11 @@ pub(crate) fn to_mrkdwn(text: &str) -> String {
     for line in text.lines() {
         if line.trim_start().starts_with("```") {
             in_fence = !in_fence;
-            lines.push(escape_mrkdwn(line));
+            lines.push(escape(line));
             continue;
         }
         if in_fence {
-            lines.push(escape_mrkdwn(line));
+            lines.push(escape(line));
             continue;
         }
         let line = match head.captures(line) {
@@ -655,7 +665,7 @@ pub(crate) fn to_mrkdwn(text: &str) -> String {
             .split('`')
             .enumerate()
             .map(|(i, seg)| {
-                let seg = escape_mrkdwn(seg);
+                let seg = escape(seg);
                 if i % 2 == 1 {
                     return seg;
                 }

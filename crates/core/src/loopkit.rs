@@ -275,6 +275,11 @@ pub trait LoopPlugin: Send + Sync {
     fn digest(&self, _outcomes: &[Outcome], _ctx: &LoopContext) -> Option<String> {
         None
     }
+
+    /// Markdown kept under the outcome list in the run's History file.
+    fn report_body(&self, _outcomes: &[Outcome]) -> Option<String> {
+        None
+    }
 }
 
 pub fn default_build_prompt(
@@ -861,6 +866,9 @@ fn write_reports(
                 outcome_label(o, None),
                 o.summary
             ));
+        }
+        if let Some(body) = plugin.report_body(outcomes) {
+            lines.extend([String::new(), body]);
         }
         std::fs::write(
             history_dir.join(format!("{}.md", now.format("%Y-%m-%d_%H%M%S"))),

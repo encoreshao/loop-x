@@ -44,7 +44,7 @@ pub const CURSOR_CHAT_WORKSPACE: &str = "outputs/chat-cursor";
 /// scratch dir, so no project's AGENTS.md is loaded.
 pub const CODEX_CHAT_WORKSPACE: &str = "outputs/chat-codex";
 /// Put ahead of the shared system prompt, which describes a shell command.
-const CODEX_TOOL_NOTE: &str = "You have no shell. Wherever the instructions below say to run the chat-tool command, call the MCP tool `chat_tool` of the `loopx` server instead: pass the words after `chat-tool` as `args`, one array item per word, without shell quoting.";
+const CODEX_TOOL_NOTE: &str = "You have no shell. Wherever the instructions below say to run the @CMD@ command, call the MCP tool `chat_tool` of the `loopx` server instead: pass the words after `@CMD@` as `args`, one array item per word, without shell quoting.";
 /// The machine-readable streaming format of Cursor Agent and Kimi CLI.
 const STREAM_JSON: &str = "stream-json";
 /// Gemini CLI's list of tools that may run without a confirmation; in headless
@@ -111,6 +111,47 @@ fn shell_join(argv: &[String]) -> String {
         .map(|a| shell_quote(a))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Denied outright to an agent whose one command is a LoopX tool command.
+pub(crate) const DISALLOWED_TOOLS: &str = "Read Write Edit Grep Glob \
+    Bash(git*) Bash(rm*) Bash(curl*) Bash(sh*) Bash(bash*) Bash(zsh*) \
+    Bash(python3 -c*) Bash(nc*) Bash(osascript*) Bash(launchctl*) \
+    WebFetch WebSearch";
+
+/// `codex` arguments for a session with no shell whose one tool is `server`
+/// (program, then arguments) started as an MCP server. `command` is what the
+/// prompt calls that tool.
+pub(crate) fn codex_tool_args(
+    command: &str,
+    server: &[&str],
+    env_vars: &[String],
+    workspace: Option<&str>,
+    prompt: &str,
+) -> Vec<String> {
+    let (program, rest) = server
+        .split_first()
+        .map_or(("loopx", &[][..]), |(p, r)| (*p, r));
+    let server_args: Vec<&str> = rest.iter().copied().chain(["mcp"]).collect();
+    let mut args = crate::agents::codex::locked_args("disabled");
+    if let Some(dir) = workspace {
+        args.extend(["--cd".to_string(), dir.to_string()]);
+    }
+    for (key, value) in [
+        ("command", json!(program)),
+        ("args", json!(server_args)),
+        ("env_vars", json!(env_vars)),
+        ("default_tools_approval_mode", json!("approve")),
+        ("tool_timeout_sec", json!(CHAT_SUBPROCESS_TIMEOUT_SECONDS)),
+    ] {
+        args.push("-c".into());
+        args.push(format!("mcp_servers.loopx.{key}={value}"));
+    }
+    args.push(format!(
+        "{}\n\n{prompt}",
+        CODEX_TOOL_NOTE.replace("@CMD@", command)
+    ));
+    args
 }
 
 /// How the assistant reaches the chat tools, and how its shell is wrapped.
@@ -203,10 +244,6 @@ impl ChatCommand {
             return self.wrap(CHAT_SUBPROCESS_TIMEOUT_SECONDS, &args);
         }
         let allowed = format!("Bash({} *)", self.chat_tool);
-        let disallowed = "Read Write Edit Grep Glob \
-            Bash(git*) Bash(rm*) Bash(curl*) Bash(sh*) Bash(bash*) Bash(zsh*) \
-            Bash(python3 -c*) Bash(nc*) Bash(osascript*) Bash(launchctl*) \
-            WebFetch WebSearch";
         let claude: Vec<String> = [
             "claude",
             "-p",
@@ -218,7 +255,7 @@ impl ChatCommand {
             "--allowedTools",
             &allowed,
             "--disallowedTools",
-            disallowed,
+            DISALLOWED_TOOLS,
             "--model",
             crate::models::pick(self.model.as_deref(), crate::models::GENERAL),
             "--append-system-prompt",
@@ -351,25 +388,14 @@ impl ChatCommand {
             // outside its sandbox, so settings actions work as with Claude.
             _ => {
                 let words = shlex::split(&self.chat_tool).unwrap_or_default();
-                let (program, rest) = words
-                    .split_first()
-                    .map_or(("loopx", &[][..]), |(p, r)| (p, r));
-                let server_args: Vec<&str> =
-                    rest.iter().map(String::as_str).chain(["mcp"]).collect();
-                let mut args = crate::agents::codex::locked_args("disabled");
-                args.extend(strs(&["--cd", CODEX_CHAT_WORKSPACE]));
-                for (key, value) in [
-                    ("command", json!(program)),
-                    ("args", json!(server_args)),
-                    ("env_vars", json!(self.mcp_env)),
-                    ("default_tools_approval_mode", json!("approve")),
-                    ("tool_timeout_sec", json!(CHAT_SUBPROCESS_TIMEOUT_SECONDS)),
-                ] {
-                    args.push("-c".into());
-                    args.push(format!("mcp_servers.loopx.{key}={value}"));
-                }
-                args.push(format!("{CODEX_TOOL_NOTE}\n\n{prompt}"));
-                args
+                let server: Vec<&str> = words.iter().map(String::as_str).collect();
+                codex_tool_args(
+                    "chat-tool",
+                    &server,
+                    &self.mcp_env,
+                    Some(CODEX_CHAT_WORKSPACE),
+                    prompt,
+                )
             }
         }
     }
@@ -2184,7 +2210,10 @@ mod tests {
             let prompt = words.last().unwrap();
             let system = c.system_prompt("T");
             if cli == "codex" {
-                assert!(prompt.starts_with(CODEX_TOOL_NOTE) && prompt.contains(&system));
+                assert!(
+                    prompt.starts_with(&CODEX_TOOL_NOTE.replace("@CMD@", "chat-tool"))
+                        && prompt.contains(&system)
+                );
             } else {
                 assert!(prompt.starts_with(&system), "{cli}: {prompt}");
             }

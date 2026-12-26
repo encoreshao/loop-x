@@ -187,8 +187,16 @@ fn result(id: &str, sent: Result<(), SendError>) -> NotifyResult {
 /// The account ids `loop_name` notifies, or [`DEFAULT_ID`] when its `notify`
 /// field is missing, not a list or empty.
 pub fn targets(loop_name: &str, loop_lookup: LoopLookup) -> Vec<String> {
-    let ids: Option<Vec<Value>> = loop_lookup(loop_name)
-        .ok()
+    let entry = loop_lookup(loop_name).ok();
+    // A custom automation whose only target was removed: its results stay on its
+    // page until the user picks a place or turns it on again.
+    if entry
+        .as_ref()
+        .is_some_and(|e| e.pointer("/custom/off_reason").is_some())
+    {
+        return Vec::new();
+    }
+    let ids: Option<Vec<Value>> = entry
         .and_then(|l| l.get("notify").and_then(Value::as_array).cloned())
         .filter(|a| !a.is_empty());
     match ids {

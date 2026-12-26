@@ -31,7 +31,7 @@ Pages that read `flash` / `ok` query params HTML-escape the flash text. `ok` def
 - Every `POST` route checks it first: parse the form body, take `csrf_token`; missing or empty is a failure; compare with `secrets.compare_digest` over bytes (non-ASCII input must not raise). Failure returns the 403 above, before any other work (including for unknown `/inbox/...` paths, which get CSRF first, then 404).
 - Unmatched POST paths that do not start with `/inbox/` return 404 without a CSRF check.
 - GET routes are never CSRF-checked and never mutate state, with two exceptions that are mutation-adjacent: `/oauth/google/callback` (guarded by a single-use 10-minute `state`), and `/activity/chat-stream` (guarded by an unguessable `reply_key` minted by a CSRF-checked POST).
-- `return_to` open-redirect guard: `/daemons/loops/*` POSTs honor form `return_to` only if it is exactly `/loops` or `/settings?view=daemons`; any other value falls back to `/settings?view=daemons`.
+- `return_to` open-redirect guard: `/daemons/loops/*` POSTs honor form `return_to` only if it is exactly `/loops` or `/settings?view=daemons`, or the page of a custom automation (`/loops/custom-...`); any other value falls back to `/settings?view=daemons`.
 
 ## 3. Cookies and language
 
@@ -91,7 +91,7 @@ If the original request has a query, it is appended with `?` or `&` depending on
 |---|---|---|
 | `/`, `/runs`, `/insights`, `/harness`, `/settings`, `/connectors` | see section 4 | HTML 200 |
 | `/projects` | `view` (`graph`, `add`), `source` (with `add`), `project`, then `view` (`memory`, `settings`), `page`, `flash`, `ok`, `notice` | HTML 200: every project, the project graph, the Add project form, or one project |
-| `/loops` | `flash`, `ok` | HTML 200 loops catalog |
+| `/loops` | `flash`, `ok`, `new=1` [`starter=brief\|stale\|news`], `draft` + `session` | HTML 200 loops catalog; with `new=1` the New automation sheet is open over it, with `draft` + `session` the same sheet holds that chat card's draft |
 | `/loops/<name>` | `view`, `tab`, `flash`, `ok` | HTML 200; 404 if no such loop |
 | `/loops/<name>/history/<YYYY-MM-DD_HHMMSS.md>` | none | HTML 200 rendered markdown report; 404 if `<name>` is a built-in hub loop (gitlab/topic/inbox), unknown, filename fails `^\d{4}-\d{2}-\d{2}_\d{6}\.md$`, path escapes the loop's `history/` dir, or file missing |
 | `/loop-runs/<run_id>` | none | HTML 200 run detail; 404 if unknown |
@@ -118,6 +118,7 @@ If the original request has a query, it is appended with `?` or `&` depending on
 | `/update/progress` | none | JSON 200: `{"progress": <update_runner.read_progress()>, "status": <update_check.read_status()>}`. Polled by the update page. |
 | `/inbox/connect/status` | `inbox=<name>` | JSON 200 (`Content-Type: application/json`, no charset, no cache header): whitelist of `state`, `user_code`, `verification_uri`, `message` from the Outlook device-code flow (never the device code). `{}` for unknown inbox. Polled by the Inbox Setup page. |
 | `/activity/chat-stream` | `reply_key=<uuid>` | SSE; see 5.5 |
+| `/activity/chat/card` | `id`, `session` | HTML 200: the approval card of a waiting action (an `automation.*` card lists everything it will do); 404 when it expired, was handled or belongs to another chat |
 | `/chat-docs/<name>` | none | `200 text/markdown; charset=utf-8`, `Content-Disposition: attachment; filename="<name>"`, `X-Content-Type-Options: nosniff`. Name must satisfy `documents.safe_doc_name` and exist under `documents.DOCS_DIR`; else 404. |
 
 ### 5.5 SSE protocol: `GET /activity/chat-stream?reply_key=K`
@@ -196,6 +197,9 @@ All require `csrf_token` in the form body (section 2); missing/invalid returns 4
 | `POST /daemons/loops/<name>/disable` | `return_to` | `loops_config.set_enabled(name, False)`. |
 | `POST /daemons/loops/<name>/schedule` | `frequency` (`Daily`\|`Weekly`\|`Monthly`\|`Hourly`), `time` (`HH:MM`), `weekday` (repeatable int), `day_of_month`, `interval_hours` (e.g. `2` or `30m`), `return_to` | Builds a schedule dict (`frequency`, `hour`, `minute`, `weekdays`, `day`, `interval_hours`/`interval_minutes`) and `loops_config.set_schedule`. Parse failure: flash `Invalid schedule value: '<time>'`, `ok=0`. |
 | `POST /loops/<name>/settings` | keys declared by the loop's settings fields | `loops_config.set_settings` with allowed keys. Redirect `/loops/<name>?view=settings`. Flash "Unknown loop" / "has no settings" on error (still 303). |
+| `POST /loops/new` | `label`, `description`, `instructions`, `frequency` (as `/schedule`, plus `Manual`), `time`, `weekday`, `day_of_month`, `interval_hours`, `source` (repeatable), `notify` (repeatable), `budget_usd`, `turn_on` ("1"), `draft`, `session` | Creates a custom automation; redirect `/loops/custom-<slug>`. A refused form is a **200** Automations page with the sheet, the error and what was typed. With `draft` it uses up that chat card; a used card creates nothing. |
+| `POST /loops/<name>/edit` | as `/loops/new` | Saves a custom automation; redirect `/loops/<name>?view=settings`. Built-in loops are refused. |
+| `POST /loops/<name>/delete` | none | Deletes a custom automation with its history and results; refused while it runs and for built-in loops. |
 | `POST /loops/<name>/notify` | `notify` (repeatable connector ids) | Validates against enabled notification connectors and `routes_notifications`; `loops_config.set_notify`. Redirect `/loops`. |
 | `POST /daemons/<plist-file>/enable`, `/disable` | none | `enable_daemon` / `disable_daemon(filename, LAUNCHD_DIR)`: real `launchctl load/unload` on the plist. Redirect `/settings?view=daemons`. |
 | `POST /daemons/<plist-file>/schedule` | `time`, `frequency` (`Monthly` or other), `weekday` (repeatable), `day_of_month` | `update_daemon_schedule(...)`: rewrites plist `StartCalendarInterval` and reloads. Redirect `/settings?view=daemons`. |
@@ -236,7 +240,7 @@ All require `csrf_token` in the form body (section 2); missing/invalid returns 4
 | `POST /activity/sessions/<id>/delete` | `viewing` | Deletes a chat session; 303 flash to `/?session=<viewing>&history=1` if viewing another session, else `/?history=1`. |
 | `POST /activity/new-chat` | none | `start_new_chat_session()`; plain `303` to `/` (no flash). |
 | `POST /activity/chat` | `text`, `session`, `page` (page context for the prompt) | **JSON.** Failure (e.g. empty text): `400 {"error": msg}`. Success: `200 {"reply_key": "<uuid>", "session": "<session id>"}`. Side effects: persist user message, `append_unified_log("chat-assistant","question")`, create a chat job and start a daemon thread running `claude -p` with `build_chat_prompt` (last `_CHAT_MESSAGE_HISTORY_LIMIT` messages of the session minus the new one). If thread start fails, the job is finished with an error so SSE never hangs. Client then opens `/activity/chat-stream?reply_key=...`. |
-| `POST /activity/chat/approve` | `id` (pending write id), `session` | **JSON 200** `{"ok": true, "result": {...}}` or `{"ok": false, "error": "...", ["result": {...}]}`. Runs the pending write tool with the args **stored server-side** with the pending record (never from the form); session must equal the record's. Appends a loop message ("Approved and done: ..." / "... failed: ...") to the session and logs `chat-tool approve <name>`. Unknown/expired id gives `{"ok": false, "error": "This action expired or was already handled."}`. Always HTTP 200. |
+| `POST /activity/chat/approve` | `id` (pending write id), `session`, `choice` (`try`: only for `automation.create`, saves it turned off and starts one run) | **JSON 200** `{"ok": true, "result": {...}}` or `{"ok": false, "error": "...", ["result": {...}]}`. Runs the pending write tool with the args **stored server-side** with the pending record (never from the form); session must equal the record's. Appends a loop message ("Approved and done: ..." / "... failed: ...") to the session and logs `chat-tool approve <name>`. Unknown/expired id gives `{"ok": false, "error": "This action expired or was already handled."}`. Always HTTP 200. |
 | `POST /activity/chat/reject` | `id`, `session` | **JSON 200**; drops the pending write unrun. |
 
 ### 6.8 Update (macOS app self-update)

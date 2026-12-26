@@ -5,6 +5,7 @@
 //! Every handler is CSRF-checked by the registry (`Registry::post`).
 
 use super::super::connectors as conn;
+use super::super::loops_common::{hour_minute, int, schedule_from_form};
 use super::daemons::{launchctl, RETURN_TO_ALLOWED, RETURN_TO_DEFAULT};
 use super::skills::{chat_tools_path, install_status_path, plugin_busy, plugin_log_path, plugin_status_path};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
@@ -99,7 +100,12 @@ fn topics_path(ctx: &UiCtx) -> PathBuf {
 /// targets (never a prefix/URL check, so it cannot be an open redirect).
 fn return_to(form: &Form) -> String {
     let v = form.first("return_to").unwrap_or("");
-    if RETURN_TO_ALLOWED.contains(&v) {
+    // A custom automation has its switch on its own page.
+    let own = v.strip_prefix("/loops/").is_some_and(|n| {
+        loopx_core::custom_loops::is_custom(n)
+            && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    });
+    if own || RETURN_TO_ALLOWED.contains(&v) {
         v.to_string()
     } else {
         RETURN_TO_DEFAULT.to_string()
@@ -275,18 +281,6 @@ fn loop_disable(ctx: &UiCtx) -> UiResponse {
     result(loops_config::set_enabled(&name, false, &cfg, Some(&tpl)), &loc)
 }
 
-fn int(s: &str) -> Result<i64, ()> {
-    s.trim().parse::<i64>().map_err(|_| ())
-}
-
-fn hour_minute(time: &str) -> Result<(i64, i64), ()> {
-    let (h, m) = time.split_once(':').ok_or(())?;
-    if m.contains(':') {
-        return Err(());
-    }
-    Ok((int(h)?, int(m)?))
-}
-
 fn py_repr(s: &str) -> String {
     loops_config::py_repr_str(s)
 }
@@ -295,45 +289,10 @@ fn loop_schedule(ctx: &UiCtx) -> UiResponse {
     let name = ctx.param("name").to_string();
     let form = ctx.form();
     let loc = return_to(&form);
-    let time = form.first("time").unwrap_or("");
-    let frequency = form.first("frequency").unwrap_or("Daily");
-    let build = || -> Result<Value, ()> {
-        let (hour, minute) = hour_minute(time)?;
-        Ok(match frequency {
-            "Monthly" => json!({"frequency": "monthly",
-                "day": int(form.first("day_of_month").unwrap_or(""))?,
-                "hour": hour, "minute": minute}),
-            "Weekly" => {
-                let mut days = form.all("weekday").iter().map(|v| int(v)).collect::<Result<Vec<_>, _>>()?;
-                days.sort_unstable();
-                json!({"frequency": "weekly", "weekdays": days, "hour": hour, "minute": minute})
-            }
-            "Hourly" => {
-                let interval = form.first("interval_hours").unwrap_or("");
-                match interval.strip_suffix('m') {
-                    Some(m) => json!({"frequency": "hourly", "interval_minutes": int(m)?}),
-                    None => json!({"frequency": "hourly", "interval_hours": int(interval)?}),
-                }
-            }
-            _ => json!({"frequency": "daily", "hour": hour, "minute": minute}),
-        })
-    };
-    // A missed-run limit only means something for a time-of-day slot.
-    let extras = |mut schedule: Value| -> Result<Value, ()> {
-        let max_late = form.first("max_late").unwrap_or("").trim();
-        if !max_late.is_empty() && frequency != "Hourly" {
-            schedule["max_late_minutes"] = json!(int(max_late)?);
-        }
-        let precheck = form.first("precheck").unwrap_or("").trim();
-        if !precheck.is_empty() {
-            schedule["precheck"] = json!(precheck);
-        }
-        Ok(schedule)
-    };
-    match build().and_then(extras) {
+    match schedule_from_form(&form) {
         Err(()) => plain(
             false,
-            ctx.tf("Invalid schedule value: {value}", &[("value", &py_repr(time))]),
+            ctx.tf("Invalid schedule value: {value}", &[("value", &py_repr(form.first("time").unwrap_or("")))]),
             &loc,
         ),
         Ok(schedule) => {

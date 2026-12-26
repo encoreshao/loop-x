@@ -21,6 +21,7 @@ use crate::ui::template::{Scope, Template};
 use crate::ui::{consts, csrf};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use loopx_core::chat::{self, ChatCommand, ChatJobs, ChatRuntime};
+use loopx_core::chat_tools::automation;
 use loopx_core::chat_tools::{self, Env as ToolsEnv};
 use loopx_core::messages::MessageStore;
 use loopx_core::{ai_cli_config, pydumps, run_history, status as core_status, topics};
@@ -41,6 +42,7 @@ pub fn register(r: &mut Registry) {
     r.post("/activity/folders/:id/rename", post_rename_folder);
     r.post("/activity/folders/:id/delete", post_delete_folder);
     r.post("/activity/new-chat", post_new_chat);
+    r.get("/activity/chat/card", get_card);
     r.post("/activity/chat/approve", post_approve);
     r.post("/activity/chat/reject", post_reject);
     r.post("/activity/chat", post_chat);
@@ -88,6 +90,9 @@ fn prefixes(state: &UiState) -> markdown::GitlabPrefixes {
 /// Each chat tool's chip label (English; translated where shown). The live
 /// chips (`shell::chat_tool_chips_js`) and the stored ones share this table.
 pub const TOOL_LABELS: &[(&str, &str)] = &[
+    ("automation.list", "Listing automations"),
+    ("automation.create", "Creating automation"),
+    ("automation.update", "Changing automation"),
     ("gitlab.read_issue", "Reading issue"),
     ("gitlab.list_issues", "Listing issues"),
     ("gitlab.list_users", "Listing users"),
@@ -197,6 +202,68 @@ pub fn pending_card_html(lang: Lang, pending_id: &str, session: &str, record: &V
     )
 }
 
+/// The card of a stored action: an `automation.*` one says everything it will do
+/// and has its own buttons, any other is [`pending_card_html`].
+pub fn pending_card(state: &UiState, lang: Lang, pending_id: &str, session: &str, record: &Value) -> String {
+    let tool = record.get("tool").and_then(Value::as_str).unwrap_or("");
+    let facts = record
+        .get("args")
+        .and_then(Value::as_object)
+        .filter(|_| automation::ALWAYS_REVIEW.contains(&tool))
+        .and_then(|args| automation::facts(&tools_env(state), tool, args, &|text, vars| i18n::t(lang, text, vars)));
+    let Some(facts) = facts else {
+        return pending_card_html(lang, pending_id, session, record);
+    };
+    let new = tool == automation::CREATE;
+    let rows: String = facts
+        .facts
+        .iter()
+        .map(|f| {
+            let old = f.old.as_ref().map_or_else(String::new, |o| format!("<del>{}</del> ", pyfmt::escape(o)));
+            format!("<dt>{}</dt><dd>{old}{}</dd>", pyfmt::escape(&f.name), pyfmt::escape(&f.value))
+        })
+        .collect();
+    let notes: String = facts
+        .notes
+        .iter()
+        .map(|n| format!("<p class='auto-card-note'>{}{}</p>", icons::icon("warning"), pyfmt::escape(n)))
+        .collect();
+    let (title, yes) = if new { (t(lang, "New automation"), t(lang, "Turn on")) } else { (t(lang, "Change this automation"), t(lang, "Save changes")) };
+    let try_it = if new {
+        format!("<button type='button' class='btn btn-neutral' data-pending-try>{}{}</button>", icons::icon("bolt"), esc_t(lang, "Try it now"))
+    } else {
+        String::new()
+    };
+    let (id, session) = (pyfmt::escape(pending_id), pyfmt::escape(session));
+    format!(
+        "<div class='pending-card auto-card' data-pending-id=\"{id}\" data-pending-session=\"{session}\">\
+<div class='pending-card-head'>{}<span>{}</span></div><div class='auto-card-title'>{}</div><dl class='auto-facts'>{rows}</dl>{notes}\
+<div class='pending-card-actions'><button type='button' class='btn btn-primary' data-pending-approve>{}{}</button>{try_it}\
+<a class='btn btn-neutral' href='/loops?draft={id}&amp;session={session}'>{}{}</a>\
+<button type='button' class='btn btn-neutral' data-pending-reject>{}{}</button></div>\
+<div class='pending-card-status' aria-live='polite'></div></div>",
+        icons::icon("schedule"),
+        pyfmt::escape(&title),
+        pyfmt::escape(&facts.label),
+        icons::icon("check"),
+        pyfmt::escape(&yes),
+        icons::icon("edit"),
+        esc_t(lang, "Edit"),
+        icons::icon("close"),
+        esc_t(lang, "Reject"),
+    )
+}
+
+/// The card on its own, for a reply that is still streaming.
+fn get_card(ctx: &UiCtx) -> UiResponse {
+    let q = ctx.query();
+    let (id, session) = (q.first("id").unwrap_or(""), q.first("session").unwrap_or(""));
+    match chat_tools::pending::lookup(&tools_env(ctx.state), id, session, Some(epoch(ctx.state))) {
+        Some(record) => UiResponse::html(pending_card(ctx.state, ctx.lang, id, session, &record.to_value())),
+        None => UiResponse::not_found(ctx.lang),
+    }
+}
+
 fn text_of(v: Option<&Value>) -> String {
     match v {
         None | Some(Value::Null) => String::new(),
@@ -271,7 +338,7 @@ pub fn tool_chips_html(
                 if let Some(record) =
                     chat_tools::pending::lookup(&tools_env(state), pid, session, Some(epoch(state)))
                 {
-                    cards.push_str(&pending_card_html(lang, pid, session, &record.to_value()));
+                    cards.push_str(&pending_card(state, lang, pid, session, &record.to_value()));
                 }
             }
         }
@@ -1198,9 +1265,49 @@ fn approval_text(lang: Lang, tool: &str, summary: &str, result: &Value) -> Strin
     text
 }
 
+/// What the user chose on a card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Approve,
+    /// Save a new automation turned off and run it once.
+    Try,
+}
+
+/// `automation.create` with [`Choice::Try`].
+fn try_automation(state: &UiState, env: &ToolsEnv, args: &Value) -> Value {
+    let empty = serde_json::Map::new();
+    match automation::create_as(env, args.as_object().unwrap_or(&empty), false) {
+        Ok(name) => {
+            let _ = super::runs::trigger_named(state, &name);
+            json!({"tool": automation::CREATE, "result": {"name": name, "web_url": format!("/loops/{name}")}})
+        }
+        Err(e) => json!({"error": e}),
+    }
+}
+
+/// The message after an `automation.*` card was approved.
+fn automation_text(state: &UiState, lang: Lang, tool: &str, choice: Choice, result: &Value) -> Option<String> {
+    let name = result.pointer("/result/name").and_then(Value::as_str)?;
+    let entry = automation::store(&tools_env(state)).get(name)?;
+    let label = entry.get("label").and_then(Value::as_str).unwrap_or(name).replace(['[', ']'], "");
+    let vars = [("name", format!("[{label}](/loops/{name})"))];
+    let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    Some(match (tool, choice) {
+        (_, Choice::Try) => i18n::t(lang, "{name} is saved and turned off, and a trial run has started. If you like the result, turn it on there.", &vars),
+        (automation::UPDATE, _) => i18n::t(lang, "Saved the changes to {name}.", &vars),
+        _ => i18n::t(lang, "{name} is on.", &vars),
+    })
+}
+
 /// `_chat_approve`.
-pub fn chat_approve(state: &UiState, lang: Lang, pending_id: &str, session: &str) -> Value {
+pub fn chat_approve(state: &UiState, lang: Lang, pending_id: &str, session: &str, choice: Choice) -> Value {
     let env = tools_env(state).with_session(session);
+    if choice == Choice::Try {
+        let waiting = chat_tools::pending::lookup(&env, pending_id, session, Some(epoch(state)));
+        if waiting.is_some_and(|r| r.tool != automation::CREATE) {
+            return json!({"ok": false, "error": t(lang, "Unknown action.")});
+        }
+    }
     let expired = || json!({"ok": false, "error": t(lang, "This action expired or was already handled.")});
     let Some(record) = chat_tools::pending::claim(&env, pending_id, session, Some(epoch(state))) else {
         return expired();
@@ -1209,9 +1316,15 @@ pub fn chat_approve(state: &UiState, lang: Lang, pending_id: &str, session: &str
     if !is_write || !record.args.is_object() {
         return json!({"ok": false, "error": t(lang, "Unknown action.")});
     }
-    let result = chat_tools::execute_tool(&env, &record.tool, &record.args);
+    let result = match choice {
+        Choice::Approve => chat_tools::execute_tool(&env, &record.tool, &record.args),
+        Choice::Try => try_automation(state, &env, &record.args),
+    };
     let failed = result.get("error").is_some();
-    let text = approval_text(lang, &record.tool, &record.summary, &result);
+    let text = Some(&record.tool)
+        .filter(|tool| !failed && automation::ALWAYS_REVIEW.contains(&tool.as_str()))
+        .and_then(|tool| automation_text(state, lang, tool, choice, &result))
+        .unwrap_or_else(|| approval_text(lang, &record.tool, &record.summary, &result));
     let body = if failed {
         format!("error: {}", pydumps::py_str(&result["error"]))
     } else {
@@ -1239,7 +1352,8 @@ pub fn chat_reject(state: &UiState, pending_id: &str, session: &str) -> bool {
 
 fn post_approve(ctx: &UiCtx) -> UiResponse {
     let (id, session) = pending_form(ctx);
-    UiResponse::json(200, &chat_approve(ctx.state, ctx.lang, &id, &session))
+    let choice = if ctx.form().first("choice") == Some("try") { Choice::Try } else { Choice::Approve };
+    UiResponse::json(200, &chat_approve(ctx.state, ctx.lang, &id, &session, choice))
 }
 
 fn post_reject(ctx: &UiCtx) -> UiResponse {
@@ -1643,7 +1757,7 @@ mod tests {
             "s1",
         );
         assert_eq!(proposed["status"], "pending_approval", "{proposed}");
-        let out = chat_approve(&state, Lang::En, proposed["id"].as_str().unwrap(), "s1");
+        let out = chat_approve(&state, Lang::En, proposed["id"].as_str().unwrap(), "s1", Choice::Approve);
         assert_eq!(out["ok"], false, "{out}");
         assert!(out["error"].as_str().unwrap().contains("does not start agent jobs"), "{out}");
         assert!(!loopx_core::creator::jobs::jobs_dir(&state.home_dir).exists());

@@ -720,6 +720,11 @@ fn stub_run(
     let effects: Effects = Effects::default();
     let reads: Effects = Effects::default();
     seed_google(&root.join("home"), &fixture)?;
+    let loops = root.join("home/loops.json");
+    std::fs::create_dir_all(root.join("home")).map_err(|e| e.to_string())?;
+    if !loops.exists() {
+        std::fs::write(&loops, "[]").map_err(|e| e.to_string())?;
+    }
     seed_profile(&root.join("home"), &fixture)?;
     let (scout_dir, videos_dir) = seed_creator(&root.join("user"), &fixture)?;
     let accounts = vec![
@@ -914,7 +919,7 @@ mod tests {
     fn real_cases_load() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/chat");
         let all = load_cases(&dir, None).unwrap();
-        assert_eq!(all.len(), 15);
+        assert_eq!(all.len(), 18);
         assert!(all.iter().any(|c| c.name == "profile-read"));
         assert!(all.iter().any(|c| c.name == "wiki-add-waits-for-approval"));
         assert!(all

@@ -1,10 +1,12 @@
 //! Daemons view: launchd agents of this checkout plus the loops registry.
 
+use super::super::loops::schedule_summary;
 use super::super::loops_common::{custom_select, flash_html, relative_time};
 use crate::ui::consts;
 use crate::ui::pyfmt;
 use crate::ui::routes::UiCtx;
 use crate::ui::template::{Scope, Template};
+use loopx_core::custom_loops::is_custom_entry;
 use loopx_core::launchd::{self, Daemon};
 use loopx_core::loops_config::{self, py_truthy};
 use serde_json::Value;
@@ -283,11 +285,23 @@ fn registered_loops(ctx: &UiCtx) -> String {
         } else {
             pyfmt::escape(&relative_time(ctx.state.now(), updated))
         };
+        // One made by the user has its own form, which has no shell command in it.
+        let (schedule, account) = if is_custom_entry(entry) {
+            let edit = format!(
+                "{} <a class='auto-link' href='/loops/{}?view=settings'>{}</a>",
+                pyfmt::escape(&schedule_summary(ctx, entry)),
+                pyfmt::quote(&name, ""),
+                pyfmt::escape(&ctx.t("Edit"))
+            );
+            (edit, String::new())
+        } else {
+            (loop_schedule_form(ctx, entry, &csrf), loop_account_form(ctx, entry, &csrf))
+        };
         rows.push_str(&format!(
             "<tr><td><code>{}</code></td><td>{}{}</td><td>{badge}</td><td>{last_run}</td><td>{}</td></tr>",
             pyfmt::escape(&name),
-            loop_schedule_form(ctx, entry, &csrf),
-            loop_account_form(ctx, entry, &csrf),
+            schedule,
+            account,
             loop_action(entry, &csrf)
         ));
     }

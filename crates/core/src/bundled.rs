@@ -99,6 +99,14 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../../../loops/calendar-prep/notes-prompt.md"),
     ),
     (
+        "loops/custom/loop.yaml",
+        include_str!("../../../loops/custom/loop.yaml"),
+    ),
+    (
+        "loops/custom/prompt.md",
+        include_str!("../../../loops/custom/prompt.md"),
+    ),
+    (
         "loops/daily-digest/loop.yaml",
         include_str!("../../../loops/daily-digest/loop.yaml"),
     ),

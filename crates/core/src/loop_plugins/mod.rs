@@ -3,6 +3,7 @@
 //! to a ready-to-run plugin.
 
 pub mod calendar_prep;
+pub mod custom;
 pub mod daily_digest;
 pub mod linkedin_autopilot;
 pub mod mr_review;

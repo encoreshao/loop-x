@@ -124,6 +124,22 @@ pub fn forget_attempt(name: &str, path: &Path) {
     }
 }
 
+/// Records an attempt at `now`, so today's slot (or the current interval) counts
+/// as done.
+pub fn record_attempt(name: &str, now: NaiveDateTime, path: &Path) {
+    let mut state = read_state(path);
+    state.insert(
+        name.to_string(),
+        json!({
+            "last_attempted_date": now.date().format("%Y-%m-%d").to_string(),
+            "last_attempted_at": isoformat(now),
+        }),
+    );
+    if let Err(e) = write_state(&state, path) {
+        eprintln!("loop_scheduler: failed to record state for {name}: {e}");
+    }
+}
+
 /// First-install seeding: mark every loop as attempted `today`, so the first poll
 /// does not see "never attempted" and fire an unattended run against live
 /// GitLab/Slack. Does nothing when the state file already exists.

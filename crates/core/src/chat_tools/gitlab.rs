@@ -133,7 +133,24 @@ fn list_issues(_e: &Env, c: Option<&dyn Connector>, args: &Map<String, Value>) -
     let state = state.unwrap_or_else(|| "opened".into());
     let opt = |k: &str| args.get(k).filter(|v| truthy(v)).map(py_str);
     let (assignee, author) = (opt("assignee"), opt("author"));
+    let mine = assignee
+        .as_deref()
+        .is_some_and(|a| a.trim().eq_ignore_ascii_case("me"));
+    let assignee = assignee.filter(|_| !mine);
+    let stale = match opt("not_updated_since") {
+        Some(day) if chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d").is_ok() => Some(day),
+        Some(_) => {
+            return Err(ToolError::Input(
+                "not_updated_since must be a date like YYYY-MM-DD".into(),
+            ))
+        }
+        None => None,
+    };
     let mut path = match opt("project") {
+        Some(project) if mine => {
+            format!("/projects/{}/issues?scope=assigned_to_me&", quote(&project))
+        }
+        None if mine => "/issues?scope=assigned_to_me&".to_string(),
         Some(project) => format!("/projects/{}/issues?", quote(&project)),
         None if assignee.is_some() || author.is_some() => "/issues?scope=all&".to_string(),
         None => {
@@ -160,6 +177,11 @@ fn list_issues(_e: &Env, c: Option<&dyn Connector>, args: &Map<String, Value>) -
             path.push_str(&format!("&{key}={}", quote(u)));
         }
     }
+    if let Some(day) = stale {
+        path.push_str(&format!(
+            "&updated_before={day}T00:00:00Z&order_by=updated_at&sort=asc"
+        ));
+    }
     let issues = c.api("GET", &path, &ApiOpts::default())?;
     let Value::Array(issues) = issues else {
         return Err(ToolError::Other("TypeError".into()));
@@ -178,6 +200,7 @@ fn list_issues(_e: &Env, c: Option<&dyn Connector>, args: &Map<String, Value>) -
             "state": get(i, "state"),
             "author": untrusted_value(get(get(i, "author"), "username")),
             "assignees": assignees,
+            "updated_at": get(i, "updated_at"),
             "web_url": get(i, "web_url"),
         }));
     }
@@ -330,11 +353,12 @@ pub(crate) fn checks() -> Vec<(&'static str, super::Check)> {
 }
 
 static READ_ARGS: [Arg; 3] = [Arg::opt("url"), Arg::opt("project"), Arg::opt_int("iid")];
-static LIST_ARGS: [Arg; 4] = [
+static LIST_ARGS: [Arg; 5] = [
     Arg::opt("project"),
     Arg::opt("state"),
     Arg::opt("assignee"),
     Arg::opt("author"),
+    Arg::opt("not_updated_since"),
 ];
 static USERS_ARGS: [Arg; 1] = [Arg::opt("search")];
 static COMMENT_ARGS: [Arg; 4] = [
@@ -365,7 +389,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "gitlab.list_issues",
-            description: "List up to 50 GitLab issues with their author and assignees (project: path like group/repo, or omit it to search every project; assignee, author: GitLab usernames from gitlab.list_users, so to find someone's tasks look them up first, then pass assignee; state: opened, closed or all)",
+            description: "List up to 50 GitLab issues with their author and assignees (project: path like group/repo, or omit it to search every project; assignee, author: GitLab usernames from gitlab.list_users, so to find someone's tasks look them up first, then pass assignee, or pass assignee me for the user's own; not_updated_since: YYYY-MM-DD, only issues with no update since that day, oldest first; state: opened, closed or all)",
             args: &LIST_ARGS,
             mode: Mode::Read,
             connector_type: Some("gitlab"),
@@ -558,6 +582,36 @@ mod tests {
         for args in [json!({}), json!({"project": "g/p"}), json!({"iid": 3})] {
             let (r, _, _d) = go(&default_fake(), "gitlab.read_issue", args, "");
             assert_eq!(r, json!({"error": "url, or project and iid, is required"}));
+        }
+    }
+
+    #[test]
+    fn list_issues_finds_my_stale_ones_oldest_first() {
+        let mut stale = issue();
+        stale["updated_at"] = json!("2026-12-01T10:00:00Z");
+        let f = fake(vec![
+            (
+                "/issues?scope=assigned_to_me&state=opened&per_page=50&updated_before=2026-12-21T00:00:00Z&order_by=updated_at&sort=asc",
+                json!([stale]),
+            ),
+            (
+                "/projects/g%2Fp/issues?scope=assigned_to_me&state=opened&per_page=50",
+                json!([]),
+            ),
+        ]);
+        let args = json!({"assignee": "me", "not_updated_since": "2026-12-21"});
+        let (r, _, _d) = go(&f, "gitlab.list_issues", args, "");
+        assert_eq!(
+            r["result"]["issues"][0]["updated_at"], "2026-12-01T10:00:00Z",
+            "{r}"
+        );
+        let args = json!({"assignee": "me", "project": "g/p"});
+        let (r, _, _d) = go(&f, "gitlab.list_issues", args, "");
+        assert_eq!(r["result"]["issues"], json!([]), "{r}");
+        for bad in ["5 days ago", "2026-12-21&x=1", "2026-13-40"] {
+            let args = json!({"assignee": "me", "not_updated_since": bad});
+            let (r, _, _d) = go(&f, "gitlab.list_issues", args, "");
+            assert!(r["error"].as_str().unwrap().contains("YYYY-MM-DD"), "{r}");
         }
     }
 

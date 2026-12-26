@@ -169,6 +169,45 @@ pub(crate) fn search_with(cli: &str, args: &Map<String, Value>, run: Runner) -> 
     Ok(json!({"query": query.trim(), "answer": untrusted(&clip(&answer))}))
 }
 
+/// [`search_with`] under a cost cap, for a run that pays from a budget: the
+/// result and its cost. Only Claude takes a cap and reports a cost.
+pub(crate) fn search_capped_with(
+    cli: &str,
+    args: &Map<String, Value>,
+    budget_usd: f64,
+    run: Runner,
+) -> Result<(Value, Option<f64>), ToolError> {
+    if cli != "claude" {
+        return search_with(cli, args, run).map(|v| (v, None));
+    }
+    let cost = std::cell::Cell::new(None);
+    let capped = |program: &str, argv: &[String]| {
+        let mut argv = argv.to_vec();
+        let prompt = argv.pop().unwrap_or_default();
+        argv.extend(crate::models::args(crate::models::GENERAL));
+        argv.extend(crate::cost::budget_args(Some(budget_usd)));
+        argv.extend(["--output-format".into(), "json".into(), prompt]);
+        let stdout = run(program, &argv)?;
+        let reply: Value = serde_json::from_str(&stdout)
+            .map_err(|_| "the web search returned nothing readable".to_string())?;
+        cost.set(reply.get("total_cost_usd").and_then(Value::as_f64));
+        match reply.get("result").and_then(Value::as_str) {
+            Some(text) if reply.get("is_error") != Some(&Value::Bool(true)) => Ok(text.to_string()),
+            _ => Err("the web search stopped at its cost limit or failed".into()),
+        }
+    };
+    search_with(cli, args, &capped).map(|v| (v, cost.get()))
+}
+
+/// [`search_capped_with`] on the real CLI.
+pub fn search_capped(
+    cli: &str,
+    args: &Map<String, Value>,
+    budget_usd: f64,
+) -> Result<(Value, Option<f64>), ToolError> {
+    search_capped_with(cli, args, budget_usd, &run_cli)
+}
+
 fn run_cli(program: &str, argv: &[String]) -> Result<String, String> {
     let mut cmd = std::process::Command::new(program);
     cmd.args(argv);
@@ -209,6 +248,44 @@ mod tests {
 
     fn args(v: Value) -> Map<String, Value> {
         v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn a_capped_search_limits_claude_and_reads_its_cost() {
+        let seen = RefCell::new(Vec::new());
+        let run = |_: &str, argv: &[String]| {
+            *seen.borrow_mut() = argv.to_vec();
+            Ok(r#"{"result": "Rust 2.0 https://a.example", "total_cost_usd": 0.03}"#.to_string())
+        };
+        let (v, cost) =
+            search_capped_with("claude", &args(json!({"query": "rust"})), 0.1, &run).unwrap();
+        assert!(v["answer"].as_str().unwrap().contains("Rust 2.0"));
+        assert_eq!(cost, Some(0.03));
+        let argv = seen.borrow().join(" ");
+        assert!(
+            argv.contains("--model sonnet --max-budget-usd 0.10 --output-format json"),
+            "{argv}"
+        );
+        assert!(argv.contains("--allowedTools WebSearch WebFetch"), "{argv}");
+
+        let run = |_: &str, _: &[String]| {
+            Ok(
+                r#"{"subtype": "error_max_budget_usd", "is_error": true, "total_cost_usd": 0.12}"#
+                    .to_string(),
+            )
+        };
+        let e =
+            search_capped_with("claude", &args(json!({"query": "rust"})), 0.1, &run).unwrap_err();
+        assert!(matches!(e, ToolError::Input(m) if m.contains("limit")));
+
+        let run = |_: &str, argv: &[String]| {
+            *seen.borrow_mut() = argv.to_vec();
+            Ok("plain answer".to_string())
+        };
+        let (_, cost) =
+            search_capped_with("codex", &args(json!({"query": "rust"})), 0.1, &run).unwrap();
+        assert_eq!(cost, None);
+        assert!(!seen.borrow().join(" ").contains("budget"));
     }
 
     #[test]

@@ -4,17 +4,26 @@ use serde_json::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Area {
+    /// The user's own automations.
+    Custom,
     Code,
     Communication,
     Research,
     Other,
 }
 
-pub const ORDER: [Area; 4] = [Area::Code, Area::Communication, Area::Research, Area::Other];
+pub const ORDER: [Area; 5] = [
+    Area::Custom,
+    Area::Code,
+    Area::Communication,
+    Area::Research,
+    Area::Other,
+];
 
 impl Area {
     pub fn label(self) -> &'static str {
         match self {
+            Area::Custom => "Made by you",
             Area::Code => "Code",
             Area::Communication => "Communication",
             Area::Research => "Research & content",
@@ -38,6 +47,7 @@ pub fn area_of(name: &str, entry: Option<&Value>) -> Area {
         return Area::from_key(key).unwrap_or(Area::Other);
     }
     match name {
+        n if loopx_core::custom_loops::is_custom(n) => Area::Custom,
         "issue-loop"
         | "mr-review-loop"
         | "pipeline-doctor-loop"
@@ -87,6 +97,7 @@ mod tests {
 
     #[test]
     fn unknown_or_missing_area_is_other() {
+        assert_eq!(area_of("custom-my-loop", None), Area::Custom);
         assert_eq!(area_of("my-loop", None), Area::Other);
         let entry = json!({"name": "my-loop", "area": "weird"});
         assert_eq!(area_of("my-loop", Some(&entry)), Area::Other);
@@ -97,7 +108,13 @@ mod tests {
         let labels: Vec<&str> = ORDER.iter().map(|a| a.label()).collect();
         assert_eq!(
             labels,
-            ["Code", "Communication", "Research & content", "Other"]
+            [
+                "Made by you",
+                "Code",
+                "Communication",
+                "Research & content",
+                "Other"
+            ]
         );
     }
 }

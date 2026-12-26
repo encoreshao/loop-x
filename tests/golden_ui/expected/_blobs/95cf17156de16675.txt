@@ -3773,3 +3773,60 @@ body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 5
 .rel-publish[hidden]{display:none}
 @media(max-width:760px){.rel-row{grid-template-columns:1fr}.rel-branches{grid-template-columns:1fr}.rel-arrow{display:none}}
 @media(prefers-reduced-motion:no-preference){.rel-sheet{animation:rel-in .3s cubic-bezier(.32,.72,0,1)}@keyframes rel-in{from{transform:translateX(24px);opacity:0}to{transform:none;opacity:1}}}
+
+/* An automation the user makes: the form (in the right-hand sheet and in Settings)
+   and its chat card. */
+.auto-page-title { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.auto-page-title h1 { margin: 0; }
+.auto-new { flex: 0 0 auto; height: 36px; box-sizing: border-box; }
+.auto-kind { flex: 0 0 auto; padding: 0.12rem 0.5rem; border-radius: 999px; font-size: 0.7rem; font-weight: 500; background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
+.auto-link { font-size: 0.82rem; font-weight: 500; color: var(--md-primary); text-decoration: none; }
+.auto-link:hover, .auto-link:focus-visible { text-decoration: underline; }
+/* The status card's switch and Run now, side by side. */
+.auto-actions { display: flex; align-items: center; gap: 1rem; }
+.auto-sheet { width: min(560px, 94vw); }
+.auto-starters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.82rem; color: var(--md-on-surface-variant); }
+.auto-starter { display: inline-flex; align-items: center; height: 30px; padding: 0 0.8rem; border: 1px solid var(--md-outline-variant); border-radius: 999px; color: var(--md-on-surface); text-decoration: none; transition: background-color 200ms ease; }
+.auto-starter:hover, .auto-starter:focus-visible { background: var(--md-surface-container-high); }
+.auto-form { display: flex; flex-direction: column; gap: 1.15rem; margin: 0; max-width: 40rem; }
+.auto-field { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; }
+.auto-label { font-size: 0.85rem; font-weight: 600; color: var(--md-on-surface); }
+.auto-hint { margin: 0; font-size: 0.78rem; line-height: 1.45; color: var(--md-on-surface-variant); }
+.auto-static { margin: 0; font-size: 0.87rem; }
+.auto-form input[type='text'], .auto-form input[type='number'], .auto-form input[type='time'], .auto-form textarea {
+  box-sizing: border-box; padding: 0 0.7rem; border: 1px solid var(--md-outline-variant); border-radius: 10px;
+  background: var(--md-surface-container-low); color: var(--md-on-surface); font: inherit; font-size: 0.9rem;
+}
+.auto-form input[type='text'], .auto-form textarea { width: 100%; }
+.auto-form input[type='text'], .auto-form input[type='number'], .auto-form input[type='time'] { height: 36px; }
+.auto-form textarea { min-height: 9rem; padding: 0.6rem 0.7rem; line-height: 1.5; resize: vertical; }
+.auto-form input:focus-visible, .auto-form textarea:focus-visible { outline: 2px solid transparent; border-color: var(--md-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 25%, transparent); }
+.auto-when { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; }
+.auto-when .custom-select { flex: 0 0 auto; width: 11.5rem; }
+.auto-when .monthly-controls .custom-select { width: 5rem; }
+.auto-when .hourly-controls { display: inline-flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--md-on-surface-variant); }
+.auto-when .hourly-controls .custom-select { width: 9rem; }
+.auto-when .custom-select-trigger { height: 36px; box-sizing: border-box; }
+.auto-form:has(select[name='frequency'] option[value='Manual']:checked) .time-control { display: none; }
+.auto-checks { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.1rem; }
+.auto-check { display: inline-flex; align-items: center; gap: 0.45rem; min-height: 24px; font-size: 0.87rem; }
+.auto-check:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
+.auto-check input:disabled { cursor: not-allowed; }
+.auto-private { display: none; margin-top: 0.35rem; align-items: center; gap: 0.35rem; color: var(--md-on-surface); }
+.auto-private .icon { font-size: 15px; color: var(--md-warning, #b25000); }
+.auto-form:has(input[name='source'][value='mail']:checked) .auto-private,
+.auto-form:has(input[name='source'][value='calendar']:checked) .auto-private { display: flex; }
+.auto-money { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; }
+.auto-money input { width: 6.5rem; }
+.auto-note { display: flex; align-items: center; gap: 0.45rem; margin: 0; font-size: 0.82rem; color: var(--md-on-surface-variant); }
+.auto-note .icon { font-size: 16px; }
+.auto-foot { display: flex; flex-wrap: wrap; gap: 0.6rem; padding-top: 1rem; border-top: 1px solid var(--md-outline-variant); }
+.auto-foot .btn { height: 36px; box-sizing: border-box; }
+.auto-card-title { font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+.auto-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.4rem 0.9rem; margin: 0; font-size: 0.85rem; }
+.auto-facts dt { color: var(--md-on-surface-variant); }
+.auto-facts dd { margin: 0; max-height: 12rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.auto-facts del { color: var(--md-on-surface-variant); }
+.auto-card-note { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.82rem; }
+.auto-card-note .icon { font-size: 15px; color: var(--md-warning, #b25000); }
+.auto-card .pending-card-actions .btn { height: 34px; box-sizing: border-box; }

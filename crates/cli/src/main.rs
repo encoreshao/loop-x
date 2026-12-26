@@ -2,6 +2,7 @@ mod accounting_cmds;
 mod app_cmd;
 mod approvals_cmd;
 mod auth_cmd;
+mod automation_tool_cmd;
 mod chat_tool_cmd;
 mod config_cmd;
 mod doctor_cmd;

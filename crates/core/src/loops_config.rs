@@ -8,6 +8,7 @@
 //! write must round-trip keys this module doesn't know about.
 
 use crate::config::home_dir;
+use crate::custom_loops;
 use crate::pyjson;
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -120,7 +121,7 @@ fn valid_loop_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
-fn valid_connector_id(id: &str) -> bool {
+pub(crate) fn valid_connector_id(id: &str) -> bool {
     let mut chars = id.chars();
     chars
         .next()
@@ -387,12 +388,19 @@ pub fn write_loops(loops: &[Value], config_path: &Path) -> Result<(), LoopsError
 
 type Outcome = Result<String, String>;
 
+/// Held across a read-modify-write of the registry, so two writers never lose
+/// each other's change.
+fn lock(config_path: &Path) -> std::io::Result<crate::file_lock::FileLock> {
+    crate::file_lock::FileLock::exclusive(&crate::file_lock::lock_path_for(config_path))
+}
+
 fn with_loop(
     name: &str,
     config_path: &Path,
     template_path: Option<&Path>,
     change: impl FnOnce(&mut Map<String, Value>) -> Result<String, String>,
 ) -> Outcome {
+    let _lock = lock(config_path).map_err(|e| e.to_string())?;
     let mut loops = list_loops(config_path, template_path).map_err(|e| e.to_string())?;
     let name = canonical_loop_name(name);
     let Some(obj) = loops
@@ -414,6 +422,19 @@ pub fn set_enabled(
     config_path: &Path,
     template_path: Option<&Path>,
 ) -> Outcome {
+    let now = chrono::Local::now().naive_local();
+    set_enabled_at(name, enabled, config_path, template_path, now)
+}
+
+/// [`set_enabled`] at a given local time: a custom automation turned on waits for
+/// its next scheduled time.
+pub(crate) fn set_enabled_at(
+    name: &str,
+    enabled: bool,
+    config_path: &Path,
+    template_path: Option<&Path>,
+    now: chrono::NaiveDateTime,
+) -> Outcome {
     let enabled_before: Vec<String> = list_loops(config_path, template_path)
         .unwrap_or_default()
         .iter()
@@ -421,6 +442,17 @@ pub fn set_enabled(
         .filter_map(|l| l.get("name").and_then(Value::as_str).map(str::to_string))
         .collect();
     let message = with_loop(name, config_path, template_path, |loop_| {
+        if enabled && loop_.get("enabled") != Some(&json!(true)) && custom_loops::is_custom(name) {
+            custom_loops::wait_for_next_slot(
+                name,
+                loop_.get("schedule"),
+                now,
+                &custom_loops::state_beside(config_path),
+            );
+            if let Some(custom) = loop_.get_mut("custom").and_then(Value::as_object_mut) {
+                custom.shift_remove("off_reason");
+            }
+        }
         loop_.insert("enabled".into(), json!(enabled));
         Ok(format!(
             "{} {name}",
@@ -537,11 +569,11 @@ pub fn replace_notify_id(
     new_id: Option<&str>,
     config_path: &Path,
 ) -> Result<usize, LoopsError> {
-    let mut loops = match read_json_array(config_path) {
-        Ok(l) => l,
-        Err(LoopsError::Io(_)) if !config_path.exists() => return Ok(0),
-        Err(e) => return Err(e),
-    };
+    if !config_path.exists() {
+        return Ok(0);
+    }
+    let _lock = lock(config_path).map_err(|e| LoopsError::Io(e.to_string()))?;
+    let mut loops = read_json_array(config_path)?;
     let mut changed = 0;
     for entry in &mut loops {
         let Some(obj) = entry.as_object_mut() else {
@@ -568,6 +600,12 @@ pub fn replace_notify_id(
         }
         if updated.is_empty() {
             obj.shift_remove("notify");
+            // Its results went only where the user chose: never fall back to the
+            // default webhook behind their back.
+            if let Some(Value::Object(custom)) = obj.get_mut("custom") {
+                custom.insert("off_reason".into(), json!("no_target"));
+                obj.insert("enabled".into(), json!(false));
+            }
         } else {
             obj.insert("notify".into(), Value::Array(updated));
         }
@@ -611,12 +649,26 @@ pub fn set_schedule(
     config_path: &Path,
     template_path: Option<&Path>,
 ) -> Outcome {
-    let write = || {
-        with_loop(name, config_path, template_path, |loop_| {
-            loop_.insert("schedule".into(), schedule.clone());
-            Ok(format!("Updated schedule for {name}"))
-        })
-    };
+    check_schedule(schedule)?;
+    if custom_loops::is_custom(name) && schedule.get("precheck").is_some() {
+        return Err("A custom automation cannot have a precheck command".into());
+    }
+    with_loop(name, config_path, template_path, |loop_| {
+        if custom_loops::is_custom(name) && loop_.get("schedule") != Some(schedule) {
+            custom_loops::wait_for_next_slot(
+                name,
+                Some(schedule),
+                chrono::Local::now().naive_local(),
+                &custom_loops::state_beside(config_path),
+            );
+        }
+        loop_.insert("schedule".into(), schedule.clone());
+        Ok(format!("Updated schedule for {name}"))
+    })
+}
+
+/// Whether `schedule` is one the scheduler can run.
+pub fn check_schedule(schedule: &Value) -> Result<(), String> {
     let Some(sched) = schedule.as_object() else {
         return Err("Unknown schedule frequency: None".into());
     };
@@ -655,7 +707,7 @@ pub fn set_schedule(
                 py_repr(minutes)
             ));
         }
-        return write();
+        return Ok(());
     }
     let missing: Vec<&str> = required
         .iter()
@@ -695,7 +747,7 @@ pub fn set_schedule(
             ));
         }
     }
-    write()
+    Ok(())
 }
 
 #[cfg(test)]

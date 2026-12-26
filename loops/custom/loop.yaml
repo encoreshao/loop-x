@@ -1,0 +1,42 @@
+# Shared definition of every custom automation (crates/core/src/loop_plugins/custom.rs,
+# run through LoopKit). Read-only: the agent can only run `loopx automation-tool`.
+# One attempt: a retry would spend the user's budget twice. The real cost limit is
+# each automation's own; max_cost_usd here is only the most that limit can be.
+name: custom-automation
+version: 1
+
+trigger:
+  type: schedule
+  schedule: "0 9 * * *"
+
+goal:
+  type: custom_instructions
+
+agent:
+  provider: claude
+  model: sonnet
+
+context:
+  sources:
+    - connector_data
+
+actions:
+  - fetch_connector_data
+  - send_notification
+
+verification:
+  required: []
+
+verifiers: []
+
+stop_conditions:
+  max_iterations: 1
+  max_runtime_minutes: 10
+  max_cost_usd: 10
+  no_progress_iterations: 1
+
+human_gates: []
+
+retry:
+  enabled: false
+  max_attempts: 1

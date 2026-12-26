@@ -183,6 +183,53 @@ pub fn relative_time_dt(now: DateTime<Utc>, dt: DateTime<FixedOffset>) -> String
 
 /// `_custom_select`. `options` are (value, label) pairs; `empty_label` prepends a
 /// `value=''` option.
+pub(crate) fn int(s: &str) -> Result<i64, ()> {
+    s.trim().parse::<i64>().map_err(|_| ())
+}
+
+pub(crate) fn hour_minute(time: &str) -> Result<(i64, i64), ()> {
+    let (h, m) = time.split_once(':').ok_or(())?;
+    if m.contains(':') {
+        return Err(());
+    }
+    Ok((int(h)?, int(m)?))
+}
+
+/// The schedule a posted schedule form describes.
+pub(crate) fn schedule_from_form(form: &pyfmt::Form) -> Result<serde_json::Value, ()> {
+    use serde_json::json;
+    let frequency = form.first("frequency").unwrap_or("Daily");
+    let (hour, minute) = hour_minute(form.first("time").unwrap_or(""))?;
+    let mut schedule = match frequency {
+        "Monthly" => json!({"frequency": "monthly",
+            "day": int(form.first("day_of_month").unwrap_or(""))?,
+            "hour": hour, "minute": minute}),
+        "Weekly" => {
+            let mut days = form.all("weekday").iter().map(|v| int(v)).collect::<Result<Vec<_>, _>>()?;
+            days.sort_unstable();
+            json!({"frequency": "weekly", "weekdays": days, "hour": hour, "minute": minute})
+        }
+        "Hourly" => {
+            let interval = form.first("interval_hours").unwrap_or("");
+            match interval.strip_suffix('m') {
+                Some(m) => json!({"frequency": "hourly", "interval_minutes": int(m)?}),
+                None => json!({"frequency": "hourly", "interval_hours": int(interval)?}),
+            }
+        }
+        _ => json!({"frequency": "daily", "hour": hour, "minute": minute}),
+    };
+    // A missed-run limit only means something for a time-of-day slot.
+    let max_late = form.first("max_late").unwrap_or("").trim();
+    if !max_late.is_empty() && frequency != "Hourly" {
+        schedule["max_late_minutes"] = json!(int(max_late)?);
+    }
+    let precheck = form.first("precheck").unwrap_or("").trim();
+    if !precheck.is_empty() {
+        schedule["precheck"] = json!(precheck);
+    }
+    Ok(schedule)
+}
+
 /// The schedule form's "skip a missed run after" select (shown with the time,
 /// so it hides for hourly loops) and its precheck command.
 pub fn schedule_extras(ctx: &UiCtx, schedule: &serde_json::Map<String, serde_json::Value>) -> (String, String) {

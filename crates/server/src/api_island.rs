@@ -77,9 +77,11 @@ async fn chat_decide_approve(
         return json_error(StatusCode::BAD_REQUEST, "id and session are required");
     };
     let ui = s.ui.clone();
-    let out = tokio::task::spawn_blocking(move || chat::chat_approve(&ui, Lang::En, &id, &session))
-        .await
-        .unwrap_or_else(|_| json!({"ok": false, "error": "internal error"}));
+    let out = tokio::task::spawn_blocking(move || {
+        chat::chat_approve(&ui, Lang::En, &id, &session, chat::Choice::Approve)
+    })
+    .await
+    .unwrap_or_else(|_| json!({"ok": false, "error": "internal error"}));
     Json(out).into_response()
 }
 

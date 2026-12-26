@@ -655,3 +655,12 @@ the file's `flock`, written atomically; a ledger that exists but does not parse 
 loop and is never overwritten (`attempts.json.reported` remembers that it was reported). Events put
 back after a failed GitLab check carry `_verify_failures` and `_retry_after` in the inbox. The CI failure handed to the job is
 `<LOOP_ENGINEERING_HOME>/mr-fix/jobs/<job id>.ci.json` (0600).
+
+## Custom automations (`loops.json` entries and `outputs/loops/<name>/usage/`)
+
+An automation the user makes is one `loops.json` entry, written by `custom_loops::Store`:
+
+- `name`: `custom-<slug>`; `entry_point`: `custom:<name>`; `label`, `description`, `enabled`, `schedule` (absent: only when run by hand; never a `precheck`), `notify` (connector ids; absent or empty: default Slack).
+- `custom`: `instructions`, `tools` (names from the fixed reading list in `custom_loops`), `budget_usd` (per run), and `off_reason: "no_target"` when LoopX turned it off because the place it sent results to is gone.
+
+Each run counts its web searches and what it has read in `outputs/loops/<name>/usage/<run_id>.json`; `loopx automation-tool` reads and writes it to enforce the search limit and to refuse a search after private data was read.

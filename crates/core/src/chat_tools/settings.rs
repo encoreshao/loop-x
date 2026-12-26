@@ -55,7 +55,8 @@ pub(crate) fn auto_approved_in(env: &Env, write_tools: &BTreeSet<String>) -> BTr
 
 /// Write tools whose review can never be turned off.
 fn always_reviewed(name: &str) -> bool {
-    super::creator::ALWAYS_REVIEW.contains(&name)
+    super::automation::ALWAYS_REVIEW.contains(&name)
+        || super::creator::ALWAYS_REVIEW.contains(&name)
         || super::orchestrate::ALWAYS_REVIEW.contains(&name)
 }
 

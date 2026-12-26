@@ -232,7 +232,9 @@ fn parse_account(args: &[String]) -> Result<Option<String>, String> {
 /// The dashboard's chat runtime, rooted where `loopx chat-tool` is (so the
 /// private-call ledger the tool writes is the one the executor reads).
 fn chat_runtime(state: &UiState) -> loopx_core::chat::ChatRuntime {
-    loopx_server::ui::pages::chat::chat_runtime(state)
+    let mut rt = loopx_server::ui::pages::chat::chat_runtime(state);
+    rt.env.push(("LOOP_CHAT_ORIGIN".into(), "slack".into()));
+    rt
 }
 
 /// The `status` text. `installed` says whether the launchd agent is in place;
@@ -975,6 +977,15 @@ mod tests {
             false,
         );
         assert!(matches!(t.ctl, Ctl::Use(_)));
+    }
+
+    #[test]
+    fn slack_chat_tells_its_tools_where_it_runs() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let rt = chat_runtime(&crate::chat_tool_cmd::state());
+        assert!(rt
+            .env
+            .contains(&("LOOP_CHAT_ORIGIN".into(), "slack".into())));
     }
 
     /// HARD requirement: the listener's runtime is rooted where `loopx
