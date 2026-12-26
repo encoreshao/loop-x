@@ -1,5 +1,5 @@
 
-.upd{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;max-width:860px}
+.upd{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
 /* An accent fixes the cards' lightness whatever the colour mode, so the tones follow the accent. */
 [data-accent]:not([data-accent='dark']) .upd .card{--md-success:#1F6B35;--md-error:#8C2A24}
 [data-accent='dark'] .upd .card{--md-success:#8CE6A1;--md-error:#FF8A84}

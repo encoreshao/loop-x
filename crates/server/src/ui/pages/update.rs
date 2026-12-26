@@ -365,7 +365,7 @@ fn notes_html(ctx: &UiCtx, title: &str, notes: &str) -> String {
 }
 
 const STYLE: &str = "<style>
-.upd{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;max-width:860px}
+.upd{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
 /* An accent fixes the cards' lightness whatever the colour mode, so the tones follow the accent. */
 [data-accent]:not([data-accent='dark']) .upd .card{--md-success:#1F6B35;--md-error:#8C2A24}
 [data-accent='dark'] .upd .card{--md-success:#8CE6A1;--md-error:#FF8A84}
@@ -459,6 +459,12 @@ mod tests {
         assert!(get(&st, "/update").contains(" data-auto>"));
         assert!(!get(&st, "/update?checked=1").contains(" data-auto>"), "one try, never a reload loop");
         assert_eq!(get(&st, "/update/progress"), r#"{"progress": {}, "status": {}}"#);
+    }
+
+    #[test]
+    fn the_page_is_as_wide_as_every_other_page() {
+        let page = STYLE.split(".upd{").nth(1).and_then(|rest| rest.split('}').next()).unwrap();
+        assert!(!page.contains("max-width"), "the shell sets the page width: {page}");
     }
 
     #[test]
