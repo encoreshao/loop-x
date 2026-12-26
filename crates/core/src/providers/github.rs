@@ -221,6 +221,14 @@ impl IssueTracker for GitHub {
         )?;
         Ok(())
     }
+    fn edit_comment(&self, _n: u64, id: &str, body: &str) -> PResult<()> {
+        self.send(
+            "PATCH",
+            &format!("{}/issues/comments/{id}", self.r()),
+            json!({"body": body}),
+        )?;
+        Ok(())
+    }
     fn add_label(&self, n: u64, label: &str) -> PResult<()> {
         self.send(
             "POST",
@@ -862,7 +870,12 @@ mod tests {
         h.post_comment(4, "hi").unwrap();
         h.add_label(4, "loop:needs-human").unwrap();
         assert_eq!(IssueTracker::me(&h).unwrap(), "me");
+        h.edit_comment(4, "17", "hi again").unwrap();
         let calls = http.calls.lock().unwrap();
+        let edit = calls.last().unwrap();
+        assert_eq!(edit.method, "PATCH");
+        assert!(edit.url.ends_with("/repos/o/r/issues/comments/17"));
+        assert_eq!(edit.json_body, Some(json!({"body": "hi again"})));
         assert!(calls[0].url.ends_with("/repos/o/r/issues/4/comments"));
         assert_eq!(calls[0].json_body, Some(json!({"body": "hi"})));
         assert!(calls[1].url.ends_with("/repos/o/r/issues/4/labels"));

@@ -177,6 +177,14 @@ impl IssueTracker for GitLab {
         )?;
         Ok(())
     }
+    fn edit_comment(&self, n: u64, id: &str, body: &str) -> PResult<()> {
+        self.send(
+            "PUT",
+            &format!("{}/issues/{n}/notes/{id}", self.p()),
+            json!({"body": body}),
+        )?;
+        Ok(())
+    }
     fn add_label(&self, n: u64, label: &str) -> PResult<()> {
         self.send(
             "PUT",
@@ -733,7 +741,11 @@ mod tests {
         let h = host(http.clone(), "g/p");
         h.post_comment(4, "hello").unwrap();
         h.add_label(4, "loop:needs-human").unwrap();
+        h.edit_comment(4, "17", "hello again").unwrap();
         let calls = http.calls.lock().unwrap();
+        assert_eq!(calls[2].method, "PUT");
+        assert!(calls[2].url.ends_with("/projects/g%2Fp/issues/4/notes/17"));
+        assert_eq!(calls[2].json_body, Some(json!({"body": "hello again"})));
         assert_eq!(calls[0].method, "POST");
         assert!(calls[0].url.ends_with("/projects/g%2Fp/issues/4/notes"));
         assert_eq!(calls[0].json_body, Some(json!({"body": "hello"})));

@@ -40,6 +40,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Issues: running an escalated issue again no longer posts the same report twice. If it stops on the same kind of problem and nobody has commented since, the earlier comment is updated instead.
 - The Update page checks the latest release on GitHub, when you click "Check now" and when you open it after 6 hours. Before, an installed LoopX was never checked and the page always said it was up to date.
 ## [0.26.0] - 2026-12-25
 

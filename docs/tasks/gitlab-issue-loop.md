@@ -171,6 +171,7 @@ A loop opts in to MCP servers with `mcp_servers: [name]` in its `loop.yaml`; `lo
 ### Limitations
 
 - Gate enforcement on Codex (and Gemini, Kimi, Cursor, which are experimental) is prompt-only: `codex exec` has no per-command allowlist, so "do not push / do not open the MR" is an instruction, not a harness-enforced denial as it is on Claude.
+- The loop's own escalation comment ends with a hidden `<!-- loopx:report <reason> -->` marker. When a run escalates for the same reason and that report is still the issue's last comment, the runner updates it instead of posting another; any later comment, or another reason, gets a new one. If the comments cannot be read, it posts.
 - Loop-side escalations (`run_incomplete`, `handoff_invalid`, `checkout_problem`, `project_config_error`) never comment or label the issue (see above).
 - `loopx gitlab*` stays on the agent's allowlist in gate mode (it needs it to read issues, notes and MRs). Its MR-creating calls are not blocked, but they cannot produce a usable MR in gate mode: the agent cannot push, so the `feature#<iid>-<slug>` / `bug#<iid>-<slug>` branch does not exist on the remote.
 

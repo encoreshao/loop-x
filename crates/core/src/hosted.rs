@@ -422,6 +422,10 @@ pub(crate) mod fake {
             self.0.log(format!("comment #{n} {body}"));
             Ok(())
         }
+        fn edit_comment(&self, n: u64, id: &str, body: &str) -> PResult<()> {
+            self.0.log(format!("edit #{n} {id} {body}"));
+            Ok(())
+        }
         fn add_label(&self, n: u64, label: &str) -> PResult<()> {
             self.0.log(format!("label #{n} {label}"));
             Ok(())

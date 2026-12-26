@@ -2574,6 +2574,36 @@ pub fn escalation_comment(
     )
 }
 
+/// Ends every escalation comment (hidden in both GitLab and GitHub), so a later
+/// run knows the comment is the loop's report and what it is about.
+fn report_marker(reason: &str) -> String {
+    format!("<!-- loopx:report {reason} -->")
+}
+
+fn marked_report(comment: String, reason: &str) -> String {
+    format!("{comment}\n\n{}", report_marker(reason))
+}
+
+/// The issue's last comment `(id, body)` when it is the loop's own report of the
+/// same problem as `report`: a retry updates it instead of saying it all again.
+/// `comments` is oldest first, without system notes.
+fn previous_report<'a>(
+    comments: &'a [(String, String)],
+    reason: &str,
+    report: &str,
+) -> Option<&'a (String, String)> {
+    // Reports from before the marker are known by how they open and end.
+    const FOOTER: &str = "**Where the work is**";
+    let opening = |text: &str| text.chars().take(60).collect::<String>();
+    comments.last().filter(|(_, body)| {
+        if body.contains("<!-- loopx:report ") {
+            body.contains(&report_marker(reason))
+        } else {
+            body.contains(FOOTER) && opening(body) == opening(report)
+        }
+    })
+}
+
 /// `(bundle, issue_web_url)` for this alias from `~/.gitlab/config.json`: the
 /// same `bundle` the agent's own `loopx notify` calls use. Never fails.
 pub fn project_slack_target(
@@ -2625,6 +2655,11 @@ fn escape_pointer(token: &str) -> String {
 pub trait GitlabCalls {
     fn call(&self, method: &str, endpoint: &str, body: &Value) -> Result<(), String>;
 
+    /// The newest notes under `endpoint`, newest first.
+    fn newest_notes(&self, _endpoint: &str) -> Result<Vec<Value>, String> {
+        Err("reading notes unsupported".into())
+    }
+
     /// Upload an image to the project; returns its project-relative URL.
     fn upload(&self, _project_id: &str, _path: &Path) -> Result<String, String> {
         Err("upload unsupported".into())
@@ -2647,6 +2682,18 @@ impl GitlabCalls for RealGitlab {
         }
         .map(|_| ())
         .map_err(|e| e.to_string())
+    }
+
+    fn newest_notes(&self, endpoint: &str) -> Result<Vec<Value>, String> {
+        let config = gitlab::load_config();
+        let client = Client::from_config(config.as_ref(), Some(&self.instance), None)
+            .map_err(|e| e.to_string())?;
+        let query = "sort=desc&order_by=created_at&per_page=100";
+        match client.get_json(&format!("{endpoint}?{query}")) {
+            Ok(Value::Array(notes)) => Ok(notes),
+            Ok(_) => Err("the notes are not a list".into()),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     fn upload(&self, project_id: &str, path: &Path) -> Result<String, String> {
@@ -3436,6 +3483,54 @@ pub fn finalize_gated_issue(
         }
     };
 
+    // A run that ends the way the last one did, with nobody having written since,
+    // updates that report. When the comments cannot be read it is posted: a report
+    // said twice is better than one never said.
+    let post_report = |report: String, reason: &str| {
+        let report = crate::linked_projects::neutralize(&marked_report(report, reason));
+        let comments: Result<Vec<(String, String)>, String> = match host {
+            Some(h) => h
+                .tracker
+                .comments(issue_n)
+                .map(|all| all.into_iter().map(|c| (c.id, c.body)).collect())
+                .map_err(|e| e.to_string()),
+            None => gitlab_calls
+                .newest_notes(&format!("{notes_path}/notes"))
+                .map(|notes| {
+                    let said = notes.iter().rev().filter(|n| n["system"] != true);
+                    said.map(|n| (value_text(&n["id"]), value_text(&n["body"])))
+                        .collect()
+                }),
+        };
+        let comments = comments.unwrap_or_else(|e| {
+            log(&format!("could not read the issue's comments: {e}"));
+            Vec::new()
+        });
+        let Some((id, body)) = previous_report(&comments, reason, &report) else {
+            return post_issue_note(report);
+        };
+        if *body == report {
+            log(&format!("{reason} is already reported in comment {id}"));
+            return;
+        }
+        let edited = match host {
+            Some(h) => h
+                .tracker
+                .edit_comment(issue_n, id, &report)
+                .map_err(|e| e.to_string()),
+            None => gitlab_calls.call(
+                "PUT",
+                &format!("{notes_path}/notes/{id}"),
+                &json!({"body": report}),
+            ),
+        };
+        match edited {
+            Ok(()) => log(&format!("updated the {reason} report in comment {id}")),
+            // Still there, saying the same thing: not worth a second one.
+            Err(e) => log(&format!("could not update comment {id}: {e}")),
+        }
+    };
+
     let agent_failure = last_agent_failure(ctx, &issue_run_id);
     let escalate = |reason: &str, failure_text: &str, stop_reason: Option<&str>| -> String {
         if loop_side_escalation(reason) {
@@ -3451,7 +3546,7 @@ pub fn finalize_gated_issue(
                 .ok()
                 .flatten();
             let comment = escalation_comment(branch.as_deref(), reason, failure_text, stop_reason);
-            post_issue_note(comment);
+            post_report(comment, reason);
             match host {
                 Some(h) => {
                     if let Err(e) = h.tracker.add_label(issue_n, NEEDS_HUMAN_LABEL) {
@@ -11537,6 +11632,120 @@ mod tests {
             "{}",
             notes[0]
         );
+    }
+
+    /// An issue's comments, oldest first: `(id, body)`.
+    #[derive(Default)]
+    struct Board(Mutex<Vec<(i64, String)>>);
+    impl Board {
+        fn say(&self, body: &str) {
+            let mut b = self.0.lock().unwrap();
+            let id = b.len() as i64 + 1;
+            b.push((id, body.to_string()));
+        }
+        fn bodies(&self) -> Vec<String> {
+            self.0.lock().unwrap().iter().map(|n| n.1.clone()).collect()
+        }
+    }
+    impl GitlabCalls for Board {
+        fn call(&self, method: &str, endpoint: &str, body: &Value) -> Result<(), String> {
+            let Some(text) = body["body"].as_str() else {
+                return Ok(());
+            };
+            if method == "POST" {
+                self.say(text);
+                return Ok(());
+            }
+            let id: i64 = endpoint.rsplit('/').next().unwrap().parse().unwrap();
+            let mut b = self.0.lock().unwrap();
+            b.iter_mut().find(|n| n.0 == id).unwrap().1 = text.to_string();
+            Ok(())
+        }
+        fn newest_notes(&self, _: &str) -> Result<Vec<Value>, String> {
+            let b = self.0.lock().unwrap();
+            let system = json!({"id": 99, "system": true, "body": "changed the description"});
+            let notes = b
+                .iter()
+                .rev()
+                .map(|(id, t)| json!({"id": id, "system": false, "body": t}));
+            Ok(std::iter::once(system).chain(notes).collect())
+        }
+    }
+
+    /// Finalizes a run of web #7 that ended blocked on setup with `error`.
+    fn blocked_run(board: &Board, error: &str) {
+        let d = tempfile::tempdir().unwrap();
+        let path = d.path().join("h.json");
+        let handoff = json!({"action": "setup_blocked", "command": "make test", "error": error});
+        std::fs::write(&path, handoff.to_string()).unwrap();
+        let result = LoopResult::new("l", "r", "gitlab-issue", LoopState::Completed, vec![], "");
+        let mut ctx = RunCtx::new(d.path().into());
+        ctx.events_dir = Some(d.path().join("events"));
+        let outcome = finalize_gated_issue(
+            &result,
+            "web",
+            "7",
+            "r",
+            &ctx,
+            FinalizeDeps {
+                gitlab: Some(board),
+                notifier: Some(&|_: &str| {}),
+                handoff: Some(path),
+                project: Some(json!({"project_id": "g/p", "local_path": "/x", "instance": "g"})),
+                gitlab_config_path: Some(d.path().join("none.json")),
+                ..Default::default()
+            },
+        );
+        assert_eq!(outcome, "escalated:setup_blocked");
+    }
+
+    #[test]
+    fn a_retry_that_fails_the_same_way_updates_its_comment() {
+        let board = Board::default();
+        board.say("please look at this");
+        blocked_run(&board, "Permission denied. It came back twice.");
+        blocked_run(&board, "Permission denied. It came back.");
+        blocked_run(&board, "Permission denied again.");
+        let said = board.bodies();
+        assert_eq!(said.len(), 2, "one report, not three: {said:#?}");
+        assert!(said[1].contains("denied again"), "the newest: {}", said[1]);
+    }
+
+    #[test]
+    fn a_report_after_someone_wrote_is_a_new_comment() {
+        let board = Board::default();
+        blocked_run(&board, "Permission denied");
+        board.say("I added the key, try again");
+        blocked_run(&board, "Permission denied");
+        assert_eq!(board.bodies().len(), 3);
+    }
+
+    #[test]
+    fn a_report_from_before_reports_were_marked_is_updated_too() {
+        let board = Board::default();
+        blocked_run(&board, "Permission denied");
+        let old = board.bodies()[0]
+            .split("\n\n<!--")
+            .next()
+            .unwrap()
+            .to_string();
+        let board = Board::default();
+        board.say(&old);
+        blocked_run(&board, "Permission denied, still");
+        assert_eq!(board.bodies().len(), 1);
+    }
+
+    #[test]
+    fn another_kind_of_problem_is_a_new_comment() {
+        let report =
+            |reason: &str| marked_report(escalation_comment(None, reason, "x", None), reason);
+        let failed = report("verification_failed");
+        let last = [("4".to_string(), failed.clone())];
+        let same = previous_report(&last, "verification_failed", &failed);
+        assert_eq!(same.map(|r| r.0.as_str()), Some("4"));
+        let blocked = report("mr_open_failed");
+        assert_eq!(previous_report(&last, "mr_open_failed", &blocked), None);
+        assert_eq!(previous_report(&[], "mr_open_failed", &blocked), None);
     }
 
     #[test]

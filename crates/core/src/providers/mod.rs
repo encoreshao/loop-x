@@ -308,6 +308,8 @@ pub trait IssueTracker: Send + Sync {
     /// Newest [`COMMENT_CAP`] human comments, oldest first.
     fn comments(&self, n: u64) -> PResult<Vec<Comment>>;
     fn post_comment(&self, n: u64, body: &str) -> PResult<()>;
+    /// Replaces the text of one of the issue's comments; `id` is [`Comment::id`].
+    fn edit_comment(&self, n: u64, id: &str, body: &str) -> PResult<()>;
     fn add_label(&self, n: u64, label: &str) -> PResult<()>;
     fn issue_ref(&self, n: u64) -> String;
     fn issue_url(&self, n: u64) -> String;
