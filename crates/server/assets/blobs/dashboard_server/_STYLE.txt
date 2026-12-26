@@ -2180,8 +2180,9 @@ a.loop-title:hover, a.loop-title:focus-visible { color: var(--md-primary); text-
 .loop-tile .loop-description { margin: 0; flex: 1 1 auto; }
 .loop-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 1rem; margin-top: 0.6rem; font-size: 0.82rem; color: var(--md-on-surface-variant); }
 .loop-tile .loop-meta { margin-top: 0; }
-.loop-meta-item { display: inline-flex; align-items: center; gap: 0.3rem; white-space: nowrap; }
-.loop-meta-item .icon { font-size: 16px; }
+/* Whole items move to the next line first; one longer than the card wraps inside it. */
+.loop-meta-item { display: inline-flex; align-items: flex-start; gap: 0.3rem; min-width: 0; max-width: 100%; line-height: 1.35; overflow-wrap: anywhere; }
+.loop-meta-item .icon { flex: 0 0 auto; margin-top: 0.05rem; font-size: 16px; }
 .loop-actions { display: flex; align-items: center; gap: 0.75rem; }
 .loop-area + .loop-area { border-top: 1px solid var(--md-outline-variant); margin-top: 0.75rem; padding-top: 0.75rem; }
 .loop-area-heading { margin: 0 0 0.4rem; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--md-on-surface-variant); }
