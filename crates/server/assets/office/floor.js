@@ -66,7 +66,7 @@ export const OBSTACLES = [
   ...PLANTS.map(([x, z]) => [x, z, 0.5]),
 ];
 
-/// `[x, z, faceX, faceZ, pose]` per kind of stop. Poses: `brew` (at the machine), `sip` (a mug),
+/// `[x, z, faceX, faceZ, pose, back]` per kind of stop (`back`: how far behind it the seat is). Poses: `brew` (at the machine), `sip` (a mug),
 /// `read` (a book in both hands), `think`, `draw` (marker on the whiteboard), `phone` (hand to
 /// ear), `print` (looking at a page), `stand`, `sit`, `sitread` and `laptop` (seated), `eat` (seated,
 /// eating).
@@ -76,7 +76,7 @@ export const STOPS = {
   fridge: [[3.7, -10.1, 3.7, -12, "stand"]],
   print: [[18.2, 0, 20, 0, "print"]],
   read: [[18.5, 5.2, 20, 5.2, "read"], [18.5, 8.2, 20, 8.2, "read"], [16.8, 6.8, 19, 6.8, "sitread"], [16.8, 9.6, 19, 9.6, "sitread"]],
-  sofa: [[-18.5, 8.4, -17, 8.4, "sit"], [-18.5, 9.8, -17, 9.8, "sit"], [-15.2, 10.6, -17, 9, "sit"]],
+  sofa: [[-18.5, 8.4, -17, 8.4, "sit", 0.4], [-18.5, 9.8, -17, 9.8, "sit", 0.4], [-15.2, 10.6, -17, 9, "sit"]],
   phone: [[BOOTH.x, -11, BOOTH.x, -12, "phone"], [-18.8, 2, -20, 2, "phone"]],
   whiteboard: [[-18.9, -8.7, -20, -8.7, "draw"], [-18.9, -7.2, -20, -7.2, "draw"]],
   studio: [[14, -6.1, 14, -11, "think"], [12.4, -6.5, 14, -10, "stand"]],

@@ -20,7 +20,7 @@ trap 'rm -rf "$PROFILE"' EXIT
 # --timeout, not --virtual-time-budget: the page keeps a request open (the state
 # stream), which a virtual-time budget waits on forever.
 # shellcheck disable=SC2086
-"$CHROME" --headless=new --user-data-dir="$PROFILE" --enable-unsafe-swiftshader --use-gl=angle --use-angle=swiftshader \
+"$CHROME" --headless=new --user-data-dir="$PROFILE" --use-gl=angle --use-angle=metal \
   --window-size=1500,900 --timeout="${SHOT_TIMEOUT:-8000}" ${SHOT_FLAGS:-} --screenshot="$OUT" \
   "$OFFICE_URL/office#$HASH"
 echo "wrote $OUT"

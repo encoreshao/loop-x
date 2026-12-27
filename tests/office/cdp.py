@@ -42,7 +42,7 @@ class Chrome:
         # A throwaway profile keeps this from attaching to a running Chrome.
         self.proc = subprocess.Popen(
             [CHROME, "--headless=new", "--remote-debugging-pipe", f"--user-data-dir={self.profile}",
-             "--enable-unsafe-swiftshader", "--use-gl=angle", "--use-angle=swiftshader",
+             "--use-gl=angle", "--use-angle=metal",
              "--no-first-run", "--no-default-browser-check", f"--window-size={width},{height}",
              *flags, "about:blank"],
             preexec_fn=wire, close_fds=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

@@ -22,6 +22,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The Office looks like a real one: colleagues with faces, hands and bending elbows, and detailed desks, chairs, computers, printer, water dispenser, kitchen and rooms. Each colleague's monitor shows the automation they are on, with its stage, issue and current step, and a board in the meeting room lists everything running, waiting for you or failed. Click a colleague at their desk to read their screen, or click the board.
 - The project graph draws fewer wrong links: a reference to another group's repository is no longer taken for your project of the same name, and ordinary words and file names in a profile no longer count as shared services. References to submodules follow once a profile is rebuilt.
 - The sidebar changes with what you are doing: Home, Tasks, Projects, Automations, Insights and Settings are always one click away, and the list below them shows what belongs to the one you are in. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you. The Mac app's menus follow the same grouping.
 - With the sidebar collapsed, or in a narrow window, point at a view's icon to see its name and its list beside it. Right Arrow goes into the list, Escape comes back, and on a touch screen the first tap opens it.

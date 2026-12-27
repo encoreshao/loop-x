@@ -1,7 +1,8 @@
 // The office's five colleagues (persona.js): Maya, Daniel, Sofia and Kenji (at the studio's edit
 // desk) share the loops (sorted by name, dealt out in turn) and Priya answers the chat.
 // While one of their loops runs they type at their screen, while one waits for you they raise a
-// hand, while one failed they hold their head; the screen shows the same colour.
+// hand, while one failed they hold their head; their monitor shows that loop, and the meeting
+// room's board all of them (screens.js).
 //
 // Between tasks they do what people in an office do, each on their own clock and to their own
 // taste (`likes`): make a coffee, fill a glass at the water cooler, raid the fridge, print and
@@ -18,12 +19,13 @@
 // always text, never markup.
 
 const V = new URL(import.meta.url).search;
-const [{ rng, freezeStatic }, { buildLayout, furnish }, { buildPerson }, plan, { PERSONAS }] = await Promise.all([
+const [{ rng, freezeStatic }, { buildLayout, furnish, MONITOR, TUCK }, { buildPerson }, plan, { PERSONAS }, { drawBoard, drawIdle, drawTask }] = await Promise.all([
   import("./world.js" + V),
   import("./layout.js" + V),
   import("./people.js" + V),
   import("./floor.js" + V),
   import("./persona.js" + V),
+  import("./screens.js" + V),
 ]);
 const { STOPS, OBSTACLES, planPath, pairSpot } = plan;
 
@@ -32,6 +34,9 @@ export const NAMES = PERSONAS.map((p) => p.id);
 const LOOP_STAFF = 4, ENGINEERS = 3, STUDIO = 3, CHAT = 4;
 
 const COLORS = { working: 0x3ddc84, waiting: 0xffb020, idle: 0x7d8590, failed: 0xff5252 };
+const css = (state) => "#" + COLORS[state].toString(16).padStart(6, "0");
+/// How far an elbow bends with its hand raised `t` (0 hanging, 1.57 straight ahead).
+const bend = (t) => (t < 0.2 ? 0.25 : t < 1.1 ? 0.25 + ((t - 0.2) / 0.9) * 1.05 : Math.min(1.9, 1.3 + (t - 1.1) * 0.67));
 const GLYPHS = { working: "⌨️", waiting: "✋", failed: "⚠️" };
 const ERRAND_GLYPH = { coffee: "☕", water: "💧", fridge: "🍎", print: "📄", read: "📖", sofa: "📱", phone: "📞", whiteboard: "🖊️", studio: "🎬", window: "☀️", collab: "💻", lunch: "🥗", standup: "🗣️", pair: "👀" };
 /// A requested run (Run now) is shown as work this long while the loop's own state catches up.
@@ -40,6 +45,8 @@ const PENDING_RUN_S = 25;
 const MIN_DESK_S = 3.5;
 /// A chat takes this long to start talking, how long one exchange lasts and how long each speaks.
 const FIRST_TALK_S = 6, TALK_S = 9, TURN_S = 3;
+/// The glyph bubble's height, just above a standing head.
+const BUBBLE_Y = 2.28;
 /// How fast arms, legs and head ease into the next pose (per second).
 const POSE_EASE = 9;
 const WALK_SPEED = 2.4, WALK_RANGE = [1.5, 2.9], HURRY_SPEED = 3.6;
@@ -59,7 +66,9 @@ const PAIR_STAGES = new Set(["reviewing", "security_scan", "verifying"]);
 /// Errands during which someone can chat with whoever is near.
 const SOCIAL = new Set(["coffee", "water", "fridge", "window", "lunch", "sofa", "studio", "collab"]);
 /// Poses that sit down at the stop, and how much higher than a desk chair the seat is.
-const SEATED = { sit: 0, sitread: 0, laptop: 0, eat: 0.2 };
+const SEATED = { sit: 0, sitread: 0, laptop: 0.03, eat: 0.28 };
+/// How far the hips drop from standing to a desk chair.
+const SIT_DROP = 0.44;
 const TALK_LINES = ["talk_line_1", "talk_line_2", "talk_line_3", "talk_line_4"];
 const HUMAN_TOPICS = ["human_1", "human_2", "human_3", "human_4", "human_5", "human_6", "human_7", "human_8"];
 const GENERIC_TOPICS = ["topic_1", "topic_2", "topic_3", "topic_4", "topic_5"];
@@ -77,9 +86,11 @@ function phaseOf(name) {
   for (const ch of name) h = (Math.imul(h, 31) + ch.codePointAt(0)) | 0;
   return ((h >>> 0) % 1000) / 100;
 }
-const stopOf = ([x, z, fx, fz, pose], kind) => ({ x, z, fx, fz, pose, kind });
+const stopOf = ([x, z, fx, fz, pose, back = 0], kind) => ({ x, z, fx, fz, pose, back, kind });
+const text = (v) => (typeof v === "string" ? v : "");
 
-/// `ctx`: {THREE, scene, strings (`#office-i18n`), reducedMotion, ambient}. Under reduced motion
+/// `ctx`: {THREE, scene, strings (`#office-i18n`), board (the meeting room's display),
+/// reducedMotion, ambient}. Under reduced motion
 /// nobody leaves their desk or talks, and poses hold still. `ambient: false` (a test hook) keeps
 /// the colleagues from starting errands, stand-ups and chats of their own.
 export function createAgents(ctx) {
@@ -104,7 +115,7 @@ export function createAgents(ctx) {
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     // Depth-tested so tags and bubbles never show through walls or furniture.
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: true }));
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: true, toneMapped: false }));
     s.scale.set(w, h, 1);
     s.renderOrder = 10;
     s.userData = { c, tex, w, h };
@@ -238,27 +249,27 @@ export function createAgents(ctx) {
     p.group.userData.agent = persona.id;
     scene.add(p.group);
     const label = sprite(2.8, 0.875, 512, 160);
-    label.position.set(0, 3.1, 0);
+    label.position.set(0, 2.8, 0);
     label.material.opacity = 0.92;
     p.group.add(label);
-    const bubble = sprite(0.7, 0.7, 128, 128);
-    bubble.position.set(0, 2.55, 0);
+    const bubble = sprite(0.6, 0.6, 128, 128);
+    bubble.position.set(0, BUBBLE_Y, 0);
     p.group.add(bubble);
     // Above the name tag (which grows to 1.18x when highlighted), never bobbing.
     const pill = sprite(3.2, 0.62, 720, 140);
-    pill.position.set(0, 4.0, 0);
+    pill.position.set(0, 3.7, 0);
     pill.visible = false;
     p.group.add(pill);
     const speech = sprite(3.6, 1.7, 640, 300);
-    speech.position.set(0, 4.5, 0);
+    speech.position.set(0, 4.2, 0);
     speech.visible = false;
     p.group.add(speech);
     const seat = layout.seats[i];
     const a = {
       name: persona.id, persona, title: persona.name, first: persona.first, idx: i, seat, state: null, loops: [], ...p, label, bubble, speech, pill,
-      stage: null, stageKey: null, labelKey: null, said: null, glyph: null, chat: false, pendingUntil: 0, t0: phaseOf(persona.id), sit: 1, wantSit: true,
+      stage: null, stageKey: null, labelKey: null, said: null, glyph: null, chat: false, pendingUntil: 0, pendingLoop: null, t0: phaseOf(persona.id), sit: 1, wantSit: true, tuck: TUCK,
       sitH: 0, errand: null, path: [], speed: 0, goal: WALK_SPEED, gait: 0, hold: 0, strollT: 3, nextErrand: between(FIRST_ERRAND_S), lunched: false,
-      yaw: 0, yawT: 0, pose: { lx: 0.15, rx: 0.15, lz: 0, rz: 0, hx: 0, bx: 0 },
+      yaw: 0, yawT: 0, pose: { lx: 0.15, rx: 0.15, lz: 0, rz: 0, lb: 0.25, rb: 0.25, hx: 0, bx: 0 },
     };
     p.group.position.set(seat.x, 0, seat.z);
     a.faceYaw = Math.atan2(-(seat.face[0] - seat.x), -(seat.face[1] - seat.z));
@@ -610,17 +621,24 @@ export function createAgents(ctx) {
     a.yaw = still ? a.yawT : a.yaw + angDiff(a.yaw, a.yawT) * Math.min(1, dt * 8);
     a.group.rotation.y = a.yaw;
     a.gait += dt * a.speed * 3.4;
-    const sit = a.sit, sw = walking ? Math.sin(a.gait) * Math.min(0.68, 0.2 + a.speed * 0.17) : 0;
-    a.body.position.y = lerp(0, -0.37 + a.sitH, sit);
+    const sit = a.sit, reach = walking ? Math.min(0.62, 0.2 + a.speed * 0.15) : 0;
+    const sw = Math.sin(a.gait) * reach, lift = Math.cos(a.gait) * reach;
+    a.body.position.y = lerp(walking ? -0.03 + Math.abs(Math.cos(a.gait)) * 0.03 : 0, -SIT_DROP + a.sitH, sit);
     a.legL.hip.rotation.x = lerp(sw, 1.5, sit);
     a.legR.hip.rotation.x = lerp(-sw, 1.5, sit);
-    a.legL.knee.rotation.x = lerp(walking ? Math.max(0, -sw) * 0.8 : 0, -1.5, sit);
-    a.legR.knee.rotation.x = lerp(walking ? Math.max(0, sw) * 0.8 : 0, -1.5, sit);
+    // The knee folds back while its leg swings forward.
+    a.legL.knee.rotation.x = lerp(-Math.max(0, lift) * 1.5, -1.5, sit);
+    a.legR.knee.rotation.x = lerp(-Math.max(0, -lift) * 1.5, -1.5, sit);
+    // In towards the desk, or back into a sofa.
+    const tuck = a.errand ? (a.errand.phase === "in" ? -a.errand.stop.back || 0 : 0) : atSeat(a) ? TUCK : 0;
+    a.tuck = still ? tuck : lerp(a.tuck, tuck, Math.min(1, dt * 6));
+    a.body.position.z = -a.tuck;
     const atDesk = !a.errand && sit > 0.8;
     const there = a.errand && a.errand.phase === "in" && !walking ? a.errand.stop.pose : null;
     const held = propsFor(a);
 
-    let lx = 0.15, rx = 0.15, lz = 0, rz = 0, hx = 0, bx = 0, swL = 0, swR = 0;
+    // `lb`/`rb` bend an elbow otherwise than its raise implies (see `bend`).
+    let lx = 0.15, rx = 0.15, lz = 0, rz = 0, lb = null, rb = null, hx = 0, bx = 0, swL = 0, swR = 0;
     const sip = Math.sin(k * 0.9) > 0.7 ? 1 : 0;
     if (walking) {
       // The swing itself is not eased; only the pose it swings around is. Whatever is held stays up.
@@ -628,9 +646,9 @@ export function createAgents(ctx) {
       if (held.mug || held.paper || held.book) rx = 1.0;
       else swR = sw * 0.8;
     } else if (a.state === "working" && atDesk) {
-      lx = 1.1 + Math.sin(k * 13) * 0.1;
-      rx = 1.1 + Math.cos(k * 11) * 0.1;
-      hx = 0.12;
+      lx = 1.08 + Math.sin(k * 13) * 0.04;
+      rx = 1.08 + Math.cos(k * 11) * 0.04;
+      hx = 0.08 + Math.sin(k * 0.7) * 0.04;
     } else if (a.state === "failed" && atDesk) {
       lx = 2.6;
       rx = 2.6;
@@ -640,8 +658,9 @@ export function createAgents(ctx) {
       bx = still ? 0 : Math.sin(k * 30) * 0.015;
     } else if (a.state === "waiting") {
       lx = 0.9;
-      rz = 2.9 + Math.sin(k * 6) * 0.25;
+      rz = 2.85 + Math.sin(k * 6) * 0.18;
       rx = 0;
+      rb = 0.3;
       hx = -0.1;
     } else if (talkingTo || (s && s.current === a)) {
       const speaking = (talk && talk.speaker === a) || (s && s.current === a);
@@ -670,8 +689,9 @@ export function createAgents(ctx) {
       hx = Math.sin(k * 0.7) * 0.12;
     } else if (there === "draw") {
       lx = 0.2;
-      rx = 2.0 + Math.sin(k * 5) * 0.25;
-      rz = Math.sin(k * 2.5) * 0.25;
+      rx = 1.95 + Math.sin(k * 5) * 0.15;
+      rz = Math.sin(k * 2.5) * 0.2;
+      rb = 0.9;
       hx = -0.08;
     } else if (there === "print") {
       lx = 1.0;
@@ -696,6 +716,7 @@ export function createAgents(ctx) {
       const point = Math.sin(k * 0.6) > 0.75 ? 1 : 0;
       lx = -0.35;
       rx = lerp(-0.35, 1.5, point);
+      rb = lerp(0.25, 0.4, point);
       hx = 0.3;
     } else if (there === "think") {
       lx = 0.4;
@@ -707,8 +728,9 @@ export function createAgents(ctx) {
     } else if (atDesk) {
       // Idle at the desk: reading the screen, a hand on the mouse, the odd stretch.
       const stretch = Math.sin(k * 0.21) > 0.93 ? 1 : 0;
-      lx = lerp(0.8, 2.9, stretch);
-      rx = lerp(1.0, 2.9, stretch);
+      lx = lerp(1.02, 2.9, stretch);
+      rx = lerp(1.08, 2.9, stretch);
+      lb = rb = lerp(1.25, 0.4, stretch);
       hx = lerp(0.05 + Math.sin(k * 0.5) * 0.05, -0.2, stretch);
     }
     // Ease into each pose so changing activity never snaps a limb.
@@ -719,27 +741,53 @@ export function createAgents(ctx) {
     ps.rz = lerp(ps.rz, rz, e);
     ps.hx = lerp(ps.hx, hx, e);
     ps.bx = lerp(ps.bx, bx, e);
-    a.lArm.rotation.x = ps.lx + swL;
-    a.rArm.rotation.x = ps.rx + swR;
+    ps.lb = lerp(ps.lb, lb ?? bend(lx), e);
+    ps.rb = lerp(ps.rb, rb ?? bend(rx), e);
+    // The upper arm drops as the elbow folds, so the hand stays where the pose points.
+    a.lArm.rotation.x = ps.lx - ps.lb * 0.55 + swL;
+    a.rArm.rotation.x = ps.rx - ps.rb * 0.55 + swR;
     a.lArm.rotation.z = ps.lz;
     a.rArm.rotation.z = ps.rz;
+    a.lFore.rotation.set(ps.lb, 0, ps.lb * 0.2);
+    a.rFore.rotation.set(ps.rb, 0, -ps.rb * 0.2);
+    // A mug stays upright but for the sip.
+    a.props.mug.rotation.x = 0.7 * Math.max(0, ps.rx - 1.3) - a.rArm.rotation.x - ps.rb;
     a.head.rotation.x = ps.hx;
     a.body.position.x = ps.bx;
-    a.bubble.position.y = 2.55 + Math.sin(k * 3) * 0.05;
+    a.bubble.position.y = BUBBLE_Y + Math.sin(k * 3) * 0.05;
     a.pill.visible = !!a.stage && !a.errand && !a.said;
     for (const [name, m] of Object.entries(a.props)) m.visible = !!held[name];
     if (labelKey(a) !== a.labelKey) drawLabel(a);
+  }
 
-    // The seat's screen: the state's colour while at work, soft blue when idle, dim when away.
-    const m = a.seat.screenMat;
-    if (!m) return;
-    if (a.state === "working" || a.state === "failed" || a.state === "waiting") {
-      m.emissive.setHex(COLORS[a.state]);
-      m.emissiveIntensity = a.state === "failed" ? (still ? 1 : Math.sin(k * 18) > 0 ? 1 : 0.25) : a.state === "working" ? 0.7 + Math.sin(k * 6) * 0.15 : 0.6;
-    } else {
-      m.emissive.setHex(atDesk ? 0x3a6fc4 : 0x16263f);
-      m.emissiveIntensity = atDesk ? 0.55 : 0.4;
+  // ---------- the displays ----------
+  const showing = (l) => l.state in GLYPHS;
+  const taskFrom = (l) => ({
+    state: l.state, title: text(l.title) || l.name, status: t("state_" + l.state), stage: text(l.stage_label), scope: text(l.stage_scope), step: text(l.step), color: css(l.state),
+  });
+  /// What `a`'s monitor shows: the loop behind their state, the question they are answering, or
+  /// null when idle.
+  function taskOf(a) {
+    if (a.state === "idle") return null;
+    const l = a.chat ? null : a.loops.find((x) => x.state === a.state) || a.loops.find((x) => x.name === a.pendingLoop);
+    const task = taskFrom(l ? { ...l, state: a.state } : { state: a.state, title: t("answering") });
+    return { ...task, more: a.loops.filter((x) => x !== l && showing(x)).length };
+  }
+  /// The board's rows: every running, waiting and failed loop, running ones first.
+  function boardRows() {
+    return people
+      .flatMap((a) => a.loops.filter(showing).map((l) => ({ ...taskFrom(l), who: a.first })))
+      .sort((x, y) => RANK[x.state] - RANK[y.state])
+      .map((r) => ({ ...r, detail: [r.stage, r.scope, r.step].filter(Boolean).join(" · ") }));
+  }
+  function paintScreens(tt) {
+    const time = `${Math.floor(hour) % 24}:${String(Math.floor((hour % 1) * 60 + 0.01)).padStart(2, "0")}`;
+    for (const a of people) {
+      const task = taskOf(a), beat = task && task.state === "working" && !still ? (Math.floor(tt * 8) / 20) % 1 : null;
+      a.seat.display.paint(JSON.stringify([task, a.title, beat, task ? "" : time]), (x, w, h) => (task ? drawTask(x, w, h, task, a.title, beat) : drawIdle(x, w, h, time)));
     }
+    const rows = boardRows();
+    ctx.board.paint(JSON.stringify([rows, time]), (x, w, h) => drawBoard(x, w, h, rows, { heading: t("loops"), empty: t("board_empty"), time }));
   }
 
   function refreshStates() {
@@ -784,7 +832,22 @@ export function createAgents(ctx) {
       stepErrands(dt);
       stepTalk(dt);
       for (const a of people) update(a, dt, tt);
+      paintScreens(tt);
     },
+    /// Where to look from (over the shoulder) and at to read the monitor of a colleague at their
+    /// desk, as `{from, at}`; null while they are away.
+    deskView(name) {
+      const a = byId(name);
+      if (!a || a.errand || !atSeat(a)) return null;
+      const c = Math.cos(a.faceYaw), s = Math.sin(a.faceYaw);
+      const place = (x, y, z) => [a.seat.x + x * c + z * s, y, a.seat.z - x * s + z * c];
+      return { from: place(MONITOR.x - 0.95, 1.95, 0.75), at: place(MONITOR.x + 0.22, MONITOR.y, MONITOR.z + 0.1) };
+    },
+    /// Test hooks: what each monitor and the board show.
+    screens() {
+      return people.map((a) => ({ name: a.name, ...(taskOf(a) || { state: "idle", title: "" }) }));
+    },
+    board: boardRows,
     /// The group holding the desks and chairs (hit-testing hides people behind it).
     furnitureGroup() {
       return furniture;
@@ -825,6 +888,7 @@ export function createAgents(ctx) {
       const a = ownerOf(loopName);
       if (!a || still) return;
       a.pendingUntil = clock + PENDING_RUN_S;
+      a.pendingLoop = loopName;
     },
     /// The chat started (`busy`) or finished answering. Priya takes it, wherever she is; `name`
     /// (tests) picks someone else.
@@ -836,6 +900,7 @@ export function createAgents(ctx) {
       } else if (chatter) {
         chatter.chat = false;
         chatter.pendingUntil = Math.max(chatter.pendingUntil, clock + MIN_DESK_S);
+        chatter.pendingLoop = null;
         chatter = null;
       }
       refreshStates();

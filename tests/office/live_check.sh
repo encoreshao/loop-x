@@ -82,25 +82,26 @@ with Chrome() as c:
     os.remove(f"{home}/office_names.json")
 
     # (a) A status file changes: the loop's row updates, the page is not reloaded, card and camera stay.
-    c.evaluate("window.__office.select('E2')")
+    owner = next(n for n, a in by_name(c).items() if "quiet-loop" in a["loops"])
+    c.evaluate(f"window.__office.select('{owner}')")
     c.pump(1.5)
     cam0 = c.evaluate("window.__office.focus()")
     if not cam0 or not c.evaluate("window.__office.panelOpen()"):
-        fails.append("(a) card did not open for E2")
+        fails.append("(a) card did not open for the loop's owner")
     write_status("quiet-loop", "running")
     ROW = "document.querySelector('.office-panel-loop[data-loop=\"quiet-loop\"] .office-panel-state')"
     try:
         c.wait_for(f"!!{ROW} && {ROW}.dataset.state === 'working'", timeout=20, interval=0.25)
     except TimeoutError:
-        fails.append("(a) quiet-loop never showed as working in E2's card after its status file changed")
+        fails.append("(a) quiet-loop never showed as working in its owner's card after its status file changed")
     c.pump(1)
-    k = by_name(c).get("E2")
+    k = by_name(c).get(owner)
     if not k or not k["seated"] or k["state"] != "working":
-        fails.append(f"(a) E2 should be seated and working: {k}")
+        fails.append(f"(a) {owner} should be seated and working: {k}")
     if c.evaluate("window.__marker") != 12345:
         fails.append("(a) the page reloaded")
     cam1 = c.evaluate("window.__office.focus()")
-    if not c.evaluate("window.__office.panelOpen()") or c.evaluate("window.__office.selected()") != "E2":
+    if not c.evaluate("window.__office.panelOpen()") or c.evaluate("window.__office.selected()") != owner:
         fails.append("(a) the open card was reset by a live refresh")
     elif max(abs(a - b) for a, b in zip(cam0["target"], cam1["target"])) > 1e-3:
         fails.append(f"(a) the camera moved on a live refresh: {cam0['target']} -> {cam1['target']}")

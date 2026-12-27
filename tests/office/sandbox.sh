@@ -72,11 +72,17 @@ start_server() {
   SERVER_PID=$!
 }
 stop_server() {
-  [ -z "$SERVER_PID" ] || { kill "$SERVER_PID" 2>/dev/null || true; wait "$SERVER_PID" 2>/dev/null || true; }
+  [ -n "$SERVER_PID" ] || return 0
+  kill "$SERVER_PID" 2>/dev/null || true
+  # A signal ends `wait` early, so wait until the server is really gone.
+  while kill -0 "$SERVER_PID" 2>/dev/null; do wait "$SERVER_PID" 2>/dev/null || true; done
   SERVER_PID=""
 }
-trap stop_server USR1
-trap start_server USR2
+# The main loop acts on these: a stop takes seconds while a page is open, and a start asked for
+# meanwhile must not be lost.
+WANT=up
+trap 'WANT=down' USR1
+trap 'WANT=up' USR2
 # Something else already answering on the port would make the probe below lie.
 if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/"; then
   echo "port $PORT is already served by something else" >&2
@@ -95,6 +101,7 @@ echo "SANDBOX_ROOT=$LOOPX_ROOT"
 echo "OFFICE_URL=http://127.0.0.1:$PORT"
 # Short sleeps (not one long wait) so USR1/USR2 are handled promptly.
 while :; do
+  if [ "$WANT" = up ]; then start_server; else stop_server; fi
   if [ -n "$SERVER_PID" ] && ! kill -0 "$SERVER_PID" 2>/dev/null; then
     echo "server exited" >&2
     exit 1

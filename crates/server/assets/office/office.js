@@ -8,7 +8,8 @@
 // clicking empty space or pressing Escape releases it. `window.__office` exposes
 // `debug()` (where everyone is), `setLoops(loops)` (draw these states instead),
 // `overflow`, `syncs`, and the test hooks `select(name|null)`, `selected()`,
-// `hover()`, `panelOpen()`, `stageOf(name)`, `screenOf(name)`, `focus()` and `dispose()`. The state
+// `hover()`, `panelOpen()`, `stageOf(name)`, `screenOf(name)`, `focus()`, `camera()`, `screens()`
+// and `board()` (what the displays show), `focusBoard()` and `dispose()`. The state
 // stays live (live.js); `#stale=<ms>` and `#poll=<ms>` in the hash shorten its timers
 // for tests.
 import * as THREE from "three";
@@ -104,13 +105,14 @@ async function main() {
     }
   })();
   const reducedMotion = systemStill && !forceMotion;
-  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }] = await Promise.all([
+  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }, { createDisplay }] = await Promise.all([
     import("./world.js" + V),
     import("./agents.js" + V),
     import("./panel.js" + V),
     import("./live.js" + V),
     import("./notices.js" + V),
     import("./toasts.js" + V),
+    import("./screens.js" + V),
   ]);
 
   let renderer;
@@ -126,6 +128,7 @@ async function main() {
   renderer.setSize(w0, h0);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
   const canvas = renderer.domElement;
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", strings.canvas_label || "");
@@ -144,9 +147,9 @@ async function main() {
   controls.screenSpacePanning = true;
   controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
-  controls.minDistance = 4;
+  controls.minDistance = 1.5;
   controls.maxDistance = 60;
-  const PAN_LIMIT = { x: 18, zMin: -10, zMax: 10, yMin: 0, yMax: 4 };
+  const PAN_LIMIT = { x: 18, zMin: -12, zMax: 10, yMin: 0, yMax: 4 };
   const hooks = hashHooks();
   // `left`: the meeting room and the lounge; `right`: the kitchen and the studio; `in`: the engineering pod.
   if (hooks.camera === "left") {
@@ -161,12 +164,13 @@ async function main() {
   }
   controls.update();
 
-  buildLights(scene, THREE);
-  const { handles } = buildWorld(scene, THREE, { strings });
+  buildLights(scene, THREE, renderer);
+  const board = createDisplay(THREE, 1280, 716);
+  const { handles } = buildWorld(scene, THREE, { strings, board: board.material });
   // Nothing in the room moves but the clock's hands.
   freezeStatic(scene, handles.hands);
   const worldObjects = new Set(scene.children);
-  const agents = createAgents({ THREE, scene, strings, reducedMotion, ambient: !hooks.quiet });
+  const agents = createAgents({ THREE, scene, strings, board, reducedMotion, ambient: !hooks.quiet });
   // Shown while the server cannot be reached: what is drawn is the last state we got.
   const staleNote = document.createElement("p");
   staleNote.className = "office-stale";
@@ -268,7 +272,7 @@ async function main() {
   office.debug = () => agents.debug();
 
   // ---------- selection, hover and the camera ----------
-  const FOCUS_MS = 600, FOCUS_DIST = 11, CHEST = 1.5;
+  const FOCUS_MS = 600, FOCUS_DIST = 11, CHEST = 1.3;
   const ray = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const isShown = (o) => {
@@ -293,6 +297,8 @@ async function main() {
     }
     return a ? a.name : null;
   }
+  /// Whether the ray of the last `pick` meets the meeting room's board.
+  const onBoard = () => ray.intersectObject(handles.board).length > 0;
   function highlight() {
     agents.setHighlight([hovered, selected].filter(Boolean));
     requestRender();
@@ -321,28 +327,59 @@ async function main() {
     const p = agents.positionOf(name);
     return p && new THREE.Vector3(p[0], p[1] + CHEST, p[2]);
   };
+  // `home`: where the camera was before a close look, unless the viewer has moved it since.
+  let home = null;
+  const BOARD = "board", BACK = "back", boardAt = handles.board.getWorldPosition(new THREE.Vector3());
+  /// Where the camera looks for `name`, `{at, from}`: over the shoulder at the monitor of someone
+  /// at their desk, else at the person from the current side (no `from`).
+  function viewOf(name) {
+    if (name === BACK) return home && { at: home.at, from: home.from.clone() };
+    if (name === BOARD) return { at: boardAt, from: boardAt.clone().add(new THREE.Vector3(0, -0.2, 4.9)) };
+    const desk = agents.deskView(name);
+    if (desk) return { at: new THREE.Vector3(...desk.at), from: new THREE.Vector3(...desk.from) };
+    const at = chestOf(name);
+    return at && { at, from: null };
+  }
   function startFocus(name) {
-    const to = chestOf(name);
-    if (!to) return;
-    const dir = camera.position.clone().sub(controls.target);
-    dir.y = Math.max(dir.y, dir.length() * 0.35);
-    dir.setLength(FOCUS_DIST);
+    const v = viewOf(name);
+    if (!v) return;
+    if (v.from && !home) home = { at: controls.target.clone(), from: camera.position.clone() };
+    let dir;
+    if (v.from) dir = v.from.sub(v.at);
+    else {
+      dir = camera.position.clone().sub(controls.target);
+      dir.y = Math.max(dir.y, dir.length() * 0.35);
+      dir.setLength(FOCUS_DIST);
+    }
     focusAnim = {
-      name, t0: clock.elapsedTime, fromT: controls.target.clone(), fromP: camera.position.clone(),
-      dir, last: to.clone(), done: false,
+      name, close: !!v.from, t0: clock.elapsedTime, fromT: controls.target.clone(), fromP: camera.position.clone(),
+      dir, last: v.at.clone(), done: false,
     };
     if (reducedMotion) stepFocus(1e9);
   }
+  function focusBoard() {
+    release();
+    startFocus(BOARD);
+    requestRender();
+  }
+  const onEscape = (e) => {
+    if (e.key === "Escape" && focusAnim && focusAnim.name === BOARD) release();
+  };
+  document.addEventListener("keydown", onEscape);
   /// One frame of the ease; afterwards the camera just keeps pace with a walking person.
   function stepFocus(now) {
     const f = focusAnim;
     if (!f) return;
-    const to = chestOf(f.name);
-    if (!to) {
+    const v = viewOf(f.name);
+    if (!v) {
       focusAnim = null;
       return;
     }
-    if (f.done) {
+    // They left their desk or came back to it.
+    if (!!v.from !== f.close) return startFocus(f.name);
+    const to = v.at;
+    if (f.done && f.name === BACK) focusAnim = home = null;
+    else if (f.done) {
       const d = to.clone().sub(f.last);
       controls.target.add(d);
       camera.position.add(d);
@@ -375,25 +412,34 @@ async function main() {
   // The chat changed something (a loop ran, was switched, an approval went through).
   document.addEventListener("loopx:changed", refresh);
   document.querySelector("[data-office-chat-toggle]")?.addEventListener("click", () => document.getElementById("ai-panel-trigger")?.click());
-  /// Drops the selection: closes the panel, stops following and returns focus to the canvas container.
+  /// Drops the selection: closes the panel, stops following, leaves a close look and returns focus
+  /// to the canvas container.
   function release() {
     const had = selected !== null;
     selected = null;
     focusAnim = null;
+    if (home) startFocus(BACK);
+    requestRender();
     panel.close();
     highlight();
     if (had) root.focus({ preventScroll: true });
   }
   let down = null, lastMove = 0;
+  canvas.addEventListener("wheel", () => (home = null), { passive: true });
   canvas.addEventListener("pointerdown", (e) => {
     down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
   });
   canvas.addEventListener("pointerup", (e) => {
     const d = down;
     down = null;
-    if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) return;
+    if (!d) return;
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5) {
+      home = null;
+      return;
+    }
     const name = pick(e);
     if (name) select(name);
+    else if (onBoard()) focusBoard();
     else release();
   });
   canvas.addEventListener("pointermove", (e) => {
@@ -402,9 +448,9 @@ async function main() {
     if (now - lastMove < 50) return;
     lastMove = now;
     const name = pick(e);
+    canvas.style.cursor = name || onBoard() ? "pointer" : "";
     if (name !== hovered) {
       hovered = name;
-      canvas.style.cursor = name ? "pointer" : "";
       highlight();
     }
   });
@@ -427,6 +473,10 @@ async function main() {
     const r = canvas.getBoundingClientRect();
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
   };
+  office.screens = () => agents.screens();
+  office.board = () => agents.board();
+  office.focusBoard = focusBoard;
+  office.camera = () => ({ position: camera.position.toArray(), target: controls.target.toArray(), distance: camera.position.distanceTo(controls.target) });
   office.focus = () => {
     const p = selected && chestOf(selected);
     return p ? { target: controls.target.toArray(), person: p.toArray() } : null;
@@ -547,10 +597,12 @@ async function main() {
     seen.disconnect();
     resizer.disconnect();
     document.removeEventListener("visibilitychange", sync);
+    document.removeEventListener("keydown", onEscape);
     document.removeEventListener("loopx:chat", onChat);
     document.removeEventListener("loopx:tool", onTool);
     controls.dispose();
     disposeScene(scene);
+    scene.environment.dispose();
     renderer.dispose();
   }
   canvas.addEventListener("webglcontextlost", (e) => {

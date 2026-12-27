@@ -1,121 +1,171 @@
 // The desks: two pods of four (two rows facing each other across a low divider) and the
 // studio's edit desk. Five of them belong to the colleagues (floor.js `SEATS`); the rest are hot
 // desks with their screens off. `buildLayout` is plain data; `furnish` draws the desks, chairs,
-// screens and the clutter of a desk in use, and gives each colleague's seat its `screenMat`.
+// computers and the clutter of a desk in use, and gives each colleague's seat its `display`.
 
 const V = new URL(import.meta.url).search;
-const [{ rng }, plan] = await Promise.all([import("./world.js" + V), import("./floor.js" + V)]);
+const [{ rng }, plan, { bake, createKit, timber }, { createDisplay, drawCode }] = await Promise.all([
+  import("./world.js" + V),
+  import("./floor.js" + V),
+  import("./kit.js" + V),
+  import("./screens.js" + V),
+]);
 const { SEATS, DESKS, PODS, STUDIO } = plan;
 
 export const SEAT_COUNT = SEATS.length;
 
+/// How far a seated colleague (and their chair) sits in towards the desk from their seat's spot.
+export const TUCK = 0.16;
+/// The main monitor in the seat's own frame (the person at the origin facing -z).
+export const MONITOR = { x: -0.36, y: 1.17, z: -1.1, w: 0.7, h: 0.41, turn: 0.2 };
+
 /// Seat `i` for colleague `i`: at (x, 0, z), facing `face`.
 export function buildLayout() {
-  return { seats: SEATS.map((s) => ({ ...s, y: 0, screenMat: null, lit: false })) };
+  return { seats: SEATS.map((s) => ({ ...s, y: 0, display: null })) };
 }
 
 export function furnish(scene, THREE, layout, seed = 11) {
   const R = rng(seed);
-  const group = new THREE.Group();
-  scene.add(group);
-  const M = (c, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7, metalness: 0.05, ...o });
-  function box(w, h, d, mat, x, y, z, parent = group) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    parent.add(m);
-    return m;
-  }
-  function cyl(r1, r2, h, mat, x, y, z, parent = group, seg = 14) {
-    const m = new THREE.Mesh(new THREE.CylinderGeometry(r1, r2, h, seg), mat);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    parent.add(m);
-    return m;
-  }
-  const top = M(0xf2efe9, { roughness: 0.4 }), steel = M(0x3a3f48, { roughness: 0.5, metalness: 0.3 });
-  const bezel = M(0x15171b), keys = M(0xd9dadd), chairMat = M(0x2f333b), mesh = M(0x4a505c, { roughness: 0.9 });
-  const felt = M(0x7c8a9e, { roughness: 1 });
+  const root = new THREE.Group();
+  scene.add(root);
+  const kit = createKit(THREE, root);
+  const { M, box, cyl, ball, shape, tube, plane, add } = kit;
+  const oak = M(0xffffff, { map: timber(THREE, R, [31, 42, 70]), roughness: 0.5 });
+  const steel = M(0x3a3f48, { roughness: 0.4, metalness: 0.5 }), alu = M(0xc3c7cd, { roughness: 0.3, metalness: 0.7, envMapIntensity: 0.9 });
+  const black = M(0x17191d, { roughness: 0.4 }), white = M(0xf3f3f1, { roughness: 0.45 }), keycap = M(0xfafafa, { roughness: 0.5 });
+  const felt = M(0x74849b, { roughness: 1 }), seatCloth = M(0x343a45, { roughness: 0.95 }), mesh = M(0x4b5260, { roughness: 0.9 });
+  const pick = (list) => list[Math.floor(R() * list.length)];
 
-  // Pod frames: one long top per row, legs at the ends and a fabric divider between the rows.
-  for (const p of PODS) {
+  /// A steel-framed desk with a wooden top, `w` x `d`, centred on (x, z).
+  function desk(g, w, d, x, z) {
+    box(w, 0.032, d, oak, x, 0.757, z, g, 0.008);
     for (const s of [-1, 1]) {
-      box(3.8, 0.05, 0.8, top, p.x, 0.75, p.z + s * 0.42);
-      for (const dx of [-1.85, 1.85]) box(0.06, 0.73, 0.72, steel, p.x + dx, 0.365, p.z + s * 0.42);
+      const lx = x + s * (w / 2 - 0.05);
+      for (const dz of [-1, 1]) box(0.05, 0.74, 0.05, steel, lx, 0.37, z + dz * (d / 2 - 0.06), g, 0.006);
+      box(0.05, 0.05, d - 0.12, steel, lx, 0.715, z, g, 0.006);
     }
-    box(3.8, 0.42, 0.05, felt, p.x, 0.98, p.z);
+    box(w - 0.15, 0.05, 0.04, steel, x, 0.715, z, g, 0.006);
   }
-  // The studio's edit desk.
-  box(2.2, 0.05, 0.9, top, STUDIO.desk[0], 0.75, STUDIO.desk[1]);
-  for (const dx of [-1.0, 1.0]) box(0.06, 0.73, 0.8, steel, STUDIO.desk[0] + dx, 0.365, STUDIO.desk[1]);
 
-  const mine = new Set(layout.seats.map((s) => `${s.x.toFixed(2)},${s.z.toFixed(2)}`));
-  const all = [...DESKS.map((d) => ({ ...d, y: 0 })), ...layout.seats.filter((s) => s.studio)];
-  for (const desk of all) {
-    const seat = layout.seats.find((s) => `${s.x.toFixed(2)},${s.z.toFixed(2)}` === `${desk.x.toFixed(2)},${desk.z.toFixed(2)}`);
-    const taken = mine.has(`${desk.x.toFixed(2)},${desk.z.toFixed(2)}`);
-    // Local frame: the person sits at the origin facing -z, the desk edge ~0.5 m ahead.
-    const yaw = Math.atan2(-(desk.face[0] - desk.x), -(desk.face[1] - desk.z));
-    const st = new THREE.Group();
-    st.position.set(desk.x, 0, desk.z);
-    st.rotation.y = yaw;
-    group.add(st);
-    const ahead = desk.studio ? -1.1 : -1.12;
-    // A monitor on an arm (two at a colleague's desk), a keyboard and a mouse.
-    const screens = taken ? [-0.33, 0.33] : [0];
-    let screenMat = null;
-    for (const sx of screens) {
-      const ang = screens.length > 1 ? -Math.sign(sx) * 0.18 : 0;
-      const g = new THREE.Group();
-      g.position.set(sx, 1.18, ahead + 0.02);
-      g.rotation.y = ang;
-      st.add(g);
-      box(0.66, 0.4, 0.03, bezel, 0, 0, 0, g);
-      const mat = sx <= 0 || screens.length === 1 ? (screenMat = new THREE.MeshStandardMaterial({ color: 0x0f1218, emissive: 0x000000 })) : new THREE.MeshStandardMaterial({ color: 0x0f1218, emissive: taken ? 0x1d3a66 : 0x000000, emissiveIntensity: 0.35 });
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.36), mat);
-      s.position.z = 0.017;
-      g.add(s);
-      box(0.05, 0.38, 0.05, steel, 0, -0.24, -0.04, g);
-    }
-    box(0.25, 0.015, 0.2, steel, 0, 0.785, ahead + 0.02, st);
-    box(0.46, 0.02, 0.15, keys, 0, 0.785, -0.78, st);
-    box(0.06, 0.02, 0.1, keys, 0.36, 0.785, -0.78, st);
-    if (taken) {
-      // What a desk in use collects: a mug, a notebook, a plant or a lamp, a photo frame.
-      if (R() > 0.3) cyl(0.045, 0.04, 0.1, M([0xffffff, 0xd64545, 0x2b6fd6][Math.floor(R() * 3)]), -0.6, 0.82, -0.7, st, 10);
-      box(0.2, 0.015, 0.28, M([0x2b2f36, 0xe8a33d, 0x2a9d5a][Math.floor(R() * 3)]), 0.62, 0.78, -0.8, st).rotation.y = (R() - 0.5) * 0.5;
-      if (R() > 0.5) {
-        cyl(0.06, 0.05, 0.1, M(0xe7e3da), -0.8, 0.82, -0.95, st, 10);
-        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 8), M(0x3d9f55, { roughness: 0.8 }));
-        leaf.position.set(-0.8, 0.93, -0.95);
-        st.add(leaf);
-      } else {
-        cyl(0.06, 0.07, 0.02, steel, -0.8, 0.785, -0.95, st, 10);
-        const arm = cyl(0.012, 0.012, 0.42, steel, -0.8, 0.98, -0.95, st, 6);
-        arm.rotation.x = 0.35;
-        cyl(0.04, 0.08, 0.1, steel, -0.8, 1.17, -0.88, st, 12).rotation.x = 0.6;
-      }
-      box(0.12, 0.15, 0.015, M(0x8a6a4a), 0.85, 0.86, -1.0, st).rotation.x = -0.2;
-    } else if (R() > 0.5) {
-      box(0.32, 0.02, 0.22, M(0xbfc3c9), 0.1, 0.78, -0.75, st).rotation.y = 0.3;
-    }
-    // The office chair: seat, back, gas lift, five-star base. A hot desk's chair is pushed in.
-    const chair = new THREE.Group();
-    chair.position.z = taken ? 0 : -0.45;
-    chair.rotation.y = taken ? 0 : (R() - 0.5) * 0.4;
-    st.add(chair);
-    box(0.56, 0.08, 0.54, chairMat, 0, 0.5, 0, chair);
-    box(0.52, 0.62, 0.06, mesh, 0, 0.92, 0.3, chair).rotation.x = -0.1;
-    cyl(0.03, 0.03, 0.4, steel, 0, 0.28, 0, chair, 8);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      const leg = box(0.32, 0.03, 0.05, steel, Math.cos(a) * 0.16, 0.07, Math.sin(a) * 0.16, chair);
-      leg.rotation.y = -a;
-      cyl(0.03, 0.03, 0.04, bezel, Math.cos(a) * 0.3, 0.03, Math.sin(a) * 0.3, chair, 8).castShadow = false;
-    }
-    if (seat) seat.screenMat = screenMat;
+  const pods = kit.group();
+  for (const p of PODS) {
+    for (const s of [-1, 1]) desk(pods, 3.8, 0.78, p.x, p.z + s * 0.41);
+    // The fabric divider in its frame, and the cable tray beneath.
+    box(3.7, 0.36, 0.035, felt, p.x, 0.96, p.z, pods);
+    box(3.76, 0.018, 0.05, alu, p.x, 1.145, p.z, pods, 0.005);
+    box(3.2, 0.05, 0.2, steel, p.x, 0.64, p.z, pods);
+    for (const dx of [-1.2, 1.2]) box(0.05, 0.2, 0.05, alu, p.x + dx, 0.84, p.z, pods);
   }
-  return group;
+  desk(pods, 2.2, 0.9, ...STUDIO.desk);
+  bake(THREE, pods);
+
+  /// A flat monitor on its stand; `picture` is the screen's material.
+  function monitor(parent, x, turn, picture) {
+    const { y, z, w, h } = MONITOR;
+    const g = kit.group(x, y, z, turn, parent);
+    box(w + 0.024, h + 0.024, 0.018, black, 0, 0, 0, g, 0.007);
+    box(w * 0.62, h * 0.6, 0.03, alu, 0, -0.01, -0.02, g, 0.014);
+    ball(0.02, white, 0, 0.03, -0.034, g).scale.z = 0.12;
+    plane(w, h, picture, 0, 0, 0.0095, 0, g).receiveShadow = false;
+    const foot = 0.773 - y;
+    box(0.055, 0.32, 0.014, alu, 0, foot + 0.16, -0.05, g, 0.006).rotation.x = -0.08;
+    box(0.24, 0.01, 0.17, alu, 0, foot + 0.005, -0.03, g, 0.005);
+  }
+  function keyboard(g) {
+    box(0.43, 0.012, 0.125, alu, 0, 0.779, -0.74, g, 0.005);
+    for (let r = 0; r < 4; r++) for (let c = 0; c < 14; c++) box(0.0235, 0.007, 0.018, keycap, -0.1885 + c * 0.029, 0.788, -0.788 + r * 0.024, g, 0);
+    for (const [x, w] of [[-0.165, 0.075], [0, 0.18], [0.165, 0.075]]) box(w, 0.007, 0.018, keycap, x, 0.788, -0.692, g, 0);
+  }
+  const mouse = (g) => shape([[0, 0.027, 0.05], [0.012, 0.029, 0.052], [0.024, 0.02, 0.038], [0.03, 0.008, 0.018]], white, 0.31, 0.774, -0.73, g, 18);
+  function mug(g, x, z, color) {
+    const m = M(color, { roughness: 0.3 });
+    cyl(0.038, 0.034, 0.092, m, x, 0.82, z, g);
+    cyl(0.033, 0.033, 0.004, M(0x3b2314, { roughness: 0.2 }), x, 0.866, z, g);
+    add(new THREE.TorusGeometry(0.024, 0.006, 6, 12), m, x + 0.042, 0.82, z, g);
+  }
+  function lamp(g, x, z) {
+    cyl(0.065, 0.07, 0.014, black, x, 0.78, z, g);
+    tube([[x, 0.78, z], [x, 1.0, z - 0.05], [x + 0.02, 1.16, z + 0.02]], 0.008, black, g);
+    tube([[x + 0.02, 1.16, z + 0.02], [x + 0.05, 1.21, z + 0.1], [x + 0.07, 1.19, z + 0.17]], 0.008, black, g);
+    cyl(0.025, 0.06, 0.06, black, x + 0.07, 1.165, z + 0.18, g);
+    cyl(0.05, 0.05, 0.006, M(0xffffff, { emissive: 0xffe3b0, emissiveIntensity: 0.9 }), x + 0.07, 1.134, z + 0.18, g);
+  }
+  function plant(g, x, z) {
+    cyl(0.055, 0.042, 0.09, white, x, 0.818, z, g);
+    for (let i = 0; i < 9; i++) {
+      const a = i * 2.4, leaf = ball(1, M(i % 2 ? 0x3f8f4c : 0x5aa862, { roughness: 0.6 }), x + Math.cos(a) * 0.045, 0.9 + (i % 3) * 0.025, z + Math.sin(a) * 0.045, g);
+      leaf.scale.set(0.018, 0.05, 0.008);
+      leaf.rotation.set(Math.sin(a) * 0.7, -a, -Math.cos(a) * 0.7);
+    }
+  }
+  /// A drawer unit under the desk, on castors.
+  function drawers(g, x, z) {
+    box(0.4, 0.54, 0.5, white, x, 0.33, z, g, 0.012);
+    for (const [h, y] of [[0.13, 0.52], [0.13, 0.38], [0.24, 0.185]]) {
+      box(0.37, h, 0.012, white, x, y, z + 0.252, g, 0.005);
+      box(0.12, 0.012, 0.016, alu, x, y + h / 2 - 0.028, z + 0.262, g, 0.004);
+    }
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) ball(0.026, black, x + sx * 0.15, 0.028, z + sz * 0.19, g);
+  }
+  /// The office chair: a waterfall seat, a curved mesh back with a lumbar bar, armrests, gas lift
+  /// and a five-star base on castors.
+  function chair(parent, z, turn) {
+    const g = kit.group(0, 0, z, turn, parent);
+    shape([[-0.045, 0.21, 0.2], [-0.02, 0.255, 0.245], [0.012, 0.26, 0.25], [0.034, 0.225, 0.215]], seatCloth, 0, 0.435, 0, g, 28, 3.4);
+    shape([[0, 0.17, 0.018], [0.08, 0.215, 0.022, 0, -0.012], [0.25, 0.225, 0.02, 0, 0.004], [0.42, 0.21, 0.018, 0, 0.03], [0.53, 0.165, 0.016, 0, 0.052], [0.56, 0.1, 0.01, 0, 0.056]], mesh, 0, 0.56, 0.235, g, 28, 3).rotation.x = 0.06;
+    box(0.36, 0.05, 0.03, black, 0, 0.72, 0.268, g);
+    tube([[0, 0.4, 0.08], [0, 0.42, 0.24], [0, 0.56, 0.292], [0, 0.82, 0.29]], 0.02, black, g);
+    for (const s of [-1, 1]) {
+      tube([[s * 0.2, 0.4, 0.02], [s * 0.3, 0.42, 0.02], [s * 0.305, 0.52, 0.03], [s * 0.3, 0.635, 0.03]], 0.014, black, g);
+      box(0.075, 0.028, 0.25, black, s * 0.298, 0.648, 0, g, 0.013);
+    }
+    cyl(0.055, 0.075, 0.04, black, 0, 0.38, 0, g);
+    cyl(0.022, 0.022, 0.2, alu, 0, 0.27, 0, g);
+    cyl(0.034, 0.04, 0.12, black, 0, 0.16, 0, g);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.3, c = Math.cos(a), s = Math.sin(a);
+      tube([[c * 0.03, 0.12, s * 0.03], [c * 0.16, 0.1, s * 0.16], [c * 0.29, 0.07, s * 0.29]], 0.017, black, g);
+      cyl(0.028, 0.028, 0.036, black, c * 0.29, 0.03, s * 0.29, g, 14).rotation.set(Math.PI / 2, 0, a);
+    }
+  }
+
+  const code = [0, 1].map(() => {
+    const d = createDisplay(THREE, 720, 420);
+    d.paint("code", (x, w, h) => drawCode(x, w, h, R));
+    return d.material;
+  });
+  const off = M(0x0c0e12, { roughness: 0.15, envMapIntensity: 0.9 });
+  const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.01;
+  for (const spot of [...DESKS, ...SEATS.filter((s) => s.studio)]) {
+    const i = layout.seats.findIndex((s) => near(s, spot)), seat = layout.seats[i];
+    // Local frame: the person sits at the origin facing -z, the desk edge ~0.63 m ahead.
+    const st = kit.group(spot.x, 0, spot.z, Math.atan2(-(spot.face[0] - spot.x), -(spot.face[1] - spot.z)));
+    keyboard(st);
+    mouse(st);
+    if (seat) {
+      seat.display = createDisplay(THREE, 720, 420);
+      monitor(st, MONITOR.x, MONITOR.turn, seat.display.material);
+      monitor(st, -MONITOR.x, -MONITOR.turn, code[i % code.length]);
+      box(0.8, 0.003, 0.32, M(0x2b3038, { roughness: 1 }), 0.05, 0.7745, -0.77, st, 0);
+      mug(st, -0.42, -0.74, pick([0xf4f4f2, 0xc8553d, 0x2f6fae, 0xe0a83c]));
+      box(0.15, 0.014, 0.21, M(pick([0x2b2f36, 0xc98a2b, 0x2f7d58]), { roughness: 0.8 }), 0.62, 0.781, -0.8, st, 0.004).rotation.y = (R() - 0.5) * 0.5;
+      cyl(0.004, 0.004, 0.14, black, 0.63, 0.792, -0.8, st, 8).rotation.set(Math.PI / 2, 0, 0.5);
+      if (i % 2) plant(st, -0.82, -1.1);
+      else lamp(st, -0.84, -1.14);
+      // A framed photo and a pad of sticky notes.
+      const photo = kit.group(0.84, 0.84, -1.08, -0.35, st);
+      photo.rotation.x = -0.18;
+      box(0.13, 0.16, 0.012, oak, 0, 0, 0, photo, 0.004);
+      plane(0.1, 0.13, M(pick([0x8fb7d9, 0xd9b48f, 0x9ccbb0])), 0, 0, 0.007, 0, photo);
+      box(0.075, 0.012, 0.075, M(0xf5d654), 0.5, 0.78, -1.0, st, 0.002).rotation.y = 0.2;
+    } else {
+      monitor(st, 0, 0, off);
+      if (R() > 0.5) mug(st, -0.35, -0.85, 0xf4f4f2);
+    }
+    drawers(st, 0.68, -1.0);
+    // A hot desk's chair is pushed in.
+    chair(st, seat ? -TUCK - 0.02 : -0.45, seat ? 0 : (R() - 0.5) * 0.4);
+    bake(THREE, st);
+  }
+  return root;
 }

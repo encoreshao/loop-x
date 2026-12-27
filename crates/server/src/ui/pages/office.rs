@@ -366,6 +366,7 @@ fn base_strings(ctx: &UiCtx) -> Value {
         "no_webgl": ctx.t("The office view needs WebGL, which this browser has turned off. Use the Dashboard instead."),
         "canvas_label": ctx.t("3D office: the LoopX team at work in an open-plan office"),
         "loops": ctx.t("Automations"),
+        "board_empty": ctx.t("Nothing is running"),
         "no_loops": ctx.t("No automations yet"),
         "answering": ctx.t("Answering your question"),
         "topic_1": ctx.t("Should the daily review run earlier?"),
@@ -406,7 +407,7 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 .office-note{{margin:0 0 1rem}}\
 .office-panel{{position:absolute;top:12px;right:12px;max-height:calc(100% - 68px);width:min(300px,calc(100% - 24px));box-sizing:border-box;overflow:auto;padding:1rem;border-radius:12px;background:rgba(20,22,28,.94);color:#e6e8ee;font-size:.9rem;box-shadow:0 8px 28px rgba(0,0,0,.4)}}\
 .office-panel-close{{position:absolute;top:.5rem;right:.5rem;font:inherit;font-size:.8rem;padding:.2rem .6rem;border:0;border-radius:999px;background:rgba(255,255,255,.12);color:inherit;cursor:pointer}}\
-.office-panel-name{{margin:0 3.5rem .15rem 0;font-size:1.1rem;word-break:break-word}}\
+.office-panel-name{{margin:0 3.5rem .15rem 0;color:inherit;font-size:1.1rem;word-break:break-word}}\
 .office-panel-role{{margin:0 0 .35rem;color:#c9ced8;font-size:.85rem;font-weight:600}}\
 .office-panel-bio{{margin:0 0 .7rem;color:#9aa1ad;font-size:.82rem;line-height:1.35}}\
 .office-panel-state{{display:inline-block;margin:0 0 .8rem;padding:.15rem .7rem;border-radius:999px;background:rgba(255,255,255,.12);font-size:.8rem}}\
