@@ -47,8 +47,22 @@ shoot 10 "$OUT/office.png" "h=10&quiet"
 shoot 10 "$OUT/left.png" "left&h=10&quiet"
 shoot 10 "$OUT/right.png" "right&h=10&quiet"
 shoot 10 "$OUT/inside.png" "in&h=10&quiet"
-SHOT_FLAGS="--force-prefers-reduced-motion" SHOT_TIMEOUT=6000 shoot 10 "$OUT/reduced-a.png"
-SHOT_FLAGS="--force-prefers-reduced-motion" SHOT_TIMEOUT=9000 shoot 10 "$OUT/reduced-b.png"
+# Both captures wait for the first task state: it arrives after the scene does.
+PYTHONPATH="$REPO/tests/office" python3 - "$OUT" <<'PY'
+import os, sys
+from cdp import Chrome
+
+with Chrome(reduced_motion=True) as c:
+    c.goto(os.environ["OFFICE_URL"] + "/office#h=10")
+    c.wait_for("window.__office && window.__office.ready && window.__office.syncs > 0")
+    c.pump(2)
+    c.screenshot(os.path.join(sys.argv[1], "reduced-a.png"))
+    c.pump(3)
+    # Draw again: anything tied to the clock would have moved on by now.
+    c.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    c.pump(1)
+    c.screenshot(os.path.join(sys.argv[1], "reduced-b.png"))
+PY
 
 # No WebGL: the DOM after load must show the List and the note, and log no errors.
 PROFILE="$(mktemp -d)"

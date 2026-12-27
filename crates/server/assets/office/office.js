@@ -105,7 +105,7 @@ async function main() {
     }
   })();
   const reducedMotion = systemStill && !forceMotion;
-  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }, { createDisplay }] = await Promise.all([
+  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }, { createDisplay }, { buildLandscape }] = await Promise.all([
     import("./world.js" + V),
     import("./agents.js" + V),
     import("./panel.js" + V),
@@ -113,6 +113,7 @@ async function main() {
     import("./notices.js" + V),
     import("./toasts.js" + V),
     import("./screens.js" + V),
+    import("./landscape.js" + V),
   ]);
 
   let renderer;
@@ -135,8 +136,7 @@ async function main() {
   root.prepend(canvas);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x20232a);
-  const camera = new THREE.PerspectiveCamera(38, w0 / h0, 0.1, 200);
+  const camera = new THREE.PerspectiveCamera(38, w0 / h0, 0.1, 1100);
   // Looking down into the cut-away office from in front, the whole floor in view.
   camera.position.set(0, 37, 43);
   const controls = new OrbitControls(camera, canvas);
@@ -167,6 +167,7 @@ async function main() {
   buildLights(scene, THREE, renderer);
   const board = createDisplay(THREE, 1280, 716);
   const { handles } = buildWorld(scene, THREE, { strings, board: board.material });
+  const landscape = buildLandscape(scene, THREE);
   // Nothing in the room moves but the clock's hands.
   freezeStatic(scene, handles.hands);
   const worldObjects = new Set(scene.children);
@@ -563,6 +564,7 @@ async function main() {
     lastFrame = now;
     const dt = Math.min(clock.getDelta(), 0.1);
     agents.tick(dt, clock.elapsedTime);
+    if (!reducedMotion) landscape.tick(clock.elapsedTime);
     stepFocus(clock.elapsedTime);
     controls.update();
     keepInside();

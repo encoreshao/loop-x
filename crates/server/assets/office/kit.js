@@ -175,14 +175,14 @@ function drawn(THREE, w, h, draw, repeat) {
   return t;
 }
 
-function grain(x, x0, y0, w, h, R, lines) {
+function grain(x, x0, y0, w, h, R, lines, strength = 1) {
   x.save();
   x.beginPath();
   x.rect(x0, y0, w, h);
   x.clip();
   for (let i = 0; i < lines; i++) {
     const y = y0 + R() * h, bend = (R() - 0.5) * 8;
-    x.strokeStyle = `rgba(${R() > 0.5 ? "70,38,14" : "255,226,184"},${0.05 + R() * 0.1})`;
+    x.strokeStyle = `rgba(${R() > 0.5 ? "70,38,14" : "255,226,184"},${(0.05 + R() * 0.1) * strength})`;
     x.lineWidth = 0.6 + R() * 1.6;
     x.beginPath();
     x.moveTo(x0, y);
@@ -192,20 +192,20 @@ function grain(x, x0, y0, w, h, R, lines) {
   x.restore();
 }
 
-/// Oak boards laid in staggered rows.
+/// Pale oak boards laid in staggered rows.
 export const planks = (THREE, R, repeat) =>
   drawn(THREE, 1024, 1024, (x, w) => {
     const rows = 8, rh = w / rows;
     for (let r = 0; r < rows; r++) {
       const cut = R() * w;
       for (const [a, len] of [[cut - w, w * 0.55], [cut - w * 0.45, w * 0.45], [cut, w * 0.55], [cut + w * 0.55, w * 0.45]]) {
-        x.fillStyle = `hsl(${29 + R() * 4},${37 + R() * 8}%,${60 + R() * 8}%)`;
+        x.fillStyle = `hsl(${33 + R() * 4},${20 + R() * 6}%,${72 + R() * 4}%)`;
         x.fillRect(a, r * rh, len, rh);
-        grain(x, a, r * rh, len, rh, R, 16);
-        x.fillStyle = "rgba(60,36,16,.45)";
+        grain(x, a, r * rh, len, rh, R, 16, 0.45);
+        x.fillStyle = "rgba(90,70,48,.2)";
         x.fillRect(a, r * rh, 2, rh);
       }
-      x.fillStyle = "rgba(60,36,16,.45)";
+      x.fillStyle = "rgba(90,70,48,.2)";
       x.fillRect(0, r * rh, w, 2);
     }
   }, repeat);

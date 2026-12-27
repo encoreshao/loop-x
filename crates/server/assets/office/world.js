@@ -102,61 +102,28 @@ export function buildWorld(scene, THREE, opts) {
 
   // ---------- the shell: floor, walls, windows ----------
   zone((g) => {
-    flat(box(W + 0.4, 0.3, D + 0.2, M(0x9a7550), 0, -0.155, 0, g, 0));
+    flat(box(W + 0.4, 0.3, D + 0.2, M(0xcfc8bc), 0, -0.155, 0, g, 0));
     const floor = plane(W + 0.4, D + 0.2, M(0xffffff, { map: planks(THREE, R, [W / 2.6, D / 2.6]), roughness: 0.45, envMapIntensity: 0.35 }), 0, 0, 0, 0, g);
     floor.rotation.x = -Math.PI / 2;
-    // A thin dark edge along the cut so the floor reads as a slab.
-    flat(box(W + 0.4, 0.3, 0.06, M(0x3a3530), 0, -0.155, z1 + 0.13, g, 0));
+    // A thin stone edge along the cut so the floor reads as a slab.
+    flat(box(W + 0.4, 0.3, 0.06, M(0xbfb7a9), 0, -0.155, z1 + 0.13, g, 0));
   });
   /// A rug with a stitched edge.
   const rug = (w, d, color, edge, x, z) =>
     zone((g) => {
       flat(box(w, 0.022, d, M(edge, { roughness: 1 }), x, 0.009, z, g, 0.008));
-      const top = plane(w - 0.16, d - 0.16, M(0xffffff, { map: carpet(THREE, R, color, [w / 1.5, d / 1.5]), roughness: 1, envMapIntensity: 0.1 }), x, 0.0215, z, 0, g);
+      const top = plane(w - 0.16, d - 0.16, M(0xffffff, { map: carpet(THREE, R, color, [w / 1.5, d / 1.5]), roughness: 1, envMapIntensity: 0.1 }), x, 0.027, z, 0, g);
       top.rotation.x = -Math.PI / 2;
     });
-  rug(16, 7.5, "#66738b", 0x4c566a, -7.5, 2);
-  rug(4.8, 4, "#c39a78", 0x9c7455, -16.6, 9.2);
-  rug(10.6, 7.6, "#586379", 0x434c5e, -14.5, -8);
-  rug(7, 5.6, "#3b4049", 0x2a2e35, 14, -8.8);
-  rug(7.2, 3.6, "#cfc1ab", 0xa99a82, ...COLLAB);
-  rug(4.4, 6.2, "#7d8f86", 0x5f7068, 16.9, 7.9);
+  rug(16, 7.5, "#a9b6c2", 0x94a2af, -7.5, 2);
+  rug(4.8, 4, "#d2bca0", 0xbba488, -16.6, 9.2);
+  rug(10.6, 7.6, "#b3bbc4", 0x9ba5b0, -14.5, -8);
+  rug(7, 5.6, "#bab5ad", 0xa29d95, 14, -8.8);
+  rug(7.2, 3.6, "#d3c7b3", 0xbdae97, ...COLLAB);
+  rug(4.4, 6.2, "#b2c1af", 0x9aab98, 16.9, 7.9);
 
   // The back wall with a band of windows over the kitchen and beside the meeting room's board; the
-  // left wall's windows light the lounge. The view out is a calm sky over a park.
-  const view = (() => {
-    const c = document.createElement("canvas");
-    c.width = 1024;
-    c.height = 256;
-    const x = c.getContext("2d");
-    const g = x.createLinearGradient(0, 0, 0, 256);
-    g.addColorStop(0, "#8fbdec");
-    g.addColorStop(0.75, "#e4f0fb");
-    x.fillStyle = g;
-    x.fillRect(0, 0, 1024, 256);
-    x.fillStyle = "rgba(255,255,255,.55)";
-    for (let i = 0; i < 26; i++) {
-      x.beginPath();
-      x.ellipse((i % 5) * 220 + 40 + R() * 110, 50 + (i % 3) * 26 + R() * 14, 34 + R() * 34, 9 + R() * 8, 0, 0, 7);
-      x.fill();
-    }
-    x.fillStyle = "#b9cadb";
-    for (let i = 0; i < 40; i++) {
-      const h = 24 + R() * 62;
-      x.fillRect(i * 27, 210 - h, 16 + R() * 12, h + 20);
-    }
-    for (let i = 0; i < 160; i++) {
-      x.fillStyle = ["#6f9f69", "#5f8f5c", "#83b179", "#547f54"][i % 4];
-      x.beginPath();
-      x.arc(R() * 1024, 236 - R() * 26, 7 + R() * 14, 0, 7);
-      x.fill();
-    }
-    x.fillStyle = "#6b9660";
-    x.fillRect(0, 238, 1024, 18);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return new THREE.MeshBasicMaterial({ map: t, toneMapped: false });
-  })();
+  // left wall's windows light the lounge. They look out on the landscape (landscape.js).
   const WIN = { y0: 1.15, y1: 3.0 }, midY = (WIN.y0 + WIN.y1) / 2, winH = WIN.y1 - WIN.y0;
   /// A wall `len` long in its own frame (along x from 0, the room towards +z), with windows over
   /// the spans in `wins`.
@@ -167,9 +134,6 @@ export function buildWorld(scene, THREE, opts) {
       box(a - cur, H, 0.2, wall, (cur + a) / 2, H / 2, -0.1, g, 0);
       box(w, WIN.y0, 0.2, wall, mid, WIN.y0 / 2, -0.1, g, 0);
       box(w, H - WIN.y1, 0.2, wall, mid, (WIN.y1 + H) / 2, -0.1, g, 0);
-      // A narrow window shows only its share of the view.
-      const out = plane(w, winH, view, mid, midY, -0.18, 0, g), uv = out.geometry.attributes.uv;
-      for (let i = 0; i < uv.count; i++) uv.setX(i, uv.getX(i) * Math.min(1, w / 7.4));
       plane(w, winH, glass, mid, midY, -0.06, 0, g);
       for (let i = 0; i <= panes; i++) box(0.05, winH, 0.09, frame, a + (w * i) / panes, midY, -0.04, g, 0.006);
       for (const y of [WIN.y0, WIN.y1]) box(w + 0.05, 0.05, 0.09, frame, mid, y, -0.04, g, 0.006);
