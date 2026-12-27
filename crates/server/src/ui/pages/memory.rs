@@ -29,7 +29,7 @@ use crate::ui::pyfmt::{escape, escape_text};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::state::ProfileAgent;
 use chrono::{DateTime, Duration, Local, Utc};
-use loopx_core::profile_graph::{self, Edge, EdgeKind, Graph};
+use loopx_core::profile_graph::{self, Edge, EdgeKind, Graph, Hints};
 use loopx_core::profile_build;
 use loopx_core::profile_progress::{failure_reason, JobKind as ProfileJobKind, Progress, ProfileJob};
 use loopx_core::{guide_build, guide_proposal};
@@ -48,6 +48,8 @@ use std::sync::{Arc, Mutex};
 // child module resolved by default would sit beside it in `pages/`.
 #[path = "memory/guide.rs"]
 mod guide;
+#[path = "memory/graph_fix.rs"]
+mod graph_fix;
 
 /// The list of all projects.
 const BASE: &str = "/projects";
@@ -92,6 +94,8 @@ pub fn register(r: &mut Registry) {
     r.post("/insights/memory/guide/delete", guide::delete_route);
     r.post("/insights/memory/guide/restore", guide::restore_route);
     r.post("/insights/memory/guide/proposal/decide", guide::proposal_decide_route);
+    r.post("/insights/memory/graph/correct", graph_fix::correct_route);
+    r.post("/insights/memory/graph/undo", graph_fix::undo_route);
     r.get("/insights/memory/jobs", jobs_status);
 }
 
@@ -400,6 +404,8 @@ struct Model {
     /// Each project's issue digest, read (through the process-wide digest cache)
     /// on first use.
     digests: OnceCell<BTreeMap<String, IssueDigest>>,
+    /// The projects' paths and the corrections made on the graph.
+    hints: OnceCell<Hints>,
     /// Who links to whom, without a layout: the overview and project pages.
     links: OnceCell<BTreeMap<String, Vec<(String, EdgeKind)>>>,
     /// The laid-out graph: only the graph view asks for it.
@@ -434,6 +440,7 @@ fn model(ctx: &UiCtx) -> Model {
         proposals: proposals(ctx),
         guide_proposals: guide::proposals(ctx),
         digests: OnceCell::new(),
+        hints: OnceCell::new(),
         links: OnceCell::new(),
         graph: OnceCell::new(),
     }
@@ -479,10 +486,18 @@ fn digests<'a>(ctx: &UiCtx, m: &'a Model) -> &'a BTreeMap<String, IssueDigest> {
     })
 }
 
+fn hints<'a>(ctx: &UiCtx, m: &'a Model) -> &'a Hints {
+    m.hints.get_or_init(|| Hints {
+        paths: m.projects.iter().map(|p| (p.alias.clone(), p.project_id.clone())).collect(),
+        // Unreadable: the graph page says so ([`graph_fix::list`]).
+        corrections: loopx_core::graph_corrections::load(Some(&memory_root(ctx))).unwrap_or_default(),
+    })
+}
+
 /// Per alias, its directly linked projects: edges only, no layout.
 fn links<'a>(ctx: &UiCtx, m: &'a Model) -> &'a BTreeMap<String, Vec<(String, EdgeKind)>> {
     m.links.get_or_init(|| {
-        let edges = profile_graph::derive_edges(&parsed_profiles(m), digests(ctx, m), &aliases(m));
+        let edges = profile_graph::derive_edges_with(&parsed_profiles(m), digests(ctx, m), &aliases(m), hints(ctx, m));
         neighbors(&edges)
     })
 }
@@ -490,7 +505,7 @@ fn links<'a>(ctx: &UiCtx, m: &'a Model) -> &'a BTreeMap<String, Vec<(String, Edg
 /// The laid-out graph of every known project (the graph view only).
 fn graph<'a>(ctx: &UiCtx, m: &'a Model) -> &'a Graph {
     m.graph
-        .get_or_init(|| profile_graph::derive(&parsed_profiles(m), digests(ctx, m), &aliases(m)))
+        .get_or_init(|| profile_graph::derive_with(&parsed_profiles(m), digests(ctx, m), &aliases(m), hints(ctx, m)))
 }
 
 /// Like the old Memory view, every alias of `projects.json` in its order (the
@@ -1101,10 +1116,11 @@ fn graph_view(ctx: &UiCtx, m: &Model) -> String {
             let marker = if arrow { format!(" marker-end='url(#mg-a-{kind})'") } else { String::new() };
             let _ = write!(
                 edge_svg,
-                "<path class='mg-edge mg-k-{kind}' data-edge='{i}' data-from='{}' data-to='{}' data-kind='{kind}' data-ev='{}' data-conf='{:.2}' d='M{} {} Q{} {} {} {}'{marker}><title>{}</title></path>",
+                "<path class='mg-edge mg-k-{kind}' data-edge='{i}' data-from='{}' data-to='{}' data-kind='{kind}' data-ev='{}' data-refs='{}' data-conf='{:.2}' d='M{} {} Q{} {} {} {}'{marker}><title>{}</title></path>",
                 escape(&e.from),
                 escape(&e.to),
                 escape(&e.evidence),
+                graph_fix::refs_attr(e),
                 e.confidence,
                 num(sx),
                 num(sy),
@@ -1254,9 +1270,10 @@ fn graph_view(ctx: &UiCtx, m: &Model) -> String {
          <p class='mg-insp-pair'><button type='button' class='mg-goto' data-slot='from'></button><span class='mg-dir' data-slot='dir' aria-hidden='true'></span>\
          <button type='button' class='mg-goto' data-slot='to'></button></p>\
          <h4>{}</h4><p class='mg-insp-ev' data-slot='ev'></p>\
-         <dl class='mg-facts'><div><dt>{}</dt><dd data-slot='conf'></dd></div></dl></template>",
+         <dl class='mg-facts'><div><dt>{}</dt><dd data-slot='conf'></dd></div></dl>{}</template>",
         escape(&ctx.t("Evidence")),
-        escape(&ctx.t("Confidence"))
+        escape(&ctx.t("Confidence")),
+        graph_fix::form(ctx, m)
     );
     let graph_card = format!(
         "<section class='card mem-graph' data-mg>\
@@ -1300,7 +1317,8 @@ fn graph_view(ctx: &UiCtx, m: &Model) -> String {
     );
     let script = crate::ui::assets::text("memory/graph.js").unwrap_or("");
     format!(
-        "{GRAPH_STYLE}<div class='mem-stack mg-wrap'>{graph_card}{}</div><script>{script}</script>",
+        "{GRAPH_STYLE}<div class='mem-stack mg-wrap'>{graph_card}{}{}</div><script>{script}</script>",
+        graph_fix::list(ctx),
         graph_list(ctx, m, g, &edges, &hide)
     )
 }
@@ -2260,9 +2278,13 @@ enum Notice {
     GuideOwnsFeatures,
     LessonRestored,
     MemoryRefreshStarted,
+    GraphCorrected,
+    GraphUndone,
+    GraphLinkGone,
+    GraphNotSaved,
 }
 
-const NOTICES: [(Notice, &str); 55] = [
+const NOTICES: [(Notice, &str); 59] = [
     (Notice::BuildStarted, "build-started"),
     (Notice::BuildAllStarted, "build-all-started"),
     (Notice::Busy, "busy"),
@@ -2318,6 +2340,10 @@ const NOTICES: [(Notice, &str); 55] = [
     (Notice::GuideOwnsFeatures, "guide-owns-features"),
     (Notice::LessonRestored, "lesson-restored"),
     (Notice::MemoryRefreshStarted, "memory-refresh-started"),
+    (Notice::GraphCorrected, "graph-corrected"),
+    (Notice::GraphUndone, "graph-undone"),
+    (Notice::GraphLinkGone, "graph-link-gone"),
+    (Notice::GraphNotSaved, "graph-not-saved"),
 ];
 
 impl Notice {
@@ -2362,6 +2388,8 @@ impl Notice {
                 | Notice::GuideDeleted
                 | Notice::GuideRestored
                 | Notice::GuideProposalApproved
+                | Notice::GraphCorrected
+                | Notice::GraphUndone
         )
     }
 
@@ -2387,6 +2415,10 @@ impl Notice {
             Notice::GuideOwnsFeatures => ctx.t("This section is generated from the Guide, so the proposal was not applied. Dismiss it, or edit this section by hand to take it over."),
             Notice::LessonRestored => ctx.t("Lesson restored. Runs get it again, starting from a fresh score."),
             Notice::MemoryRefreshStarted => ctx.t("Refreshing this project's memory in the background. This page updates by itself."),
+            Notice::GraphCorrected => ctx.t("Link corrected. It stays that way when profiles are rebuilt."),
+            Notice::GraphUndone => ctx.t("Correction undone."),
+            Notice::GraphLinkGone => ctx.t("That link is no longer in the graph, so nothing was changed."),
+            Notice::GraphNotSaved => ctx.t("The correction could not be saved."),
             Notice::AlreadyDecided => ctx.t("That proposal was already decided."),
             Notice::ApplyFailed => ctx.t("The proposal could not be applied to the profile."),
             Notice::SyncOn => ctx.t("Weekly sync is on."),
@@ -2466,6 +2498,8 @@ enum Back<'a> {
     Project(&'a str, Option<&'static str>),
     /// One guide page: a known alias and a slug that passed `check_slug`.
     GuidePage(&'a str, &'a str),
+    /// The graph of all projects.
+    Graph,
 }
 
 fn back(to: Back<'_>, notice: Notice) -> UiResponse {
@@ -2474,6 +2508,7 @@ fn back(to: Back<'_>, notice: Notice) -> UiResponse {
         Back::Home(alias) => super::projects::href(alias, ""),
         Back::Project(alias, page) => project_url(alias, page),
         Back::GuidePage(alias, slug) => guide::page_url(alias, slug),
+        Back::Graph => format!("{BASE}?view=graph"),
     };
     UiResponse::redirect(303, &format!("{base}{}notice={}", if base.contains('?') { '&' } else { '?' }, notice.code()))
 }
@@ -4098,6 +4133,29 @@ button.mg-kind:focus-visible{outline:2px solid var(--mg-focus);outline-offset:2p
 .mg-goto{margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-decoration-color:var(--mg-hairline);text-underline-offset:3px;overflow-wrap:anywhere}
 .mg-goto:hover{text-decoration-color:currentColor}
 .mg-open{margin-top:1.1rem}
+.mg-fix{margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--mg-hairline)}
+.mg-fix summary{display:flex;align-items:center;min-height:28px;color:var(--mg-focus);font-size:.88rem;font-weight:500;cursor:pointer;list-style:none}
+.mg-fix summary::-webkit-details-marker{display:none}
+.mg-fix summary:focus-visible{outline:2px solid var(--mg-focus);outline-offset:2px;border-radius:6px}
+.mg-fix form{display:block;margin:.35rem 0 0}
+.mg-fix-opts{display:flex;flex-direction:column;gap:.55rem;margin:0;padding:0;border:0;min-width:0}
+.mg-fix-opts legend{margin:0 0 .5rem;padding:0;font-size:.88rem;font-weight:600}
+.mg-fix-refs{display:flex;flex-direction:column;gap:.55rem}
+.mg-fix-refs:empty{display:none}
+.mg-fix-opt{display:grid;grid-template-columns:16px minmax(0,1fr);gap:.1rem .55rem;align-items:start;margin:0;font-size:.88rem;font-weight:400;line-height:1.35;color:var(--mg-fg);cursor:pointer}
+.mg-fix-opt input{width:16px;height:16px;margin:1px 0 0;accent-color:var(--mg-focus)}
+.mg-fix-opt span{overflow-wrap:anywhere}
+.mg-fix-opt small{grid-column:2;color:var(--mg-muted);font-size:.78rem}
+.mg-fix-project{display:flex;align-items:center;gap:.5rem;margin:0 0 0 calc(16px + .55rem);font-size:.85rem;font-weight:400;color:var(--mg-muted)}
+.mg-fix-project[hidden]{display:none}
+.mg-fix-project span{flex:0 0 auto}
+.mg-fix-select{flex:1 1 auto;min-width:0;width:auto;height:32px;box-sizing:border-box;margin:0;padding:0 .6rem;border:1px solid var(--mg-hairline);border-radius:10px;background:var(--mg-node);color:var(--mg-fg);font:inherit;font-size:.85rem}
+.mg-fix-note{margin:.8rem 0;color:var(--mg-muted);font-size:.78rem;line-height:1.4}
+.mg-fixes h2{margin:0 0 .25rem;font-size:1.05rem}
+.mg-fixes ul{margin:.6rem 0 0;padding:0;list-style:none}
+.mg-fixes li{display:flex;align-items:center;gap:.75rem;padding:.55rem 0;border-top:1px solid var(--md-outline-variant);font-size:.9rem}
+.mg-fixes li form{flex:0 0 auto;margin:0}
+.mg-fixes-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
 .mg-legend{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem 1rem;font-size:.8rem;color:var(--md-on-surface-variant)}
 .mg-legend-title{font-weight:600}
 .mg-legend span{display:inline-flex;align-items:center;gap:.35rem}
@@ -4898,7 +4956,9 @@ mod tests {
         panic!("{alias} is still running");
     }
 
-    const ROUTES: [&str; 21] = [
+    const ROUTES: [&str; 23] = [
+        "/insights/memory/graph/correct",
+        "/insights/memory/graph/undo",
         "/insights/memory/refresh",
         "/insights/memory/build",
         "/insights/memory/approve",
@@ -5436,6 +5496,8 @@ mod tests {
             ("/insights/memory/sync/now", format!("project={evil}")),
             ("/insights/memory/sync/slack", format!("notify={evil}")),
             ("/insights/memory/approve", format!("project={evil}")),
+            ("/insights/memory/graph/correct", format!("from={evil}&to={evil}&kind={evil}&choice={evil}")),
+            ("/insights/memory/graph/undo", format!("id={evil}")),
         ] {
             seen.push(sb.post_to(url, &body));
         }
@@ -5904,6 +5966,70 @@ mod tests {
         assert!(!html.contains("<script>'") && !html.contains("../.."));
         // Not "graph": the list, not the graph.
         assert!(sb.get("/projects?view=%3Cb%3E").contains("class='prj-row'"));
+    }
+
+    #[test]
+    fn a_wrong_link_is_corrected_stays_corrected_and_can_be_undone() {
+        let sb = Sb::new(&[("alpha", true), ("beta", true), ("gamma", true)]);
+        let mut a = profile("alpha", &[(SectionKey::Integrations, section("I", "- `redis`"))]);
+        a.links.push(link("beta", "depends-on", "Gemfile:3"));
+        sb.save(&a);
+        sb.save(&profile("beta", &[(SectionKey::Integrations, section("I", "- `redis`"))]));
+        let html = sb.get("/projects?view=graph");
+        assert!(html.contains("data-refs='[&quot;redis&quot;]'"), "{}", svg_of(&html));
+        assert!(html.contains("action='/insights/memory/graph/correct'"));
+        assert!(!html.contains("class='card mg-fixes'"), "nothing to list yet");
+        let correct = "/insights/memory/graph/correct";
+
+        // Something the graph does not show is refused and stores nothing.
+        for (body, code) in [
+            ("from=alpha&to=gamma&kind=calls&choice=pair", "graph-link-gone"),
+            ("from=alpha&to=beta&kind=shares-service&choice=ref:kafka", "graph-link-gone"),
+            ("from=alpha&to=beta&kind=depends-on&choice=ref:beta&project=nope", "bad-input"),
+            ("from=alpha&to=beta&kind=depends-on&choice=ref:beta&project=beta", "bad-input"),
+            ("from=alpha&to=beta&kind=depends-on&choice=other", "bad-input"),
+        ] {
+            assert_eq!(sb.post_to(correct, body), format!("/projects?view=graph&notice={code}"), "{body}");
+        }
+        assert!(!loopx_core::graph_corrections::path(Some(&sb.root())).exists());
+
+        let done = "/projects?view=graph&notice=graph-corrected";
+        assert_eq!(sb.post_to(correct, "from=alpha&to=beta&kind=depends-on&choice=ref:beta&project=gamma"), done);
+        assert_eq!(sb.post_to(correct, "from=alpha&to=beta&kind=shares-service&choice=ref:redis"), done);
+        // The next build writes the same link again.
+        sb.save(&a);
+        let html = sb.get(done);
+        let svg = svg_of(&html);
+        assert_eq!(count(svg, "<path class='mg-edge "), 1, "{svg}");
+        assert!(svg.contains("data-from='alpha' data-to='gamma'"), "{svg}");
+        assert!(html.contains("Link corrected."));
+        assert!(html.contains("“beta” in alpha means gamma") && html.contains("“redis” does not link projects"));
+        let page = sb.get("/projects?project=alpha&view=memory");
+        let strip = &page[page.find("mem-neighbors'").expect("neighbours")..];
+        let strip = &strip[..strip.find("</section>").unwrap()];
+        assert!(strip.contains("<span>gamma</span>") && !strip.contains("<span>beta</span>"), "{strip}");
+
+        for c in loopx_core::graph_corrections::load(Some(&sb.root())).unwrap().items {
+            let undone = sb.post_to("/insights/memory/graph/undo", &format!("id={}", c.id));
+            assert_eq!(undone, "/projects?view=graph&notice=graph-undone");
+        }
+        let html = sb.get("/projects?view=graph");
+        assert_eq!(count(svg_of(&html), "<path class='mg-edge "), 2);
+        assert!(!html.contains("class='card mg-fixes'"));
+    }
+
+    #[test]
+    fn an_unreadable_corrections_file_is_said_and_kept() {
+        let sb = Sb::new(&[("alpha", true), ("beta", true)]);
+        let mut a = profile("alpha", &[]);
+        a.links.push(link("beta", "calls", "x.rb:1"));
+        sb.save(&a);
+        let file = loopx_core::graph_corrections::path(Some(&sb.root()));
+        std::fs::write(&file, "{").unwrap();
+        assert!(sb.get("/projects?view=graph").contains("saved corrections could not be read"));
+        let to = sb.post_to("/insights/memory/graph/correct", "from=alpha&to=beta&kind=calls&choice=pair");
+        assert_eq!(to, "/projects?view=graph&notice=graph-not-saved");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{");
     }
 
     #[test]

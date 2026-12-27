@@ -224,6 +224,8 @@ All require `csrf_token` in the form body (section 2); missing/invalid returns 4
 | `POST /settings/loop-projects/<alias>/delete` | none | same (stop tracking; the settings are kept under `untracked` in `projects.json`) |
 | `POST /settings/loop-projects/<alias>/remove` | none | `/projects` (removes the project from LoopX) |
 | `POST /insights/memory/refresh` | `project`, `from` (`memory` or empty) | `/projects?project=<alias>[&view=memory]&notice=…`; rechecks out-of-date memory sections in the background, keeping an approval |
+| `POST /insights/memory/graph/correct` | `from`, `to`, `kind` (a link in the graph now), `choice` (`pair`, `kind` or `ref:<name>`), `project` (for a `ref:` of a directed link: the alias it means, empty for none) | `/projects?view=graph&notice=…`; adds a rule to `<home>/memory/graph-corrections.json` |
+| `POST /insights/memory/graph/undo` | `id` | same; removes that rule |
 | `POST /notifications/webhook` | `webhook_url` | `/settings?tab=notifications` (`~/.slack/config.json`) |
 | `POST /notifications/block-templates` | `name`, `original_name`, `notification_key`, `blocks_json` (default `[]`) | `/settings?tab=notifications` |
 | `POST /notifications/block-templates/<name>/delete` | none | same |

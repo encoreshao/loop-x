@@ -19,7 +19,7 @@ pub fn default_memory_root() -> PathBuf {
     home_dir().join("memory")
 }
 
-fn resolve_root(root: Option<&Path>) -> PathBuf {
+pub(crate) fn resolve_root(root: Option<&Path>) -> PathBuf {
     root.map(Path::to_path_buf)
         .unwrap_or_else(default_memory_root)
 }

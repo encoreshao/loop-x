@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- Correct a wrong link in the project graph: open the link, choose "Something wrong?" and say what is wrong: the projects are not related, the link type is wrong, a name is not really shared, or it is a different project. LoopX remembers it when profiles are rebuilt, agents that read the graph see it too, and you can undo it under the graph.
 - Your own automations: describe a recurring task in Chat, or use New automation on Automations, and LoopX runs it on schedule and sends you the result. You see when it runs, what it can read, where the result goes and its cost limit before you turn it on, and can try it once first. They read and report only: GitLab, GitHub, mail, calendar, feeds, web search and project profiles.
 - Tasks page: every issue, orchestration and Fix now job in one list, with its project and the step it is on. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. While you are in Tasks, the sidebar lists each project's tasks with the step they are on.
 - Projects in the sidebar: every project in one list, quiet and untracked ones included. Open one for what needs you, its tasks, its memory and its settings. Old links to Memory and to project settings lead there.
@@ -21,6 +22,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The project graph draws fewer wrong links: a reference to another group's repository is no longer taken for your project of the same name, and ordinary words and file names in a profile no longer count as shared services. References to submodules follow once a profile is rebuilt.
 - The sidebar changes with what you are doing: Home, Tasks, Projects, Automations, Insights and Settings are always one click away, and the list below them shows what belongs to the one you are in. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you. The Mac app's menus follow the same grouping.
 - With the sidebar collapsed, or in a narrow window, point at a view's icon to see its name and its list beside it. Right Arrow goes into the list, Escape comes back, and on a touch screen the first tap opens it.
 - Home no longer repeats Overview and Activity as tabs.

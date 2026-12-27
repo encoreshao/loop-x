@@ -4,6 +4,7 @@
 //! a profile or graph whose text looks like it holds a secret value is refused
 //! rather than shown.
 
+use crate::graph_corrections;
 use crate::profile_graph::{self, Edge, EdgeKind};
 use crate::profile_scan::IssueDigest;
 use crate::project_profile::{self, contains_secret};
@@ -49,12 +50,15 @@ pub fn profile_text(alias: &str, root: Option<&Path>) -> Result<Option<String>, 
 
 /// The graph as JSON text. Without `alias`: every node and edge. With one: that
 /// node and only the edges touching it, plus the neighbor aliases. Edges of kind
-/// `shares-people` (weak, noisy) are left out unless `all`.
+/// `shares-people` (weak, noisy) are left out unless `all`. `paths`: each alias's
+/// `group/project`. The corrections people made on the graph page are applied; a
+/// corrections file that cannot be read is named under `skipped`.
 pub fn graph_json(
     alias: Option<&str>,
     all: bool,
     tracked: &[String],
     digests: &BTreeMap<String, IssueDigest>,
+    paths: &BTreeMap<String, String>,
     root: Option<&Path>,
 ) -> Result<String, ReadError> {
     // One unreadable profile must not hide the whole graph: it is left out and
@@ -68,7 +72,15 @@ pub fn graph_json(
             Err(_) => skipped.push(a.clone()),
         }
     }
-    let g = profile_graph::derive(&profiles, digests, tracked);
+    let corrections = graph_corrections::load(root).unwrap_or_else(|_| {
+        skipped.push(graph_corrections::FILE.to_string());
+        Default::default()
+    });
+    let hints = profile_graph::Hints {
+        paths: paths.clone(),
+        corrections,
+    };
+    let g = profile_graph::derive_with(&profiles, digests, tracked, &hints);
     let keep = |e: &&Edge| {
         (all || e.kind != EdgeKind::SharesPeople) && alias.is_none_or(|a| e.from == a || e.to == a)
     };
@@ -208,7 +220,15 @@ mod tests {
     fn graph_for_an_alias_lists_neighbors_without_people_edges() {
         let d = tempfile::tempdir().unwrap();
         let (tracked, digests) = graph_fixture(d.path());
-        let text = graph_json(Some("web"), false, &tracked, &digests, Some(d.path())).unwrap();
+        let text = graph_json(
+            Some("web"),
+            false,
+            &tracked,
+            &digests,
+            &BTreeMap::new(),
+            Some(d.path()),
+        )
+        .unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["alias"], "web");
         assert_eq!(v["neighbors"], json!(["api"]));
@@ -234,7 +254,15 @@ mod tests {
     fn graph_all_includes_people_edges() {
         let d = tempfile::tempdir().unwrap();
         let (tracked, digests) = graph_fixture(d.path());
-        let text = graph_json(Some("web"), true, &tracked, &digests, Some(d.path())).unwrap();
+        let text = graph_json(
+            Some("web"),
+            true,
+            &tracked,
+            &digests,
+            &BTreeMap::new(),
+            Some(d.path()),
+        )
+        .unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
         assert!(v["edges"]
             .as_array()
@@ -248,7 +276,15 @@ mod tests {
     fn whole_graph_lists_nodes_and_edges() {
         let d = tempfile::tempdir().unwrap();
         let (tracked, digests) = graph_fixture(d.path());
-        let text = graph_json(None, false, &tracked, &digests, Some(d.path())).unwrap();
+        let text = graph_json(
+            None,
+            false,
+            &tracked,
+            &digests,
+            &BTreeMap::new(),
+            Some(d.path()),
+        )
+        .unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(v["nodes"].as_array().unwrap().len(), 3);
         assert!(!v["edges"].as_array().unwrap().is_empty());
@@ -270,15 +306,52 @@ mod tests {
             .to_string();
         assert!(!err.contains("glpat") && !err.contains("abcDEF"), "{err}");
         for alias in [None, Some("web")] {
-            let text = graph_json(alias, false, &tracked, &digests, Some(d.path())).unwrap();
+            let text = graph_json(
+                alias,
+                false,
+                &tracked,
+                &digests,
+                &BTreeMap::new(),
+                Some(d.path()),
+            )
+            .unwrap();
             assert!(!text.contains("glpat"), "{text}");
             let v: Value = serde_json::from_str(&text).unwrap();
             assert_eq!(v["skipped"], json!(["docs"]));
         }
         let v: Value = serde_json::from_str(
-            &graph_json(None, false, &tracked, &digests, Some(d.path())).unwrap(),
+            &graph_json(
+                None,
+                false,
+                &tracked,
+                &digests,
+                &BTreeMap::new(),
+                Some(d.path()),
+            )
+            .unwrap(),
         )
         .unwrap();
         assert!(!v["edges"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn corrections_reach_the_agents_view_and_a_broken_file_is_named() {
+        use crate::graph_corrections::{add, path, Rule};
+        let d = tempfile::tempdir().unwrap();
+        let root = Some(d.path());
+        let web = profile("web", vec![link("api", "calls", "x.rb:1")], "none");
+        project_profile::save(&web, root).unwrap();
+        let tracked = vec!["web".to_string(), "api".to_string()];
+        let read = || {
+            let none = BTreeMap::new();
+            let text = graph_json(Some("web"), false, &tracked, &none, &BTreeMap::new(), root);
+            serde_json::from_str::<Value>(&text.unwrap()).unwrap()
+        };
+        assert_eq!(read()["neighbors"], json!(["api"]));
+        let now = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        add(Rule::unrelated("web", "api"), now, root).unwrap();
+        assert_eq!(read()["neighbors"], json!([]));
+        std::fs::write(path(root), "{").unwrap();
+        assert_eq!(read()["skipped"], json!([graph_corrections::FILE]));
     }
 }

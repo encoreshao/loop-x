@@ -14,12 +14,18 @@
 //!   `PK`, `RK`, `SG` or `GH[POSU]` first segment, `AKIA`/`ASIA` 16+, `AIZA`/`EYJ`
 //!   10+, `XOX[BAPRS]`).
 //! - Integrations: bare identifiers (`[A-Za-z_][A-Za-z0-9_.-]*`, 2+ chars),
-//!   lower-cased, minus a stop list of filler words (none, n/a, tbd, see, ...).
+//!   lower-cased, minus file names and a stop list of filler and generic words
+//!   (none, tbd, internal, api, ...). A bullet's first word counts only when it is
+//!   the whole name ("Redis – cache"), not the start of a phrase ("Google Analytics").
 //! - Document frequency: a name present in more than max(3, one third of) the
 //!   profiles that have that section carries no signal and creates no edge.
 //!
+//! What a person corrected ([`Hints::corrections`]) is applied here, so every reader
+//! of the graph sees it and no rebuild brings a wrong link back.
+//!
 //! Evidence for shared secrets/services is the NAME only, never a value.
 
+use crate::graph_corrections::Corrections;
 use crate::profile_scan::IssueDigest;
 use crate::profile_sync::Freshness;
 use crate::project_profile::{contains_secret, Profile, SectionKey};
@@ -64,6 +70,19 @@ pub struct Edge {
     pub kind: EdgeKind,
     pub evidence: String,
     pub confidence: f32,
+    /// What the link was read from: the shared names, or the project references as
+    /// written. A correction can be about one of these rather than the whole link.
+    pub refs: Vec<String>,
+}
+
+/// What is known besides the profiles: each project's repository path and the
+/// corrections people made.
+#[derive(Debug, Clone, Default)]
+pub struct Hints {
+    /// Alias to `group/project`. A project whose path is not known (or whose
+    /// `project_id` is a number) is matched by name only.
+    pub paths: BTreeMap<String, String>,
+    pub corrections: Corrections,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +106,46 @@ pub struct Graph {
 
 const MAX_EVIDENCE: usize = 200;
 const MIN_SHARED_PEOPLE: usize = 2;
+
+/// The project a reference read in `from` means. A correction wins. A full path
+/// (`group/project`) is compared with the projects' own paths, and a project known
+/// to live at another path is never its target, however alike the names are.
+fn resolve_ref(
+    from: &str,
+    reference: &str,
+    tracked: &BTreeSet<String>,
+    hints: &Hints,
+) -> Option<String> {
+    if let Some(said) = hints.corrections.target(from, reference) {
+        return said.filter(|a| tracked.contains(*a)).map(str::to_string);
+    }
+    let full = reference.trim().trim_matches('/').to_lowercase();
+    if !full.contains('/') {
+        return resolve(reference, tracked);
+    }
+    let path_of = |alias: &str| {
+        hints
+            .paths
+            .get(alias)
+            .map(|p| p.trim().trim_matches('/').to_lowercase())
+            .filter(|p| p.contains('/'))
+    };
+    // The path itself, or a URL's `host/path`.
+    let at = |path: &str| {
+        full.strip_suffix(path)
+            .is_some_and(|host| host.is_empty() || (host.ends_with('/') && host.contains('.')))
+    };
+    let mut here = tracked
+        .iter()
+        .filter(|a| path_of(a).is_some_and(|p| at(&p)));
+    match (here.next(), here.next()) {
+        (Some(only), None) => return Some(only.clone()),
+        // The same path on two instances: no telling which.
+        (Some(_), Some(_)) => return None,
+        _ => {}
+    }
+    resolve(reference, tracked).filter(|a| path_of(a).is_none())
+}
 
 /// Exact alias first, then a UNIQUE match by path suffix, then a UNIQUE alias
 /// whose own last segment equals the target's last segment. More than one candidate is ambiguous: unresolved.
@@ -177,10 +236,91 @@ fn is_upper_snake(s: &str) -> bool {
     true
 }
 
-const STOP_WORDS: [&str; 13] = [
-    "none", "n/a", "na", "tbd", "todo", "unknown", "etc", "see", "uses", "stored", "no", "not",
+/// Words that name no service in particular: filler, and the generic nouns and
+/// adjectives a list of integrations is written with.
+const STOP_WORDS: [&str; 57] = [
+    "none",
+    "n/a",
+    "na",
+    "tbd",
+    "todo",
+    "unknown",
+    "etc",
+    "see",
+    "uses",
+    "stored",
+    "no",
+    "not",
     "the",
+    "a",
+    "an",
+    "all",
+    "any",
+    "other",
+    "others",
+    "internal",
+    "external",
+    "third-party",
+    "api",
+    "apis",
+    "app",
+    "apps",
+    "service",
+    "services",
+    "server",
+    "client",
+    "web",
+    "website",
+    "frontend",
+    "backend",
+    "database",
+    "databases",
+    "db",
+    "cache",
+    "queue",
+    "storage",
+    "email",
+    "auth",
+    "http",
+    "https",
+    "rest",
+    "webhook",
+    "webhooks",
+    "config",
+    "docs",
+    "project",
+    "projects",
+    "main",
+    "master",
+    "true",
+    "false",
+    "production",
+    "staging",
 ];
+
+/// Files are named in backticks beside the services they configure.
+const FILE_EXTENSIONS: [&str; 24] = [
+    ".json", ".yml", ".yaml", ".toml", ".lock", ".rb", ".rs", ".js", ".ts", ".jsx", ".tsx", ".py",
+    ".go", ".swift", ".md", ".env", ".xml", ".sh", ".sql", ".conf", ".ini", ".html", ".css",
+    ".plist",
+];
+
+fn names_a_service(lower: &str) -> bool {
+    !STOP_WORDS.contains(&lower)
+        && !FILE_EXTENSIONS.iter().any(|x| lower.ends_with(x))
+        && !matches!(lower, "gemfile" | "dockerfile" | "makefile" | "rakefile")
+}
+
+/// Is the first word of a bullet the whole name? Yes when the bullet ends there or
+/// goes on to describe it ("Redis – cache", "Stripe for payments"), no when it only
+/// starts a phrase ("Google Analytics", "Internal API").
+fn stands_alone(word: &str, rest: &str) -> bool {
+    let next = rest.trim_start();
+    word.ends_with([':', ',', ';', '.', '–', '—'])
+        || next.is_empty()
+        || next.starts_with(['-', '–', '—', ':', '(', ',', ';', '=', '/'])
+        || ["for", "via", "as"].contains(&next.split_whitespace().next().unwrap_or(""))
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NameKind {
@@ -203,7 +343,7 @@ fn parse_names(body: &str, kind: NameKind) -> BTreeSet<String> {
             }
             NameKind::Service => {
                 let l = w.to_lowercase();
-                if w.len() <= MAX_NAME_LEN && is_ident(w) && !STOP_WORDS.contains(&l.as_str()) {
+                if w.len() <= MAX_NAME_LEN && is_ident(w) && names_a_service(&l) {
                     out.insert(l);
                 }
             }
@@ -218,7 +358,8 @@ fn parse_names(body: &str, kind: NameKind) -> BTreeSet<String> {
         }
         if let Some(rest) = line.strip_prefix("- ").or_else(|| line.strip_prefix("* ")) {
             let word = rest.split_whitespace().next().unwrap_or("");
-            if !word.starts_with('`') {
+            let after = &rest.trim_start()[word.len()..];
+            if !word.starts_with('`') && (kind == NameKind::Secret || stands_alone(word, after)) {
                 add(word);
             }
         }
@@ -299,7 +440,17 @@ pub fn derive(
     digests: &BTreeMap<String, IssueDigest>,
     tracked: &[String],
 ) -> Graph {
-    let edges = derive_edges(profiles, digests, tracked);
+    derive_with(profiles, digests, tracked, &Hints::default())
+}
+
+/// [`derive`] with the projects' paths and the corrections applied.
+pub fn derive_with(
+    profiles: &[Profile],
+    digests: &BTreeMap<String, IssueDigest>,
+    tracked: &[String],
+    hints: &Hints,
+) -> Graph {
+    let edges = derive_edges_with(profiles, digests, tracked, hints);
     let tracked_set: BTreeSet<String> = tracked.iter().cloned().collect();
     let by_alias: BTreeMap<&str, &Profile> = profiles
         .iter()
@@ -333,6 +484,16 @@ pub fn derive_edges(
     digests: &BTreeMap<String, IssueDigest>,
     tracked: &[String],
 ) -> Vec<Edge> {
+    derive_edges_with(profiles, digests, tracked, &Hints::default())
+}
+
+/// [`derive_edges`] with the projects' paths and the corrections applied.
+pub fn derive_edges_with(
+    profiles: &[Profile],
+    digests: &BTreeMap<String, IssueDigest>,
+    tracked: &[String],
+    hints: &Hints,
+) -> Vec<Edge> {
     let tracked_set: BTreeSet<String> = tracked.iter().cloned().collect();
     let by_alias: BTreeMap<&str, &Profile> = profiles
         .iter()
@@ -340,32 +501,41 @@ pub fn derive_edges(
         .map(|p| (p.alias.as_str(), p))
         .collect();
 
-    // (from, to, kind) -> (confidence, evidence parts)
+    // (from, to, kind) -> (confidence, evidence parts, refs)
     type Key = (String, String, EdgeKind);
-    let mut merged: BTreeMap<Key, (f32, Vec<String>)> = BTreeMap::new();
-    let mut add = |from: &str, to: &str, kind: EdgeKind, evidence: &str, confidence: f32| {
-        let evidence = evidence.trim();
-        if evidence.is_empty() || from == to || contains_secret(evidence).is_some() {
-            return;
-        }
-        let (f, t) = if kind.undirected() && from > to {
-            (to, from)
-        } else {
-            (from, to)
+    let mut merged: BTreeMap<Key, (f32, Vec<String>, Vec<String>)> = BTreeMap::new();
+    let mut add =
+        |from: &str, to: &str, kind: EdgeKind, evidence: &str, confidence: f32, refs: &[String]| {
+            let evidence = evidence.trim();
+            if evidence.is_empty() || from == to || contains_secret(evidence).is_some() {
+                return;
+            }
+            let (f, t) = if kind.undirected() && from > to {
+                (to, from)
+            } else {
+                (from, to)
+            };
+            if hints.corrections.hides(f, t, kind) {
+                return;
+            }
+            let e = merged
+                .entry((f.to_string(), t.to_string(), kind))
+                .or_default();
+            e.0 = e.0.max(confidence);
+            if !e.1.iter().any(|x| x == evidence) {
+                e.1.push(evidence.to_string());
+            }
+            for r in refs {
+                if !e.2.contains(r) && contains_secret(r).is_none() {
+                    e.2.push(r.clone());
+                }
+            }
         };
-        let e = merged
-            .entry((f.to_string(), t.to_string(), kind))
-            .or_insert((0.0, Vec::new()));
-        e.0 = e.0.max(confidence);
-        if !e.1.iter().any(|x| x == evidence) {
-            e.1.push(evidence.to_string());
-        }
-    };
 
     // 1. declared links
     for (alias, p) in &by_alias {
         for l in &p.links {
-            let Some(to) = resolve(&l.to, &tracked_set) else {
+            let Some(to) = resolve_ref(alias, &l.to, &tracked_set, hints) else {
                 continue;
             };
             let kind = match l.kind.trim().to_lowercase().as_str() {
@@ -373,7 +543,14 @@ pub fn derive_edges(
                 "calls" => EdgeKind::Calls,
                 _ => EdgeKind::Declared,
             };
-            add(alias, &to, kind, &l.evidence, 0.9);
+            add(
+                alias,
+                &to,
+                kind,
+                &l.evidence,
+                0.9,
+                std::slice::from_ref(&l.to),
+            );
         }
     }
 
@@ -398,7 +575,9 @@ pub fn derive_edges(
             ] {
                 if let (Some(na), Some(nb)) = (sets.get(a.as_str()), sets.get(b.as_str())) {
                     for name in na.intersection(nb) {
-                        add(a, b, kind, name, 0.5);
+                        if !hints.corrections.ignores_name(kind, name) {
+                            add(a, b, kind, name, 0.5, std::slice::from_ref(name));
+                        }
                     }
                 }
             }
@@ -410,6 +589,7 @@ pub fn derive_edges(
                     EdgeKind::SharesPeople,
                     &format!("{} shared people: {}", shared.len(), shared.join(", ")),
                     0.2,
+                    &[],
                 );
             }
         }
@@ -420,13 +600,15 @@ pub fn derive_edges(
         if !tracked_set.contains(alias) {
             continue;
         }
-        let mut groups: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
+        let mut groups: BTreeMap<String, (BTreeSet<i64>, BTreeSet<String>)> = BTreeMap::new();
         for r in &d.cross_refs {
-            if let Some(to) = resolve(&r.target_project, &tracked_set) {
-                groups.entry(to).or_default().insert(r.issue_iid);
+            if let Some(to) = resolve_ref(alias, &r.target_project, &tracked_set, hints) {
+                let g = groups.entry(to).or_default();
+                g.0.insert(r.issue_iid);
+                g.1.insert(r.target_project.clone());
             }
         }
-        for (to, iids) in groups {
+        for (to, (iids, refs)) in groups {
             let conf = (0.6 + 0.1 * (iids.len() as f32 - 1.0)).min(0.9);
             let ev = iids
                 .iter()
@@ -439,18 +621,20 @@ pub fn derive_edges(
                 EdgeKind::IssueLink,
                 &format!("issues {ev}"),
                 conf,
+                &refs.into_iter().collect::<Vec<_>>(),
             );
         }
     }
 
     merged
         .into_iter()
-        .map(|((from, to, kind), (confidence, ev))| Edge {
+        .map(|((from, to, kind), (confidence, ev, refs))| Edge {
             from,
             to,
             kind,
             evidence: cap(&ev.join("; ")),
             confidence,
+            refs,
         })
         .collect()
 }
@@ -615,6 +799,7 @@ pub fn layout_with_edges(nodes: &mut [Node], edges: &[Edge]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::graph_corrections::{Correction, Rule};
     use crate::profile_scan::CrossRef;
     use crate::project_profile::{Link, Origin, Section, Status};
 
@@ -892,6 +1077,7 @@ mod tests {
             kind: EdgeKind::Calls,
             evidence: "x".into(),
             confidence: 0.9,
+            refs: vec![],
         };
         let edges = vec![
             e("a", "b"),
@@ -1175,5 +1361,126 @@ mod tests {
         ] {
             assert!(shared_secret_edges(&[n]).is_empty(), "{n}");
         }
+    }
+
+    fn hints(paths: &[(&str, &str)], rules: &[Rule]) -> Hints {
+        Hints {
+            paths: paths
+                .iter()
+                .map(|(a, p)| (a.to_string(), p.to_string()))
+                .collect(),
+            corrections: Corrections {
+                items: rules
+                    .iter()
+                    .enumerate()
+                    .map(|(i, rule)| Correction {
+                        id: i.to_string(),
+                        at: String::new(),
+                        rule: rule.clone(),
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    fn refs_to(iid: i64, target: &str) -> BTreeMap<String, IssueDigest> {
+        let d = IssueDigest {
+            cross_refs: vec![CrossRef {
+                issue_iid: iid,
+                target_project: target.into(),
+            }],
+            ..Default::default()
+        };
+        BTreeMap::from([("web".to_string(), d)])
+    }
+
+    #[test]
+    fn a_path_of_another_repository_never_matches_a_project_with_the_same_name() {
+        let tracked = t(&["web", "api", "team/ledger"]);
+        let h = hints(&[("api", "mine/api"), ("team/ledger", "mine/ledger")], &[]);
+        for other in ["other/api", "other/ledger", "mine/sub/api"] {
+            let e = derive_edges_with(&[], &refs_to(1, other), &tracked, &h);
+            assert!(e.is_empty(), "{other}: {e:?}");
+        }
+        for (own, to) in [
+            ("mine/api", "api"),
+            ("Mine/API", "api"),
+            ("gitlab.example.com/mine/api", "api"),
+            ("mine/ledger", "team/ledger"),
+        ] {
+            let e = derive_edges_with(&[], &refs_to(1, own), &tracked, &h);
+            assert_eq!(e.len(), 1, "{own}");
+            assert_eq!(e[0].to, to);
+            assert_eq!(e[0].refs, [own]);
+        }
+        // An alias unlike its repository is found by the path.
+        let h = hints(&[("api", "mine/backend")], &[]);
+        let e = derive_edges_with(&[], &refs_to(1, "mine/backend"), &tracked, &h);
+        assert_eq!(e[0].to, "api");
+        // A numeric project id says nothing about the path: the old match stays.
+        let h = hints(&[("api", "42")], &[]);
+        assert_eq!(
+            derive_edges_with(&[], &refs_to(1, "other/api"), &tracked, &h).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn ordinary_words_and_file_names_are_not_services() {
+        let body = "- Internal API used by the team\n- Google Analytics: visits\n- `package.json` lists them\n- `config/app.yml`\n- Database: main\n- The API\n- Stripe for payments\n- Redis – cache\n- Sentry";
+        let a = with_section("a", SectionKey::Integrations, body);
+        let b = with_section("b", SectionKey::Integrations, body);
+        let e = derive_edges(&[a, b], &none(), &t(&["a", "b"]));
+        assert_eq!(e.len(), 1);
+        assert_eq!(e[0].evidence, "redis; sentry; stripe");
+        assert_eq!(e[0].refs, ["redis", "sentry", "stripe"]);
+    }
+
+    #[test]
+    fn corrections_remove_and_retarget_links() {
+        let mut a = with_section("a", SectionKey::Integrations, "- `redis`\n- `kafka`");
+        a.links = vec![
+            link("api", "depends-on", "Gemfile:3"),
+            link("b", "calls", "x.rb:1"),
+        ];
+        let b = with_section("b", SectionKey::Integrations, "- `redis`\n- `kafka`");
+        let c = with_section("c", SectionKey::Integrations, "- `redis`");
+        let ps = [a, b, c];
+        let tracked = t(&["a", "b", "c", "api"]);
+        let run = |rules: &[Rule]| -> Vec<String> {
+            derive_edges_with(&ps, &none(), &tracked, &hints(&[], rules))
+                .iter()
+                .map(|e| format!("{} {} {} {}", e.from, e.kind.as_str(), e.to, e.evidence))
+                .collect()
+        };
+        assert_eq!(run(&[]).len(), 5);
+        // The pair: every kind, and only that pair.
+        let left = run(&[Rule::unrelated("b", "a")]);
+        assert_eq!(left.len(), 3, "{left:?}");
+        assert!(left
+            .iter()
+            .all(|l| !(l.starts_with("a ") && l.contains(" b "))));
+        // One kind.
+        let left = run(&[Rule::not_linked("a", "b", EdgeKind::Calls)]);
+        assert_eq!(left.len(), 4);
+        assert!(left.iter().any(|l| l.starts_with("a shares-service b")));
+        // A name: gone everywhere, the other shared name stays.
+        let left = run(&[Rule::not_shared(EdgeKind::SharesService, "redis")]);
+        assert!(
+            left.contains(&"a shares-service b kafka".to_string()),
+            "{left:?}"
+        );
+        assert!(left.iter().all(|l| !l.contains("redis")));
+        // A reference: to another project, or to none.
+        let left = run(&[Rule::reference("a", "api", Some("c"))]);
+        assert!(
+            left.contains(&"a depends-on c Gemfile:3".to_string()),
+            "{left:?}"
+        );
+        let left = run(&[Rule::reference("a", "api", None)]);
+        assert!(left.iter().all(|l| !l.contains("depends-on")));
+        // To a project that is no longer known: no link rather than a wrong one.
+        let left = run(&[Rule::reference("a", "api", Some("gone"))]);
+        assert!(left.iter().all(|l| !l.contains("depends-on")));
     }
 }

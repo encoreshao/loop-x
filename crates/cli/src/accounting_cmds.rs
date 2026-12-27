@@ -187,8 +187,12 @@ fn graph_output(alias: Option<&str>, all: bool) -> Result<String, String> {
             )
         })
         .collect();
+    let paths = tracked
+        .iter()
+        .map(|t| (t.alias.clone(), t.project_id.clone()))
+        .collect();
     let aliases: Vec<String> = tracked.into_iter().map(|t| t.alias).collect();
-    loopx_core::profile_read::graph_json(alias, all, &aliases, &digests, None)
+    loopx_core::profile_read::graph_json(alias, all, &aliases, &digests, &paths, None)
         .map_err(|e| e.to_string())
 }
 

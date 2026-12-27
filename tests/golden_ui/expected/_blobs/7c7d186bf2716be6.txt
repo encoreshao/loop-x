@@ -99,6 +99,29 @@ button.mg-kind:focus-visible{outline:2px solid var(--mg-focus);outline-offset:2p
 .mg-goto{margin:0;padding:0;border:0;background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer;text-decoration:underline;text-decoration-color:var(--mg-hairline);text-underline-offset:3px;overflow-wrap:anywhere}
 .mg-goto:hover{text-decoration-color:currentColor}
 .mg-open{margin-top:1.1rem}
+.mg-fix{margin-top:1rem;padding-top:.75rem;border-top:1px solid var(--mg-hairline)}
+.mg-fix summary{display:flex;align-items:center;min-height:28px;color:var(--mg-focus);font-size:.88rem;font-weight:500;cursor:pointer;list-style:none}
+.mg-fix summary::-webkit-details-marker{display:none}
+.mg-fix summary:focus-visible{outline:2px solid var(--mg-focus);outline-offset:2px;border-radius:6px}
+.mg-fix form{display:block;margin:.35rem 0 0}
+.mg-fix-opts{display:flex;flex-direction:column;gap:.55rem;margin:0;padding:0;border:0;min-width:0}
+.mg-fix-opts legend{margin:0 0 .5rem;padding:0;font-size:.88rem;font-weight:600}
+.mg-fix-refs{display:flex;flex-direction:column;gap:.55rem}
+.mg-fix-refs:empty{display:none}
+.mg-fix-opt{display:grid;grid-template-columns:16px minmax(0,1fr);gap:.1rem .55rem;align-items:start;margin:0;font-size:.88rem;font-weight:400;line-height:1.35;color:var(--mg-fg);cursor:pointer}
+.mg-fix-opt input{width:16px;height:16px;margin:1px 0 0;accent-color:var(--mg-focus)}
+.mg-fix-opt span{overflow-wrap:anywhere}
+.mg-fix-opt small{grid-column:2;color:var(--mg-muted);font-size:.78rem}
+.mg-fix-project{display:flex;align-items:center;gap:.5rem;margin:0 0 0 calc(16px + .55rem);font-size:.85rem;font-weight:400;color:var(--mg-muted)}
+.mg-fix-project[hidden]{display:none}
+.mg-fix-project span{flex:0 0 auto}
+.mg-fix-select{flex:1 1 auto;min-width:0;width:auto;height:32px;box-sizing:border-box;margin:0;padding:0 .6rem;border:1px solid var(--mg-hairline);border-radius:10px;background:var(--mg-node);color:var(--mg-fg);font:inherit;font-size:.85rem}
+.mg-fix-note{margin:.8rem 0;color:var(--mg-muted);font-size:.78rem;line-height:1.4}
+.mg-fixes h2{margin:0 0 .25rem;font-size:1.05rem}
+.mg-fixes ul{margin:.6rem 0 0;padding:0;list-style:none}
+.mg-fixes li{display:flex;align-items:center;gap:.75rem;padding:.55rem 0;border-top:1px solid var(--md-outline-variant);font-size:.9rem}
+.mg-fixes li form{flex:0 0 auto;margin:0}
+.mg-fixes-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
 .mg-legend{display:flex;flex-wrap:wrap;align-items:center;gap:.35rem 1rem;font-size:.8rem;color:var(--md-on-surface-variant)}
 .mg-legend-title{font-weight:600}
 .mg-legend span{display:inline-flex;align-items:center;gap:.35rem}

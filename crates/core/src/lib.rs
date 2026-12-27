@@ -48,6 +48,7 @@ pub mod gitlab_cache;
 pub mod gitlab_webhook;
 pub mod golden_eval;
 pub mod golden_mr_fix;
+pub mod graph_corrections;
 pub mod guide_build;
 pub mod guide_features;
 pub mod guide_inventory;

@@ -304,6 +304,23 @@ fn last_component(path: &str) -> Option<String> {
         .filter(|c| !c.is_empty())
 }
 
+/// The repository a submodule URL points at: its full `group/project` path when the
+/// URL has a host, so that another group's `api` is not taken for ours, and only the
+/// name for a relative URL.
+fn submodule_target(url: &str) -> Option<String> {
+    let path = match url.split_once("://") {
+        Some((_, rest)) => rest.split_once('/').map(|(_, p)| p),
+        None if url.starts_with(['.', '/']) => None,
+        None => url.split_once(':').map(|(_, p)| p),
+    };
+    let Some(path) = path else {
+        return last_component(url);
+    };
+    let path = path.trim_matches('/');
+    let path = path.strip_suffix(".git").unwrap_or(path);
+    (!path.is_empty() && !path.contains('`')).then(|| path.to_string())
+}
+
 fn escapes_repo(path: &str) -> bool {
     path.split('/').any(|c| c == "..")
 }
@@ -514,8 +531,7 @@ pub fn scan_repo(work_dir: &Path, tracked_aliases: &[String]) -> Result<Scan, St
                 for (i, line) in text.lines().enumerate() {
                     if let Some(url) = line.trim().strip_prefix("url") {
                         let url = url.trim_start().trim_start_matches('=').trim();
-                        if let Some(target) = last_component(url.rsplit(':').next().unwrap_or(url))
-                        {
+                        if let Some(target) = submodule_target(url) {
                             siblings.push(SiblingRef {
                                 target,
                                 evidence: format!(".gitmodules:{}", i + 1),
@@ -1200,10 +1216,24 @@ mod tests {
         );
         let s = scan_repo(d.path(), &["billing-api".to_string()]).unwrap();
         let find = |t: &str| s.sibling_refs.iter().find(|r| r.target == t).cloned();
-        assert_eq!(find("shared-lib").unwrap().evidence, ".gitmodules:3");
+        assert_eq!(find("grp/shared-lib").unwrap().evidence, ".gitmodules:3");
         assert_eq!(find("core-engine").unwrap().evidence, "Cargo.toml:2");
         assert_eq!(find("billing-api").unwrap().evidence, ".gitlab-ci.yml:2");
         assert!(find("local").is_none());
+    }
+
+    #[test]
+    fn a_submodule_keeps_its_group_unless_its_url_is_relative() {
+        for (url, want) in [
+            ("git@gitlab.com:grp/sub/lib.git", "grp/sub/lib"),
+            ("https://gitlab.com/grp/lib.git", "grp/lib"),
+            ("https://user:pw@gitlab.com/grp/lib", "grp/lib"),
+            ("ssh://git@gitlab.com:2222/grp/lib.git/", "grp/lib"),
+            ("../lib.git", "lib"),
+            ("/srv/git/lib.git", "lib"),
+        ] {
+            assert_eq!(submodule_target(url).as_deref(), Some(want), "{url}");
+        }
     }
 
     #[test]

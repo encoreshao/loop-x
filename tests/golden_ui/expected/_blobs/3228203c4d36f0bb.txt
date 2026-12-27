@@ -116,6 +116,7 @@
     slot('dir').textContent = e.hasAttribute('marker-end') ? '→' : '↔';
     slot('ev').textContent = e.dataset.ev;
     slot('conf').textContent = Math.round(parseFloat(e.dataset.conf) * 100) + '%';
+    fillFix(c, e);
     open(c);
     var m = e.getScreenCTM();
     if (m) {
@@ -123,6 +124,43 @@
       var q = new DOMPoint(mid.x, mid.y).matrixTransform(m);
       keepVisible(q.x, q.y);
     }
+  }
+  // The "Something wrong?" form: which link it is about, and one choice for each
+  // name or project reference the link was read from. The first choice is preset.
+  function fillFix(c, e) {
+    var form = c.querySelector('.mg-fix form');
+    if (!form) return;
+    var kind = e.dataset.kind;
+    ['from', 'to', 'kind'].forEach(function (k) {
+      form.querySelector('[data-slot="f-' + k + '"]').value = e.dataset[k];
+    });
+    var shared = { 'shares-secret': form.dataset.saySecret, 'shares-service': form.dataset.sayService }[kind];
+    var project = form.querySelector('[data-slot="project"]');
+    var refs = form.querySelector('[data-slot="refs"]');
+    JSON.parse(e.dataset.refs || '[]').forEach(function (name) {
+      var label = document.createElement('label');
+      label.className = 'mg-fix-opt';
+      var input = document.createElement('input');
+      input.type = 'radio';
+      input.name = 'choice';
+      input.value = 'ref:' + name;
+      var text = document.createElement('span');
+      text.textContent = (shared || form.dataset.sayReference).split('{name}').join(name);
+      label.append(input, text);
+      if (shared) {
+        var all = document.createElement('small');
+        all.textContent = form.dataset.sayAll;
+        label.append(all);
+      }
+      refs.append(label);
+    });
+    function sync() {
+      var on = form.querySelector('input[name="choice"]:checked');
+      project.hidden = !!shared || !on || on.value.indexOf('ref:') !== 0;
+    }
+    form.querySelector('input[name="choice"]').checked = true;
+    form.addEventListener('change', sync);
+    sync();
   }
   // Slide the view so a point (in screen pixels) is not hidden under the
   // inspector: it moves to the middle of the part of the stage left of it.
