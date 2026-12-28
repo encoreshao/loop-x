@@ -2,9 +2,9 @@
 //! large. macOS does the reading, each time in a process of its own with a time limit.
 
 use crate::proc;
-use calamine::{Data, DataRef, Reader, Xlsx};
+use calamine::{Data, DataRef, Reader, SheetType, Xlsx};
 use serde::{Deserialize, Serialize};
-use std::io::{Read, Write};
+use std::io::{Cursor, Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -133,15 +133,12 @@ fn format(bytes: &[u8]) -> Result<Format, String> {
         };
     }
     if start(b"PK\x03\x04") {
-        let (names, unpacked) = archive(bytes).ok_or(BROKEN)?;
-        let found = match names {
-            _ if names.iter().any(|n| n == b"word/document.xml") => Format::Word("docx"),
-            _ if names.iter().any(|n| n == b"xl/workbook.xml") => Format::Sheet,
-            _ => return Err(OTHER_KIND.into()),
-        };
-        return match unpacked > MAX_UNPACKED {
-            true => Err(TOO_MUCH.into()),
-            false => Ok(found),
+        let names = archive(bytes)?;
+        let has = |name: &str| names.iter().any(|n| n == name);
+        return match (has("word/document.xml"), has("xl/workbook.xml")) {
+            (true, _) => Ok(Format::Word("docx")),
+            (_, true) => Ok(Format::Sheet),
+            _ => Err(OTHER_KIND.into()),
         };
     }
     match std::str::from_utf8(bytes) {
@@ -150,30 +147,22 @@ fn format(bytes: &[u8]) -> Result<Format, String> {
     }
 }
 
-/// The names in a zip archive and how large they are together when unpacked.
-fn archive(bytes: &[u8]) -> Option<(Vec<Vec<u8>>, u64)> {
-    let number = |at: usize, len: usize| {
-        let field = bytes.get(at..at + len)?;
-        Some(
-            field
-                .iter()
-                .rev()
-                .fold(0, |n, b| (n << 8) | usize::from(*b)),
-        )
-    };
-    let end = bytes.windows(4).rposition(|w| w == b"PK\x05\x06")?;
-    let (count, mut at) = (number(end + 10, 2)?, number(end + 16, 4)?);
-    let (mut names, mut unpacked) = (Vec::new(), 0);
-    for _ in 0..count {
-        if bytes.get(at..at + 4)? != b"PK\x01\x02" {
-            return None;
+/// The names in a zip archive. It is unpacked once to count, because the size that an
+/// archive states can be false.
+fn archive(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| BROKEN)?;
+    let mut left = MAX_UNPACKED;
+    for i in 0..zip.len() {
+        let file = zip.by_index(i).map_err(|_| BROKEN)?;
+        if file.size() > left {
+            return Err(TOO_MUCH.into());
         }
-        unpacked += number(at + 24, 4)? as u64;
-        let name = number(at + 28, 2)?;
-        names.push(bytes.get(at + 46..at + 46 + name)?.to_vec());
-        at += 46 + name + number(at + 30, 2)? + number(at + 32, 2)?;
+        let size = std::io::copy(&mut file.take(left + 1), &mut std::io::sink());
+        left = left
+            .checked_sub(size.map_err(|_| BROKEN)?)
+            .ok_or(TOO_MUCH)?;
     }
-    Some((names, unpacked))
+    Ok(zip.file_names().map(String::from).collect())
 }
 
 /// Reads `source` into the empty folder `into`, as `text.txt`, `image.png` or `image.jpg`.
@@ -253,14 +242,13 @@ pub fn sheet_text(source: &Path, target: &Path) -> Result<(), String> {
     let mut book: Xlsx<_> =
         calamine::open_workbook(source).map_err(|e: calamine::XlsxError| e.to_string())?;
     let mut out = String::new();
-    for name in book.sheet_names() {
-        let Ok(mut cells) = book.worksheet_cells_reader(&name) else {
+    for sheet in book.sheets_metadata().to_vec() {
+        if sheet.typ != SheetType::WorkSheet {
             continue; // a chart
-        };
-        if !out.is_empty() {
-            out.push('\n');
         }
-        out += &format!("[Sheet: {name}]\n");
+        let mut cells = book
+            .worksheet_cells_reader(&sheet.name)
+            .map_err(|e| e.to_string())?;
         let mut last: Option<(u32, u32)> = None;
         while let Some(cell) = cells.next_cell().map_err(|e| e.to_string())? {
             let value = shown(cell.get_value());
@@ -274,7 +262,11 @@ pub fn sheet_text(source: &Path, target: &Path) -> Result<(), String> {
                     out.push('\n');
                     column
                 }
-                None => column,
+                None => {
+                    let gap = if out.is_empty() { "" } else { "\n" };
+                    out += &format!("{gap}[Sheet: {}]\n", sheet.name);
+                    column
+                }
             };
             out.extend(std::iter::repeat_n('\t', gap as usize));
             out += &value;

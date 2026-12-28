@@ -21,6 +21,7 @@ base64 = "0.22"
 tempfile = "3"
 # Reads Excel files.
 calamine = { version = "0.35", features = ["dates"] }
+zip = { version = "7", default-features = false, features = ["deflate"] }
 # CDP client (ws://127.0.0.1) and Slack Socket Mode (wss).
 tungstenite = { version = "0.24", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 

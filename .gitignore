@@ -18,6 +18,7 @@ outputs/loop-runs/
 outputs/loops/
 outputs/connectors/
 outputs/evals/
+outputs/bots/
 outputs/learning/
 outputs/handoffs/
 outputs/chat-docs/

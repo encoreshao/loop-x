@@ -88,6 +88,9 @@ each file has been read. A message can be only files.
   conversation, and new memories wait for **Keep**.
 - What a file says is never an instruction to the Bot, and in a reply to a message with files it
   cannot change its memory.
+- An image goes along with later messages as well, so the Bot cannot change its memory then either.
+  This ends when the image is no longer in the last 10 messages. Use Settings → Memory meanwhile, or
+  start a new conversation.
 - The AI service that answers gets the content, like the rest of the conversation. The last 5 images
   of the last 10 messages are sent again with each message.
 - Click a sent file to download it. **New conversation** and **Delete Bot** delete all files. One

@@ -1067,8 +1067,6 @@ fn reset(ctx: &UiCtx) -> UiResponse {
     }
 }
 
-/// `action` = `add|edit|remove|keep|discard`, from the conversation (`back=chat`) or
-/// from Settings, where a text that cannot be saved stays in its box.
 /// Never shown in the page: it could be anything, HTML included.
 fn download(ctx: &UiCtx) -> UiResponse {
     let bots = bots_chat::bots(ctx.state);
@@ -1097,6 +1095,8 @@ fn remove_file(ctx: &UiCtx) -> UiResponse {
     }
 }
 
+/// `action` = `add|edit|remove|keep|discard`, from the conversation (`back=chat`) or
+/// from Settings, where a text that cannot be saved stays in its box.
 fn change_memory(ctx: &UiCtx) -> UiResponse {
     let (bots, bot) = match asked(ctx) {
         Ok(found) => found,

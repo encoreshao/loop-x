@@ -38,8 +38,11 @@ const NO_SEARCH: &str = "This conversation contains private data, so I can't sea
 #[derive(Serialize, Deserialize)]
 struct Turn {
     bot: String,
-    /// It has called a read tool.
+    /// It has called a read tool, or `files` is set.
     read: bool,
+    /// Its prompt has a file, or an image of an earlier message.
+    #[serde(default)]
+    files: bool,
     /// The conversation was private when it started, or it read private data.
     private: bool,
     /// The searches, counted by [`guarded`].
@@ -108,6 +111,7 @@ pub fn start_turn(bots: &Bots, bot: &str, has_files: bool) -> Result<String, Str
     let turn = Turn {
         bot: bot.into(),
         read: has_files,
+        files: has_files,
         private: conversation::is_private(bots, bot),
         usage: serde_json::Map::new(),
     };
@@ -251,6 +255,14 @@ fn only_arg(args_json: &str, name: &str) -> Result<String, String> {
 }
 
 fn nothing_read(turn: &Turn) -> Result<(), String> {
+    if turn.files {
+        return Err(
+            "This reply has already read something: a file, or an image, which goes along with \
+             the next messages too. So it cannot change the memory: text from outside must not \
+             get in. The user can do it in Settings now, or start a new conversation."
+                .into(),
+        );
+    }
     if turn.read {
         return Err(
             "This reply has already read something, so it cannot change the memory: text \

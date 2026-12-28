@@ -335,6 +335,63 @@ fn an_archive_that_opens_into_too_much_is_refused_unopened() {
 }
 
 #[test]
+fn an_archive_that_lies_about_its_size_is_refused() {
+    let f = fx();
+    f.sheet();
+    let folder = f.path("book");
+    let zeros = std::fs::File::create(folder.join("xl/sharedStrings.xml")).unwrap();
+    zeros.set_len(MAX_UNPACKED + 1).unwrap();
+    let to = f.path("liar.xlsx");
+    ran(Command::new("/usr/bin/zip")
+        .current_dir(&folder)
+        .args(["-1qr"])
+        .arg(&to)
+        .arg("."));
+    let mut bytes = std::fs::read(&to).unwrap();
+    for (magic, size) in [(b"PK\x01\x02", 24), (b"PK\x03\x04", 22)] {
+        let found = |w: &[u8]| w == magic;
+        let at: Vec<usize> = (0..bytes.len() - 4)
+            .filter(|i| found(&bytes[*i..i + 4]))
+            .collect();
+        for i in at {
+            bytes[i + size..i + size + 4].copy_from_slice(&1000u32.to_le_bytes());
+        }
+    }
+    std::fs::write(&to, bytes).unwrap();
+    assert_eq!(f.convert(&to), Err(TOO_MUCH.into()));
+}
+
+#[test]
+fn a_workbook_without_cells_has_no_text() {
+    let f = fx();
+    f.sheet();
+    let empty = r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData/></worksheet>"#;
+    let sheet = |n: u8, text: &str| {
+        let path = f.path(&format!("book/xl/worksheets/sheet{n}.xml"));
+        std::fs::write(path, text).unwrap();
+    };
+    let zipped = |name: &str| {
+        let to = f.path(name);
+        ran(Command::new("/usr/bin/zip")
+            .current_dir(f.path("book"))
+            .args(["-qr"])
+            .arg(&to)
+            .arg("."));
+        to
+    };
+    let out = f.path("cells.txt");
+    sheet(1, empty);
+    sheet_text(&zipped("one.xlsx"), &out).unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(text, "[Sheet: Costs]\n42\n");
+    sheet(2, empty);
+    sheet_text(&zipped("none.xlsx"), &out).unwrap();
+    assert_eq!(std::fs::read_to_string(&out).unwrap(), "");
+    std::fs::remove_file(f.path("book/xl/worksheets/sheet2.xml")).unwrap();
+    assert!(sheet_text(&zipped("damaged.xlsx"), &out).is_err());
+}
+
+#[test]
 fn long_text_is_cut_and_says_so() {
     let f = fx();
     let exact = f.write("exact.txt", "é".repeat(MAX_CHARS).as_bytes());

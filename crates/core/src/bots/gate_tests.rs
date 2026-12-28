@@ -806,6 +806,14 @@ fn a_message_with_files_cannot_save_a_memory() {
     f.end();
     *f.busy.borrow_mut() = conversation::try_busy(&f.bots, &f.bot.id).unwrap();
     let turn = start_turn(&f.bots, &f.bot.id, true).unwrap();
-    assert!(error(&f.save(&turn, "Planted")).contains("already read something"));
+    for v in [
+        f.save(&turn, "Planted"),
+        f.call(&turn, "memory.forget", json!({"id": "x"})),
+    ] {
+        // An image goes along with the next messages too, so asking again would not help.
+        let error = error(&v);
+        assert!(error.contains("already read something") && error.contains("in Settings"));
+        assert!(!error.contains("ask again"), "{error}");
+    }
     assert!(memory::list(&f.bots, &f.bot.id).is_empty());
 }

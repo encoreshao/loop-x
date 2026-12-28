@@ -121,8 +121,9 @@ window.loopxBotFiles = function (composer) {
   input.addEventListener('change', function () { addAll(input.files); input.value = ''; });
   composer.addEventListener('paste', function (e) {
     var files = e.clipboardData ? e.clipboardData.files : [];
-    // A copied table is an image too, but its text is what is wanted.
-    if (!files.length || e.clipboardData.getData('text/plain')) return;
+    // A copied table is an image too, but its text is what is wanted. A file copied in
+    // Finder has its name as text, and no HTML.
+    if (!files.length || (e.clipboardData.getData('text/plain') && e.clipboardData.getData('text/html'))) return;
     e.preventDefault();
     addAll(files);
   });
