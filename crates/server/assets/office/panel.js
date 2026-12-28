@@ -107,6 +107,18 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
       control(add("a", t("make_bot").replace("{name}", () => String(who.first || who.name))), "bot").href = "/bots?new=1&seat=" + enc(who.name);
       return sec;
     }
+    if (/^#[0-9A-F]{6}$/.test(bot.color)) {
+      const face = add("span", "");
+      face.className = "office-panel-boticon";
+      face.style.backgroundColor = bot.color;
+      face.setAttribute("aria-hidden", "true");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("class", "icon");
+      const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+      use.setAttribute("href", "#i-bot");
+      svg.append(use);
+      face.append(svg);
+    }
     for (const [title, text] of [["job", bot.job], ["last_message", bot.last_message]]) {
       if (typeof text !== "string" || !text) continue;
       add("h3", t(title));

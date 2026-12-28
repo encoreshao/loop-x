@@ -68,7 +68,7 @@ def seat_bots(seats):
         (home / "bots" / bot).mkdir(parents=True, exist_ok=True)
         (home / "bots" / bot / "bot.json").write_text(json.dumps({
             "id": bot, "name": NAMES[seat], "job": JOB, "tools": ["web.search"], "budget_usd": 0.5,
-            "office_id": seat, "created_at": "2026-01-14T01:00:00.000Z", "last_read_at": None}))
+            "office_id": seat, "color": "red", "created_at": "2026-01-14T01:00:00.000Z", "last_read_at": None}))
         said = root / "outputs" / "bots" / bot
         said.mkdir(parents=True, exist_ok=True)
         (said / "messages.json").write_text(json.dumps([
@@ -113,6 +113,7 @@ PERSONA = "[...document.querySelectorAll('.office-panel-role, .office-panel-bio'
 CARD = """(() => { const s = document.querySelector('#office .office-panel-bot'); return s && {
   heads: [...s.querySelectorAll('h3')].map(e => e.textContent), texts: [...s.querySelectorAll('p')].map(e => e.textContent),
   link: s.querySelector('a').textContent, href: s.querySelector('a').getAttribute('href'),
+  color: (e => e && e.style.backgroundColor)(s.querySelector('.office-panel-boticon')),
   tags: [...s.querySelectorAll('*')].map(e => e.tagName).filter(t => !['H3', 'P', 'A'].includes(t))}; })()"""
 
 def shots(c, name, who):
@@ -139,7 +140,7 @@ for still in (False, True):
         for seat, first in zip(SEATS, ["Maya", "Daniel", "Sofia", "Kenji", "Priya"]):
             c.evaluate(f"window.__office.select('{seat}')")
             expect(f"{label}, no Bots: the card of {seat}", c.evaluate(CARD),
-                   {"heads": [], "texts": [], "link": f"Make {first} a Bot", "href": f"/bots?new=1&seat={seat}", "tags": []})
+                   {"heads": [], "texts": [], "link": f"Make {first} a Bot", "href": f"/bots?new=1&seat={seat}", "color": None, "tags": []})
             expect(f"{label}, no Bots: role and bio of {seat}", c.evaluate(PERSONA), 2)
         if not still:
             shots(c, "none", "E1")
@@ -149,7 +150,7 @@ for still in (False, True):
         load(c)
         expect(f"{label}, one Bot: its routine", owners(c, f"{label}, one Bot", loops)["custom-e3"], "E3")
         c.evaluate("window.__office.select('E3')")
-        card = {"heads": ["Job", "Latest message"], "texts": [JOB, SHOWN], "link": "Open chat", "href": "/bots/bot-ada", "tags": []}
+        card = {"heads": ["Job", "Latest message"], "texts": [JOB, SHOWN], "link": "Open chat", "href": "/bots/bot-ada", "color": "rgb(196, 49, 79)", "tags": ["SPAN", "svg", "use"]}
         expect(f"{label}, one Bot: its card", c.evaluate(CARD), card)
         expect(f"{label}, one Bot: no invented role or bio", c.evaluate(PERSONA), 0)
         # The pill over its head is about an automation that waits; during a reply it would not fit.

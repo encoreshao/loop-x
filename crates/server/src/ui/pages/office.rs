@@ -467,6 +467,7 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 .office-panel-needs a{{display:inline-flex;align-items:center;box-sizing:border-box;height:28px;padding:0 .8rem;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;font-size:.8rem;text-decoration:none;transition:background .2s ease}}\
 .office-panel-needs a:hover{{background:rgba(255,255,255,.22)}}\
 .office-panel-bot{{margin:0 0 .9rem}}.office-panel .office-panel-bot h3{{margin:.55rem 0 .15rem}}.office-panel .office-panel-bot h3:first-child{{margin-top:0}}\
+.office-panel-boticon{{display:flex;align-items:center;justify-content:center;width:32px;height:32px;margin-bottom:.6rem;border-radius:50%;color:#fff}}.office-panel-boticon .icon{{width:66%;height:66%}}.office-panel .office-panel-boticon+h3{{margin-top:0}}\
 .office-panel-bot p{{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;margin:0;line-height:1.4;overflow-wrap:anywhere}}\
 .office-panel-bot a{{display:inline-flex;align-items:center;box-sizing:border-box;min-height:28px;margin-top:.7rem;padding:.2rem .8rem;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;font-size:.8rem;line-height:1.25;overflow-wrap:anywhere;text-decoration:none;transition:background .2s ease}}\
 .office-panel-bot a:hover{{background:rgba(255,255,255,.22)}}.office-panel-bot a:only-child{{margin-top:0}}\
@@ -878,6 +879,7 @@ mod tests {
                 tools: vec!["web.search".into()],
                 budget_usd: 0.5,
                 office_id: seat.map(String::from),
+                color: None,
             };
             self.bots().create(&draft, chrono::Utc::now()).unwrap()
         }
@@ -906,7 +908,7 @@ mod tests {
         assert_eq!(
             doc["bots"],
             json!([{"id": mia.id, "name": "Mia", "office_id": "E2", "job": "Watch <b>my</b> issues",
-                "replying": false, "last_message": null, "url": "/bots/bot-mia"}])
+                "color": mia.color().1, "replying": false, "last_message": null, "url": "/bots/bot-mia"}])
         );
     }
 

@@ -102,6 +102,7 @@ struct Values {
     seat: Option<String>,
     /// Who took the seat the form asks for.
     seat_taken_by: Option<String>,
+    color: Option<String>,
 }
 
 impl Values {
@@ -117,6 +118,7 @@ impl Values {
             budget: bots::DEFAULT_BUDGET_USD.to_string(),
             seat: seat.map(String::from),
             seat_taken_by: None,
+            color: Some(unused_color(&bots_chat::bots(ctx.state).list()).into()),
         }
     }
 
@@ -128,6 +130,7 @@ impl Values {
             budget: bot.budget_usd.to_string(),
             seat: bot.office_id.clone(),
             seat_taken_by: None,
+            color: Some(bot.color().0.into()),
         }
     }
 
@@ -142,6 +145,7 @@ impl Values {
             budget: text("budget_usd"),
             seat,
             seat_taken_by,
+            color: form.first("color").map(String::from).or_else(|| bot?.color.clone()),
         }
     }
 
@@ -170,6 +174,7 @@ impl Values {
                 .parse()
                 .map_err(|_| ctx.t("The limit per reply must be a number"))?,
             office_id: self.seat.clone(),
+            color: self.color.clone(),
         };
         draft.validate().map_err(|e| ctx.t(&e))?;
         let accounts = accounts(ctx);
@@ -191,6 +196,44 @@ fn row(label: &str, id: &str, controls: &str, hint: &str) -> String {
     format!("<div class='bot-field'>{name}{controls}<p class='bot-hint'>{}</p></div>", h(hint))
 }
 
+/// The first color none of `bots` has, or the first of all.
+fn unused_color(bots: &[Bot]) -> &'static str {
+    let used = |name: &str| bots.iter().any(|b| b.color().0 == name);
+    let mut names = bots::COLORS.into_iter().map(|(name, _)| name);
+    names.find(|name| !used(name)).unwrap_or(bots::COLORS[0].0)
+}
+
+fn color_name(ctx: &UiCtx, color: &str) -> String {
+    match color {
+        "violet" => ctx.t("Violet"),
+        "blue" => ctx.t("Blue"),
+        "teal" => ctx.t("Teal"),
+        "green" => ctx.t("Green"),
+        "orange" => ctx.t("Orange"),
+        "red" => ctx.t("Red"),
+        "magenta" => ctx.t("Magenta"),
+        _ => ctx.t("Gray"),
+    }
+}
+
+/// The colors to choose from; `chosen` is checked, or the first if there is no such one.
+fn color_row(ctx: &UiCtx, chosen: Option<&str>) -> String {
+    let known = |c: &&str| bots::COLORS.iter().any(|(name, _)| name == c);
+    let chosen = chosen.filter(known).unwrap_or(bots::COLORS[0].0);
+    let swatches: String = bots::COLORS
+        .iter()
+        .map(|(name, value)| {
+            let on = if *name == chosen { " checked" } else { "" };
+            let label = h(&color_name(ctx, name));
+            format!(
+                "<label class='bot-swatch' style='--bot-color:{value}' title='{label}'><input type='radio' name='color' value='{name}'{on}>{}<span class='bot-sr'>{label}</span></label>",
+                icon("bot")
+            )
+        })
+        .collect();
+    format!("<fieldset class='bot-field bot-colors'><legend class='bot-label'>{}</legend><div>{swatches}</div></fieldset>", h(&ctx.t("Color")))
+}
+
 fn selected_cli(ctx: &UiCtx) -> String {
     loopx_core::ai_cli_config::get_selected_cli(&ctx.state.ai_cli_config_path())
 }
@@ -208,7 +251,7 @@ fn form_html(ctx: &UiCtx, v: &Values, action: &str, bot: Option<&Bot>) -> String
         ctx.t("The most one reply may cost. It also stops after 5 minutes.")
     };
     format!(
-        "<form method='post' action='{}' class='bot-form'>{}{hidden_seat}{}{}{}{}{seat_row}<div class='bot-form-foot'><button type='submit' class='btn btn-primary'>{}</button></div></form>",
+        "<form method='post' action='{}' class='bot-form'>{}{hidden_seat}{}{}{}{}{}{seat_row}<div class='bot-form-foot'><button type='submit' class='btn btn-primary'>{}</button></div></form>",
         h(action),
         ctx.csrf_input(),
         row(
@@ -217,6 +260,7 @@ fn form_html(ctx: &UiCtx, v: &Values, action: &str, bot: Option<&Bot>) -> String
             &format!("<input type='text' id='bot-name' name='name' value='{}' maxlength='{}' required autocomplete='off'>", h(&v.name), bots::MAX_NAME_CHARS),
             "",
         ),
+        color_row(ctx, v.color.as_deref()),
         row(
             &ctx.t("Job"),
             "bot-job",
@@ -780,7 +824,7 @@ fn list_page(ctx: &UiCtx, sheet: &str) -> UiResponse {
     let body = if rows.is_empty() {
         format!(
             "<div class='card bot-none'>{}<h1>{}</h1><p>{}</p>{new}</div>",
-            icon("group"),
+            icon("bot"),
             h(&ctx.t("No Bots yet")),
             h(&ctx.t("A Bot is a teammate with a name, a job and its own memory. It reads what you let it and answers you here."))
         )

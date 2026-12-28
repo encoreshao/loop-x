@@ -503,6 +503,7 @@ mod tests {
             tools: vec!["web.search".into()],
             budget_usd: 0.5,
             office_id: None,
+            color: None,
         };
         let bot = bots.create(&draft, chrono::Utc::now()).unwrap();
         let env = tools_env(&state);

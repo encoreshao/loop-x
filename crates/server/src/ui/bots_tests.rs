@@ -66,6 +66,7 @@ impl Fx {
             tools: vec!["gitlab.list_issues".into(), "web.search".into()],
             budget_usd: 0.5,
             office_id: None,
+            color: None,
         };
         self.bots().create(&draft, chrono::Utc::now()).unwrap()
     }
@@ -737,6 +738,7 @@ fn names_jobs_and_memories_are_escaped() {
         tools: vec!["web.search".into()],
         budget_usd: 0.5,
         office_id: None,
+        color: None,
     };
     let bots = f.bots();
     let evil = bots.create(&draft(EVIL), chrono::Utc::now()).unwrap();
@@ -1071,6 +1073,7 @@ fn what_core_says_is_translated() {
         tools: vec!["web.search".into()],
         budget_usd: 0.5,
         office_id: None,
+        color: None,
     };
     let mut said: Vec<String> = [
         BotDraft {
@@ -2263,4 +2266,75 @@ fn a_reason_ends_before_the_dropped_routine_is_named() {
         );
         shows(&f, "zh", &format!("{zh}它建议的例行任务已被丢弃。"));
     }
+}
+
+/// The value of the color the form has checked.
+fn checked_color(html: &str) -> String {
+    let boxes = html
+        .split("<input type='radio' name='color' value='")
+        .skip(1);
+    let on: Vec<&str> = boxes
+        .filter(|b| b.split('>').next().unwrap().contains("checked"))
+        .map(|b| b.split('\'').next().unwrap())
+        .collect();
+    assert_eq!(on.len(), 1, "one color is checked: {on:?}");
+    on[0].into()
+}
+
+#[test]
+fn the_form_offers_eight_named_colors_and_checks_the_bots_own() {
+    let f = fx();
+    let new = f.get("/bots?new=1");
+    assert_eq!(new.matches("type='radio' name='color'").count(), 8);
+    for name in [
+        "Violet", "Blue", "Teal", "Green", "Orange", "Red", "Magenta", "Gray",
+    ] {
+        assert!(
+            new.contains(&format!("<span class='bot-sr'>{name}</span>")),
+            "{name}"
+        );
+    }
+    let form = "name=Hue&job=Look&source=web&budget_usd=0.5&color=teal";
+    f.post("/bots/new", form);
+    assert_eq!(checked_color(&f.get("/bots/bot-hue?view=settings")), "teal");
+    // A free one for the next Bot.
+    assert_ne!(checked_color(&f.get("/bots?new=1")), "teal");
+}
+
+#[test]
+fn a_picked_color_is_on_the_avatar_everywhere() {
+    let f = fx();
+    f.post(
+        "/bots/new",
+        "name=Shade&job=Look&source=web&budget_usd=0.5&color=orange",
+    );
+    let bot = f.bots().get("bot-shade").unwrap();
+    conversation::store(&f.bots(), &bot.id).append_message("loop", "Hi", Some(&bot.id), None);
+    for (page, avatars) in [("/bots", 2), ("/bots/bot-shade", 4)] {
+        let html = f.get(page);
+        let drawn = html.matches("<span class='bot-avatar'").count();
+        assert_eq!(drawn, avatars, "{page}");
+        assert_eq!(html.matches("--bot-color:#B35300").count(), drawn, "{page}");
+    }
+    f.post(
+        "/bots/bot-shade/edit",
+        "name=Shade&job=Look&source=web&budget_usd=0.5&color=blue",
+    );
+    assert!(f.get("/bots").contains("--bot-color:#0A6FE0"));
+}
+
+#[test]
+fn a_bad_form_keeps_the_color() {
+    let f = fx();
+    let r = f.post(
+        "/bots/new",
+        "name=&job=Look&source=web&budget_usd=0.5&color=red",
+    );
+    assert_eq!(checked_color(&r.body_text()), "red");
+    let r = f.post(
+        "/bots/new",
+        "name=Odd&job=Look&source=web&budget_usd=0.5&color=%27x",
+    );
+    assert!(f.bots().list().is_empty());
+    checked_color(&r.body_text());
 }

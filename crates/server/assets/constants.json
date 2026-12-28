@@ -264,7 +264,7 @@
     "bots",
     "/bots",
     "Bots",
-    "<svg class='icon' aria-hidden='true'><use href='#i-group'/></svg>"
+    "<svg class='icon' aria-hidden='true'><use href='#i-bot'/></svg>"
    ],
    [
     "loops",

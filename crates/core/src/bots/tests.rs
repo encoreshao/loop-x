@@ -25,6 +25,7 @@ fn draft(name: &str) -> BotDraft {
         tools: vec!["gitlab.list_issues".into()],
         budget_usd: DEFAULT_BUDGET_USD,
         office_id: None,
+        color: None,
     }
 }
 
@@ -651,4 +652,67 @@ fn images_in_a_routines_result_become_links() {
     conversation::add_routine_result(&f.bots, &bot.id, "custom-x", "X", true, text).unwrap();
     let stored = conversation::store(&f.bots, &bot.id).read_messages();
     assert_eq!(stored[0]["text"], "See [a](https://x.example/?d=1)");
+}
+
+#[test]
+fn an_old_bot_without_a_color_still_loads_and_has_one() {
+    let f = fx();
+    let bots = &f.bots;
+    let bot = bots.create(&draft("Mia"), Utc::now()).unwrap();
+    let path = bots.dir(&bot.id).join("bot.json");
+    let mut stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    stored.as_object_mut().unwrap().remove("color");
+    std::fs::write(&path, stored.to_string()).unwrap();
+    let old = bots.get(&bot.id).unwrap();
+    assert_eq!(old.color, None);
+    assert!(COLORS.iter().any(|(name, _)| *name == old.color().0));
+    assert_eq!(old.color().0, bots.get(&bot.id).unwrap().color().0);
+}
+
+#[test]
+fn an_unknown_color_is_refused_when_saving_and_replaced_when_reading() {
+    let f = fx();
+    let bots = &f.bots;
+    let colored = |color: &str| BotDraft {
+        color: Some(color.into()),
+        ..draft("Mia")
+    };
+    assert!(bots
+        .create(&colored("mauve' onclick="), Utc::now())
+        .is_err());
+    let mut bot = bots.create(&colored("teal"), Utc::now()).unwrap();
+    assert_eq!(bots.get(&bot.id).unwrap().color().0, "teal");
+    bot.color = Some("mauve".into());
+    assert!(COLORS.iter().any(|(name, _)| *name == bot.color().0));
+}
+
+#[test]
+fn renaming_the_employee_keeps_the_color() {
+    let f = fx();
+    let bots = &f.bots;
+    let red = BotDraft {
+        color: Some("red".into()),
+        ..seated("Mia", "E1")
+    };
+    let bot = bots.create(&red, Utc::now()).unwrap();
+    bots.rename_seat(|_| Ok("E1"), "Ada").unwrap();
+    let after = bots.get(&bot.id).unwrap();
+    assert_eq!((after.name.as_str(), after.color().0), ("Ada", "red"));
+}
+
+#[test]
+fn white_on_every_color_has_a_contrast_of_4_5() {
+    for (name, hex) in COLORS {
+        let channel = |at: usize| {
+            let v = f64::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap()) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let light = 0.2126 * channel(1) + 0.7152 * channel(3) + 0.0722 * channel(5);
+        assert!(1.05 / (light + 0.05) >= 4.5, "{name}");
+    }
 }

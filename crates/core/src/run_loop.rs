@@ -1159,6 +1159,7 @@ mod tests {
             tools: vec!["mail.search".into()],
             budget_usd: 1.0,
             office_id: None,
+            color: None,
         };
         let mia = bots.create(&mia, Utc::now()).unwrap();
         let mut loops: Value =

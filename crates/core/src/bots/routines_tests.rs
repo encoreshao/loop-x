@@ -38,6 +38,7 @@ fn bot_draft(name: &str, tools: &[&str]) -> BotDraft {
         tools: tools.iter().map(|t| t.to_string()).collect(),
         budget_usd: 2.0,
         office_id: None,
+        color: None,
     }
 }
 

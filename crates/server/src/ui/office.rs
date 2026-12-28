@@ -167,6 +167,7 @@ fn employee_bot(bots: &Bots, bot: &Bot) -> Value {
         "name": bot.name,
         "office_id": bot.office_id,
         "job": bot.job,
+        "color": bot.color().1,
         "replying": glance.busy,
         "last_message": glance.said,
         "url": bots_page::href(&bot.id),

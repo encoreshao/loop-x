@@ -24,6 +24,7 @@ pub const NAMES: &[&str] = &[
     "autorenew",
     "bell",
     "bolt",
+    "bot",
     "calendar_month",
     "cancel",
     "check",

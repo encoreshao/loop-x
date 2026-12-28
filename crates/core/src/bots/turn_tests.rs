@@ -26,6 +26,7 @@ fn fx_with(job: &str, tools: &[&str]) -> Fx {
         tools: tools.iter().map(|t| t.to_string()).collect(),
         budget_usd: 2.0,
         office_id: None,
+        color: None,
     };
     let bot = bots.create(&draft, Utc::now()).unwrap();
     Fx { dir, bots, bot }

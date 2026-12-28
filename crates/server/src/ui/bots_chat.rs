@@ -422,6 +422,7 @@ mod tests {
             tools: vec!["web.search".into()],
             budget_usd: 0.5,
             office_id: None,
+            color: None,
         };
         let id = bots.create(&draft, Utc::now()).unwrap().id;
         let key = jobs().create();

@@ -106,6 +106,7 @@ fn parse_bot(v: &Value) -> Result<BotDraft, String> {
         tools,
         budget_usd: bots::DEFAULT_BUDGET_USD,
         office_id: None,
+        color: None,
     };
     draft.validate()?;
     Ok(draft)

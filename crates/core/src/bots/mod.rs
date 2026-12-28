@@ -28,6 +28,18 @@ pub const MIN_BUDGET_USD: f64 = 0.10;
 pub const MAX_BUDGET_USD: f64 = 5.0;
 pub const DEFAULT_BUDGET_USD: f64 = 0.50;
 
+/// The colors of a Bot's icon, which is white: name and value.
+pub const COLORS: [(&str, &str); 8] = [
+    ("violet", "#5B4BC4"),
+    ("blue", "#0A6FE0"),
+    ("teal", "#0B7F86"),
+    ("green", "#26803B"),
+    ("orange", "#B35300"),
+    ("red", "#C4314F"),
+    ("magenta", "#A23BA8"),
+    ("gray", "#5E6472"),
+];
+
 const ID_PREFIX: &str = "bot-";
 
 /// What `bot.json` holds.
@@ -41,8 +53,22 @@ pub struct Bot {
     pub budget_usd: f64,
     /// The Office employee it is (`E1`-`E5`), if any.
     pub office_id: Option<String>,
+    /// The name of one of [`COLORS`]; see [`Bot::color`].
+    pub color: Option<String>,
     pub created_at: String,
     pub last_read_at: Option<String>,
+}
+
+impl Bot {
+    /// The name and value of its color: the one chosen, or else one its id gives.
+    pub fn color(&self) -> (&'static str, &'static str) {
+        let chosen = COLORS
+            .into_iter()
+            .find(|(name, _)| self.color.as_deref() == Some(*name));
+        chosen.unwrap_or_else(|| {
+            COLORS[self.id.bytes().map(usize::from).sum::<usize>() % COLORS.len()]
+        })
+    }
 }
 
 /// What the user decides about a Bot.
@@ -53,6 +79,7 @@ pub struct BotDraft {
     pub tools: Vec<String>,
     pub budget_usd: f64,
     pub office_id: Option<String>,
+    pub color: Option<String>,
 }
 
 impl BotDraft {
@@ -93,6 +120,11 @@ impl BotDraft {
                 return Err(format!("{seat} is not an Office seat"));
             }
         }
+        if let Some(color) = &self.color {
+            if !COLORS.iter().any(|(name, _)| name == color) {
+                return Err("Choose one of the colors".into());
+            }
+        }
         Ok(())
     }
 
@@ -108,6 +140,7 @@ impl BotDraft {
         }
         bot.budget_usd = self.budget_usd;
         bot.office_id = self.office_id.clone();
+        bot.color = self.color.clone();
     }
 }
 
@@ -290,6 +323,7 @@ impl Bots {
             tools: Vec::new(),
             budget_usd: DEFAULT_BUDGET_USD,
             office_id: None,
+            color: None,
             created_at: timestamp(now),
             last_read_at: None,
         };

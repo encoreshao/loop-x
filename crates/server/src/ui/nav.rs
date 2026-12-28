@@ -512,22 +512,14 @@ fn automations_html(ctx: &UiCtx, page: &str, loops: &[sidebar_loops::SidebarLoop
     out
 }
 
-/// A Bot's initial on the colour its id gives.
+/// A Bot's icon on its color.
 pub fn bot_avatar(bot: &Bot) -> String {
-    let tone = bot.id.bytes().map(usize::from).sum::<usize>() % BOT_TONES;
-    let initial = bot
-        .name
-        .chars()
-        .next()
-        .map(|c| c.to_uppercase().to_string());
+    let (_, color) = bot.color();
     format!(
-        "<span class='bot-avatar is-tone-{tone}' aria-hidden='true'>{}</span>",
-        pyfmt::escape(&initial.unwrap_or_default())
+        "<span class='bot-avatar' style='--bot-color:{color}' aria-hidden='true'>{}</span>",
+        icons::icon("bot")
     )
 }
-
-/// How many `.bot-avatar.is-tone-N` the stylesheet has.
-const BOT_TONES: usize = 6;
 
 /// What a Bot does now, or when its last message came: the time today, the day
 /// before that.

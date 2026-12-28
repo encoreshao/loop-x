@@ -92,6 +92,7 @@ mod tests {
                 tools: vec!["web.search".into()],
                 budget_usd: 0.5,
                 office_id: seat.map(String::from),
+                color: None,
             };
             self.bots().create(&draft, chrono::Utc::now()).unwrap()
         }

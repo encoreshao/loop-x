@@ -2788,5 +2788,11 @@
   "The Bot may no longer use any of the tools this routine needs. Give the Bot one of them again, or change or delete the routine.": "Le Bot ne peut plus utiliser aucun des outils dont cette routine a besoin. Redonnez-lui l'un d'eux, ou modifiez ou supprimez la routine.",
   "The routine finished, but its result could not be added to this conversation. It is in the routine's history.": "La routine est terminée, mais son résultat n'a pas pu être ajouté à cette conversation. Il se trouve dans l'historique de la routine.",
   "The routine finished, but its result is left out here because this conversation could not be marked private. It is in the routine's history.": "La routine est terminée, mais son résultat n'est pas affiché ici, car cette conversation n'a pas pu être marquée comme privée. Il se trouve dans l'historique de la routine.",
-  "The routine failed, but the reason is left out here because this conversation could not be marked private. It is in the routine's history.": "La routine a échoué, mais la raison n'est pas affichée ici, car cette conversation n'a pas pu être marquée comme privée. Elle se trouve dans l'historique de la routine."
+  "The routine failed, but the reason is left out here because this conversation could not be marked private. It is in the routine's history.": "La routine a échoué, mais la raison n'est pas affichée ici, car cette conversation n'a pas pu être marquée comme privée. Elle se trouve dans l'historique de la routine.",
+  "Violet": "Violet",
+  "Teal": "Bleu canard",
+  "Orange": "Orange",
+  "Magenta": "Magenta",
+  "Color": "Couleur",
+  "Choose one of the colors": "Choisissez l'une des couleurs"
 }
