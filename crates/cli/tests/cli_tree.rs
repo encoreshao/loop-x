@@ -51,6 +51,7 @@ const HIDDEN: &[&str] = &[
     "_agent-hook",
     "_acp",
     "_node-shim",
+    "_sheet-text",
     "_cost",
     "_job",
     "_mr-fix",
@@ -434,6 +435,8 @@ fn hidden_plumbing_still_runs() {
         &["_job", "release-mr", "bad id!"],
         "_job release-mr",
     );
+    let no_sheet = lx(d.path(), &["_sheet-text", f, f]);
+    assert_eq!(no_sheet.status.code(), Some(1), "{}", err(&no_sheet));
 }
 
 #[test]

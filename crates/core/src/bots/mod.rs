@@ -1,11 +1,13 @@
 //! Bots: named AI teammates, each with a job, the read-only tools it may use
 //! and its own memory. A Bot is `<home>/bots/<id>/bot.json`; this module owns
 //! what it may hold and every write to it, [`memory`] what it remembers,
-//! [`conversation`] its messages, [`turn`] the prompt and command of a reply,
+//! [`conversation`] its messages, [`files`] what the user attached to them, [`turn`] the prompt and command of a reply,
 //! [`gate`] what it may do while it replies and [`routines`] what it does on a
 //! schedule.
 
 pub mod conversation;
+pub mod extract;
+pub mod files;
 pub mod gate;
 pub mod memory;
 pub mod routines;

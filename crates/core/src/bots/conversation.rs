@@ -3,7 +3,7 @@
 //! the main chat's store, whose unseen user messages the loops pick up.
 
 use super::memory::Entry;
-use super::{gone, lock_failed, Bots};
+use super::{files, gone, lock_failed, Bots};
 use crate::file_lock::{is_held, write_atomic, FileLock};
 use crate::loop_plugins::custom::without_images;
 use crate::messages::MessageStore;
@@ -128,7 +128,7 @@ pub fn locked<T>(
     bots.locked(bot, &bots.dir(bot).join("conversation.lock"), f)
 }
 
-/// Starts a new conversation: deletes the messages, the turns' records and the
+/// Starts a new conversation: deletes the messages, the files, the turns' records and the
 /// private mark. What the Bot remembers stays. Refused while the Bot is replying.
 pub fn reset(bots: &Bots, bot: &str) -> Result<(), String> {
     let Some(_busy) = try_busy(bots, bot)? else {
@@ -145,6 +145,7 @@ fn delete_conversation(bots: &Bots, bot: &str) -> Result<(), String> {
         _ => Ok(()),
     };
     gone_is_fine(std::fs::remove_dir_all(turns_dir(bots, bot)))?;
+    gone_is_fine(files::delete_all(bots, bot))?;
     if bots.output_dir(bot).exists() {
         gone_is_fine(store(bots, bot).delete_all())?;
     }
@@ -154,7 +155,9 @@ fn delete_conversation(bots: &Bots, bot: &str) -> Result<(), String> {
 
 /// Removes the conversation's folder, for [`super::routines::delete_bot`].
 pub(super) fn delete_folder(bots: &Bots, bot: &str) -> Result<(), String> {
-    match std::fs::remove_dir_all(bots.output_dir(bot)) {
+    let deleted =
+        files::delete_all(bots, bot).and_then(|()| std::fs::remove_dir_all(bots.output_dir(bot)));
+    match deleted {
         Err(e) if e.kind() != ErrorKind::NotFound => {
             Err(format!("could not delete the conversation: {e}"))
         }
