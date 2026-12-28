@@ -716,3 +716,54 @@ fn white_on_every_color_has_a_contrast_of_4_5() {
         assert!(1.05 / (light + 0.05) >= 4.5, "{name}");
     }
 }
+
+fn model(cli: &str, name: &str) -> Option<Model> {
+    Some(Model {
+        cli: cli.into(),
+        name: name.into(),
+    })
+}
+
+#[test]
+fn a_model_name_that_reads_as_an_option_is_refused() {
+    let f = fx();
+    let bot = f.bots.create(&draft("Mia"), Utc::now()).unwrap();
+    for bad in [
+        model("claude", "--dangerously-skip-permissions"),
+        model("claude", ""),
+        model("codex", "a b"),
+        model("gemini", "pro"),
+    ] {
+        assert!(f.bots.set_model(&bot.id, bad.clone()).is_err(), "{bad:?}");
+    }
+    assert_eq!(f.bots.get(&bot.id).unwrap().model, None);
+    assert!(f.bots.set_model("bot-nope", None).is_err());
+}
+
+#[test]
+fn editing_a_bot_keeps_its_model() {
+    let f = fx();
+    let bot = f.bots.create(&draft("Mia"), Utc::now()).unwrap();
+    f.bots.set_model(&bot.id, model("codex", "gpt-a")).unwrap();
+    f.bots.update(&bot.id, &draft("Ada")).unwrap();
+    let after = f.bots.get(&bot.id).unwrap();
+    assert_eq!(
+        (after.name.as_str(), after.model),
+        ("Ada", model("codex", "gpt-a"))
+    );
+    f.bots.set_model(&bot.id, None).unwrap();
+    assert_eq!(f.bots.get(&bot.id).unwrap().model, None);
+}
+
+#[test]
+fn a_model_is_not_changed_during_a_reply() {
+    let f = fx();
+    let bot = f.bots.create(&draft("Mia"), Utc::now()).unwrap();
+    let busy = conversation::try_busy(&f.bots, &bot.id).unwrap().unwrap();
+    assert_eq!(
+        f.bots.set_model(&bot.id, model("claude", "opus")),
+        Err(conversation::STILL_REPLYING.into())
+    );
+    drop(busy);
+    f.bots.set_model(&bot.id, model("claude", "opus")).unwrap();
+}

@@ -2794,5 +2794,7 @@
   "Orange": "Orange",
   "Magenta": "Magenta",
   "Color": "Couleur",
-  "Choose one of the colors": "Choisissez l'une des couleurs"
+  "Choose one of the colors": "Choisissez l'une des couleurs",
+  "Pick another model below.": "Choisissez un autre modèle ci-dessous.",
+  "That model cannot be used here": "Ce modèle ne peut pas être utilisé ici"
 }

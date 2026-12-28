@@ -2794,5 +2794,7 @@
   "Orange": "オレンジ",
   "Magenta": "マゼンタ",
   "Color": "カラー",
-  "Choose one of the colors": "カラーを 1 つ選んでください"
+  "Choose one of the colors": "カラーを 1 つ選んでください",
+  "Pick another model below.": "下で別のモデルを選んでください。",
+  "That model cannot be used here": "そのモデルはここでは使えません"
 }

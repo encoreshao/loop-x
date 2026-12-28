@@ -281,7 +281,7 @@ fn every_post_needs_the_csrf_token() {
             .filter(|r| r.method == Method::POST && r.pattern.starts_with("/bots/"))
             .map(|r| r.pattern.replace(":id", &bot.id))
             .collect();
-    assert_eq!(posts.len(), 9, "{posts:?}");
+    assert_eq!(posts.len(), 10, "{posts:?}");
     for path in posts {
         for token in ["", "csrf_token=wrong&"] {
             let body = format!("{token}{FORM}&text=hi&action=add");
@@ -810,7 +810,9 @@ fn an_unknown_bot_is_a_404() {
         page.contains("<aside class=\"sidebar\">") && page.contains("href='/bots'"),
         "{page}"
     );
-    for action in ["chat", "stop", "reset", "memory", "edit", "card", "delete"] {
+    for action in [
+        "chat", "model", "stop", "reset", "memory", "edit", "card", "delete",
+    ] {
         let path = format!("/bots/bot-nope/{action}");
         assert_eq!(f.fetch(&path, "text=hi&action=add").0, 404, "{action}");
         assert_eq!(
@@ -2337,4 +2339,153 @@ fn a_bad_form_keeps_the_color() {
     );
     assert!(f.bots().list().is_empty());
     checked_color(&r.body_text());
+}
+
+impl Fx {
+    fn has_codex_models(&self) {
+        let dir = self.st.user_home.join(".codex");
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache =
+            json!({"models": [{"slug": "gpt-a", "display_name": "GPT A", "visibility": "list"}]});
+        std::fs::write(dir.join("models_cache.json"), cache.to_string()).unwrap();
+    }
+    fn pick(&self, bot: &Bot, model: &str) -> (u16, Value) {
+        self.fetch(
+            &format!("/bots/{}/model", bot.id),
+            &format!("model={model}"),
+        )
+    }
+}
+
+/// The picker's part of a Bot's page.
+fn picker(html: &str) -> &str {
+    let rest = html.split("data-bot-model").nth(1).expect("the picker");
+    rest.split("</select>").next().unwrap()
+}
+
+#[test]
+fn the_picker_lists_only_installed_clis() {
+    let mut f = fx();
+    f.has_codex_models();
+    let bot = f.bot("Pia");
+    let page = format!("/bots/{}", bot.id);
+    f.st.bot_clis = Some(vec!["claude", "codex"]);
+    let both = f.get(&page);
+    let both = picker(&both);
+    for part in [
+        "<option value='' selected>Default</option>",
+        "<optgroup label='Claude Code'>",
+        "value='claude/opus'",
+        "value='codex/gpt-a'",
+    ] {
+        assert!(both.contains(part), "{part}: {both}");
+    }
+    f.st.bot_clis = Some(vec!["claude"]);
+    let one = f.get(&page);
+    assert!(!picker(&one).contains("codex/"), "{one}");
+}
+
+#[test]
+fn the_pick_is_stored_and_checked() {
+    let f = fx();
+    f.has_codex_models();
+    let bot = f.bot("Una");
+    let stored = || {
+        f.bots()
+            .get(&bot.id)
+            .unwrap()
+            .model
+            .map(|m| (m.cli, m.name))
+    };
+    let page = || f.get(&format!("/bots/{}", bot.id));
+    assert_eq!(f.pick(&bot, "claude%2Fopus").0, 200);
+    assert_eq!(stored(), Some(("claude".into(), "opus".into())));
+    assert!(picker(&page()).contains("value='claude/opus' selected"));
+    for bad in ["claude%2Fnope", "gemini%2Fpro", "opus", "claude%2F--x"] {
+        assert_eq!(f.pick(&bot, bad).0, 409, "{bad}");
+    }
+    assert_eq!(stored(), Some(("claude".into(), "opus".into())));
+    // One that is no longer offered still shows as what it is.
+    let gone = loopx_core::bots::Model {
+        cli: "codex".into(),
+        name: "gpt-old".into(),
+    };
+    f.bots().set_model(&bot.id, Some(gone)).unwrap();
+    assert!(picker(&page()).contains("value='codex/gpt-old' selected>gpt-old<"));
+    assert_eq!(f.pick(&bot, "").0, 200);
+    assert_eq!(stored(), None);
+}
+
+#[test]
+fn a_pick_during_a_reply_is_refused() {
+    let f = fx();
+    let bot = f.bot("Ivo");
+    let busy = conversation::try_busy(&f.bots(), &bot.id).unwrap();
+    let (status, v) = f.pick(&bot, "claude%2Fopus");
+    assert_eq!(status, 409);
+    assert!(
+        v["error"].as_str().unwrap().contains("still replying"),
+        "{v}"
+    );
+    drop(busy);
+}
+
+#[test]
+fn a_missing_cli_or_model_is_said_and_nothing_else_answers() {
+    let mut f = fx();
+    f.has_codex_models();
+    let bot = f.bot("Ona");
+    assert_eq!(f.pick(&bot, "codex%2Fgpt-a").0, 200);
+    f.st.bot_cli = Some(f.dir.path().join("no-such-cli"));
+    f.chat(&bot, "hello");
+    f.wait_until_free(&bot);
+    let html = f.thread(&bot);
+    assert!(
+        html.contains("could not start") && html.contains("codex"),
+        "{html}"
+    );
+    assert!(html.contains("Pick another model below."), "{html}");
+    assert!(!html.contains("Settings -&gt; AI CLI"), "{html}");
+
+    f.pick(&bot, "claude%2Fopus");
+    let refused =
+        json!({"type": "result", "result": "The model opus is not available", "is_error": true});
+    f.cli(&format!("cat <<'END'\n{refused}\nEND\nexit 1"));
+    f.chat(&bot, "hello");
+    f.wait_until_free(&bot);
+    let html = f.thread(&bot);
+    assert!(html.contains("The model opus is not available"), "{html}");
+    assert_eq!(f.stored(&bot).len(), 1, "only the user's message");
+}
+
+#[test]
+fn the_codex_note_follows_the_pick() {
+    let f = fx();
+    f.has_codex_models();
+    let bot = f.bot("Noa");
+    let note = "only the time limit of 5 minutes applies";
+    assert!(!f.get(&format!("/bots/{}", bot.id)).contains(note));
+    let (_, v) = f.pick(&bot, "codex%2Fgpt-a");
+    assert!(v["note"].as_str().unwrap().contains(note), "{v}");
+    assert!(f.get(&format!("/bots/{}", bot.id)).contains(note));
+    let (_, v) = f.pick(&bot, "claude%2Fopus");
+    assert_eq!(v["note"], "");
+}
+
+#[test]
+fn the_composer_has_the_dictate_button() {
+    let f = fx();
+    let bot = f.bot("Dov");
+    let html = f.get(&format!("/bots/{}", bot.id));
+    let form = html
+        .split("data-bot-composer")
+        .nth(1)
+        .unwrap()
+        .split("</form>")
+        .next()
+        .unwrap();
+    assert!(
+        form.contains("data-voice-input") && form.contains("aria-label='Dictate'"),
+        "{form}"
+    );
 }

@@ -16,6 +16,10 @@
   var box = composer.querySelector('textarea');
   var send = composer.querySelector('[type="submit"]');
   var stop = composer.querySelector('[data-bot-stop]');
+  var model = composer.querySelector('[data-bot-model]');
+  var note = root.querySelector('[data-bot-note]');
+  var picked = model.value; // as the server has it
+  var picking = false;
   var scroller = document.querySelector('.main-scroll') || document.scrollingElement;
   var draftKey = 'loopx-bot-draft:' + url;
   var source = null; // the stream of the reply under way
@@ -62,7 +66,8 @@
   function controls() {
     send.hidden = !!source;
     stop.hidden = !source;
-    send.disabled = sending || busy || !box.value.trim();
+    send.disabled = sending || busy || picking || !box.value.trim();
+    model.disabled = sending || busy || picking || !!source;
   }
   function grow() {
     box.style.height = 'auto';
@@ -233,7 +238,7 @@
   }
 
   function say(text, from) {
-    if (sending || source || busy || !text.trim()) return;
+    if (sending || source || busy || picking || !text.trim()) return;
     sending = true;
     atEnd = true;
     asked++; // a poll under way knows nothing of this message
@@ -261,6 +266,17 @@
     sessionStorage.setItem(draftKey, box.value);
     grow();
     controls();
+  });
+  model.addEventListener('change', function () {
+    picking = true;
+    controls();
+    post('/model', { model: model.value }).then(function (v) {
+      picked = model.value;
+      note.innerHTML = v.note;
+    }, function (error) {
+      model.value = picked;
+      toast(error);
+    }).then(function () { picking = false; controls(); model.focus(); });
   });
   stop.addEventListener('click', function () {
     stop.disabled = true;

@@ -152,6 +152,9 @@ pub struct UiState {
     /// Bots: the program that replies in place of the AI CLI (tests). `None` is the real
     /// one, started only when `spawn_processes` is on.
     pub bot_cli: Option<PathBuf>,
+    /// Bots: the installed ones of the CLIs that can answer (tests). `None` looks for them
+    /// when `spawn_processes` is on, and else takes them as installed.
+    pub bot_clis: Option<Vec<&'static str>>,
     /// Starts an orchestration the user approved or resumed on the Tasks page (tests
     /// inject a fake); `None` starts the real one when this server starts processes.
     pub orchestrate_launch: Option<Arc<loopx_core::chat_tools::orchestrate::OrchestrateLaunch>>,
@@ -236,6 +239,7 @@ impl UiState {
             mr_feedback_deps: None,
             profile_agent: None,
             bot_cli: None,
+            bot_clis: None,
             orchestrate_launch: None,
             profile_notifier: None,
             registry: Arc::new(Registry::with_pages()),
@@ -292,6 +296,7 @@ impl UiState {
             mr_feedback_deps: None,
             profile_agent: None,
             bot_cli: None,
+            bot_clis: None,
             orchestrate_launch: None,
             profile_notifier: None,
             registry: Arc::new(Registry::with_pages()),

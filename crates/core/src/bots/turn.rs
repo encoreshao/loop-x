@@ -151,7 +151,8 @@ pub fn build(
     text: &str,
     now: DateTime<Local>,
 ) -> chat::Turn {
-    let cli = custom_cli(cli);
+    let picked = bot.model.as_ref();
+    let cli = custom_cli(picked.map_or(cli, |m| &m.cli));
     let tool_command = format!("{} bot-tool {}", chat::shell_quote(exe), bot.id);
     let system = fill(
         PROMPT.trim_end(),
@@ -177,6 +178,7 @@ pub fn build(
         Session {
             stream: true,
             transcript: false,
+            model: picked.map(|m| m.name.as_str()),
         },
     ));
     chat::Turn {

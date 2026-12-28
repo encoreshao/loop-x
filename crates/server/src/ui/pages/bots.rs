@@ -23,6 +23,9 @@ mod routines;
 #[path = "bots/seat.rs"]
 mod seat;
 
+/// How the chat ends its errors; a Bot with a model of its own does not use that setting.
+const SWITCH_HINT: &str = "Switch CLI in Settings -> AI CLI.";
+
 pub fn register(r: &mut Registry) {
     r.get("/bots", list);
     r.get("/bots/:id", show);
@@ -30,6 +33,7 @@ pub fn register(r: &mut Registry) {
     r.post("/bots/new", create);
     r.post("/bots/:id/edit", edit);
     r.post("/bots/:id/chat", chat);
+    r.post("/bots/:id/model", pick_model);
     r.post("/bots/:id/stop", stop);
     r.post("/bots/:id/read", read);
     r.post("/bots/:id/reset", reset);
@@ -630,6 +634,11 @@ fn failure_html(ctx: &UiCtx, bot: &Bot, text: &str) -> String {
         Some(error) => ("is-failed", "error", ctx.t(error)),
         None => ("is-stopped", "stop", ctx.t("This message has no reply.")),
     };
+    if bot.model.is_some() {
+        if let Some(said) = why.strip_suffix(SWITCH_HINT) {
+            why = format!("{said}{}", ctx.t("Pick another model below."));
+        }
+    }
     let dropped = match failure.map_or(0, |f| f.dropped) {
         0 => None,
         1 => Some(ctx.t("The routine it proposed was dropped.")),
@@ -656,8 +665,8 @@ fn failure_html(ctx: &UiCtx, bot: &Bot, text: &str) -> String {
 }
 
 /// Which CLI answers when it is not the one the user chose, or has no cost limit.
-fn cli_note(ctx: &UiCtx) -> String {
-    let cli = selected_cli(ctx);
+fn cli_note(ctx: &UiCtx, bot: &Bot) -> String {
+    let cli = bot.model.as_ref().map_or_else(|| selected_cli(ctx), |m| m.cli.clone());
     let note = if custom_cli(&cli) != cli {
         let name = loopx_core::chat::chat_cli_name(&cli);
         ctx.tf("Claude answers here: {cli} cannot be limited to reading.", &[("cli", name)])
@@ -669,20 +678,71 @@ fn cli_note(ctx: &UiCtx) -> String {
     format!("<p class='bot-note'>{}</p>", h(&note))
 }
 
+/// The models `bot` can answer with as `(CLI, its models as (value, label))`.
+fn models(ctx: &UiCtx, bot: &Bot) -> Vec<(&'static str, Vec<(String, String)>)> {
+    let installed = |cli: &&str| match &ctx.state.bot_clis {
+        Some(clis) => clis.contains(cli),
+        None => !ctx.state.spawn_processes || loopx_core::runner_util::agent_installed(cli),
+    };
+    let mut groups = Vec::new();
+    for cli in ["claude", "codex"] {
+        let mut names = match installed(&cli) {
+            true => loopx_core::models::chat_choices(cli, &ctx.state.user_home),
+            false => Vec::new(),
+        };
+        // What it answers with is always shown, also when it is no longer offered.
+        if let Some(m) = bot.model.as_ref().filter(|m| m.cli == cli) {
+            if !names.iter().any(|(name, _)| *name == m.name) {
+                names.push((m.name.clone(), m.name.clone()));
+            }
+        }
+        if !names.is_empty() {
+            let values = names.into_iter().map(|(name, label)| (format!("{cli}/{name}"), label));
+            groups.push((cli, values.collect()));
+        }
+    }
+    groups
+}
+
+fn model_picker_html(ctx: &UiCtx, bot: &Bot) -> String {
+    let now = bot.model.as_ref().map(|m| format!("{}/{}", m.cli, m.name)).unwrap_or_default();
+    let option = |value: &str, label: &str| {
+        let on = if value == now { " selected" } else { "" };
+        format!("<option value='{}'{on}>{}</option>", h(value), h(label))
+    };
+    let groups: String = models(ctx, bot)
+        .iter()
+        .map(|(cli, models)| {
+            let options: String = models.iter().map(|(value, label)| option(value, label)).collect();
+            format!("<optgroup label='{}'>{options}</optgroup>", h(loopx_core::chat::chat_cli_name(cli)))
+        })
+        .collect();
+    format!(
+        "<span class='bot-model'><select data-bot-model autocomplete='off' title='{0}' aria-label='{0}'>{1}{groups}</select>{2}</span>",
+        h(&ctx.t("Model")),
+        option("", &ctx.t("Default")),
+        icon("unfold_more"),
+    )
+}
+
 fn composer_html(ctx: &UiCtx, bot: &Bot) -> String {
     let ask = h(&ctx.tf("Message {name}", &[("name", &bot.name)]));
     format!(
         "<form method='post' action='{0}/chat' class='bot-composer' data-bot-composer>{1}\
-<textarea name='text' rows='1' required placeholder='{ask}' aria-label='{ask}'></textarea>\
+<textarea name='text' rows='1' required placeholder='{ask}' aria-label='{ask}'></textarea><div class='bot-bar'>{7}\
+<button type='button' class='bot-tool' data-voice-input aria-pressed='false' title='{8}' aria-label='{8}'>{9}</button>\
 <button type='submit' class='bot-send' title='{2}' aria-label='{2}'>{3}</button>\
-<button type='button' class='bot-send bot-stop' title='{4}' aria-label='{4}' data-bot-stop hidden>{5}</button></form>{6}",
+<button type='button' class='bot-send bot-stop' title='{4}' aria-label='{4}' data-bot-stop hidden>{5}</button></div></form><div data-bot-note>{6}</div>",
         h(&href(&bot.id)),
         ctx.csrf_input(),
         h(&ctx.t("Send")),
         icon("arrow_upward"),
         h(&ctx.t("Stop")),
         icon("stop"),
-        cli_note(ctx),
+        cli_note(ctx, bot),
+        model_picker_html(ctx, bot),
+        h(&ctx.t("Dictate")),
+        icon("mic"),
     )
 }
 
@@ -894,6 +954,29 @@ fn chat(ctx: &UiCtx) -> UiResponse {
         Ok(key) if is_fetch(ctx) => UiResponse::json(200, &json!({"reply_key": key})),
         Ok(_) => UiResponse::redirect(303, &href(&bot.id)),
         Err(e) => refused(ctx, 409, &e, &href(&bot.id)),
+    }
+}
+
+/// Picks the model of the next replies; `model` is empty for the default, else one the
+/// page offers.
+fn pick_model(ctx: &UiCtx) -> UiResponse {
+    let (bots, bot) = match asked(ctx) {
+        Ok(found) => found,
+        Err(answer) => return answer,
+    };
+    let form = ctx.form();
+    let asked_for = form.first("model").unwrap_or_default();
+    let model = asked_for.split_once('/').map(|(cli, name)| bots::Model { cli: cli.into(), name: name.into() });
+    let offered = models(ctx, &bot).iter().any(|(_, models)| models.iter().any(|(value, _)| value == asked_for));
+    let saved = if asked_for.is_empty() || offered {
+        bots.set_model(&bot.id, model)
+    } else {
+        Err("That model cannot be used here".into())
+    };
+    match saved {
+        Ok(bot) if is_fetch(ctx) => UiResponse::json(200, &json!({"note": cli_note(ctx, &bot)})),
+        Ok(bot) => UiResponse::redirect(303, &href(&bot.id)),
+        Err(e) => refused(ctx, 409, &ctx.t(&e), &href(&bot.id)),
     }
 }
 

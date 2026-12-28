@@ -42,6 +42,14 @@ pub const COLORS: [(&str, &str); 8] = [
 
 const ID_PREFIX: &str = "bot-";
 
+/// The model the user picked for a Bot's replies.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Model {
+    /// `claude` or `codex`: only these can be held to one command.
+    pub cli: String,
+    pub name: String,
+}
+
 /// What `bot.json` holds.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bot {
@@ -55,6 +63,8 @@ pub struct Bot {
     pub office_id: Option<String>,
     /// The name of one of [`COLORS`]; see [`Bot::color`].
     pub color: Option<String>,
+    /// `None` is the chosen CLI's default. Routines never use it.
+    pub model: Option<Model>,
     pub created_at: String,
     pub last_read_at: Option<String>,
 }
@@ -324,6 +334,7 @@ impl Bots {
             budget_usd: DEFAULT_BUDGET_USD,
             office_id: None,
             color: None,
+            model: None,
             created_at: timestamp(now),
             last_read_at: None,
         };
@@ -353,6 +364,22 @@ impl Bots {
             }
         }
         self.commit(Some(&old), &bot, &names)?;
+        Ok(bot)
+    }
+
+    /// Sets the model of the next replies. Refused during one.
+    pub fn set_model(&self, id: &str, model: Option<Model>) -> Result<Bot, String> {
+        let known = |m: &Model| {
+            matches!(m.cli.as_str(), "claude" | "codex") && crate::models::is_valid_name(&m.name)
+        };
+        if !model.as_ref().is_none_or(known) {
+            return Err("That model cannot be used here".into());
+        }
+        let _busy = conversation::try_busy(self, id)?.ok_or(conversation::STILL_REPLYING)?;
+        let _lock = self.lock()?;
+        let mut bot = self.get(id).ok_or_else(|| gone(id))?;
+        bot.model = model;
+        self.write(&bot)?;
         Ok(bot)
     }
 

@@ -494,3 +494,44 @@ fn images_in_a_reply_become_links() {
         assert_eq!(rt.jobs.record(&key).unwrap().cli, cli);
     }
 }
+
+fn picked(cli: &str, name: &str) -> Option<crate::bots::Model> {
+    Some(crate::bots::Model {
+        cli: cli.into(),
+        name: name.into(),
+    })
+}
+
+#[test]
+fn a_picked_model_reaches_claude_and_codex() {
+    let mut f = fx();
+    f.bot.model = picked("claude", "opus");
+    let turn = f.build("codex", "hi");
+    assert_eq!(turn.cli, "claude", "the pick decides, not the chosen CLI");
+    assert_eq!(after(&turn.argv, "--model"), "opus");
+    assert_eq!(turn.argv.iter().filter(|a| *a == "--model").count(), 1);
+
+    f.bot.model = picked("codex", "gpt-a");
+    let turn = f.build("claude", "hi");
+    assert_eq!(turn.cli, "codex");
+    assert_eq!(after(&turn.argv, "--model"), "gpt-a");
+    assert_eq!(turn.argv[1], "exec");
+    assert!(
+        turn.argv.last().unwrap().contains("hi"),
+        "the prompt is last"
+    );
+}
+
+#[test]
+fn a_pick_changes_nothing_else_in_the_arguments() {
+    let mut f = fx();
+    let (claude, codex) = (f.build("claude", "hi").argv, f.build("codex", "hi").argv);
+    assert!(!codex.contains(&"--model".to_string()));
+    f.bot.model = picked("claude", "sonnet");
+    assert_eq!(f.build("claude", "hi").argv, claude);
+    f.bot.model = picked("codex", "gpt-a");
+    let mut with = f.build("codex", "hi").argv;
+    let at = with.iter().position(|a| a == "--model").unwrap();
+    with.drain(at..at + 2);
+    assert_eq!(with, codex);
+}

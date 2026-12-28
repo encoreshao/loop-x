@@ -142,19 +142,22 @@ impl CustomLoop {
             Session {
                 stream: false,
                 transcript: self.draft.bot.is_none(),
+                model: None,
             },
         )
     }
 }
 
-/// How [`locked_argv`] runs Claude; Codex can neither stream nor leaves a transcript.
+/// How [`locked_argv`] runs the CLI; Codex can neither stream nor leaves a transcript.
 #[derive(Clone, Copy)]
-pub struct Session {
+pub struct Session<'a> {
     /// It prints its reply as it writes it.
     pub stream: bool,
     /// It may keep a transcript under `~/.claude/projects`. Not for a Bot: deleting its
     /// conversation would leave the text there.
     pub transcript: bool,
+    /// `None` is Claude's [`crate::models::GENERAL`], or Codex's own default.
+    pub model: Option<&'a str>,
 }
 
 /// The arguments, after the program, of a [`custom_cli`] session whose only
@@ -170,13 +173,18 @@ pub fn locked_argv(
 ) -> Vec<String> {
     let [action, name] = subcommand;
     if cli == "codex" {
-        return crate::chat::codex_tool_args(
+        let mut args = crate::chat::codex_tool_args(
             &format!("{exe} {action} {name}"),
             &[exe, action, name],
             &codex_env(),
             None,
             &format!("{system}\n\n{prompt}"),
         );
+        if let Some(model) = session.model {
+            // After `exec`: the prompt has to stay last.
+            args.splice(1..1, crate::models::args(model));
+        }
+        return args;
     }
     let output: &[&str] = if session.stream {
         &["stream-json", "--include-partial-messages", "--verbose"]
@@ -209,7 +217,9 @@ pub fn locked_argv(
     if !session.transcript {
         args.push("--no-session-persistence".into());
     }
-    args.extend(crate::models::args(crate::models::GENERAL));
+    args.extend(crate::models::args(
+        session.model.unwrap_or(crate::models::GENERAL),
+    ));
     args.extend(crate::cost::budget_args(Some(budget_usd)));
     args.extend(["--append-system-prompt", system, "--", prompt].map(String::from));
     args

@@ -2794,5 +2794,7 @@
   "Orange": "橙色",
   "Magenta": "品红",
   "Color": "颜色",
-  "Choose one of the colors": "请选择一种颜色"
+  "Choose one of the colors": "请选择一种颜色",
+  "Pick another model below.": "请在下方选择其他模型。",
+  "That model cannot be used here": "此处无法使用该模型"
 }

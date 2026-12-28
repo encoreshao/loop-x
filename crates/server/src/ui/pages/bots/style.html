@@ -3,7 +3,7 @@
 .bot-page>*{margin:0;min-width:0}
 .bot-page h1{margin:0;overflow-wrap:anywhere}
 .bot-page .btn{height:36px;box-sizing:border-box}
-.bot-page :is(.btn,.bot-row,.bot-send,.bot-link,.bot-routine-row,.bot-memory>summary,.bot-earlier>summary):focus-visible{outline:2px solid var(--md-primary);outline-offset:2px}
+.bot-page :is(.btn,.bot-row,.bot-send,.bot-tool,.bot-link,.bot-routine-row,.bot-memory>summary,.bot-earlier>summary):focus-visible{outline:2px solid var(--md-primary);outline-offset:2px}
 .bot-list-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .bot-new{flex:none}
 .bot-page .bot-list{padding:.5rem}
@@ -125,9 +125,20 @@
 /* Under the messages, and over them while they scroll: they blur away behind it. */
 .bot-dock{position:sticky;bottom:0;z-index:5;margin-top:auto;padding:1.25rem 0 1rem}
 .bot-dock::before{content:'';position:absolute;inset:0 -1rem;z-index:-1;background:color-mix(in srgb,var(--md-surface-dim) 72%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);-webkit-mask-image:linear-gradient(to bottom,transparent,#000 1.25rem);mask-image:linear-gradient(to bottom,transparent,#000 1.25rem)}
-.bot-composer{display:flex;align-items:flex-end;gap:.5rem;margin:0;padding:.4rem .4rem .4rem 1rem;border:1px solid var(--md-outline-variant);border-radius:22px;background:var(--md-surface-container-lowest);box-shadow:var(--shadow-1);transition:border-color 200ms ease,box-shadow 200ms ease}
+.bot-composer{position:relative;display:flex;flex-direction:column;gap:.25rem;margin:0;padding:.5rem;border:1px solid var(--md-outline-variant);border-radius:22px;background:var(--md-surface-container-lowest);box-shadow:var(--shadow-1);transition:border-color 200ms ease,box-shadow 200ms ease}
+.bot-bar{display:flex;align-items:center;justify-content:flex-end;gap:.35rem;min-width:0}
+.bot-model{position:relative;display:inline-flex;align-items:center;min-width:0;color:var(--md-on-surface-variant)}
+.bot-model select{appearance:none;-webkit-appearance:none;box-sizing:border-box;height:32px;max-width:12rem;margin:0;padding:0 1.7rem 0 .75rem;border:0;border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:.82rem;text-overflow:ellipsis;cursor:pointer;transition:background-color 200ms ease,color 200ms ease}
+.bot-model select:hover:not(:disabled){background:var(--md-surface-container-high);color:var(--md-on-surface)}
+.bot-model select:focus-visible{outline:2px solid var(--md-primary);outline-offset:-2px}
+.bot-model select:disabled{opacity:.5;cursor:default}
+.bot-model option,.bot-model optgroup{background:var(--md-surface-container-lowest);color:var(--md-on-surface)}
+.bot-model .icon{position:absolute;right:.55rem;font-size:14px;pointer-events:none}
+.bot-tool{flex:none;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--md-on-surface-variant);cursor:pointer;transition:background-color 200ms ease,color 200ms ease}
+.bot-tool:hover{background:var(--md-surface-container-high);color:var(--md-on-surface)}
+.bot-tool .icon{font-size:20px}
 .bot-composer:focus-within{border-color:var(--md-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--md-primary) 25%,transparent)}
-.bot-composer textarea{flex:1 1 auto;min-width:0;height:34px;max-height:200px;box-sizing:border-box;margin:0;padding:.4rem 0;border:0;background:none;color:var(--md-on-surface);font:inherit;font-size:.95rem;line-height:1.4;resize:none;outline:none}
+.bot-composer textarea{flex:none;width:100%;height:34px;max-height:200px;box-sizing:border-box;margin:0;padding:.4rem .6rem;border:0;background:none;color:var(--md-on-surface);font:inherit;font-size:.95rem;line-height:1.4;resize:none;outline:none}
 .bot-send{flex:none;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:var(--md-primary);color:var(--md-on-primary);cursor:pointer;transition:opacity 200ms ease}
 .bot-send .icon{font-size:18px;color:inherit}
 .bot-send:disabled{opacity:.35;cursor:default}
