@@ -9,6 +9,7 @@ use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::state::UiState;
 use crate::ui::{consts, icons, profile_jobs, pyfmt, tasks};
 use chrono::{Local, NaiveDateTime};
+use loopx_core::custom_loops;
 use loopx_core::run_queue::{self, Entry, RunQueue, Snapshot};
 use loopx_core::work::{Group, Kind};
 use serde_json::json;
@@ -241,10 +242,22 @@ fn pill_parts(ctx: &UiCtx, snap: &Snapshot) -> (&'static str, String, bool) {
     if queued > 0 {
         return ("pill pill-blue", ctx.tf("{queued} queued", &[("queued", &queued.to_string())]), false);
     }
-    if snap.recent.first().is_some_and(|e| e.state == "failed") {
+    if last_run(ctx, snap).is_some_and(|e| e.state == "failed") {
         return ("pill pill-red", ctx.t("Last run failed"), false);
     }
     (PILL_IDLE, String::new(), false)
+}
+
+/// The newest finished run, leaving out those of automations the user has deleted.
+fn last_run<'a>(ctx: &UiCtx, snap: &'a Snapshot) -> Option<&'a Entry> {
+    let custom = |e: &Entry| e.loop_name.starts_with(custom_loops::NAME_PREFIX);
+    let newest = snap.recent.first()?;
+    if !custom(newest) {
+        return Some(newest);
+    }
+    let loops = loopx_core::loops_config::list_loops(&ctx.state.loops_config_path(), None).ok()?;
+    let exists = |e: &Entry| loops.iter().any(|l| l["name"] == e.loop_name.as_str());
+    snap.recent.iter().find(|e| !custom(e) || exists(e))
 }
 
 /// The widest the header pill's text gets; the full text stays in its tooltip.
@@ -629,6 +642,34 @@ mod tests {
         let page = get(&st, "/loops", "en");
         assert!(page.contains("id='running'>") && page.contains("#2 in line"), "{page}");
         assert!(page.contains("is-active' id='queue-pill' href='/loops#running'"), "{page}");
+    }
+
+    #[test]
+    fn the_failure_of_a_deleted_automation_leaves_the_pill() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        let q = RunQueue::new(d.path().join("run_queue.json"));
+        let failed = |name: &str, at: &str| {
+            q.enqueue(name, Reason::Manual, at).unwrap();
+            let run = q.claim_next(at, 1).unwrap().unwrap();
+            q.finish(&run.id, "failed", Some(1), None, at).unwrap();
+        };
+        let registered = |names: &[&str]| {
+            let loops: Vec<_> = names.iter().map(|n| serde_json::json!({"name": n})).collect();
+            std::fs::write(st.loops_config_path(), serde_json::json!(loops).to_string()).unwrap();
+        };
+        let says_failed = || {
+            let pill = st.registry.dispatch(&st, &UiRequest::get("/queue/pill")).unwrap();
+            pill.body_text().contains("Last run failed")
+        };
+        failed("custom-a", "2026-10-27T10:00:00");
+        registered(&["custom-a", "custom-b"]);
+        assert!(says_failed());
+        registered(&["custom-b"]);
+        assert!(!says_failed());
+        // A built-in one has no delete, and is told as before.
+        failed("rss-watch-loop", "2026-10-27T11:00:00");
+        assert!(says_failed());
     }
 
     #[test]

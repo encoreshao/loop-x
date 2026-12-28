@@ -423,6 +423,9 @@ button:focus-visible,
 .nav-count + .nav-dot { margin-left: 0.4rem; }
 .nav-marks .nav-spinner { flex-shrink: 0; }
 .nav-spinner + .nav-dot { margin-left: 0.4rem; }
+/* A Bot: the robot in white on the color the user gave it. Pages set the size. */
+.bot-avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--bot-color); color: #fff; }
+.bot-avatar .icon { width: 66%; height: 66%; color: inherit; }
 /* The heading of the tasks that belong to no project. */
 .sidebar-group-label {
   margin: 0.75rem 0.5rem 0.25rem;

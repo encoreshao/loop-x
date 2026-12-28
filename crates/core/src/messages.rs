@@ -652,14 +652,36 @@ impl MessageStore {
         tools: Option<&Value>,
         now: DateTime<Utc>,
     ) {
-        self.append_entry(from, text, session, tools, now, false);
+        let _ = self.append_entry(from, text, session, tools, now, false);
     }
 
     /// [`Self::append_message`] for a message the loop must never pick up
     /// (`seen_by_loop: true`): a chat turn from an untrusted channel such as
     /// Slack belongs to its chat session only.
     pub fn append_message_seen(&self, from: &str, text: &str, session: Option<&str>) {
-        self.append_entry(from, text, session, None, Utc::now(), true);
+        let _ = self.append_entry(from, text, session, None, Utc::now(), true);
+    }
+
+    /// [`Self::append_message_seen`] with a `tools` entry.
+    pub fn append_message_seen_with(
+        &self,
+        from: &str,
+        text: &str,
+        session: Option<&str>,
+        tools: &Value,
+    ) {
+        let _ = self.append_entry(from, text, session, Some(tools), Utc::now(), true);
+    }
+
+    /// [`Self::append_message`], saying when it could not be written.
+    pub fn try_append_message(
+        &self,
+        from: &str,
+        text: &str,
+        session: Option<&str>,
+        tools: Option<&Value>,
+    ) -> std::io::Result<()> {
+        self.append_entry(from, text, session, tools, Utc::now(), false)
     }
 
     fn append_entry(
@@ -670,16 +692,14 @@ impl MessageStore {
         tools: Option<&Value>,
         now: DateTime<Utc>,
         seen: bool,
-    ) {
+    ) -> std::io::Result<()> {
         let session = match session {
             Some(s) => s.to_string(),
             None => self
                 .current_chat_session_id()
                 .unwrap_or_else(|| self.create_chat_session(text, now)),
         };
-        let Ok(_lock) = FileLock::exclusive(&self.path) else {
-            return;
-        };
+        let _lock = FileLock::exclusive(&self.path)?;
         let mut messages = self.read_messages();
         let mut entry = Map::new();
         entry.insert("from".into(), json!(from));
@@ -702,7 +722,7 @@ impl MessageStore {
             }
         }
         messages.push(Value::Object(entry));
-        let _ = atomic_write_json(&Value::Array(messages), &self.path);
+        atomic_write_json(&Value::Array(messages), &self.path)
     }
 
     /// `pop_unseen_user_messages`: every unseen user message, marked seen in the
@@ -744,6 +764,12 @@ impl MessageStore {
         let id = self.resolve_chat_session_for_send(&requested, text, now);
         self.append_message_at("user", text, Some(&id), None, now);
         Some(id)
+    }
+
+    /// Deletes the file with every message, once no other writer is using it.
+    pub fn delete_all(&self) -> std::io::Result<()> {
+        let _lock = FileLock::exclusive(&self.path)?;
+        std::fs::remove_file(&self.path)
     }
 
     /// `delete_message`: false when no message has this exact timestamp.

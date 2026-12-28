@@ -42,6 +42,7 @@ const HIDDEN: &[&str] = &[
     "queue-worker",
     "chat-tool",
     "automation-tool",
+    "bot-tool",
     "app",
     "_entry",
     "scheduler",
@@ -50,6 +51,7 @@ const HIDDEN: &[&str] = &[
     "_agent-hook",
     "_acp",
     "_node-shim",
+    "_sheet-text",
     "_cost",
     "_job",
     "_mr-fix",
@@ -433,6 +435,8 @@ fn hidden_plumbing_still_runs() {
         &["_job", "release-mr", "bad id!"],
         "_job release-mr",
     );
+    let no_sheet = lx(d.path(), &["_sheet-text", f, f]);
+    assert_eq!(no_sheet.status.code(), Some(1), "{}", err(&no_sheet));
 }
 
 #[test]
@@ -1920,4 +1924,278 @@ fn automation_tool_does_nothing_but_call_an_allowed_tool() {
     assert!(
         out(&run(&["custom-a", "call", "mail.search", "{}"])).contains("inside an automation run")
     );
+}
+
+#[test]
+fn bot_tool_does_nothing_but_call_an_allowed_tool() {
+    let d = sandbox();
+    let folder = d.path().join("loopx/bots/bot-mia");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("bot.json"),
+        r#"{"id": "bot-mia", "name": "Mia", "job": "x", "tools": ["mail.search"],
+            "budget_usd": 0.5, "office_id": null, "created_at": "2026-12-28T08:00:00.000Z",
+            "last_read_at": null}"#,
+    )
+    .unwrap();
+    let run = |args: &[&str]| {
+        let mut all = vec!["bot-tool"];
+        all.extend(args);
+        lx(d.path(), &all)
+    };
+    // Everything chat can do besides `call`.
+    for action in [
+        "status",
+        "daemon-enable",
+        "daemon-list",
+        "run-now",
+        "run-issue",
+        "project-save",
+        "topic-save",
+        "loop-enable",
+        "history-delete",
+        "memory",
+        "connector-list",
+    ] {
+        let o = run(&["bot-mia", action, "x"]);
+        assert_eq!(o.status.code(), Some(1), "{action}");
+        assert!(err(&o).contains("Usage:"), "{action}: {}", err(&o));
+    }
+    for id in ["bot-rex", "../bot-mia", "custom-a"] {
+        assert!(err(&run(&[id, "call", "mail.search", "{}"])).contains("no Bot"));
+    }
+    // Outside a reply it does nothing even for an allowed tool.
+    assert!(
+        out(&run(&["bot-mia", "call", "mail.search", "{}"])).contains("while the Bot is replying")
+    );
+    assert!(!d.path().join("root/outputs/bots").exists());
+}
+
+#[test]
+fn a_bots_routine_uses_only_what_its_bot_may_use_and_reports_to_it() {
+    let d = sandbox();
+    let folder = d.path().join("loopx/bots/bot-mia");
+    std::fs::create_dir_all(&folder).unwrap();
+    let bot = |tool: &str| {
+        let bot = serde_json::json!({"id": "bot-mia", "name": "Mia", "job": "x", "tools": [tool],
+            "budget_usd": 0.5, "office_id": null, "created_at": "2026-12-28T08:00:00.000Z",
+            "last_read_at": null});
+        std::fs::write(folder.join("bot.json"), bot.to_string()).unwrap();
+    };
+    // The second one has no tools, so it ends before any AI CLI starts.
+    write(
+        d.path(),
+        "loops.json",
+        r#"[{"name": "custom-a", "label": "A", "entry_point": "custom:custom-a", "enabled": false,
+             "custom": {"instructions": "x", "tools": ["mail.search"], "budget_usd": 1.0,
+                        "bot": "bot-mia"}},
+            {"name": "custom-b", "label": "B", "entry_point": "custom:custom-b", "enabled": false,
+             "custom": {"instructions": "x", "tools": [], "budget_usd": 1.0, "bot": "bot-mia"}}]"#,
+    );
+    let search = || {
+        let o = Command::new(env!("CARGO_BIN_EXE_loopx"))
+            .args(["automation-tool", "custom-a", "call", "mail.search"])
+            .arg(r#"{"query": "x"}"#)
+            .stdin(std::process::Stdio::null())
+            .env("LOOP_ENGINEERING_HOME", d.path().join("loopx"))
+            .env("HOME", d.path().join("home"))
+            .env("LOOPX_ROOT", d.path().join("root"))
+            .env("LOOP_RUN_ID", "run_1")
+            .current_dir(d.path())
+            .output()
+            .unwrap();
+        out(&o)
+    };
+    bot("mail.search");
+    let allowed = search();
+    assert!(allowed.contains("No mailbox connector"), "{allowed}");
+    bot("web.search");
+    assert!(search().contains("its Bot may not use it"));
+
+    let o = lx(d.path(), &["_entry", "custom:custom-b", "run_1"]);
+    assert_eq!(o.status.code(), Some(1), "{}", err(&o));
+    let messages = d.path().join("root/outputs/bots/bot-mia/messages.json");
+    let messages = std::fs::read_to_string(messages).unwrap();
+    assert!(messages.contains("could not finish"), "{messages}");
+    assert!(err(&o).contains("cannot run"), "the log has the reason");
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    assert!(search().contains("deleted"));
+    assert!(!folder.exists());
+}
+
+#[cfg(unix)]
+const HANG: &str = "exec sleep 60";
+
+/// Starts `loopx run <name>` for a routine of the Bot Mia, or without `bot` for a
+/// plain automation, on a fake CLI that does `then`. In its own process group, as
+/// every real run is.
+#[cfg(unix)]
+fn run_with_fake(d: &Path, timeout: f64, bot: bool, then: &str) -> std::process::Child {
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+    let folder = d.join("loopx/bots/bot-mia");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("bot.json"),
+        r#"{"id": "bot-mia", "name": "Mia", "job": "x", "tools": ["mail.search"], "budget_usd": 0.5,
+            "office_id": null, "created_at": "2026-12-28T08:00:00.000Z", "last_read_at": null}"#,
+    )
+    .unwrap();
+    let mut entry = serde_json::json!({"name": "custom-a", "label": "Morning mail",
+        "entry_point": "custom:custom-a", "enabled": false, "timeout_seconds": timeout,
+        "log_suffix": "-custom-a", "notify": [],
+        "custom": {"instructions": "x", "tools": ["mail.search"], "budget_usd": 1.0}});
+    if bot {
+        entry["custom"]["bot"] = "bot-mia".into();
+    }
+    write(d, "loops.json", &serde_json::json!([entry]).to_string());
+    let bin = d.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let claude = bin.join("claude");
+    let started = d.join("started");
+    let script = format!("#!/bin/sh\ntouch '{}'\n{then}\n", started.display());
+    std::fs::write(&claude, script).unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Command::new(env!("CARGO_BIN_EXE_loopx"))
+        .args(["run", "custom-a"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        // Only the fake CLI can be found.
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("LOOPX_NO_LOGIN_SHELL", "1")
+        .env("LOOP_ENGINEERING_HOME", d.join("loopx"))
+        .env("HOME", d.join("home"))
+        .env("LOOPX_ROOT", d.join("root"))
+        .env("LOOP_UPDATE_DIR", d.join("update"))
+        .env("LOOP_EVENTS_DIR", d.join("events"))
+        .current_dir(d)
+        .process_group(0)
+        .spawn()
+        .unwrap()
+}
+
+#[cfg(unix)]
+fn told_mia(d: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(d.join("root/outputs/bots/bot-mia/messages.json"))
+        .map_or_else(|_| Vec::new(), |t| serde_json::from_str(&t).unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_routine_that_runs_out_of_time_tells_its_bot() {
+    let d = sandbox();
+    let code = run_with_fake(d.path(), 4.0, true, HANG)
+        .wait()
+        .unwrap()
+        .code();
+    assert_eq!(code, Some(124));
+    assert!(d.path().join("started").exists(), "the fake CLI ran");
+    let told = told_mia(d.path());
+    assert_eq!(told.len(), 1, "{told:?}");
+    let text = told[0]["text"].as_str().unwrap();
+    assert!(text.contains("ran out of time"), "{text}");
+    assert_eq!(told[0]["tools"][0]["ok"], false, "{told:?}");
+
+    // Any other automation ends as it always did, and no Bot hears of it.
+    let d = sandbox();
+    let code = run_with_fake(d.path(), 4.0, false, HANG)
+        .wait()
+        .unwrap()
+        .code();
+    assert_eq!(code, Some(124));
+    assert!(d.path().join("started").exists());
+    assert!(!d.path().join("root/outputs/bots").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_routine_the_user_stops_tells_its_bot_nothing() {
+    let d = sandbox();
+    let mut run = run_with_fake(d.path(), 60.0, true, HANG);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !d.path().join("started").exists() {
+        assert!(std::time::Instant::now() < deadline, "it never started");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // What the Stop button does.
+    let group = run.id() as libc::pid_t;
+    unsafe { libc::killpg(group, libc::SIGTERM) };
+    run.wait().unwrap();
+    // The entry process, which outlives it for a moment, writes the run's record.
+    while unsafe { libc::killpg(group, 0) } == 0 {
+        assert!(std::time::Instant::now() < deadline, "it never ended");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(told_mia(d.path()), Vec::<serde_json::Value>::new());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_routine_that_ends_by_itself_tells_its_bot_once() {
+    for (then, code, ok, says) in [
+        ("echo '{\"result\": \"No mail\"}'", 0, true, "No mail"),
+        ("exit 3", 1, false, "could not finish"),
+        // The whole run dies with it.
+        ("kill -9 $PPID; sleep 1", 137, false, "could not finish"),
+    ] {
+        let d = sandbox();
+        let exit = run_with_fake(d.path(), 60.0, true, then).wait().unwrap();
+        let told = told_mia(d.path());
+        assert_eq!(exit.code(), Some(code), "{then}: {told:?}");
+        assert_eq!(told.len(), 1, "{then}: {told:?}");
+        assert_eq!(told[0]["tools"][0]["ok"], ok);
+        let text = told[0]["text"].as_str().unwrap();
+        assert!(text.contains(says), "{then}: {text}");
+    }
+}
+
+/// The log of today's runs of `custom-a`.
+#[cfg(unix)]
+fn log_of_a(d: &Path) -> String {
+    std::fs::read_dir(d.join("root/outputs/history"))
+        .unwrap()
+        .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_log_of_a_bots_routine_holds_only_the_kind_of_failure() {
+    let reported = "echo '{\"is_error\": true, \"result\": \"mail zebra\"}'";
+    for (then, says) in [
+        (reported, "reported an error"),
+        ("echo 'mail zebra'; exit 3", "exited 3"),
+        ("echo 'mail zebra' >&2; exit 3", "exited 3"),
+        ("echo 'mail zebra'", "nothing readable"),
+    ] {
+        let d = sandbox();
+        run_with_fake(d.path(), 60.0, true, then).wait().unwrap();
+        let log = log_of_a(d.path());
+        assert!(
+            log.contains(says) && !log.contains("zebra"),
+            "{then}: {log}"
+        );
+        // Any other automation still logs what the CLI said.
+        let d = sandbox();
+        run_with_fake(d.path(), 60.0, false, then).wait().unwrap();
+        assert!(log_of_a(d.path()).contains("zebra"), "{then}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_bots_routine_still_shows_a_usage_limit_and_a_lapsed_sign_in() {
+    let d = sandbox();
+    let limit = "echo 'mail zebra: Claude AI usage limit reached' >&2; exit 1";
+    run_with_fake(d.path(), 60.0, true, limit).wait().unwrap();
+    assert!(!log_of_a(d.path()).contains("zebra"));
+    assert!(d.path().join("loopx/quota_pause.json").exists());
+
+    let d = sandbox();
+    let sign_in = "echo 'mail zebra: Please run /login' >&2; exit 1";
+    run_with_fake(d.path(), 60.0, true, sign_in).wait().unwrap();
+    assert!(!log_of_a(d.path()).contains("zebra"));
+    let unified = std::fs::read_to_string(d.path().join("root/logs/loop-engineering.log")).unwrap();
+    assert!(unified.contains("not signed in"), "{unified}");
 }

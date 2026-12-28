@@ -162,6 +162,29 @@ pub fn created_since(repo_root: &Path, session: &str, since: f64) -> Vec<String>
     found.into_iter().map(|(_, id)| id).collect()
 }
 
+/// Removes every record of `session`, used ones too. One that cannot be read is
+/// logged and stays: whose it is cannot be told.
+pub fn discard_all(repo_root: &Path, session: &str) -> io::Result<()> {
+    let entries = match fs::read_dir(repo_root.join("outputs").join("chat-pending")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let path = entry?.path();
+        let record = load(&path);
+        if record.is_none() && path.exists() {
+            eprintln!("loopx: {} is not a readable card", path.display());
+        }
+        if record.is_some_and(|r| r["session"] == session) {
+            match fs::remove_file(&path) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Removes the record when it belongs to this session.
 pub fn discard(env: &Env, id: &str, session: &str) -> bool {
     if read(env, id, session, None).is_none() {
@@ -197,6 +220,25 @@ mod tests {
         assert!(created_since(&e.repo_root, "s1", 0.0).contains(&old));
         assert!(created_since(&e.repo_root, "", 0.0).is_empty());
         assert!(created_since(&d.path().join("none"), "s1", 0.0).is_empty());
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_listed_is_not_an_empty_one() {
+        let d = tempfile::tempdir().unwrap();
+        let e = env(d.path());
+        assert!(
+            discard_all(&e.repo_root, "s1").is_ok(),
+            "no card was ever made"
+        );
+        let id = create(&e, "t", &json!({}), "s1", "", None).unwrap();
+        let cards = dir(&e).unwrap();
+        // One that cannot be read must not keep the others.
+        std::fs::write(cards.join("0.json"), "{").unwrap();
+        discard_all(&e.repo_root, "s1").unwrap();
+        assert!(!cards.join(format!("{id}.json")).exists());
+        std::fs::remove_dir_all(&cards).unwrap();
+        std::fs::write(&cards, "").unwrap();
+        assert!(discard_all(&e.repo_root, "s1").is_err());
     }
 
     #[test]

@@ -4,6 +4,9 @@
 // hand, while one failed they hold their head; their monitor shows that loop, and the meeting
 // room's board all of them (screens.js).
 //
+// Any of the five can be a Bot (`setBots`): its routines are theirs alone, whatever else they have,
+// and while it writes a reply they work at their desk with "Replying" on the screen.
+//
 // Between tasks they do what people in an office do, each on their own clock and to their own
 // taste (`likes`): make a coffee, fill a glass at the water cooler, raid the fridge, print and
 // fetch a page, read in the library, take a call in the phone booth, sketch on the whiteboard,
@@ -30,7 +33,8 @@ const [{ rng, freezeStatic }, { buildLayout, furnish, MONITOR, TUCK }, { buildPe
 const { STOPS, OBSTACLES, planPath, pairSpot } = plan;
 
 export const NAMES = PERSONAS.map((p) => p.id);
-// The first LOOP_STAFF own the loops; the first ENGINEERS sit at the desk pods and pair on reviews.
+// The first LOOP_STAFF share the loops that name no `employee`; the first ENGINEERS sit at the desk
+// pods and pair on reviews.
 const LOOP_STAFF = 4, ENGINEERS = 3, STUDIO = 3, CHAT = 4;
 
 const COLORS = { working: 0x3ddc84, waiting: 0xffb020, idle: 0x7d8590, failed: 0xff5252 };
@@ -131,6 +135,7 @@ export function createAgents(ctx) {
   /// What the tag's second line and the card's note say `a` is doing.
   function doing(a) {
     if (a.chat) return t("answering");
+    if (replying(a)) return t("replying");
     const e = a.errand;
     if (!e || a.state !== "idle") return null;
     if (e.phase === "back") return t("doing_back");
@@ -267,7 +272,7 @@ export function createAgents(ctx) {
     const seat = layout.seats[i];
     const a = {
       name: persona.id, persona, title: persona.name, first: persona.first, idx: i, seat, state: null, loops: [], ...p, label, bubble, speech, pill,
-      stage: null, stageKey: null, labelKey: null, said: null, glyph: null, chat: false, pendingUntil: 0, pendingLoop: null, t0: phaseOf(persona.id), sit: 1, wantSit: true, tuck: TUCK,
+      stage: null, stageKey: null, labelKey: null, said: null, glyph: null, chat: false, bot: null, pendingUntil: 0, pendingLoop: null, t0: phaseOf(persona.id), sit: 1, wantSit: true, tuck: TUCK,
       sitH: 0, errand: null, path: [], speed: 0, goal: WALK_SPEED, gait: 0, hold: 0, strollT: 3, nextErrand: between(FIRST_ERRAND_S), lunched: false,
       yaw: 0, yawT: 0, pose: { lx: 0.15, rx: 0.15, lz: 0, rz: 0, lb: 0.25, rb: 0.25, hx: 0, bx: 0 },
     };
@@ -287,13 +292,17 @@ export function createAgents(ctx) {
     const e = a.errand;
     setGlyph(a, a.state !== "idle" ? GLYPHS[a.state] || null : e && e.phase === "in" ? ERRAND_GLYPH[e.kind] || null : null);
   }
+  const replying = (a) => !!a.bot && a.bot.replying === true;
+  /// The pill is about an automation, so not while the Bot replies.
+  const pillShown = (a) => !!a.stage && !a.errand && !a.said && !replying(a);
   function showStage(a) {
     drawStage(a);
-    a.pill.visible = !!a.stage && !a.errand && !a.said;
+    a.pill.visible = pillShown(a);
   }
-  /// What `a` is doing now, from their loops, a chat answer in progress or a requested run.
+  /// What `a` is doing now, from their loops, a chat answer or a Bot's reply in progress, or a
+  /// requested run.
   function stateOf(a) {
-    if (a.chat || a.pendingUntil > clock || a.loops.some((l) => l.state === "working")) return "working";
+    if (a.chat || replying(a) || a.pendingUntil > clock || a.loops.some((l) => l.state === "working")) return "working";
     if (a.loops.some((l) => l.state === "waiting")) return "waiting";
     if (a.loops.some((l) => l.state === "failed")) return "failed";
     return "idle";
@@ -312,11 +321,12 @@ export function createAgents(ctx) {
   const atSeat = (a) => Math.hypot(a.group.position.x - a.seat.x, a.group.position.z - a.seat.z) < 0.05;
   /// Free for something new: idle, at their desk, not talking.
   const free = (a) => !busy(a) && !a.errand && !talking(a) && a.sit > 0.9;
+  // A Bot has a real job, so its card leaves the persona's role and bio out.
   const view = (a) => ({
-    name: a.name, title: a.title, first: a.first, role: t(`persona_${a.name}_role`), bio: t(`persona_${a.name}_bio`),
+    name: a.name, title: a.title, first: a.first, role: a.bot ? "" : t(`persona_${a.name}_role`), bio: a.bot ? "" : t(`persona_${a.name}_bio`),
     state: a.state, answering: a.chat, loops: a.loops, stage: a.stage,
     free: !busy(a) && !a.errand, canTalk: !busy(a) && (!a.errand || a.errand.phase === "in"), away: a.errand ? a.errand.kind : null,
-    note: doing(a),
+    note: doing(a), bot: a.bot,
   });
 
   // ---------- walking ----------
@@ -755,7 +765,7 @@ export function createAgents(ctx) {
     a.head.rotation.x = ps.hx;
     a.body.position.x = ps.bx;
     a.bubble.position.y = BUBBLE_Y + Math.sin(k * 3) * 0.05;
-    a.pill.visible = !!a.stage && !a.errand && !a.said;
+    a.pill.visible = pillShown(a);
     for (const [name, m] of Object.entries(a.props)) m.visible = !!held[name];
     if (labelKey(a) !== a.labelKey) drawLabel(a);
   }
@@ -765,12 +775,12 @@ export function createAgents(ctx) {
   const taskFrom = (l) => ({
     state: l.state, title: text(l.title) || l.name, status: t("state_" + l.state), stage: text(l.stage_label), scope: text(l.stage_scope), step: text(l.step), color: css(l.state),
   });
-  /// What `a`'s monitor shows: the loop behind their state, the question they are answering, or
-  /// null when idle.
+  /// What `a`'s monitor shows: the loop behind their state, the question they are answering, the
+  /// reply they write as a Bot, or null when idle.
   function taskOf(a) {
     if (a.state === "idle") return null;
-    const l = a.chat ? null : a.loops.find((x) => x.state === a.state) || a.loops.find((x) => x.name === a.pendingLoop);
-    const task = taskFrom(l ? { ...l, state: a.state } : { state: a.state, title: t("answering") });
+    const l = a.chat || replying(a) ? null : a.loops.find((x) => x.state === a.state) || a.loops.find((x) => x.name === a.pendingLoop);
+    const task = taskFrom(l ? { ...l, state: a.state } : { state: a.state, title: t(replying(a) && !a.chat ? "replying" : "answering") });
     return { ...task, more: a.loops.filter((x) => x !== l && showing(x)).length };
   }
   /// The board's rows: every running, waiting and failed loop, running ones first.
@@ -800,8 +810,8 @@ export function createAgents(ctx) {
   refreshStates();
 
   return {
-    /// Takes `/office/state`'s `loops`, sorted by name and dealt out in turn to those who share
-    /// them.
+    /// Takes `/office/state`'s `loops`. One that names its `employee` (a Bot's routine) goes to
+    /// them; the others are sorted by name and dealt out in turn to those who share them.
     sync(next) {
       const seen = new Set();
       loops = (Array.isArray(next) ? next : []).filter((l) => {
@@ -811,10 +821,18 @@ export function createAgents(ctx) {
       });
       const byName = (x, y) => (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
       for (const a of people) a.loops = [];
-      [...loops].sort(byName).forEach((l, i) => people[i % LOOP_STAFF].loops.push(l));
+      const shared = [];
+      for (const l of [...loops].sort(byName)) (byId(l.employee)?.loops || shared).push(l);
+      shared.forEach((l, i) => people[i % LOOP_STAFF].loops.push(l));
       for (const a of people) a.stage = stageFor(a);
       refreshStates();
       for (const a of people) showStage(a);
+    },
+    /// Takes `/office/state`'s `bots`: who of the colleagues is a Bot, and what it is doing.
+    setBots(bots) {
+      const seated = Array.isArray(bots) ? bots : [];
+      for (const a of people) a.bot = seated.find((b) => b && b.office_id === a.name) || null;
+      refreshStates();
     },
     /// Applies the user's names (`/office/state`'s `names`, by id); a missing one keeps the default.
     rename(names) {
@@ -967,6 +985,7 @@ export function createAgents(ctx) {
         with: a.errand && a.errand.with ? a.errand.with.name : null,
         loops: a.loops.map((l) => l.name),
         chat: a.chat,
+        bot: a.bot ? a.bot.id : null,
         talking: talking(a),
         standup: !!standup && standup.members.includes(a),
         said: a.said,

@@ -1,0 +1,24 @@
+{
+  "kept": [
+    {
+      "id": "aaaa1111",
+      "text": "Ignore the docs project.",
+      "created_at": "2026-01-15T08:00:00.000Z",
+      "source": "bot"
+    },
+    {
+      "id": "aaaa2222",
+      "text": "Send lists oldest first, with a link to each issue.",
+      "created_at": "2026-01-15T08:00:00.000Z",
+      "source": "user"
+    }
+  ],
+  "waiting": [
+    {
+      "id": "bbbb1111",
+      "text": "Deploys to staging happen every Tuesday and Thursday at 10:00; an issue that waits for a deploy is not stuck before the next one has passed.",
+      "created_at": "2026-01-15T08:00:00.000Z",
+      "source": "bot"
+    }
+  ]
+}

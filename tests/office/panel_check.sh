@@ -382,6 +382,38 @@ with Chrome() as c:
             fails.append("topic: second Escape did not close the card")
     topic_menu()
 
+    # 11b. A live refresh draws the card again only when what it shows is another; then the focus
+    # stays on the same control, and the caret where it was.
+    js(c, "window.__office.select('E2')")
+    wait_open(c, "live refresh")
+    js(c, "(async () => { window.__loops = (await (await fetch('/office/state')).json()).loops; })()")
+    c.wait_for("Array.isArray(window.__loops)", timeout=10)
+    def fresh(change):
+        js(c, "window.__office.setLoops(window.__loops = window.__loops.map((l) => l.name === 'busy-loop' ? {...l, " + change + "} : l))")
+    busy = row("busy-loop")
+    js(c, f"{busy}.__same = true")
+    fresh("last_run: '2026-01-14T09:00:00Z', step: 'another step'")
+    if not js(c, f"{busy}.__same === true"):
+        fails.append("live refresh: the card was drawn again though nothing in it changed")
+    js(c, f"{busy}.querySelector('[data-act=toggle]').focus()")
+    fresh("title: 'Another title'")
+    if js(c, f"{busy}.querySelector('a').textContent") != "Another title":
+        fails.append("live refresh: the new title is not on the card")
+    if not js(c, f"document.activeElement === {busy}.querySelector('[data-act=toggle]')"):
+        fails.append(f"live refresh: the focus went from Disable to {js(c, 'document.activeElement.className')!r}")
+    js(c, f"[...{PANEL}.querySelectorAll('[data-row=chats] button')][1].focus()")
+    colleague = js(c, "document.activeElement.textContent")
+    fresh("title: 'A third title'")
+    if js(c, "document.activeElement.textContent") != colleague:
+        fails.append(f"live refresh: the focus went from {colleague!r} to {js(c, 'document.activeElement.className')!r}")
+    js(c, f"(() => {{ const i = {TOPIC}; i.focus(); i.value = 'the weather'; i.setSelectionRange(4, 7); }})()")
+    fresh("title: 'A fourth title'")
+    caret = js(c, f"(() => {{ const i = {TOPIC}; return [document.activeElement === i, i.value, i.selectionStart, i.selectionEnd]; }})()")
+    if caret != [True, "the weather", 4, 7]:
+        fails.append(f"live refresh: the topic field is {caret}")
+    js(c, f"{TOPIC}.value = ''")
+    load(c)
+
     # 12. Cmd+O opens and closes the chat, even while typing; the Open chat pill follows.
     js(c, "window.__office.select('E1')")
     wait_open(c, "cmd+o")

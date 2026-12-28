@@ -17,9 +17,10 @@ use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const CHAT_MESSAGE_HISTORY_LIMIT: usize = 10;
 pub const CHAT_SUBPROCESS_TIMEOUT_SECONDS: u32 = 90;
@@ -31,6 +32,8 @@ const TOOLS_PROMPT: &str = include_str!("chat_prompts/tools.txt");
 
 /// The error a reply finishes with when the user stops it.
 pub const STOPPED_MESSAGE: &str = "Stopped";
+/// The error of a Bot's reply that Claude ended at its `--max-budget-usd`.
+const COST_LIMIT_MESSAGE: &str = "This reply reached its cost limit before it finished. Raise the limit in the Bot's settings, or ask for less.";
 /// How long a stopped CLI gets to exit on SIGTERM before it is SIGKILLed.
 const STOP_GRACE: Duration = Duration::from_secs(2);
 
@@ -686,6 +689,12 @@ pub fn parse_chat_stream_line(line: &str) -> Option<StreamLine> {
     }
 }
 
+/// Whether `line` is Claude's result for a session that reached its cost limit.
+fn is_cost_limit_line(line: &str) -> bool {
+    serde_json::from_str::<Value>(line)
+        .is_ok_and(|e| e["type"] == "result" && e["subtype"] == "error_max_budget_usd")
+}
+
 fn truthy(v: Option<&Value>) -> bool {
     match v {
         None | Some(Value::Null) => false,
@@ -697,21 +706,27 @@ fn truthy(v: Option<&Value>) -> bool {
     }
 }
 
-fn command_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(r"\b(?:dashboard_server\.py|loopx)\s+chat-tool\s+([a-z-]+)").expect("regex")
-    })
+/// Finds the calls of a LoopX tool command in a shell line.
+struct ToolCommand {
+    action: Regex,
+    call: Regex,
 }
 
-fn call_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        Regex::new(
-            r"(?s)\b(?:dashboard_server\.py|loopx)\s+chat-tool\s+call\s+([a-z0-9_.-]+)\s*(.*)$",
-        )
-        .expect("regex")
-    })
+impl ToolCommand {
+    /// `command` is a regex for everything up to the action.
+    fn new(command: &str) -> Self {
+        let regex = |rest: &str| Regex::new(&format!("(?s){command}{rest}")).expect("regex");
+        Self {
+            action: regex(r"\s+([a-z-]+)"),
+            call: regex(r"\s+call\s+([a-z0-9_.-]+)\s*(.*)$"),
+        }
+    }
+
+    /// The main chat's.
+    fn chat() -> &'static Self {
+        static RE: OnceLock<ToolCommand> = OnceLock::new();
+        RE.get_or_init(|| Self::new(r"\b(?:dashboard_server\.py|loopx)\s+chat-tool"))
+    }
 }
 
 fn assistant_blocks<'a>(event: &'a Value, kinds: &[&str]) -> Option<(&'a str, &'a Vec<Value>)> {
@@ -740,7 +755,7 @@ pub fn chat_tool_actions_in_stream_line(line: &str) -> Vec<String> {
             .pointer("/input/command")
             .and_then(Value::as_str)
             .unwrap_or("");
-        for c in command_re().captures_iter(command) {
+        for c in ToolCommand::chat().action.captures_iter(command) {
             out.push(c[1].to_string());
         }
     }
@@ -810,6 +825,10 @@ fn tool_result_text(block: &Value) -> String {
 
 /// `chat_tool_events_in_stream_line`: start/result/pending events.
 pub fn chat_tool_events_in_stream_line(line: &str) -> Vec<Value> {
+    tool_events_in_stream_line(line, ToolCommand::chat())
+}
+
+fn tool_events_in_stream_line(line: &str, tool: &ToolCommand) -> Vec<Value> {
     let Ok(event) = serde_json::from_str::<Value>(line) else {
         return Vec::new();
     };
@@ -828,7 +847,7 @@ pub fn chat_tool_events_in_stream_line(line: &str) -> Vec<Value> {
                 .and_then(Value::as_str)
                 .unwrap_or("");
             let id = block.get("id").and_then(Value::as_str).unwrap_or("");
-            out.extend(tool_start_events(id, command));
+            out.extend(tool_start_events(id, command, tool));
         } else if ty == "user" && kind == Some("tool_result") {
             let text = tool_result_text(block);
             let tid = block
@@ -846,12 +865,12 @@ pub fn chat_tool_events_in_stream_line(line: &str) -> Vec<Value> {
 }
 
 /// The `start` events for one shell command the assistant ran.
-fn tool_start_events(id: &str, command: &str) -> Vec<Value> {
-    if let Some(call) = call_re().captures(command) {
+fn tool_start_events(id: &str, command: &str, tool: &ToolCommand) -> Vec<Value> {
+    if let Some(call) = tool.call.captures(command) {
         return vec![json!({"kind": "start", "id": id, "name": &call[1],
                            "summary": tool_args_summary(&call[2])})];
     }
-    command_re()
+    tool.action
         .captures_iter(command)
         .map(|c| json!({"kind": "start", "id": id, "name": &c[1], "summary": ""}))
         .collect()
@@ -939,7 +958,7 @@ pub fn chat_tool_events_for(cli: &str, line: &str) -> Vec<Value> {
     };
     let mut out: Vec<Value> = started_commands(cli, &event)
         .iter()
-        .flat_map(|(id, command)| tool_start_events(id, command))
+        .flat_map(|(id, command)| tool_start_events(id, command, ToolCommand::chat()))
         .collect();
     if cli == "cursor"
         && event.get("type").and_then(Value::as_str) == Some("tool_call")
@@ -978,7 +997,8 @@ pub fn chat_tool_actions_for(cli: &str, line: &str) -> Vec<String> {
     started_commands(cli, &event)
         .iter()
         .flat_map(|(_, command)| {
-            command_re()
+            ToolCommand::chat()
+                .action
                 .captures_iter(command)
                 .map(|c| c[1].to_string())
                 .collect::<Vec<_>>()
@@ -1381,6 +1401,27 @@ pub fn stream_item_frame(item: &StreamItem) -> Vec<u8> {
 
 // ----- the background runner -----
 
+/// One turn of a Bot ([`crate::bots::turn`]): a command of its own in place of
+/// [`ChatCommand::build_command`]'s.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Turn {
+    /// The CLI that `argv` runs: `claude` or `codex`.
+    pub cli: String,
+    /// The program and its arguments, the prompt among them.
+    pub argv: Vec<String>,
+    /// What it gets on its stdin; nothing when `None`.
+    pub stdin: Option<Vec<u8>>,
+    /// The prompt has text or images from files of the user ([`crate::bots::gate::start_turn`]).
+    pub has_files: bool,
+    /// The folder it runs in: made for the turn, so it must not exist yet, and
+    /// removed when the turn ends.
+    pub cwd: PathBuf,
+    /// The one command its agent may run, as the prompt writes it, up to `call`.
+    pub tool_command: String,
+    /// How long it may take.
+    pub timeout: Duration,
+}
+
 /// Everything a reply thread needs; paths are injected so tests use tempdirs.
 #[derive(Clone)]
 pub struct ChatRuntime {
@@ -1395,6 +1436,8 @@ pub struct ChatRuntime {
     pub pending_lookup: Arc<dyn Fn(&str, &str) -> Option<Value> + Send + Sync>,
     /// Extra environment for the assistant process (tests put a fake `claude` on PATH).
     pub env: Vec<(String, String)>,
+    /// What to run for a Bot; `None` in the main chat and Slack.
+    pub turn: Option<Turn>,
 }
 
 /// `append_unified_log` for `logs/loop-engineering.log` (local time).
@@ -1437,15 +1480,93 @@ fn verified_pending_event(rt: &ChatRuntime, event: &Value, session_id: &str) -> 
     }))
 }
 
+/// A Bot turn's working folder ([`Turn::cwd`]), removed when the turn is over.
+struct WorkFolder(PathBuf);
+
+impl WorkFolder {
+    /// Fails when there is something at `path`: then it is not ours to remove.
+    fn create(path: &Path) -> std::io::Result<Self> {
+        std::fs::create_dir(path).map(|()| Self(path.into()))
+    }
+}
+
+impl Drop for WorkFolder {
+    fn drop(&mut self) {
+        // Best effort: what is left is an empty folder among the temporary files.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The lines of `out` as they come. Read on the side, so that waiting for the
+/// next one can end at a time limit whoever still holds the pipe open.
+fn read_lines(out: impl std::io::Read + Send + 'static) -> Receiver<std::io::Result<Vec<u8>>> {
+    // Bounded, so that a CLI writing faster than it is read has to wait.
+    let (tx, rx) = sync_channel(64);
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(out);
+        loop {
+            let mut raw = Vec::new();
+            let line = match reader.read_until(b'\n', &mut raw) {
+                Ok(0) => return,
+                Ok(_) => Ok(raw),
+                Err(e) => Err(e),
+            };
+            let failed = line.is_err();
+            if tx.send(line).is_err() || failed {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+/// The next of [`read_lines`]; `Disconnected` at their end, `Timeout` at `deadline`.
+fn next_line(
+    lines: &Receiver<std::io::Result<Vec<u8>>>,
+    deadline: Option<Instant>,
+) -> Result<std::io::Result<Vec<u8>>, RecvTimeoutError> {
+    let Some(deadline) = deadline else {
+        return lines.recv().map_err(|_| RecvTimeoutError::Disconnected);
+    };
+    match deadline.saturating_duration_since(Instant::now()) {
+        // Also when a line is there: a CLI that never stops talking must end too.
+        Duration::ZERO => Err(RecvTimeoutError::Timeout),
+        left => lines.recv_timeout(left),
+    }
+}
+
+/// `child`'s exit code (`None` for a signal), or `Err` when it still runs at
+/// `deadline`.
+fn wait_until(child: &mut Child, deadline: Option<Instant>) -> Result<Option<i32>, ()> {
+    let Some(deadline) = deadline else {
+        return Ok(child.wait().ok().and_then(|s| s.code()));
+    };
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status.code()),
+            Ok(None) if Instant::now() >= deadline => return Err(()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(5)),
+            Err(_) => return Ok(None),
+        }
+    }
+}
+
 /// `_run_chat_job`: runs the selected CLI, streams its deltas into the job (or,
 /// for a [`ChatMode::SingleReply`] CLI, takes its one reply), persists a
 /// successful reply, and always finishes the job exactly once. Every failure
 /// becomes an error naming the CLI; nothing falls back to another CLI.
+///
+/// With [`ChatRuntime::turn`] it runs that command instead, and `prompt` is not
+/// used: the command holds it.
 pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id: &str) {
     let root = &rt.repo_root;
     let turn_start = unix_now();
     let command = turn_command(rt);
-    let cli = chat_cli(&command.cli);
+    let turn = rt.turn.as_ref();
+    let cli = match turn {
+        Some(t) => crate::loop_plugins::custom::custom_cli(&t.cli),
+        None => chat_cli(&command.cli),
+    };
     let name = chat_cli_name(cli);
     let record = ChatJobRecord::for_cli(cli);
     let mode = record.chat_mode;
@@ -1473,9 +1594,11 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
         );
         rt.jobs.finish(reply_key, Some(msg), None);
     };
-    let workspace = match cli {
-        "cursor" => prepare_cursor_workspace(root, &command.chat_tool),
-        "codex" => real_workspace_dir(root, CODEX_CHAT_WORKSPACE).map(|_| ()),
+    let mut work_folder = None;
+    let workspace = match (turn, cli) {
+        (Some(t), _) => WorkFolder::create(&t.cwd).map(|made| work_folder = Some(made)),
+        (None, "cursor") => prepare_cursor_workspace(root, &command.chat_tool),
+        (None, "codex") => real_workspace_dir(root, CODEX_CHAT_WORKSPACE).map(|_| ()),
         _ => Ok(()),
     };
     if let Err(e) = workspace {
@@ -1483,14 +1606,22 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
             "Could not prepare the {name} workspace: {e}. {SWITCH_HINT}"
         ));
     }
-    let argv = command.build_command(prompt, &(rt.tools_description)());
+    let argv = match turn {
+        Some(t) => t.argv.clone(),
+        None => command.build_command(prompt, &(rt.tools_description)()),
+    };
+    let bot_tool = turn.map(|t| ToolCommand::new(&regex::escape(&t.tool_command)));
     let (program, rest) = argv.split_first().expect("non-empty argv");
     use std::os::unix::process::CommandExt;
     let mut chat = Command::new(program);
+    let stdin = turn.and_then(|t| t.stdin.clone());
     chat.args(rest)
         .process_group(0)
-        .current_dir(root)
-        .stdin(Stdio::null())
+        .current_dir(turn.map_or(root, |t| &t.cwd))
+        .stdin(match stdin {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .envs(rt.env.iter().map(|(k, v)| (k, v)))
@@ -1501,13 +1632,18 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
         Ok(c) => c,
         Err(e) => return fail(crate::runner_util::could_not_start(cli, program, &e)),
     };
+    let deadline = turn.map(|t| Instant::now() + t.timeout);
     if !rt.jobs.set_pid(reply_key, child.id()) {
         kill_process_tree(child.id());
+    }
+    // On the side: a CLI that does not read it must not hold up the turn.
+    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        std::thread::spawn(move || std::io::Write::write_all(&mut pipe, &bytes));
     }
     // Read stderr on the side (only failures show it); a process the CLI left
     // running may hold the pipe open, so the turn never waits long for it.
     let stderr = child.stderr.take();
-    let (stderr_tx, stderr_rx) = std::sync::mpsc::channel();
+    let (stderr_tx, stderr_rx) = channel();
     std::thread::spawn(move || {
         let mut text = String::new();
         if let Some(mut e) = stderr {
@@ -1517,6 +1653,8 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
     });
     let mut finish_error: Option<String> = None;
     let mut finish_text: Option<String> = None;
+    // For a Bot's log, when the error holds what the CLI said.
+    let mut failure: Option<String> = None;
     let outcome: Result<(), String> = (|| {
         let stdout = child.stdout.take().ok_or("no stdout")?;
         let mut final_text: Option<String> = None;
@@ -1524,22 +1662,23 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
         let mut last_message: Option<String> = None;
         let mut unparsed = String::new();
         let mut tool_events: Vec<Value> = Vec::new();
-        let mut reader = BufReader::new(stdout);
-        let mut raw = Vec::new();
-        loop {
-            raw.clear();
-            let n = reader
-                .read_until(b'\n', &mut raw)
-                .map_err(|e| e.to_string())?;
-            if n == 0 {
-                break;
-            }
+        let mut over_budget = false;
+        let lines = read_lines(stdout);
+        let late = loop {
+            let raw = match next_line(&lines, deadline) {
+                Ok(line) => line.map_err(|e| e.to_string())?,
+                Err(end) => break end == RecvTimeoutError::Timeout,
+            };
             let line = String::from_utf8_lossy(&raw).into_owned();
             if mode == ChatMode::SingleReply {
                 unparsed.push_str(&line);
                 continue;
             }
-            for ev in chat_tool_events_for(cli, &line) {
+            let events = match &bot_tool {
+                Some(tool) => tool_events_in_stream_line(&line, tool),
+                None => chat_tool_events_for(cli, &line),
+            };
+            for ev in events {
                 let ev = if ev.get("kind").and_then(Value::as_str) == Some("pending") {
                     match verified_pending_event(rt, &ev, session_id) {
                         Some(v) => v,
@@ -1551,12 +1690,14 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
                 rt.jobs.event(reply_key, ev.clone());
                 tool_events.push(ev);
             }
-            if chat_tool_actions_for(cli, &line)
-                .iter()
-                .any(|a| MUTATING_ACTIONS.contains(&a.as_str()))
+            if turn.is_none()
+                && chat_tool_actions_for(cli, &line)
+                    .iter()
+                    .any(|a| MUTATING_ACTIONS.contains(&a.as_str()))
             {
                 rt.jobs.mark_changed(reply_key);
             }
+            over_budget |= turn.is_some() && is_cost_limit_line(&line);
             match parse_stream_line_for(cli, &line) {
                 Some(StreamLine::Delta(t)) => rt.jobs.append(reply_key, &t),
                 Some(StreamLine::Message(t)) => {
@@ -1572,9 +1713,28 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
                 }
                 None => {}
             }
+        };
+        let exit = match late {
+            true => Err(()),
+            false => wait_until(&mut child, deadline),
+        };
+        if exit.is_err() {
+            kill_process_tree(child.id());
+            let _ = child.wait();
         }
-        let code = child.wait().ok().and_then(|s| s.code());
         if rt.jobs.is_cancelled(reply_key) {
+            return Ok(());
+        }
+        let Ok(code) = exit else {
+            let limit = limit_text(turn.map_or(Duration::ZERO, |t| t.timeout));
+            finish_error = Some(format!(
+                "{name} did not finish within {limit}, so the reply was stopped. Ask for less at \
+                 a time, or try again."
+            ));
+            return Ok(());
+        };
+        if over_budget {
+            finish_error = Some(COST_LIMIT_MESSAGE.to_string());
             return Ok(());
         }
         // Only a failure shows stderr, so only a failure waits for it.
@@ -1607,10 +1767,16 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
         };
         match reply {
             Ok(text) => {
+                let text = match turn {
+                    Some(_) => crate::loop_plugins::custom::without_images(&text),
+                    None => text,
+                };
                 if mode == ChatMode::SingleReply {
                     rt.jobs.append(reply_key, &text);
                 }
-                if cli != "claude" {
+                // The main chat's Claude shows its cards in the stream; a Bot's can make
+                // two in one command, and the stream has at most one of them.
+                if cli != "claude" || turn.is_some() {
                     for ev in turn_pending_events(rt, session_id, turn_start, &tool_events) {
                         rt.jobs.event(reply_key, ev.clone());
                         tool_events.push(ev);
@@ -1624,9 +1790,14 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
                     Some(&Value::Array(tools)),
                 );
                 finish_text = Some(text.clone());
-                maybe_title_chat_session(rt, session_id, &text);
+                if turn.is_none() {
+                    maybe_title_chat_session(rt, session_id, &text);
+                }
             }
-            Err(e) => finish_error = Some(e),
+            Err(e) => {
+                failure = turn.map(|_| failure_kind(code, final_is_error));
+                finish_error = Some(e);
+            }
         }
         Ok(())
     })();
@@ -1643,18 +1814,46 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
         append_unified_log(root, "chat-assistant", &format!("stopped ({name})"), None);
     } else {
         match &finish_error {
-            Some(e) => {
-                append_unified_log(root, "chat-assistant", &format!("error ({name})"), Some(e))
-            }
+            Some(e) => append_unified_log(
+                root,
+                "chat-assistant",
+                &format!("error ({name})"),
+                Some(failure.as_deref().unwrap_or(e)),
+            ),
             None => append_unified_log(
                 root,
                 "chat-assistant",
                 &format!("reply ({name})"),
-                finish_text.as_deref(),
+                // A Bot's reply is only in its conversation, which the user can delete.
+                finish_text.as_deref().filter(|_| turn.is_none()),
             ),
         }
     }
     rt.jobs.finish(reply_key, finish_error, finish_text);
+}
+
+/// What the log says of a Bot's failed reply. Never the CLI's own words: they can
+/// hold text of the conversation, which must go when the user deletes that.
+fn failure_kind(code: Option<i32>, reported: bool) -> String {
+    let kind = match code {
+        _ if reported => "it reported an error",
+        Some(0) => "it gave no readable reply",
+        _ => "it failed",
+    };
+    match code {
+        Some(code) => format!("{kind} (exit code {code})"),
+        None => format!("{kind} (stopped by a signal)"),
+    }
+}
+
+/// A time limit in words.
+fn limit_text(limit: Duration) -> String {
+    let secs = limit.as_secs();
+    if secs >= 60 && secs % 60 == 0 {
+        format!("{} minutes", secs / 60)
+    } else {
+        format!("{secs} seconds")
+    }
 }
 
 fn unix_now() -> f64 {
@@ -2095,6 +2294,7 @@ mod tests {
             tools_description: Arc::new(|| "tools".to_string()),
             pending_lookup: Arc::new(|_, _| None),
             env: vec![("PATH".into(), format!("{}:{old}", bin.display()))],
+            turn: None,
         }
     }
 
@@ -2835,6 +3035,51 @@ printf '{{"tool": "gitlab.comment", "args": {{"body": "hi"}}, "session": "%s", "
         );
     }
 
+    /// Two cards made in one shell command: Claude's stream shows at most one.
+    #[test]
+    fn a_bots_second_card_from_one_command_is_shown_too() {
+        let line = json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+            "id": "t1", "name": "Bash", "input": {"command": format!(
+                "{BOT_TOOL} call routine.propose '{{}}' && {BOT_TOOL} call routine.propose '{{}}'")}}]}});
+        let answers = [NEW_ID, OLD_ID]
+            .map(|id| json!({"status": "pending_approval", "id": id, "tool": "gitlab.comment"}));
+        let answers = format!("{}\n{}", answers[0], answers[1]);
+        let answer = json!({"type": "user", "message": {"content": [{"type": "tool_result",
+            "tool_use_id": "t1", "content": answers}]}});
+        let stored = |root: &Path, session: &str| {
+            let now = unix_now();
+            seed_pending(root, NEW_ID, session, now);
+            seed_pending(root, OLD_ID, session, now + 0.01);
+        };
+        let ids = |rt: &ChatRuntime| {
+            let last = rt.store.read_messages().pop().unwrap();
+            let tools = last["tools"].as_array().cloned();
+            let mut ids: Vec<String> = tools
+                .iter()
+                .flatten()
+                .filter_map(|t| t["pending"]["pending_id"].as_str())
+                .map(String::from)
+                .collect();
+            ids.sort();
+            ids
+        };
+        let d = tempfile::tempdir().unwrap();
+        let script = format!("cat <<'END'\n{line}\n{answer}\nEND\n{HELLO}");
+        stored(d.path(), BOT);
+        let rt = with_real_pending_lookup(bot_runtime(d.path(), &script));
+        run_bot_turn(&rt);
+        assert_eq!(ids(&rt), [NEW_ID, OLD_ID]);
+
+        // The main chat keeps showing only what Claude's stream had.
+        let d = tempfile::tempdir().unwrap();
+        let rt = runtime_for(d.path(), &fake_claude(d.path(), HELLO), "claude");
+        let rt = with_real_pending_lookup(rt);
+        let sid = rt.store.send_chat_message("hi", None).unwrap();
+        stored(d.path(), &sid);
+        run_chat_job(&rt, &rt.jobs.create(), "hi", &sid);
+        assert!(ids(&rt).is_empty());
+    }
+
     #[test]
     fn a_streamed_pending_action_is_not_attached_twice() {
         let d = tempfile::tempdir().unwrap();
@@ -3113,4 +3358,397 @@ echo '{"type":"result","result":"Hello there","is_error":false}'"#,
         );
         assert!(!rt.jobs.cancel("no-such-key"));
     }
+
+    const BOT: &str = "bot-mia";
+    const BOT_TOOL: &str = "/bin/loopx bot-tool bot-mia";
+    const HELLO: &str = r#"echo '{"type":"result","result":"Hello","is_error":false}'"#;
+
+    /// A runtime for one turn of a Bot whose CLI is `script`.
+    fn bot_runtime(dir: &Path, script: &str) -> ChatRuntime {
+        let bin = fake_claude(dir, script);
+        let mut rt = runtime_for(dir, &bin, "claude");
+        rt.store = MessageStore::new(dir.join("outputs/bots/bot-mia/messages.json"));
+        rt.turn = Some(Turn {
+            cli: "claude".into(),
+            argv: vec!["claude".into(), "the prompt".into()],
+            cwd: dir.join("work"),
+            stdin: None,
+            has_files: false,
+            tool_command: BOT_TOOL.into(),
+            timeout: Duration::from_secs(30),
+        });
+        rt
+    }
+
+    fn run_bot_turn(rt: &ChatRuntime) -> Vec<StreamItem> {
+        rt.store.append_message_seen("user", "hi", Some(BOT));
+        let key = rt.jobs.create();
+        run_chat_job(rt, &key, "", BOT);
+        let mut s = rt.jobs.stream(&key).unwrap();
+        s.next_batch(Duration::from_millis(10)).unwrap()
+    }
+
+    #[test]
+    fn a_large_stdin_and_a_cli_that_does_not_read_it_do_not_hang() {
+        let large = vec![b'x'; 5_000_000];
+        for (script, said) in [
+            (HELLO.to_string(), "Hello"),
+            (
+                r#"n=$(wc -c | tr -d ' '); echo "{\"type\":\"result\",\"result\":\"$n\",\"is_error\":false}""#
+                    .to_string(),
+                "5000000",
+            ),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let mut rt = bot_runtime(d.path(), &script);
+            rt.turn.as_mut().unwrap().stdin = Some(large.clone());
+            let start = Instant::now();
+            let items = run_bot_turn(&rt);
+            let done = StreamItem::Done {
+                error: None,
+                final_text: Some(said.into()),
+            };
+            assert_eq!(items.last().unwrap(), &done);
+            assert!(start.elapsed() < Duration::from_secs(20));
+        }
+    }
+
+    #[test]
+    fn a_bot_turn_is_stored_in_its_own_store_and_never_titled() {
+        let d = tempfile::tempdir().unwrap();
+        let calls = d.path().join("calls");
+        let script = format!(
+            "echo \"$(pwd -P)|$*\" >> '{}'\nls -A >> '{}.ls'\n{HELLO}",
+            calls.display(),
+            calls.display()
+        );
+        let rt = bot_runtime(d.path(), &script);
+        // A session that the main chat would now ask a title for.
+        let sessions = d.path().join("outputs/bots/bot-mia/chat-sessions.json");
+        std::fs::create_dir_all(sessions.parent().unwrap()).unwrap();
+        let record = json!({"current": BOT, "sessions": [
+            {"id": BOT, "title": "hi", "title_source": "auto"}]});
+        std::fs::write(&sessions, record.to_string()).unwrap();
+
+        let items = run_bot_turn(&rt);
+        assert_eq!(
+            items.last().unwrap(),
+            &StreamItem::Done {
+                error: None,
+                final_text: Some("Hello".into())
+            }
+        );
+        let stored = rt.store.read_messages();
+        assert_eq!(stored.len(), 2);
+        assert_eq!(stored[1]["text"], "Hello");
+        assert_eq!(stored[1]["session"], BOT);
+        assert!(!d.path().join("outputs/messages.json").exists());
+
+        std::thread::sleep(Duration::from_millis(300));
+        let cwd = d.path().canonicalize().unwrap().join("work");
+        assert_eq!(
+            std::fs::read_to_string(&calls).unwrap(),
+            format!("{}|the prompt\n", cwd.display()),
+            "one call, in its own folder"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.path().join("calls.ls")).unwrap(),
+            "",
+            "the folder is empty"
+        );
+        assert!(
+            !unified_log(d.path()).contains("Hello"),
+            "a new conversation could not delete it from the log"
+        );
+    }
+
+    #[test]
+    fn a_bot_turn_past_its_time_limit_is_stopped_with_a_message() {
+        let hangs = [
+            "sleep 60 &\necho $! > \"$PIDFILE\"\nwait",
+            // Silent, and done as far as its output tells.
+            "sleep 60 >/dev/null 2>&1 &\necho $! > \"$PIDFILE\"\nexec >&- 2>&-\nwait",
+            // Never silent.
+            "echo $$ > \"$PIDFILE\"\nwhile :; do echo '{}'; done",
+            // Something out of reach keeps the output open.
+            "echo $$ > \"$PIDFILE\"\n(perl -MPOSIX -e 'setsid; sleep 20' &)\nsleep 0.3\nexec sleep 60",
+        ];
+        for hang in hangs {
+            let d = tempfile::tempdir().unwrap();
+            let pidfile = d.path().join("pid");
+            let script = format!("PIDFILE='{}'\n{HELLO}\n{hang}", pidfile.display());
+            let mut rt = bot_runtime(d.path(), &script);
+            rt.turn.as_mut().unwrap().timeout = Duration::from_secs(2);
+            let started = std::time::Instant::now();
+            let items = run_bot_turn(&rt);
+            assert!(started.elapsed() < Duration::from_secs(12), "{hang}");
+            let e = done_error(&items);
+            assert!(e.contains("did not finish within 2 seconds"), "{e}");
+            assert_eq!(rt.store.read_messages().len(), 1, "{hang}");
+            assert!(!d.path().join("work").exists(), "{hang}");
+            let pid: i32 = std::fs::read_to_string(&pidfile)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            let gone = std::time::Instant::now();
+            while pid_is_alive(pid) && gone.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!pid_is_alive(pid), "{hang}");
+        }
+        assert_eq!(limit_text(Duration::from_secs(300)), "5 minutes");
+    }
+
+    #[test]
+    fn a_bot_turns_folder_is_gone_however_it_ends_and_never_one_that_was_there() {
+        let d = tempfile::tempdir().unwrap();
+        let work = d.path().join("work");
+        for script in [HELLO, "touch left-behind\nexit 3"] {
+            run_bot_turn(&bot_runtime(d.path(), script));
+            assert!(!work.exists(), "{script}");
+        }
+        let mut rt = bot_runtime(d.path(), HELLO);
+        rt.turn.as_mut().unwrap().argv = vec!["/nope/claude".into()];
+        assert!(done_error(&run_bot_turn(&rt)).contains("could not start"));
+        assert!(!work.exists());
+
+        std::fs::create_dir(&work).unwrap();
+        std::fs::write(work.join("CLAUDE.md"), "mine").unwrap();
+        done_error(&run_bot_turn(&bot_runtime(d.path(), HELLO)));
+        assert!(work.join("CLAUDE.md").exists());
+    }
+
+    #[test]
+    fn stopping_a_bot_turn_removes_its_folder_and_stores_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let rt = bot_runtime(d.path(), "touch started\nexec sleep 60");
+        let work = d.path().join("work");
+        let key = rt.jobs.create();
+        let worker = {
+            let (rt, key) = (rt.clone(), key.clone());
+            std::thread::spawn(move || run_chat_job(&rt, &key, "", BOT))
+        };
+        let began = std::time::Instant::now();
+        while !work.join("started").exists() {
+            assert!(began.elapsed() < Duration::from_secs(10), "never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(rt.jobs.cancel(&key));
+        worker.join().unwrap();
+        let mut s = rt.jobs.stream(&key).unwrap();
+        let items = s.next_batch(Duration::from_millis(10)).unwrap();
+        assert_eq!(done_error(&items), STOPPED_MESSAGE);
+        assert!(!work.exists());
+        assert!(rt.store.read_messages().is_empty());
+    }
+
+    #[test]
+    fn a_bot_turn_at_its_cost_limit_says_so_and_stores_nothing() {
+        for rest in [
+            r#""is_error":true"#,
+            // Whatever else it says, the reply is not finished.
+            r#""is_error":false,"result":"Half a rep""#,
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let line = format!(r#"{{"type":"result","subtype":"error_max_budget_usd",{rest}}}"#);
+            let script = format!("echo '{line}'\nexit 1");
+            let rt = bot_runtime(d.path(), &script);
+            assert_eq!(
+                done_error(&run_bot_turn(&rt)),
+                "This reply reached its cost limit before it finished. Raise the limit in the \
+                 Bot's settings, or ask for less."
+            );
+            assert_eq!(rt.store.read_messages().len(), 1, "{rest}");
+        }
+        // The main chat has no cost limit and reads the line as before.
+        let d = tempfile::tempdir().unwrap();
+        let line = r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true}"#;
+        let bin = fake_claude(d.path(), &format!("echo '{line}'\nexit 1"));
+        let e = done_error(&run_turn(&runtime_for(d.path(), &bin, "claude")).1);
+        assert_eq!(
+            e,
+            "Claude Code exited with code 1. Switch CLI in Settings -> AI CLI."
+        );
+    }
+
+    #[test]
+    fn a_failed_bot_turn_shows_the_whole_error_and_logs_only_its_kind() {
+        let result = r#"{"type":"result","result":"SECRET","is_error":true}"#;
+        for (script, shown, logged) in [
+            (
+                "echo SECRET >&2\nexit 3".to_string(),
+                "exited with code 3: SECRET",
+                "it failed (exit code 3)",
+            ),
+            (
+                "echo SECRET".to_string(),
+                "SECRET",
+                "it gave no readable reply (exit code 0)",
+            ),
+            (
+                format!("echo '{result}'\nexit 1"),
+                "SECRET",
+                "it reported an error (exit code 1)",
+            ),
+            (
+                "echo SECRET >&2\nkill -9 $$".to_string(),
+                "was stopped by a signal",
+                "it failed (stopped by a signal)",
+            ),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let e = done_error(&run_bot_turn(&bot_runtime(d.path(), &script)));
+            assert!(e.contains(shown), "{e}");
+            let log = unified_log(d.path());
+            assert!(!log.contains("SECRET"), "{log}");
+            assert!(log.contains("error (Claude Code)"), "{log}");
+            assert!(log.contains(logged), "{log}");
+        }
+        // What LoopX says itself is logged as it is.
+        let d = tempfile::tempdir().unwrap();
+        let line = r#"{"type":"result","subtype":"error_max_budget_usd","is_error":true}"#;
+        run_bot_turn(&bot_runtime(d.path(), &format!("echo '{line}'\nexit 1")));
+        assert!(unified_log(d.path()).contains(COST_LIMIT_MESSAGE));
+    }
+
+    #[test]
+    fn bot_tool_calls_show_as_tool_events() {
+        // As the prompt writes it, also when the path needs quotes.
+        for tool in [BOT_TOOL, "'/Apps/Loop X (1)/loopx' bot-tool bot-mia"] {
+            let d = tempfile::tempdir().unwrap();
+            let shell = |id: &str, command: String| {
+                json!({"type": "assistant", "message": {"content": [
+                    {"type": "tool_use", "id": id, "input": {"command": command}}]}})
+            };
+            let lines = [
+                shell(
+                    "t1",
+                    format!(r#"{tool} call gitlab.read_issue '{{"project": "g/p", "iid": 3}}'"#),
+                ),
+                json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": "{\"result\": {}}"}]}}),
+                shell("t2", format!("{tool} call web.search '{{}}'")),
+                json!({"type": "user", "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": "t2", "content": "{\"error\": \"no\"}"}]}}),
+                // Not its command: another Bot's, and one that changes LoopX.
+                shell("t3", format!("{tool}-2 call mail.read '{{}}'")),
+                shell("t4", "loopx chat-tool run-now gitlab".into()),
+                json!({"type": "result", "result": "Hello", "is_error": false}),
+            ];
+            let stream = d.path().join("stream");
+            std::fs::write(&stream, lines.map(|l| format!("{l}\n")).concat()).unwrap();
+            let mut rt = bot_runtime(d.path(), &format!("cat '{}'", stream.display()));
+            rt.turn.as_mut().unwrap().tool_command = tool.into();
+            let items = run_bot_turn(&rt);
+            let tools: Vec<&Value> = items
+                .iter()
+                .filter_map(|i| match i {
+                    StreamItem::Tool(e) => Some(e),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                tools,
+                [
+                    &json!({"kind": "start", "id": "t1", "name": "gitlab.read_issue", "summary": "p#3"}),
+                    &json!({"kind": "result", "id": "t1", "ok": true}),
+                    &json!({"kind": "start", "id": "t2", "name": "web.search", "summary": ""}),
+                    &json!({"kind": "result", "id": "t2", "ok": false}),
+                ]
+            );
+            assert!(!items.contains(&StreamItem::Changed));
+            assert_eq!(
+                rt.store.read_messages()[1]["tools"],
+                json!([{"name": "gitlab.read_issue", "summary": "p#3", "ok": true},
+                       {"name": "web.search", "summary": "", "ok": false}])
+            );
+        }
+    }
+
+    #[test]
+    fn the_main_chats_command_is_the_one_it_was_before_bots() {
+        for (cli, want) in [("claude", CLAUDE_BEFORE_BOTS), ("codex", CODEX_BEFORE_BOTS)] {
+            let mut c = ChatCommand::new("loopx chat-tool");
+            c.cli = cli.into();
+            c.mcp_env = vec!["LOOP_CHAT_SESSION".into()];
+            let words = inner_argv(&c.build_command("- hi 'there' {{x}}", "T"));
+            let system = c.system_prompt("T");
+            let words: Vec<String> = words
+                .iter()
+                .map(|w| w.replace(&system, "<system prompt>"))
+                .collect();
+            assert_eq!(words.join("\n"), want, "{cli}");
+        }
+    }
+
+    /// Captured before Bots were added; the prompt text itself is left out.
+    const CLAUDE_BEFORE_BOTS: &str = r#"claude
+-p
+--output-format
+stream-json
+--include-partial-messages
+--verbose
+--safe-mode
+--allowedTools
+Bash(loopx chat-tool *)
+--disallowedTools
+Read Write Edit Grep Glob Bash(git*) Bash(rm*) Bash(curl*) Bash(sh*) Bash(bash*) Bash(zsh*) Bash(python3 -c*) Bash(nc*) Bash(osascript*) Bash(launchctl*) WebFetch WebSearch
+--model
+sonnet
+--append-system-prompt
+<system prompt>
+--
+- hi 'there' {{x}}"#;
+    const CODEX_BEFORE_BOTS: &str = r#"codex
+exec
+--ephemeral
+--ignore-user-config
+--ignore-rules
+--skip-git-repo-check
+--sandbox
+read-only
+-c
+approval_policy=never
+--web-search
+disabled
+--disable
+shell_tool
+--disable
+unified_exec
+--disable
+apps
+--disable
+plugins
+--disable
+multi_agent
+--disable
+hooks
+--disable
+view_image
+--disable
+image_generation
+--disable
+browser_use
+--disable
+computer_use
+--disable
+goals
+--cd
+outputs/chat-codex
+-c
+mcp_servers.loopx.command="loopx"
+-c
+mcp_servers.loopx.args=["chat-tool","mcp"]
+-c
+mcp_servers.loopx.env_vars=["LOOP_CHAT_SESSION"]
+-c
+mcp_servers.loopx.default_tools_approval_mode="approve"
+-c
+mcp_servers.loopx.tool_timeout_sec=90
+You have no shell. Wherever the instructions below say to run the chat-tool command, call the MCP tool `chat_tool` of the `loopx` server instead: pass the words after `chat-tool` as `args`, one array item per word, without shell quoting.
+
+<system prompt>
+
+- hi 'there' {{x}}"#;
 }

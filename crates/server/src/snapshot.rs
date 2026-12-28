@@ -76,7 +76,30 @@ impl Paths {
 
 /// Everything waiting on a person (see `loopx_core::needs_you`).
 pub fn needs_you(paths: &Paths, loops: &Map<String, Value>, now: DateTime<Utc>) -> Vec<Value> {
-    with_needs_you_sources(paths, loops, |src| loopx_core::needs_you::collect(src, now))
+    let items =
+        with_needs_you_sources(paths, loops, |src| loopx_core::needs_you::collect(src, now));
+    labelled(paths, items)
+}
+
+/// `items` with a failed automation under its label, if it has one.
+fn labelled(paths: &Paths, mut items: Vec<Value>) -> Vec<Value> {
+    let mut failed = items
+        .iter_mut()
+        .filter(|i| i["kind"] == "loop_failed")
+        .peekable();
+    if failed.peek().is_none() {
+        return items;
+    }
+    let loops = loopx_core::loops_config::list_loops(&paths.loops_config, None).unwrap_or_default();
+    for item in failed {
+        let entry = loops.iter().find(|l| l["name"] == item["loop"]);
+        let label = entry.and_then(|l| l["label"].as_str()).map(str::trim);
+        if let Some(label) = label.filter(|l| !l.is_empty()) {
+            item["title"] = json!(format!("{label} failed its last run"));
+            item["label"] = json!(label);
+        }
+    }
+    items
 }
 
 /// The Needs you items snoozed or dismissed right now.
@@ -85,7 +108,8 @@ pub fn needs_you_hidden(
     loops: &Map<String, Value>,
     now: DateTime<Utc>,
 ) -> Vec<Value> {
-    with_needs_you_sources(paths, loops, |src| loopx_core::needs_you::hidden(src, now))
+    let items = with_needs_you_sources(paths, loops, |src| loopx_core::needs_you::hidden(src, now));
+    labelled(paths, items)
 }
 
 fn with_needs_you_sources<R>(

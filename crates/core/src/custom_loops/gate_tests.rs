@@ -19,6 +19,7 @@ fn entry(tools: &[&str]) -> Value {
         tools: vec!["web.search".into()],
         notify: vec![],
         budget_usd: 2.0,
+        bot: None,
     };
     let name = create(&store, &draft, false, chrono::NaiveDateTime::default()).unwrap();
     let mut e = store.get(&name).unwrap();
@@ -66,6 +67,7 @@ impl Fx {
                 self.searches.borrow_mut().push(cap);
                 Ok((json!({"answer": "found"}), Some(0.02)))
             },
+            None,
         )
     }
     fn mail(&self) -> Value {
@@ -160,6 +162,7 @@ fn the_private_mark_is_written_before_the_read_runs() {
         "mail.search",
         r#"{"query":"x"}"#,
         &|_, _| unreachable!(),
+        None,
     );
     assert!(r.get("error").is_none(), "{r}");
     assert_eq!(*seen.lock().unwrap(), Some(true));
@@ -188,6 +191,7 @@ fn an_unknown_or_failed_search_cost_counts_as_the_full_cap() {
         "web.search",
         r#"{"query":"x"}"#,
         &|_, _| Ok((json!({}), None)),
+        None,
     );
     call(
         &f.env,
@@ -196,6 +200,7 @@ fn an_unknown_or_failed_search_cost_counts_as_the_full_cap() {
         "web.search",
         r#"{"query":"x"}"#,
         &|_, _| Err(ToolError::input("no")),
+        None,
     );
     let used = read_usage(&f.env.repo_root, f.entry["name"].as_str().unwrap(), RUN);
     assert!((used.search_cost_usd - 0.4).abs() < 1e-9, "{used:?}");
@@ -212,6 +217,7 @@ fn a_missing_or_strange_run_id_is_refused() {
             "mail.search",
             "{}",
             &|_, _| unreachable!(),
+            None,
         );
         assert!(error(&r).contains("run"), "{r}");
     }
@@ -228,6 +234,7 @@ fn usage_is_per_run() {
         "web.search",
         r#"{"query":"x"}"#,
         &|_, _| Ok((json!({}), None)),
+        None,
     );
     assert!(r.get("error").is_none());
 }

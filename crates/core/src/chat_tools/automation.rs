@@ -20,7 +20,7 @@ pub fn store(env: &Env) -> Store {
     Store::at(env.home_dir.join("loops.json"), None)
 }
 
-fn accounts(env: &Env) -> Vec<Account> {
+pub(crate) fn accounts(env: &Env) -> Vec<Account> {
     // An unreadable connectors.json counts as "no accounts".
     env.provider.list_accounts().unwrap_or_default()
 }
@@ -63,7 +63,7 @@ pub fn check_setup(draft: &Draft, accounts: &[Account]) -> Result<(), String> {
     Ok(())
 }
 
-fn draft_args(draft: &Draft) -> Map<String, Value> {
+pub(crate) fn draft_args(draft: &Draft) -> Map<String, Value> {
     let all = json!({
         "label": draft.label, "description": draft.description,
         "instructions": draft.instructions, "schedule": draft.schedule,
@@ -112,7 +112,12 @@ pub fn drafts(
             }
         }
     }
-    Ok((Draft::from_args(&merged)?, Some(old)))
+    let draft = Draft {
+        // It stays whose it is, whatever the call says.
+        bot: old.bot.clone(),
+        ..Draft::from_args(&merged)?
+    };
+    Ok((draft, Some(old)))
 }
 
 /// What the call will do, for its card. `None` when it cannot run any more.

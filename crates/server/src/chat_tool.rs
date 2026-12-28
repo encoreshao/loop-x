@@ -844,6 +844,20 @@ mod tests {
     }
 
     #[test]
+    fn chat_cannot_turn_a_bots_routine_on() {
+        let d = tempfile::tempdir().unwrap();
+        let s = state(d.path());
+        std::fs::create_dir_all(&s.home_dir).unwrap();
+        let entry = json!([{"name": "custom-a", "label": "A", "entry_point": "custom:custom-a", "enabled": false,
+            "custom": {"instructions": "x", "tools": ["mail.search"], "budget_usd": 1.0, "bot": "bot-mia"}}]);
+        std::fs::write(s.loops_config_path(), entry.to_string()).unwrap();
+        let out = call(&s, "loop-enable", &["custom-a"]).unwrap();
+        assert_eq!(out["ok"], false, "{out}");
+        let now = loops_config::get_loop("custom-a", &s.loops_config_path(), None).unwrap();
+        assert_eq!(now["enabled"], false);
+    }
+
+    #[test]
     fn unknown_action_and_missing_args_are_usage_errors() {
         let d = tempfile::tempdir().unwrap();
         let s = state(d.path());

@@ -28,6 +28,7 @@ fn fx() -> Fx {
         tools: vec!["gitlab.list_issues".into()],
         notify: vec!["my-dm".into()],
         budget_usd: 1.0,
+        bot: None,
     };
     Fx {
         dir,
@@ -190,6 +191,37 @@ fn the_agent_may_run_only_its_own_tool_command() {
     assert!(argv.contains(&"--safe-mode".to_string()));
     let run = std::fs::read_to_string(f.dir.path().join("argv.run")).unwrap();
     assert_eq!(run, "run_1", "the gate needs the run id");
+}
+
+/// Also what it does not have: only a Bot's session leaves no transcript.
+#[test]
+fn an_ordinary_automation_keeps_its_exact_arguments() {
+    let f = fx();
+    let argv = f.run(&reply("ok")).argv;
+    let allowed = format!("Bash(/bin/loopx automation-tool {NAME} *)");
+    let mut want: Vec<String> = [
+        "-p",
+        "--output-format",
+        "json",
+        "--safe-mode",
+        "--setting-sources",
+        "",
+        "--permission-mode",
+        "dontAsk",
+        "--tools",
+        "Bash",
+        "--allowedTools",
+        &allowed,
+        "--disallowedTools",
+        crate::chat::DISALLOWED_TOOLS,
+    ]
+    .map(String::from)
+    .into();
+    want.extend(crate::models::args(crate::models::GENERAL));
+    want.extend(["--max-budget-usd", "1.00", "--append-system-prompt"].map(String::from));
+    want.push(after(&argv, "--append-system-prompt").into());
+    want.extend(["--", "List my stale issues."].map(String::from));
+    assert_eq!(argv, want);
 }
 
 #[test]

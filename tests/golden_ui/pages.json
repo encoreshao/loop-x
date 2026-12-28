@@ -94,6 +94,17 @@
     {"id": "tasks-busy", "path": "/tasks", "overlay": "tasks-busy"},
     {"id": "tasks-issue", "path": "/tasks?project=proj&task=issue%3Aproj%3A41", "overlay": "tasks-busy"},
     {"id": "tasks-orchestration", "path": "/tasks?task=orch%3A20260115-081500-bbbb", "overlay": "tasks-busy"},
-    {"id": "terminal-profile-running", "path": "/terminal", "overlay": "profile-progress"}
+    {"id": "terminal-profile-running", "path": "/terminal", "overlay": "profile-progress"},
+    {"id": "bots-none", "path": "/bots"},
+    {"id": "bots-new", "path": "/bots?new=1&seat=E1"},
+    {"id": "bots-list", "path": "/bots", "overlay": "bots"},
+    {"id": "bots-chat", "path": "/bots/bot-mia", "overlay": "bots"},
+    {"id": "bots-chat-messages", "path": "/bots/bot-mia/messages", "overlay": "bots", "langs": ["en"]},
+    {"id": "bots-empty", "path": "/bots/bot-ada", "overlay": "bots", "langs": ["en", "fr"]},
+    {"id": "bots-settings", "path": "/bots/bot-mia?view=settings", "overlay": "bots"},
+    {"id": "bots-card", "path": "/bots/bot-mia?card=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "overlay": "bots"},
+    {"id": "bots-automations", "path": "/loops", "overlay": "bots", "langs": ["en"]},
+    {"id": "bots-routine-settings", "path": "/loops/custom-morning-issues?view=settings", "overlay": "bots"},
+    {"id": "bots-missing", "path": "/bots/bot-gone", "langs": ["en"]}
   ]
 }

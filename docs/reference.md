@@ -15,6 +15,7 @@ Using the default install path, everything lands under one folder:
 ├── instructions.md              # your free-text instructions            │
 ├── connectors.json              # your config: connector accounts        │
 ├── ai_cli.json                  # your config: which AI CLI   ┘
+├── bots/<id>/                   # a Bot (bot.json) and its memory (memory.json)
 ├── loop_scheduler_state.json    # managed automatically, not hand-edited
 ├── PROGRESS.md                  # live run state, updated every run
 ├── outputs/                     # ← generated docs & run history live here (gitignored)
@@ -23,6 +24,7 @@ Using the default install path, everything lands under one folder:
 │   ├── messages.json             #   Dashboard → Activity message thread
 │   ├── status.json               #   GitLab loop's current/last run status
 │   ├── status/<loop_name>.json   #   every other registered loop's current/last run status
+│   ├── bots/<id>/                #   a Bot's conversation and the files attached to it
 │   └── history/<date>.{md,log}   #   every past run's report + log
 └── worktrees/                    # ← per-issue git worktrees for tracked projects (gitignored)
     └── <project>-issue-<iid>/    #   that project's own checkout, on branch feature#<iid>-<slug>
@@ -128,12 +130,13 @@ Which loops run and on what schedule is config, not code — edit `~/.loopx/loop
 A localhost-only web UI (server-rendered pages, no JS framework) served by `loopx serve` — one Rust binary, also the API the Mac app talks to. `loopx serve --port N` picks the port (default `8420`; `--port 0` picks a free one). `install-loopx.sh` picks a random port in `48420`-`48620` the first time it renders the always-on `launchd` agent (overridable with `--port`, and never re-picked on a later `--upgrade`) — check `launchd/com.hermes.loop-engineering-dashboard.plist` in the install directory for the port an existing install is actually running on.
 
 
-The sidebar keeps five views and Settings in reach, and lists what belongs to the open one: **Home** (Overview, Activity, Needs you, Office), **Tasks** (each project with its tasks under way), **Projects** (every project, then Add project), **Automations** (pinned ones and those that need you, each with its state, then All automations), **Insights** (Runs, Analytics, Cost, Budget, Harness, Terminal) and **Settings** (General, Connectors, Daemons, Skills, Chat tools, Update). A dot on Tasks, Projects or Automations means something there needs you. Collapsed, or in a narrow window, only the views' icons remain; pointing at one shows its list beside it. `/work` and `/queue` lead to `/tasks`.
+The sidebar keeps six views and Settings in reach, and lists what belongs to the open one: **Home** (Overview, Activity, Needs you, Office), **Tasks** (each project with its tasks under way), **Projects** (every project, then Add project), **Bots** (each Bot, then New Bot), **Automations** (pinned ones and those that need you, each with its state, then All automations), **Insights** (Runs, Analytics, Cost, Budget, Harness, Terminal) and **Settings** (General, Connectors, Daemons, Skills, Chat tools, Update). A dot on Tasks, Projects or Automations means something there needs you; on Bots, that a routine left a result you have not seen. Collapsed, or in a narrow window, only the views' icons remain; pointing at one shows its list beside it. `/work` and `/queue` lead to `/tasks`.
 
 | Page | Shows |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Home** (`/`) | Views: Overview — Current/last run status, a live progress indicator, and the Run now button; Activity — A message thread with the loop, plus its own live progress indicator. Paste a GitLab issue link here to have the loop work on that one issue immediately, regardless of who it's assigned to. |
 | **Tasks** (`/tasks`) | Every task LoopX is working on: issues, orchestrations and Fix now jobs, each with its project, what is being worked on first, then what needs you, with Planned and Closed (last 7 days, up to 20) folded below. `?project=<alias>` shows one project. Opening a task (`?task=<id>`) shows its steps, what its agents do now, plan, changes, branch, checks and cost, with Stop, Approve, Resume and Continue in Terminal where they apply. |
+| **Bots** (`/bots`) | Your named teammates. Each opens as a conversation (`/bots/<id>`), with its memory, sources, routines and Delete under Settings (`?view=settings`). See [`docs/tasks/bots.md`](tasks/bots.md). |
 | **Automations** (`/loops`) | What is running or waiting now, with Stop, Move to front and Remove, then a catalog splitting active loops from available ones; pinned loops, and any that need you, are listed in the sidebar while you are in Automations |
 | — **GitLab Issues** (`/loops/issue-loop`) | Views: Live — Your currently assigned issues and open MRs, fetched live; Projects — Manage `~/.gitlab/config.json` (instances, project aliases, access bundles) and `~/.loopx/projects.json` (tracked projects, loop settings) without hand-editing JSON |
 | — **Topic Monitor** (`/loops/topic-loop`) | Views: Live — Status and saved briefings for every configured topic; Topics — Add, edit, and delete monitored topics — a separate view on the same page, so configuration doesn't clutter the Live status view |
@@ -270,6 +273,7 @@ Expand for the full list
 | `loopx screenshot` | Headless PNG of a page on localhost for an MR's before/after screenshots, using the Chrome already installed on the Mac: optionally starts an allowlisted dev server (`--serve "yarn dev"`), mocks backend calls (`--mock`), fakes a signed-in session (`--session`), and blocks every other origin. One `--timeout-s` budget (default 90 s) covers the server and the capture; a signal stops both and removes the temp Chrome profile |
 | `loopx gitlab`, `loopx secret`, `loopx auth` | GitLab REST helpers and cache; connector secrets in the Keychain; Google/LinkedIn OAuth sign-ins |
 | `loopx serve`, `loopx chat-tool` | The dashboard backend and the Mac app's API; the one command the dashboard chat assistant may run |
+| `loopx bot-tool <id>` (hidden) | The one command a Bot may run, and only while it replies |
 | `loopx loop`, `loopx event`, `loopx report`, `loopx issue risk` | Loop definitions (init, validate, audit, eval, ...), the event ledger and the reports built from it |
 | `loopx doctor`, `loopx update`, `loopx status`, `loopx message`, `loopx approval` | First-launch checks; the update check; run status files; the dashboard chat inbox; pending approvals |
 | `bin/scripts/install-loopx.sh` | Clone-free installer for the `loopx` binary: downloads the release build for this Mac, verifies it against `SHA256SUMS`, scaffolds the config, renders `launchd/loopx/*.plist.template`; `--upgrade` keeps config and replaces only the program; `--load-agents`, `--skip-service`, `--release-base` |

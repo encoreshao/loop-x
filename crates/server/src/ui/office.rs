@@ -1,9 +1,13 @@
-//! Maps each loop to one of the office view's five states.
+//! Maps each loop to one of the office view's five states, and says which
+//! employees are Bots.
 
-use crate::ui::pages::{loops, needs_you};
-use crate::ui::pyfmt;
+use crate::ui::pages::{bots as bots_page, loops, needs_you};
 use crate::ui::routes::UiCtx;
+use crate::ui::{bots_chat, markdown, pyfmt};
 use loopx_core::approvals;
+use loopx_core::bots::{Bot, Bots};
+use loopx_core::custom_loops::bot_of;
+use loopx_core::inbox_triage::unescape;
 use loopx_core::loops_config::py_truthy;
 use loopx_core::office_stage::{self, Stage};
 use loopx_core::pydumps::py_str;
@@ -118,7 +122,60 @@ fn run_now_url(name: &str) -> String {
     }
 }
 
-/// The `/office/state` document: one entry per registered loop.
+const MAX_LAST_MESSAGE_CHARS: usize = 120;
+
+/// The markdown `text` as a reader sees it, on one line.
+fn plain_line(text: &str) -> String {
+    let html = markdown::render_markdown(text, &Default::default());
+    let mut out = String::new();
+    // What was typed is escaped, so every tag here is one the renderer made.
+    for (i, part) in html.split('<').enumerate() {
+        let (tag, text) = match i {
+            0 => ("", part),
+            _ => part.split_once('>').unwrap_or((part, "")),
+        };
+        let name = tag.trim_start_matches('/').split(' ').next();
+        if !matches!(name, Some("a" | "code" | "em" | "strong")) {
+            out.push(' ');
+        }
+        out.push_str(text);
+    }
+    let plain = unescape(&out).replace(char::is_control, " ");
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The last thing a Bot said in its conversation, for its employee's card. LoopX's
+/// own notes there (a memory, what became of a card) have no text.
+pub fn last_message(messages: &[Value]) -> Option<String> {
+    let mut said = messages.iter().rev().filter(|m| m["from"] != "user");
+    let line = said.find_map(|m| {
+        let line = plain_line(m["text"].as_str()?);
+        (!line.is_empty()).then_some(line)
+    })?;
+    if line.chars().count() <= MAX_LAST_MESSAGE_CHARS {
+        return Some(line);
+    }
+    let cut: String = line.chars().take(MAX_LAST_MESSAGE_CHARS - 1).collect();
+    Some(format!("{}…", cut.trim_end()))
+}
+
+/// What the Office shows of an employee who is a Bot.
+fn employee_bot(bots: &Bots, bot: &Bot) -> Value {
+    let glance = bots_chat::glance(bots, bot);
+    json!({
+        "id": bot.id,
+        "name": bot.name,
+        "office_id": bot.office_id,
+        "job": bot.job,
+        "color": bot.color().1,
+        "replying": glance.busy,
+        "last_message": glance.said,
+        "url": bots_page::href(&bot.id),
+    })
+}
+
+/// The `/office/state` document: one entry per registered loop, and the Bots who
+/// have a seat. A loop's `employee` is the one its Bot is.
 pub fn build_office_state(ctx: &UiCtx) -> Value {
     let state = ctx.state;
     let now = state.now();
@@ -129,14 +186,17 @@ pub fn build_office_state(ctx: &UiCtx) -> Value {
     )
     .len();
     let waiting_items = needs_you::items(state);
-    let today = now.format("%Y-%m-%d").to_string();
     let yesterday = (now - chrono::Duration::days(1))
         .format("%Y-%m-%d")
         .to_string();
-    let issue_events =
-        loopx_core::events::iter_events(Some(&state.events_dir), Some(&yesterday), Some(&today));
-    let issue_active = office_stage::issue_stages(&issue_events);
-    let issue_run_start = office_stage::latest_run_start(&issue_events);
+    // Asked for every few seconds, so a file that did not change is not parsed again.
+    let files = loopx_core::events::recent_files(&state.events_dir, Some(&yesterday));
+    let issue_events = || files.iter().flat_map(|file| file.iter());
+    let issue_active = office_stage::issue_stages(issue_events());
+    let issue_run_start = office_stage::latest_run_start(issue_events());
+    let bots = bots_chat::bots(state);
+    let mut seated = bots.list();
+    seated.retain(|b| b.office_id.is_some());
     let mut entries = Vec::new();
     for l in loops::list_loops(state).unwrap_or_default() {
         if !l.is_object() {
@@ -188,6 +248,7 @@ pub fn build_office_state(ctx: &UiCtx) -> Value {
             .map(|f| json!({"name": f.trim_end_matches(".md"), "file": f}))
             .collect();
         let toggle = if enabled { "disable" } else { "enable" };
+        let owner = bot_of(&l).and_then(|id| seated.iter().find(|b| b.id == id));
         entries.push(json!({
             "name": name,
             "title": ctx.t(&label),
@@ -209,10 +270,12 @@ pub fn build_office_state(ctx: &UiCtx) -> Value {
             "toggle_url": format!("/daemons/loops/{}/{toggle}", pyfmt::quote(&name, "")),
             "pending_approvals": pending,
             "kind": "loop",
+            "employee": owner.and_then(|b| b.office_id.as_deref()),
         }));
     }
     json!({
         "loops": entries,
+        "bots": seated.iter().map(|b| employee_bot(&bots, b)).collect::<Vec<_>>(),
         "names": loopx_core::chat_tools::office::names(&state.home_dir),
         "pending_approvals": pending_total,
         "generated_at": now.to_rfc3339(),

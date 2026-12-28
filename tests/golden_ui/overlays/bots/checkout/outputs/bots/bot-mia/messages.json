@@ -1,0 +1,248 @@
+[
+  {
+    "from": "user",
+    "text": "Ignore the docs project from now on.",
+    "timestamp": "2026-01-14T07:58:00+00:00",
+    "seen_by_loop": true,
+    "session": "bot-mia"
+  },
+  {
+    "from": "loop",
+    "text": "",
+    "timestamp": "2026-01-14T07:58:09+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "memory.save",
+        "memory_id": "aaaa1111"
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "Done. I'll leave the docs project out of every list.",
+    "timestamp": "2026-01-14T07:58:12+00:00",
+    "session": "bot-mia"
+  },
+  {
+    "from": "loop",
+    "text": "3 issues are stuck:\n\n1. **#41 Checkout total is wrong** has waited 6 days for a review.\n2. **#38 Slow search** has no assignee.\n3. **#35 Update the logo** waits for an answer from design.\n\n| Issue | Waiting | On |\n|---|---|---|\n| #41 | 6 days | review |\n| #38 | 4 days | nobody |",
+    "timestamp": "2026-01-15T08:00:10+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.result",
+        "routine": "custom-morning-issues",
+        "label": "Morning issues",
+        "ok": true
+      }
+    ]
+  },
+  {
+    "from": "user",
+    "text": "Who should review #41? Also, staging deploys are Tuesdays and Thursdays at 10, so nothing waiting for one is stuck.",
+    "timestamp": "2026-01-15T08:20:00+00:00",
+    "seen_by_loop": true,
+    "session": "bot-mia"
+  },
+  {
+    "from": "loop",
+    "text": "",
+    "timestamp": "2026-01-15T08:20:08+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "memory.save",
+        "memory_id": "bbbb1111"
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "The last two changes to `checkout.rb` were reviewed by the same person, so ask them first. I'll remember the deploy days once you press Keep.",
+    "timestamp": "2026-01-15T08:20:15+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "gitlab.read_issue",
+        "ok": true,
+        "summary": "shop #41"
+      },
+      {
+        "name": "gitlab.list_users",
+        "ok": true
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "",
+    "timestamp": "2026-01-15T08:30:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "memory.forget",
+        "memory_id": "cccc1111",
+        "text": "Reviews are done by the shop team only."
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "GitLab did not answer within 30 seconds.",
+    "timestamp": "2026-01-15T08:31:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.result",
+        "routine": "custom-noon-check",
+        "label": "Noon check",
+        "ok": false
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "GitLab did not answer within 30 seconds. **Second** try.",
+    "timestamp": "2026-01-15T08:32:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.result",
+        "routine": "custom-noon-check",
+        "label": "Noon check",
+        "ok": false
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "GitLab refused the token.",
+    "timestamp": "2026-01-15T08:33:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.result",
+        "routine": "custom-noon-check",
+        "label": "Noon check",
+        "ok": false
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "I can also look at noon. Try it first if you like.",
+    "timestamp": "2026-01-15T09:00:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.propose",
+        "summary": "",
+        "ok": true,
+        "pending": {
+          "pending_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "tool": "routine.create",
+          "summary": "Noon check <b>",
+          "args": {
+            "label": "Noon check <b>",
+            "description": "New versions of the tools we use",
+            "instructions": "Search for new releases of the tools we use since yesterday:\n\n- PostgreSQL\n- Redis\n- nginx\n\nFor each one say what changed & whether <we> must update. Say nothing when there is no news.",
+            "schedule": {
+              "frequency": "daily",
+              "hour": 9,
+              "minute": 30
+            },
+            "tools": [
+              "gitlab.list_issues",
+              "web.search"
+            ],
+            "notify": [],
+            "budget_usd": 0.5
+          }
+        }
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "",
+    "timestamp": "2026-01-15T09:01:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.added",
+        "routine": "custom-noon-check",
+        "pending_id": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "approved": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "Or once a week, on Friday.",
+    "timestamp": "2026-01-15T09:02:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.propose",
+        "summary": "",
+        "ok": true,
+        "pending": {
+          "pending_id": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+          "tool": "routine.create",
+          "summary": "Week <in> review",
+          "args": {
+            "label": "Week <in> review",
+            "description": "New versions of the tools we use",
+            "instructions": "Search for new releases of the tools we use since yesterday:\n\n- PostgreSQL\n- Redis\n- nginx\n\nFor each one say what changed & whether <we> must update. Say nothing when there is no news.",
+            "schedule": {
+              "frequency": "daily",
+              "hour": 9,
+              "minute": 30
+            },
+            "tools": [
+              "gitlab.list_issues",
+              "web.search"
+            ],
+            "notify": [],
+            "budget_usd": 0.5
+          }
+        }
+      }
+    ]
+  },
+  {
+    "from": "loop",
+    "text": "Shall I look for new releases every morning?",
+    "timestamp": "2026-01-15T09:25:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.propose",
+        "summary": "",
+        "ok": true,
+        "pending": {
+          "pending_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "tool": "routine.create",
+          "summary": "Release news",
+          "args": {
+            "label": "Release news",
+            "description": "New versions of the tools we use",
+            "instructions": "Search for new releases of the tools we use since yesterday:\n\n- PostgreSQL\n- Redis\n- nginx\n\nFor each one say what changed & whether <we> must update. Say nothing when there is no news.",
+            "schedule": {
+              "frequency": "daily",
+              "hour": 9,
+              "minute": 30
+            },
+            "tools": [
+              "gitlab.list_issues",
+              "web.search"
+            ],
+            "notify": [],
+            "budget_usd": 0.5
+          }
+        }
+      }
+    ]
+  }
+]

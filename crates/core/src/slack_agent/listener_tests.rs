@@ -100,6 +100,7 @@ fn runtime(dir: &Path) -> ChatRuntime {
         tools_description: Arc::new(|| "tools".to_string()),
         pending_lookup: Arc::new(|_, _| None),
         env: Vec::new(),
+        turn: None,
     }
 }
 

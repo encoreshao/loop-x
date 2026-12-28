@@ -205,6 +205,16 @@ pub fn agent_program_off_path(name: &str) -> Option<PathBuf> {
     )
 }
 
+/// Whether the AI CLI `name` is on this machine. The login shell, which can be slow,
+/// is asked only when no usual place has it.
+pub fn agent_installed(name: &str) -> bool {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let ours = std::env::var("PATH").unwrap_or_default();
+    let near = with_installer_dirs(&ours, home.as_deref());
+    crate::doctor::find_on_path(name, &near).is_some()
+        || crate::doctor::find_on_path(name, &cli_launch_path()).is_some()
+}
+
 /// Make [`cli_launch_path`] answer `path` (tests: no login shell runs).
 #[cfg(test)]
 pub(crate) fn seed_cli_launch_path(path: &str) {

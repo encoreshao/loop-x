@@ -47,6 +47,9 @@ public enum DashboardMenu {
         Section(title: "Projects", entries: [
             Entry("All Projects", "/projects", Shortcut("7", [.command, .option])),
         ]),
+        Section(title: "Bots", entries: [
+            Entry("All Bots", "/bots", Shortcut("b", [.command])),
+        ]),
         Section(title: "Automations", entries: [
             Entry("All Automations", "/loops", Shortcut("1", [.command])),
             Entry("Issues", "/loops/issue-loop", Shortcut("2", [.command])),

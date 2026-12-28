@@ -1619,7 +1619,15 @@ fn catalog_parts(ctx: &UiCtx, loop_: &Value, csrf: &str, notify_accounts: &[Acco
         notify_form_html(ctx, loop_, csrf, notify_accounts)
     ) };
     let toggle = toggle_html(ctx, loop_, csrf, "/loops", met);
-    let kind = if own { format!("<span class='auto-kind'>{}</span>", h(&ctx.t("Custom"))) } else { String::new() };
+    let bot = loopx_core::custom_loops::bot_of(loop_).and_then(|id| crate::ui::bots_chat::bots(ctx.state).get(id));
+    let kind = match bot {
+        Some(bot) => {
+            let title = h(&ctx.tf("Routine of {name}", &[("name", &bot.name)]));
+            format!("<a class='auto-kind auto-link' href='{}' title='{title}' aria-label='{title}'>{}</a>", h(&super::bots::href(&bot.id)), h(&bot.name))
+        }
+        None if own => format!("<span class='auto-kind'>{}</span>", h(&ctx.t("Custom"))),
+        None => String::new(),
+    };
     Parts {
         safe_name: h(&name),
         icon: page.icon.clone(),

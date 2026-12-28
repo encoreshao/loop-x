@@ -19,6 +19,9 @@
 pub mod ai_cli;
 pub mod assets;
 pub mod badge;
+pub mod bots_chat;
+#[cfg(test)]
+mod bots_tests;
 pub mod components;
 pub mod consts;
 pub mod csrf;

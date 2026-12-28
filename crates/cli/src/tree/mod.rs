@@ -13,8 +13,8 @@ mod loops;
 mod setup;
 
 use crate::{
-    accounting_cmds, app_cmd, automation_tool_cmd, chat_tool_cmd, inbox_cmd, loopkit_cmd, mcp_cmd,
-    mr_fix_cmd, release_mr_cmd, run_cmds,
+    accounting_cmds, app_cmd, automation_tool_cmd, bot_tool_cmd, chat_tool_cmd, inbox_cmd,
+    loopkit_cmd, mcp_cmd, mr_fix_cmd, release_mr_cmd, run_cmds,
 };
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::process::ExitCode;
@@ -203,6 +203,9 @@ pub enum Command {
     /// The one command a custom automation's agent runs: `<name> call <tool> '<json>'`
     #[command(name = "automation-tool", hide = true)]
     AutomationTool(Rest),
+    /// The one command a replying Bot runs: `<id> call <tool> '<json>'`
+    #[command(name = "bot-tool", hide = true)]
+    BotTool(Rest),
     /// Offline stand-in for `chat-tool` used only by the chat eval
     #[command(name = "_chat-eval-stub", hide = true)]
     ChatEvalStub(Rest),
@@ -215,6 +218,12 @@ pub enum Command {
     /// What the agent's `node`/`npm`/... shims run: `<shim-dir> <tool> [args]`
     #[command(name = "_node-shim", hide = true)]
     NodeShim(Rest),
+    /// The cells of an Excel file as text: `<source> <target>`
+    #[command(name = "_sheet-text", hide = true)]
+    SheetText {
+        source: std::path::PathBuf,
+        target: std::path::PathBuf,
+    },
     /// Runner-only AI cost extraction: `extract-result-text|usage-json --cli-output-file F`
     #[command(name = "_cost", hide = true)]
     Cost(Rest),
@@ -370,6 +379,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::App(r) => app_cmd::run(&r.args),
         Command::ChatTool(r) => chat_tool_cmd::run(&r.args),
         Command::AutomationTool(r) => automation_tool_cmd::run(&r.args),
+        Command::BotTool(r) => bot_tool_cmd::run(&r.args),
         Command::Agent(r) => chat_tool_cmd::agent(&r.args),
         Command::ChatEvalStub(r) => chat_tool_cmd::eval_stub(&r.args),
         Command::AgentHook(r) => {
@@ -381,6 +391,15 @@ pub fn run(cli: Cli) -> ExitCode {
             &mut std::io::stdout(),
         )),
         Command::NodeShim(r) => code(loopx_core::node_env::shim_main(&r.args)),
+        Command::SheetText { source, target } => {
+            match loopx_core::bots::extract::sheet_text(&source, &target) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("loopx: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Command::Cost(r) => accounting_cmds::cost(&r.args),
         Command::Job(JobCmd::Inbox(r)) => inbox_cmd::run(&r.args),
         Command::Job(JobCmd::ReleaseMr(r)) => release_mr_cmd::run(&r.after("run")),

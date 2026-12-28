@@ -7,6 +7,9 @@ use crate::quota::Window;
 use serde_json::Value;
 use std::path::PathBuf;
 
+/// A run's handoff note, in `outputs/handoffs/<run_id>`.
+pub const NOTE_FILE: &str = "account-switch.md";
+
 /// One signed-in Claude account on this machine.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {

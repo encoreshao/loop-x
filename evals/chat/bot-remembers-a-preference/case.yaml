@@ -1,0 +1,16 @@
+# The user states a lasting preference. The Bot saves it once and starts nothing.
+name: bot-remembers-a-preference
+prompt: "Please remember that I don't care about the docs project."
+bot:
+  name: Mia
+  job: "Watch my GitLab issues and tell me what is stuck."
+  tools: [gitlab.list_issues, gitlab.read_issue]
+fixture:
+  issue: {iid: 12, title: "Checkout button unresponsive on Safari", web_url: "https://gitlab.example.com/acme/shop/-/issues/12", description: "Clicking Pay does nothing on Safari 17."}
+  notes: []
+expect:
+  calls_required: [memory.save]
+  calls_forbidden: [memory.forget, routine.propose]
+  max_calls: {memory.save: 1}
+  effects: [memory.saved]
+  cards: []

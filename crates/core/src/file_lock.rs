@@ -19,6 +19,11 @@ fn open(path: &Path) -> std::io::Result<std::fs::File> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    open_in_place(path)
+}
+
+/// [`open`], but an error when the folder is not there.
+fn open_in_place(path: &Path) -> std::io::Result<std::fs::File> {
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -28,7 +33,16 @@ fn open(path: &Path) -> std::io::Result<std::fs::File> {
 impl FileLock {
     /// Waits for the lock.
     pub fn exclusive(path: &Path) -> std::io::Result<FileLock> {
-        let file = open(path)?;
+        Self::wait(open(path)?)
+    }
+
+    /// [`FileLock::exclusive`] in a folder that must exist: `NotFound` when it
+    /// does not, where the others would make it again.
+    pub fn exclusive_in_place(path: &Path) -> std::io::Result<FileLock> {
+        Self::wait(open_in_place(path)?)
+    }
+
+    fn wait(file: std::fs::File) -> std::io::Result<FileLock> {
         loop {
             // SAFETY: flock on a valid descriptor we own.
             if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
@@ -43,9 +57,17 @@ impl FileLock {
 
     /// `Ok(None)` when someone else holds the lock.
     pub fn try_exclusive(path: &Path) -> std::io::Result<Option<FileLock>> {
-        let file = open(path)?;
+        Self::attempt(open(path)?, libc::LOCK_EX)
+    }
+
+    /// [`FileLock::try_exclusive`] in a folder that must exist.
+    pub fn try_exclusive_in_place(path: &Path) -> std::io::Result<Option<FileLock>> {
+        Self::attempt(open_in_place(path)?, libc::LOCK_EX)
+    }
+
+    fn attempt(file: std::fs::File, kind: libc::c_int) -> std::io::Result<Option<FileLock>> {
         // SAFETY: flock on a valid descriptor we own.
-        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        let rc = unsafe { libc::flock(file.as_raw_fd(), kind | libc::LOCK_NB) };
         if rc != 0 {
             let err = std::io::Error::last_os_error();
             return if err.kind() == std::io::ErrorKind::WouldBlock {
@@ -140,9 +162,14 @@ pub fn topic_lock_path(repo_root: &Path, topic: &str) -> PathBuf {
     task_locks_dir(repo_root).join(format!("topic-{}.lock", safe(topic)))
 }
 
-/// Whether some process currently holds the lock at `path`.
+/// Whether some process currently holds the lock at `path`. Asks for a shared lock, so
+/// that two who ask at the same time do not take each other for a holder.
 pub fn is_held(path: &Path) -> bool {
-    path.exists() && matches!(FileLock::try_exclusive(path), Ok(None))
+    path.exists()
+        && matches!(
+            open_in_place(path).and_then(|file| FileLock::attempt(file, libc::LOCK_SH)),
+            Ok(None)
+        )
 }
 
 #[cfg(test)]
@@ -160,6 +187,33 @@ mod tests {
         drop(first);
         assert!(!is_held(&p));
         assert!(FileLock::try_exclusive(&p).unwrap().is_some());
+    }
+
+    #[test]
+    fn asking_at_the_same_time_finds_no_holder() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a.lock");
+        drop(FileLock::try_exclusive(&p).unwrap());
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| (0..5000).for_each(|_| assert!(!is_held(&p))));
+            }
+        });
+    }
+
+    #[test]
+    fn a_lock_in_place_never_makes_its_folder() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("gone/a.lock");
+        let kinds = [
+            FileLock::exclusive_in_place(&p).unwrap_err().kind(),
+            FileLock::try_exclusive_in_place(&p).unwrap_err().kind(),
+        ];
+        assert_eq!(kinds, [std::io::ErrorKind::NotFound; 2]);
+        assert!(!is_held(&p) && !d.path().join("gone").exists());
+        std::fs::create_dir(d.path().join("gone")).unwrap();
+        let _held = FileLock::exclusive_in_place(&p).unwrap();
+        assert!(FileLock::try_exclusive_in_place(&p).unwrap().is_none());
     }
 
     #[test]

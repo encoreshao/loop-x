@@ -6,7 +6,7 @@
 // colleagues' own routines (errands, stand-ups, chats) so a check sees only what it drives. Hovering a person highlights their name tag; clicking
 // one (or `select(name)`) opens the details panel and eases the camera to them,
 // clicking empty space or pressing Escape releases it. `window.__office` exposes
-// `debug()` (where everyone is), `setLoops(loops)` (draw these states instead),
+// `debug()` (where everyone is), `setLoops(loops)` and `setBots(bots)` (draw these states instead),
 // `overflow`, `syncs`, and the test hooks `select(name|null)`, `selected()`,
 // `hover()`, `panelOpen()`, `stageOf(name)`, `screenOf(name)`, `focus()`, `camera()`, `screens()`
 // and `board()` (what the displays show), `focusBoard()` and `dispose()`. The state
@@ -222,10 +222,10 @@ async function main() {
       signal: timeoutSignal(10000),
     });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const { loops, names } = await r.json();
+    const { loops, names, bots } = await r.json();
     // A 200 that is not a state feed counts as a failure: keep what is drawn.
     if (!Array.isArray(loops)) throw new Error("bad state feed");
-    return { loops, names };
+    return { loops, names, bots };
   }
   // Unchanged states are not redrawn: no panel flicker, nothing moves.
   let lastJson = null;
@@ -235,7 +235,19 @@ async function main() {
     if (json === lastJson) return;
     lastJson = json;
     agents.rename(state.names);
+    agents.setBots(state.bots);
+    watchBots(Array.isArray(state.bots) && state.bots.length > 0);
     show(state.loops);
+  }
+  // No snapshot event tells of a Bot's reply, so with a Bot in the office the state is read more
+  // often while someone can see it. A tick during a slow fetch is skipped: it would only ask for
+  // another one right after it.
+  const BOT_POLL_MS = 5000;
+  let botPoll = null;
+  function watchBots(on) {
+    if (on === (botPoll !== null)) return;
+    clearInterval(botPoll);
+    botPoll = on ? setInterval(() => canRun() && !live.busy && live.refresh(), BOT_POLL_MS) : null;
   }
   /// After a panel action: refetch now, even if the state looks unchanged.
   const refresh = () => live.refresh();
@@ -251,6 +263,11 @@ async function main() {
   live.refresh();
   // A test override sticks until the server's own state next changes.
   office.setLoops = show;
+  office.setBots = (bots) => {
+    agents.setBots(bots);
+    panel.update(agents.employees());
+    requestRender();
+  };
   office.runRequested = (name) => agents.runRequested(name);
   office.toasts = () => toasts.items();
   // A question in the chat puts a random colleague to work until the answer is done; a tool
@@ -593,6 +610,7 @@ async function main() {
     disposed = true;
     sync();
     clearInterval(timer);
+    clearInterval(botPoll);
     live.stop();
     panel.close();
     toasts.dispose();
