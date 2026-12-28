@@ -143,6 +143,7 @@ impl CustomLoop {
                 stream: false,
                 transcript: self.draft.bot.is_none(),
                 model: None,
+                images: &[],
             },
         )
     }
@@ -158,6 +159,9 @@ pub struct Session<'a> {
     pub transcript: bool,
     /// `None` is Claude's [`crate::models::GENERAL`], or Codex's own default.
     pub model: Option<&'a str>,
+    /// The images of the prompt. Claude then reads both from its stdin, as one
+    /// `stream-json` message, and the prompt is not among its arguments.
+    pub images: &'a [PathBuf],
 }
 
 /// The arguments, after the program, of a [`custom_cli`] session whose only
@@ -184,6 +188,12 @@ pub fn locked_argv(
             // After `exec`: the prompt has to stay last.
             args.splice(1..1, crate::models::args(model));
         }
+        // Before another option, because `--image` takes all that follows.
+        let images = session
+            .images
+            .iter()
+            .flat_map(|i| ["--image".into(), i.display().to_string()]);
+        args.splice(1..1, images);
         return args;
     }
     let output: &[&str] = if session.stream {
@@ -221,7 +231,11 @@ pub fn locked_argv(
         session.model.unwrap_or(crate::models::GENERAL),
     ));
     args.extend(crate::cost::budget_args(Some(budget_usd)));
-    args.extend(["--append-system-prompt", system, "--", prompt].map(String::from));
+    args.extend(["--append-system-prompt", system].map(String::from));
+    args.extend(match session.images {
+        [] => ["--", prompt].map(String::from),
+        _ => ["--input-format", "stream-json"].map(String::from),
+    });
     args
 }
 

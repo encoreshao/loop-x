@@ -21,6 +21,8 @@ pub const MEMORY_SAVED: &str = "memory.save";
 pub const MEMORY_FORGOTTEN: &str = "memory.forget";
 /// The tool name on the message that carries a routine's result.
 pub const ROUTINE_RESULT: &str = "routine.result";
+/// The tool name on the user's message for each file they sent with it.
+pub const FILE_ATTACHED: &str = "file.attached";
 
 /// The Bot's messages; the session of each is the Bot's id. Write the user's
 /// with [`MessageStore::append_message_seen`], so no loop can pick them up.
@@ -196,6 +198,25 @@ pub fn add_routine_result(
 ) -> Result<(), String> {
     let tool = json!({"name": ROUTINE_RESULT, "routine": routine, "label": label, "ok": ok});
     add(bots, bot, &without_images(text), tool)
+}
+
+/// The `tools` of the user's message that has `files`.
+pub fn attachments(files: &[files::File]) -> Value {
+    let one = |f: &files::File| json!({"name": FILE_ATTACHED, "id": f.id, "file": f.name, "kind": f.kind, "size": f.size});
+    files.iter().map(one).collect()
+}
+
+/// The entries of [`attachments`] in `message`. Only in one from the user: what a Bot's
+/// reply holds are the names of the calls it made, and it can call anything.
+pub fn attached(message: &Value) -> Vec<&Value> {
+    let tools = message["tools"]
+        .as_array()
+        .filter(|_| message["from"] == "user");
+    let strings = |t: &Value| ["id", "file", "kind"].iter().all(|f| t[*f].is_string());
+    let entries = tools.into_iter().flatten();
+    entries
+        .filter(|t| t["name"] == FILE_ATTACHED && strings(t))
+        .collect()
 }
 
 /// The `tools` entry of [`add_routine_result`] when `message` is from there. Its name

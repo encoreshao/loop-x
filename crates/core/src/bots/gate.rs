@@ -16,8 +16,8 @@
 
 use super::conversation::{self, turns_dir, MEMORY_FORGOTTEN, MEMORY_SAVED};
 use super::memory::{self, Source};
-use super::{gone, routines, Bot, Bots};
-use crate::chat_tools::Env;
+use super::{files, gone, routines, Bot, Bots};
+use crate::chat_tools::{untrusted, Env};
 use crate::custom_loops::gate::{allowed, describe as describe_tools, guarded, is_public};
 use crate::custom_loops::gate::{Record, SearchFn, SEARCH};
 use crate::file_lock::{with_lock, write_atomic};
@@ -26,6 +26,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
 const ROUTINE_PROPOSE: &str = "routine.propose";
+const FILE_READ: &str = "file.read";
 /// The forms a schedule can have, for the prompt.
 const SCHEDULES: &str = r#"{"frequency":"daily","hour":9,"minute":0}, {"frequency":"weekly","weekdays":[1,2,3,4,5],"hour":9,"minute":0} with 1 = Monday, {"frequency":"monthly","day":1,"hour":9,"minute":0}, {"frequency":"hourly","interval_hours":4} or {"frequency":"hourly","interval_minutes":30}"#;
 const NO_TURN: &str = "this command only works while the Bot is replying";
@@ -94,8 +95,9 @@ fn mark_read(path: &Path, bot: &str, private: bool) -> Result<(), String> {
 /// gets as `LOOP_BOT_TURN`. The caller has the lock of [`conversation::try_busy`], and
 /// keeps it until the reply ends: that ends the turn. Call it after the history was put into the prompt:
 /// a routine marks the conversation private before it adds its result, so then
-/// the turn knows about everything the prompt holds.
-pub fn start_turn(bots: &Bots, bot: &str) -> Result<String, String> {
+/// the turn knows about everything the prompt holds. `has_files`: the prompt holds what is
+/// in files, so the turn has read something from the start.
+pub fn start_turn(bots: &Bots, bot: &str, has_files: bool) -> Result<String, String> {
     if bots.get(bot).is_none() {
         return Err(gone(bot));
     }
@@ -105,7 +107,7 @@ pub fn start_turn(bots: &Bots, bot: &str) -> Result<String, String> {
     let id = uuid::Uuid::new_v4().simple().to_string();
     let turn = Turn {
         bot: bot.into(),
-        read: false,
+        read: has_files,
         private: conversation::is_private(bots, bot),
         usage: serde_json::Map::new(),
     };
@@ -122,6 +124,8 @@ pub fn start_turn(bots: &Bots, bot: &str) -> Result<String, String> {
 pub fn describe(bot: &Bot) -> String {
     format!(
         "{}\n\
+         {FILE_READ} (local): Read a text file the user attached to this conversation, one part \
+         at a time. Args: id (of the file), part (a number, from 1)\n\
          {MEMORY_SAVED} (local): Remember one short fact or preference the user told you; it \
          must come before any read tool in a reply. Args: text\n\
          {MEMORY_FORGOTTEN} (local): Forget one of your memories by its id; it must come before \
@@ -185,9 +189,9 @@ fn checked(
             }
         });
     }
-    if !allowed(&bot.tools, tool) {
+    if tool != FILE_READ && !allowed(&bot.tools, tool) {
         return Err(format!(
-            "{tool} is not available to this Bot; it can use: {}, {MEMORY_SAVED}, {MEMORY_FORGOTTEN}, \
+            "{tool} is not available to this Bot; it can use: {}, {FILE_READ}, {MEMORY_SAVED}, {MEMORY_FORGOTTEN}, \
              {ROUTINE_PROPOSE}",
             bot.tools.join(", ")
         ));
@@ -206,6 +210,9 @@ fn checked(
             false => Ok(()),
         }
     })?;
+    if tool == FILE_READ {
+        return read_file(bots, id, args_json);
+    }
     let record = Record {
         path: &path,
         turn: Some((bots, id, turn)),
@@ -214,6 +221,22 @@ fn checked(
     // The tool can have taken longer than the reply.
     in_turn(bots, id, turn)?;
     Ok(answer)
+}
+
+fn read_file(bots: &Bots, bot: &str, args_json: &str) -> Result<Value, String> {
+    let args: Value = serde_json::from_str(args_json).unwrap_or_default();
+    let part = match &args["part"] {
+        Value::Null => Some(1),
+        part => part.as_u64().and_then(|p| usize::try_from(p).ok()),
+    };
+    let (Some(id), Some(part)) = (args["id"].as_str(), part) else {
+        return Err("Arguments must be a JSON object with \"id\" and the number \"part\"".into());
+    };
+    let file = files::get(bots, bot, id).filter(|f| f.sent);
+    let file = file.ok_or("There is no such file in this conversation")?;
+    let (text, parts) = files::part(bots, bot, id, part)?;
+    let result = json!({"file": file.name, "part": part, "parts": parts, "text": untrusted(&text)});
+    Ok(json!({"tool": FILE_READ, "result": result}))
 }
 
 /// The one argument, `name`, of a memory tool.

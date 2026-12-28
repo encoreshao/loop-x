@@ -479,9 +479,10 @@ fn build_bot_command(
         "claude",
         &exe.display().to_string(),
         prompt,
+        &[],
         now,
     );
-    let id = bots::gate::start_turn(&bots, &bot.id)?;
+    let id = bots::gate::start_turn(&bots, &bot.id, turn.has_files)?;
     sandbox.env.push(("LOOP_BOT_TURN".into(), id));
     let repo_root = root.display().to_string();
     sandbox.env.push(("LOOPX_ROOT".into(), repo_root));

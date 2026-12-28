@@ -237,13 +237,15 @@
     es.addEventListener('error', finish);
   }
 
-  function say(text, from) {
-    if (sending || source || busy || picking || !text.trim()) return;
+  // `files`: the ids of the files that go with it.
+  function say(text, files, from) {
+    if (sending || source || busy || picking || !(text.trim() || files.length)) return;
     sending = true;
     atEnd = true;
     asked++; // a poll under way knows nothing of this message
     controls();
-    post('/chat', { text: text }).then(function () {
+    var fields = files.map(function (id) { return ['file', id]; });
+    post('/chat', [['text', text]].concat(fields)).then(function () {
       if (from === box) {
         box.value = '';
         sessionStorage.removeItem(draftKey);
@@ -256,11 +258,11 @@
     }).then(function () { sending = false; controls(); });
   }
 
-  composer.addEventListener('submit', function (e) { e.preventDefault(); say(box.value, box); });
+  composer.addEventListener('submit', function (e) { e.preventDefault(); say(box.value, [], box); });
   box.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
-    say(box.value, box);
+    say(box.value, [], box);
   });
   box.addEventListener('input', function () {
     sessionStorage.setItem(draftKey, box.value);
@@ -290,7 +292,7 @@
     var form = e.target;
     if (form.hasAttribute('data-bot-retry')) {
       e.preventDefault();
-      say(form.getAttribute('data-bot-retry'));
+      say(form.getAttribute('data-bot-retry'), new FormData(form).getAll('file'));
     } else if (form.hasAttribute('data-bot-memory')) {
       e.preventDefault();
       act('/memory', form, e.submitter);

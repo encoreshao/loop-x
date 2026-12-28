@@ -213,6 +213,24 @@ pub fn claim(bots: &Bots, bot: &str, ids: &[String]) -> Result<Vec<File>, String
     })
 }
 
+/// Takes back a [`claim`]: the message could not be stored.
+pub fn release(bots: &Bots, bot: &str, files: &[File]) {
+    let _ = conversation::locked(bots, bot, || {
+        for file in files {
+            let sent = false;
+            write(
+                bots,
+                bot,
+                &File {
+                    sent,
+                    ..file.clone()
+                },
+            )?;
+        }
+        Ok(())
+    });
+}
+
 /// What the user attached, as it was.
 pub fn original(bots: &Bots, bot: &str, id: &str) -> Option<PathBuf> {
     get(bots, bot, id)?;

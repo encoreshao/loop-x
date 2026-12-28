@@ -602,8 +602,8 @@ fn thread_html(ctx: &UiCtx, bots: &Bots, bot: &Bot) -> String {
             bot_avatar(bot),
             h(&ctx.t("Replying"))
         );
-    } else if let Some(text) = bots_chat::unanswered(&messages).filter(|_| !busy) {
-        rows += &failure_html(ctx, bot, text);
+    } else if let Some(message) = bots_chat::unanswered(&messages).filter(|_| !busy) {
+        rows += &failure_html(ctx, bot, message);
     }
     let body = if rows.is_empty() && !busy {
         format!(
@@ -627,7 +627,9 @@ fn thread_html(ctx: &UiCtx, bots: &Bots, bot: &Bot) -> String {
 }
 
 /// Why the user's last message has no answer, and a way to send it again.
-fn failure_html(ctx: &UiCtx, bot: &Bot, text: &str) -> String {
+fn failure_html(ctx: &UiCtx, bot: &Bot, message: &Value) -> String {
+    let text = message["text"].as_str().unwrap_or_default();
+    let files: String = bots_chat::file_ids(message).iter().map(|id| hidden("file", id)).collect();
     let failure = bots_chat::failure(&bot.id);
     let (kind, sign, mut why) = match failure.as_ref().map(|f| f.why.as_str()) {
         Some(STOPPED_MESSAGE) => ("is-stopped", "stop", ctx.t("You stopped this reply.")),
@@ -659,7 +661,7 @@ fn failure_html(ctx: &UiCtx, bot: &Bot, text: &str) -> String {
         h(&href(&bot.id)),
         h(text),
         ctx.csrf_input(),
-        hidden("text", text),
+        hidden("text", text) + &files,
         h(&ctx.t("Try again")),
     )
 }
@@ -950,7 +952,8 @@ fn chat(ctx: &UiCtx) -> UiResponse {
         Ok(found) => found,
         Err(answer) => return answer,
     };
-    match bots_chat::start(ctx.state, ctx.lang, &bot, ctx.form().first("text").unwrap_or_default()) {
+    let form = ctx.form();
+    match bots_chat::start(ctx.state, ctx.lang, &bot, form.first("text").unwrap_or_default(), form.all("file")) {
         Ok(key) if is_fetch(ctx) => UiResponse::json(200, &json!({"reply_key": key})),
         Ok(_) => UiResponse::redirect(303, &href(&bot.id)),
         Err(e) => refused(ctx, 409, &e, &href(&bot.id)),

@@ -226,6 +226,9 @@ fn claiming_twice_is_refused() {
     assert_eq!(claim(&f.bots, &f.bot.id, &twice), Err(SENT.into()));
     let files = claim(&f.bots, &f.bot.id, std::slice::from_ref(&id)).unwrap();
     assert!(files[0].sent);
-    assert_eq!(claim(&f.bots, &f.bot.id, &[id.clone()]), Err(SENT.into()));
+    assert_eq!(
+        claim(&f.bots, &f.bot.id, std::slice::from_ref(&id)),
+        Err(SENT.into())
+    );
     assert_eq!(remove(&f.bots, &f.bot.id, &id), Err(SENT.into()));
 }

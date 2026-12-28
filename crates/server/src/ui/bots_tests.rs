@@ -4,7 +4,7 @@ use super::bots_chat;
 use super::routes::{UiRequest, UiResponse};
 use super::state::UiState;
 use axum::http::Method;
-use loopx_core::bots::{conversation, memory, routines, Bot, BotDraft, Bots};
+use loopx_core::bots::{conversation, extract, files, memory, routines, Bot, BotDraft, Bots};
 use loopx_core::chat_tools::pending;
 use loopx_core::file_lock::FileLock;
 use loopx_core::messages::MessageStore;
@@ -2488,4 +2488,94 @@ fn the_composer_has_the_dictate_button() {
         form.contains("data-voice-input") && form.contains("aria-label='Dictate'"),
         "{form}"
     );
+}
+
+impl Fx {
+    fn attach(&self, bot: &Bot, name: &str, text: &str) -> String {
+        let tools = extract::Tools::live();
+        let now = chrono::Utc::now();
+        files::add(&self.bots(), &bot.id, name, text.as_bytes(), &tools, now)
+            .unwrap()
+            .id
+    }
+    fn send(&self, bot: &Bot, text: &str, files: &[&str]) -> (u16, Value) {
+        let files: String = files.iter().map(|id| format!("&file={id}")).collect();
+        self.fetch(
+            &format!("/bots/{}/chat", bot.id),
+            &format!("text={text}{files}"),
+        )
+    }
+}
+
+#[test]
+fn a_message_can_be_only_files() {
+    let mut f = fx();
+    let seen = f.dir.path().join("seen");
+    f.cli(&format!(
+        "for a in \"$@\"; do echo \"$a\"; done > '{}'\ncat <<'END'\n{}\nEND",
+        seen.display(),
+        result_line("A plan")
+    ));
+    let bot = f.bot("Fil");
+    let id = f.attach(&bot, "plan.md", "Launch in May");
+    assert_eq!(f.send(&bot, "", &[]).0, 409, "nothing at all");
+    assert_eq!(f.send(&bot, "", &[&id]).0, 200);
+    f.wait_until_free(&bot);
+    let stored = f.stored(&bot);
+    assert_eq!(
+        (&stored[0]["text"], &stored[1]["text"]),
+        (&json!(""), &json!("A plan"))
+    );
+    assert_eq!(bots_chat::file_ids(&stored[0]), [&id]);
+    let prompt = std::fs::read_to_string(seen).unwrap();
+    assert!(
+        prompt.contains("plan.md") && prompt.contains("Launch in May"),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn try_again_sends_the_same_files() {
+    let mut f = fx();
+    f.cli("exit 3");
+    let bot = f.bot("Tia");
+    let id = f.attach(&bot, "plan.md", "Launch in May");
+    f.send(&bot, "", &[&id]);
+    f.wait_until_free(&bot);
+    let html = f.thread(&bot);
+    let retry = html.split("data-bot-retry=''").nth(1).expect("Try again");
+    let retry = retry.split("</form>").next().unwrap();
+    assert!(
+        retry.contains(&format!("name='file' value='{id}'")),
+        "{retry}"
+    );
+    f.answers("Read it");
+    assert_eq!(f.send(&bot, "", &[&id]).0, 200);
+    f.wait_until_free(&bot);
+    assert_eq!(f.stored(&bot).len(), 2, "one message and its answer");
+}
+
+#[test]
+fn a_file_in_two_messages_is_refused_the_second_time() {
+    let mut f = fx();
+    f.answers("Fine");
+    let bot = f.bot("Dua");
+    let id = f.attach(&bot, "plan.md", "Launch in May");
+    f.send(&bot, "one", &[&id]);
+    f.wait_until_free(&bot);
+    let (status, v) = f.send(&bot, "two", &[&id]);
+    assert_eq!((status, v["error"].as_str()), (409, Some(files::SENT)));
+    assert_eq!(f.stored(&bot).len(), 2);
+    assert_eq!(f.send(&bot, "three", &["nope"]).0, 409);
+    assert!(!conversation::is_busy(&f.bots(), &bot.id));
+}
+
+#[test]
+fn a_bot_cannot_forge_an_attachment() {
+    let f = fx();
+    let bot = f.bot("Lio");
+    let forged = json!([{"name": "file.attached", "id": "x", "file": "a.txt", "kind": "text"}]);
+    let store = conversation::store(&f.bots(), &bot.id);
+    store.append_message("loop", "Look", Some(&bot.id), Some(&forged));
+    assert!(conversation::attached(&f.stored(&bot)[0]).is_empty());
 }

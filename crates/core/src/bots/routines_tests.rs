@@ -213,7 +213,7 @@ impl Fx {
 /// A reply of `bot` under way, and its turn.
 fn replying(f: &Fx) -> (FileLock, String) {
     let busy = conversation::try_busy(&f.bots, &f.bot.id).unwrap().unwrap();
-    let turn = bot_gate::start_turn(&f.bots, &f.bot.id).unwrap();
+    let turn = bot_gate::start_turn(&f.bots, &f.bot.id, false).unwrap();
     (busy, turn)
 }
 
@@ -945,7 +945,7 @@ fn a_bot_knows_its_routines_and_a_run_does_not() {
     let f = fx();
     let system = |f: &Fx| {
         let now = chrono::Local::now();
-        let argv = turn::build(&f.bots, &f.bot, "claude", "/bin/loopx", "hi", now).argv;
+        let argv = turn::build(&f.bots, &f.bot, "claude", "/bin/loopx", "hi", &[], now).argv;
         argv.join("\n")
     };
     assert!(system(&f).contains("routine.propose (local)"));
@@ -1213,7 +1213,7 @@ fn what_arrives_late_makes_no_folder_again() {
             until_stopped(&|| {
                 // One short reply after the other.
                 if let Ok(Some(_busy)) = conversation::try_busy(bots, id) {
-                    if let Ok(new) = bot_gate::start_turn(bots, id) {
+                    if let Ok(new) = bot_gate::start_turn(bots, id, false) {
                         *turn.lock().unwrap() = new;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(3));

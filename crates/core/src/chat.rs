@@ -1409,6 +1409,10 @@ pub struct Turn {
     pub cli: String,
     /// The program and its arguments, the prompt among them.
     pub argv: Vec<String>,
+    /// What it gets on its stdin; nothing when `None`.
+    pub stdin: Option<Vec<u8>>,
+    /// The prompt has text or images from files of the user ([`crate::bots::gate::start_turn`]).
+    pub has_files: bool,
     /// The folder it runs in: made for the turn, so it must not exist yet, and
     /// removed when the turn ends.
     pub cwd: PathBuf,
@@ -1610,10 +1614,14 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
     let (program, rest) = argv.split_first().expect("non-empty argv");
     use std::os::unix::process::CommandExt;
     let mut chat = Command::new(program);
+    let stdin = turn.and_then(|t| t.stdin.clone());
     chat.args(rest)
         .process_group(0)
         .current_dir(turn.map_or(root, |t| &t.cwd))
-        .stdin(Stdio::null())
+        .stdin(match stdin {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .envs(rt.env.iter().map(|(k, v)| (k, v)))
@@ -1627,6 +1635,10 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
     let deadline = turn.map(|t| Instant::now() + t.timeout);
     if !rt.jobs.set_pid(reply_key, child.id()) {
         kill_process_tree(child.id());
+    }
+    // On the side: a CLI that does not read it must not hold up the turn.
+    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        std::thread::spawn(move || std::io::Write::write_all(&mut pipe, &bytes));
     }
     // Read stderr on the side (only failures show it); a process the CLI left
     // running may hold the pipe open, so the turn never waits long for it.
@@ -3360,6 +3372,8 @@ echo '{"type":"result","result":"Hello there","is_error":false}'"#,
             cli: "claude".into(),
             argv: vec!["claude".into(), "the prompt".into()],
             cwd: dir.join("work"),
+            stdin: None,
+            has_files: false,
             tool_command: BOT_TOOL.into(),
             timeout: Duration::from_secs(30),
         });
@@ -3372,6 +3386,31 @@ echo '{"type":"result","result":"Hello there","is_error":false}'"#,
         run_chat_job(rt, &key, "", BOT);
         let mut s = rt.jobs.stream(&key).unwrap();
         s.next_batch(Duration::from_millis(10)).unwrap()
+    }
+
+    #[test]
+    fn a_large_stdin_and_a_cli_that_does_not_read_it_do_not_hang() {
+        let large = vec![b'x'; 5_000_000];
+        for (script, said) in [
+            (HELLO.to_string(), "Hello"),
+            (
+                r#"n=$(wc -c | tr -d ' '); echo "{\"type\":\"result\",\"result\":\"$n\",\"is_error\":false}""#
+                    .to_string(),
+                "5000000",
+            ),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let mut rt = bot_runtime(d.path(), &script);
+            rt.turn.as_mut().unwrap().stdin = Some(large.clone());
+            let start = Instant::now();
+            let items = run_bot_turn(&rt);
+            let done = StreamItem::Done {
+                error: None,
+                final_text: Some(said.into()),
+            };
+            assert_eq!(items.last().unwrap(), &done);
+            assert!(start.elapsed() < Duration::from_secs(20));
+        }
     }
 
     #[test]

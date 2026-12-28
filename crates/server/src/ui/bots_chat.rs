@@ -11,10 +11,12 @@ use super::pages::chat::{chat_runtime, jobs};
 use super::state::UiState;
 use chrono::{DateTime, Local, Utc};
 use loopx_core::ai_cli_config;
+use loopx_core::bots::files::{self, File};
 use loopx_core::bots::{conversation, gate, routines, turn, Bot, Bots};
 use loopx_core::chat::{run_chat_job, ChatRuntime, StreamItem};
 use loopx_core::chat_tools::{pending, Env};
 use loopx_core::file_lock::FileLock;
+use loopx_core::messages::MessageStore;
 use loopx_core::runner_util::cli_launch_path;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -168,14 +170,26 @@ pub fn own_tool<'a>(message: &'a Value, names: &[&str], fields: &[&str]) -> Opti
 }
 
 /// The user's last message when nothing answered it.
-pub fn unanswered(messages: &[Value]) -> Option<&str> {
+pub fn unanswered(messages: &[Value]) -> Option<&Value> {
     let at = messages.iter().rposition(|m| m["from"] == "user")?;
     let answered = messages[at..].iter().any(|m| {
         m["from"] != "user"
             && conversation::routine_result(m).is_none()
             && m["text"].as_str().is_some_and(|t| !t.trim().is_empty())
     });
-    messages[at]["text"].as_str().filter(|_| !answered)
+    Some(&messages[at]).filter(|_| !answered)
+}
+
+/// The ids of the files the user sent with `message`.
+pub fn file_ids(message: &Value) -> Vec<&str> {
+    let files = conversation::attached(message);
+    files.iter().filter_map(|f| f["id"].as_str()).collect()
+}
+
+/// Whether the message with this text and these files waits for an answer.
+fn waits(store: &MessageStore, text: &str, files: &[String]) -> bool {
+    let messages = store.read_messages();
+    unanswered(&messages).is_some_and(|m| m["text"] == text && file_ids(m) == files)
 }
 
 /// What a reply thread takes from the server state, which it cannot keep.
@@ -202,14 +216,21 @@ impl Setup {
 
     /// The runtime of one turn. The order matters: the prompt is read first, then the
     /// turn starts, so that it knows about everything the prompt holds.
-    fn runtime(self, bots: &Bots, bot: &Bot, text: &str, key: &str) -> Result<ChatRuntime, String> {
+    fn runtime(
+        self,
+        bots: &Bots,
+        bot: &Bot,
+        text: &str,
+        files: &[File],
+        key: &str,
+    ) -> Result<ChatRuntime, String> {
         if !self.may_spawn {
             return Err("AI CLIs are off here".into());
         }
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let (exe, mut rt) = (exe.display().to_string(), self.rt);
-        let mut turn = turn::build(bots, bot, &self.cli, &exe, text, self.now);
-        let id = gate::start_turn(bots, &bot.id)?;
+        let mut turn = turn::build(bots, bot, &self.cli, &exe, text, files, self.now);
+        let id = gate::start_turn(bots, &bot.id, turn.has_files)?;
         if jobs().is_cancelled(key) {
             // Stopped before there was a turn to end.
             end_turn(bots, &bot.id);
@@ -232,11 +253,17 @@ impl Setup {
     }
 }
 
-/// Stores the user's `text` and starts the reply to it; gives back the reply's key,
+/// Stores the user's `text`, with the attached `files` by their ids, and starts the reply to it; gives back the reply's key,
 /// or what to tell the user. A failure after that shows in the conversation.
-pub fn start(state: &UiState, lang: Lang, bot: &Bot, text: &str) -> Result<String, String> {
+pub fn start(
+    state: &UiState,
+    lang: Lang,
+    bot: &Bot,
+    text: &str,
+    files: &[String],
+) -> Result<String, String> {
     let text = text.trim();
-    if text.is_empty() {
+    if text.is_empty() && files.is_empty() {
         return Err(i18n::t(lang, "Message is required", &[]));
     }
     let bots = bots(state);
@@ -245,13 +272,24 @@ pub fn start(state: &UiState, lang: Lang, bot: &Bot, text: &str) -> Result<Strin
     };
     let store = conversation::store(&bots, &bot.id);
     // Trying again answers the message that is already there.
-    if unanswered(&store.read_messages()) != Some(text) {
-        store.append_message_seen("user", text, Some(&bot.id));
-        if unanswered(&store.read_messages()) != Some(text) {
+    if !waits(&store, text, files) {
+        let claimed = files::claim(&bots, &bot.id, files).map_err(|e| i18n::t(lang, &e, &[]))?;
+        if claimed.is_empty() {
+            store.append_message_seen("user", text, Some(&bot.id));
+        } else {
+            let tools = conversation::attachments(&claimed);
+            store.append_message_seen_with("user", text, Some(&bot.id), &tools);
+        }
+        if !waits(&store, text, files) {
+            files::release(&bots, &bot.id, &claimed);
             let error = "Your message could not be saved. Try again.";
             return Err(i18n::t(lang, error, &[]));
         }
     }
+    let files: Vec<File> = files
+        .iter()
+        .filter_map(|id| files::get(&bots, &bot.id, id))
+        .collect();
     lock(&FAILED).remove(&bot.id);
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -270,7 +308,7 @@ pub fn start(state: &UiState, lang: Lang, bot: &Bot, text: &str) -> Result<Strin
     let spawned = std::thread::Builder::new()
         .name("bot-reply".into())
         .spawn(
-            move || match setup.runtime(&bots, &bot, &text, &reply.key) {
+            move || match setup.runtime(&bots, &bot, &text, &files, &reply.key) {
                 Ok(rt) => run_chat_job(&rt, &reply.key, "", &bot.id),
                 Err(e) => jobs().finish(&reply.key, Some(e), None),
             },

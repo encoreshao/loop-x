@@ -662,6 +662,17 @@ impl MessageStore {
         let _ = self.append_entry(from, text, session, None, Utc::now(), true);
     }
 
+    /// [`Self::append_message_seen`] with a `tools` entry.
+    pub fn append_message_seen_with(
+        &self,
+        from: &str,
+        text: &str,
+        session: Option<&str>,
+        tools: &Value,
+    ) {
+        let _ = self.append_entry(from, text, session, Some(tools), Utc::now(), true);
+    }
+
     /// [`Self::append_message`], saying when it could not be written.
     pub fn try_append_message(
         &self,

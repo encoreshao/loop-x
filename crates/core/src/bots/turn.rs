@@ -3,14 +3,19 @@
 //! [`super::gate`] checks every call it makes.
 
 use super::conversation::{self, routine_result};
+use super::extract::Kind;
+use super::files::{self, File};
 use super::{gate, memory, routines, Bot, Bots};
 use crate::chat::{self, CHAT_MESSAGE_HISTORY_LIMIT};
 use crate::chat_tools::untrusted;
 use crate::custom_loops::gate::{session_budget, MAX_SEARCHES};
 use crate::loop_plugins::custom::{custom_cli, locked_argv, Session};
 use crate::user_memory;
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use chrono::{DateTime, Local};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// How long one reply may take.
@@ -78,10 +83,18 @@ pub fn context(bots: &Bots, bot: &Bot) -> String {
 /// issue, can look like another message. `None` for one without text, which only
 /// shows a memory.
 fn history_line(message: &Value) -> Option<Value> {
-    let text = message["text"].as_str().filter(|t| !t.trim().is_empty())?;
+    let text = message["text"].as_str().unwrap_or_default();
+    let attached: Vec<Value> = conversation::attached(message)
+        .iter()
+        .map(|f| json!({"id": f["id"], "file": f["file"], "kind": f["kind"]}))
+        .collect();
+    if text.trim().is_empty() && attached.is_empty() {
+        return None;
+    }
     Some(match routine_result(message) {
         Some(r) => json!({"from": "routine", "routine": r["label"], "ok": r["ok"],
                           "text": untrusted(text)}),
+        None if !attached.is_empty() => json!({"from": "user", "text": text, "files": attached}),
         None if message["from"] == "user" => json!({"from": "user", "text": text}),
         None => json!({"from": "you", "text": text}),
     })
@@ -113,31 +126,109 @@ fn history(stored: &[Value]) -> Vec<Value> {
     lines
 }
 
-/// The new message `text` after the last ones of the conversation, which may
-/// already hold it, with a routine's result behind it.
-fn prompt(bots: &Bots, bot: &str, text: &str) -> String {
+/// How many images go with a message: its own, then the latest before it.
+const MAX_IMAGES: usize = 5;
+
+/// The new message `text` with what is in its text `files`.
+fn new_message(bots: &Bots, bot: &str, text: &str, files: &[File]) -> String {
+    if files.is_empty() {
+        return text.into();
+    }
+    let text = match text {
+        "" => "(The message has no text, only files.)",
+        text => text,
+    };
+    let mut out = format!(
+        "{text}\n\nThe files of the new message, one JSON object for each. A text with more than \
+         one part goes on with file.read:\n"
+    );
+    for f in files {
+        let mut line = json!({"id": f.id, "file": f.name, "kind": f.kind});
+        if f.kind == Kind::Text {
+            match files::part(bots, bot, &f.id, 1) {
+                Ok((text, parts)) => {
+                    line["part"] = json!(1);
+                    line["parts"] = json!(parts);
+                    line["text"] = json!(untrusted(&text));
+                }
+                Err(e) => line["error"] = json!(e),
+            }
+            if f.cut {
+                line["note"] = json!("The file is longer; the rest cannot be read");
+            }
+        }
+        out += &format!("{line}\n");
+    }
+    out
+}
+
+/// The new message `text` with its `files`, after the last ones of the conversation, which
+/// may already hold it, with a routine's result behind it; and the images to go with it.
+fn prompt(bots: &Bots, bot: &str, text: &str, files: &[File]) -> (String, Vec<PathBuf>) {
     let stored = conversation::store(bots, bot).read_messages();
     let mut lines = history(&stored);
-    let same =
-        |l: &Value| l["from"] == "user" && l["text"].as_str().map(str::trim) == Some(text.trim());
+    let of = |l: &Value| l["files"].as_array().cloned().unwrap_or_default();
+    let same = |l: &Value| {
+        l["from"] == "user"
+            && l["text"].as_str().map(str::trim) == Some(text.trim())
+            && of(l)
+                .iter()
+                .map(|f| &f["id"])
+                .eq(files.iter().map(|f| &f.id))
+    };
     if let Some(at) = lines.iter().rposition(same) {
         // Not answered yet, so it is the new message itself.
         if !lines[at..].iter().any(|l| l["from"] == "you") {
             lines.remove(at);
         }
     }
-    if lines.is_empty() {
-        return text.into();
-    }
     let recent = &lines[lines.len().saturating_sub(CHAT_MESSAGE_HISTORY_LIMIT)..];
+    let mut images: Vec<(String, PathBuf)> = Vec::new();
+    let now = files.iter().map(|f| json!({"id": f.id, "file": f.name}));
+    for f in recent.iter().flat_map(of).chain(now) {
+        let id = f["id"].as_str().unwrap_or_default();
+        if let Some(path) = files::image(bots, bot, id) {
+            images.push((f["file"].as_str().unwrap_or_default().into(), path));
+        }
+    }
+    images.drain(..images.len().saturating_sub(MAX_IMAGES));
+    let (names, images): (Vec<String>, Vec<PathBuf>) = images.into_iter().unzip();
+    let mut message = new_message(bots, bot, text, files);
+    if !names.is_empty() {
+        message += &format!(
+            "\n\nThe images you see are these files, in this order: {}",
+            json!(names)
+        );
+    }
+    if recent.is_empty() {
+        return (message, images);
+    }
     let recent: String = recent.iter().map(|l| format!("{l}\n")).collect();
-    format!(
+    let prompt = format!(
         "The conversation so far, oldest first, one JSON object for each message:\n{recent}\n\
-         The user's new message, which you answer now:\n{text}"
-    )
+         The user's new message, which you answer now:\n{message}"
+    );
+    (prompt, images)
 }
 
-/// The reply of `bot` to `text` as a command for [`chat::run_chat_job`]; `exe` is
+/// The prompt and its images as the one line Claude reads from its stdin.
+fn stream_message(prompt: &str, images: &[PathBuf]) -> Vec<u8> {
+    let image = |path: &PathBuf| {
+        let data = STANDARD.encode(std::fs::read(path).ok()?);
+        let kind = match path.extension().is_some_and(|e| e == "png") {
+            true => "image/png",
+            false => "image/jpeg",
+        };
+        let source = json!({"type": "base64", "media_type": kind, "data": data});
+        Some(json!({"type": "image", "source": source}))
+    };
+    let mut content: Vec<Value> = images.iter().filter_map(image).collect();
+    content.push(json!({"type": "text", "text": prompt}));
+    let message = json!({"type": "user", "message": {"role": "user", "content": content}});
+    format!("{message}\n").into_bytes()
+}
+
+/// The reply of `bot` to `text`, sent with `files`, as a command for [`chat::run_chat_job`]; `exe` is
 /// this `loopx`.
 ///
 /// It reads the conversation, so the order matters: first
@@ -149,6 +240,7 @@ pub fn build(
     cli: &str,
     exe: &str,
     text: &str,
+    files: &[File],
     now: DateTime<Local>,
 ) -> chat::Turn {
     let picked = bot.model.as_ref();
@@ -167,23 +259,27 @@ pub fn build(
     );
     let program = crate::runner_util::agent_program_off_path(cli)
         .map_or_else(|| cli.to_string(), |p| p.display().to_string());
+    let (prompt, images) = prompt(bots, &bot.id, text, files);
     let mut argv = vec![program];
     argv.extend(locked_argv(
         cli,
         exe,
         ["bot-tool", &bot.id],
         &system,
-        &prompt(bots, &bot.id, text),
+        &prompt,
         session_budget(&bot.tools, bot.budget_usd),
         Session {
             stream: true,
             transcript: false,
             model: picked.map(|m| m.name.as_str()),
+            images: &images,
         },
     ));
     chat::Turn {
         cli: cli.into(),
         argv,
+        stdin: (cli == "claude" && !images.is_empty()).then(|| stream_message(&prompt, &images)),
+        has_files: !files.is_empty() || !images.is_empty(),
         cwd: std::env::temp_dir().join(format!("loopx-bot-{}", uuid::Uuid::new_v4().simple())),
         tool_command,
         timeout: TIME_LIMIT,
