@@ -2159,21 +2159,24 @@ fn log_of_a(d: &Path) -> String {
 #[cfg(unix)]
 #[test]
 fn the_log_of_a_bots_routine_holds_only_the_kind_of_failure() {
-    let reported = "echo '{\"is_error\": true, \"result\": \"mail 4711\"}'";
+    let reported = "echo '{\"is_error\": true, \"result\": \"mail zebra\"}'";
     for (then, says) in [
         (reported, "reported an error"),
-        ("echo 'mail 4711'; exit 3", "exited 3"),
-        ("echo 'mail 4711' >&2; exit 3", "exited 3"),
-        ("echo 'mail 4711'", "nothing readable"),
+        ("echo 'mail zebra'; exit 3", "exited 3"),
+        ("echo 'mail zebra' >&2; exit 3", "exited 3"),
+        ("echo 'mail zebra'", "nothing readable"),
     ] {
         let d = sandbox();
         run_with_fake(d.path(), 60.0, true, then).wait().unwrap();
         let log = log_of_a(d.path());
-        assert!(log.contains(says) && !log.contains("4711"), "{then}: {log}");
+        assert!(
+            log.contains(says) && !log.contains("zebra"),
+            "{then}: {log}"
+        );
         // Any other automation still logs what the CLI said.
         let d = sandbox();
         run_with_fake(d.path(), 60.0, false, then).wait().unwrap();
-        assert!(log_of_a(d.path()).contains("4711"), "{then}");
+        assert!(log_of_a(d.path()).contains("zebra"), "{then}");
     }
 }
 
@@ -2181,15 +2184,15 @@ fn the_log_of_a_bots_routine_holds_only_the_kind_of_failure() {
 #[test]
 fn a_bots_routine_still_shows_a_usage_limit_and_a_lapsed_sign_in() {
     let d = sandbox();
-    let limit = "echo 'mail 4711: Claude AI usage limit reached' >&2; exit 1";
+    let limit = "echo 'mail zebra: Claude AI usage limit reached' >&2; exit 1";
     run_with_fake(d.path(), 60.0, true, limit).wait().unwrap();
-    assert!(!log_of_a(d.path()).contains("4711"));
+    assert!(!log_of_a(d.path()).contains("zebra"));
     assert!(d.path().join("loopx/quota_pause.json").exists());
 
     let d = sandbox();
-    let sign_in = "echo 'mail 4711: Please run /login' >&2; exit 1";
+    let sign_in = "echo 'mail zebra: Please run /login' >&2; exit 1";
     run_with_fake(d.path(), 60.0, true, sign_in).wait().unwrap();
-    assert!(!log_of_a(d.path()).contains("4711"));
+    assert!(!log_of_a(d.path()).contains("zebra"));
     let unified = std::fs::read_to_string(d.path().join("root/logs/loop-engineering.log")).unwrap();
     assert!(unified.contains("not signed in"), "{unified}");
 }

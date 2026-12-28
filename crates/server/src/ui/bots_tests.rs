@@ -401,7 +401,7 @@ fn what_loopx_says_about_a_failed_routine_is_translated_on_the_page() {
     };
     // The first one is shown among the earlier failures of the second.
     result(Err(routines::USAGE_LIMIT));
-    result(Err("4711: anything else"));
+    result(Err("zebra: anything else"));
     // A result is the AI's words, whatever they are.
     result(Ok("Done"));
     let path = format!("/bots/{}/messages", bot.id);
@@ -412,7 +412,7 @@ fn what_loopx_says_about_a_failed_routine_is_translated_on_the_page() {
         assert_ne!(fr, text);
         assert!(html.contains(&fr) && !html.contains(text), "{fr}: {html}");
     }
-    assert!(html.contains("Done") && !html.contains("4711"), "{html}");
+    assert!(html.contains("Done") && !html.contains("zebra"), "{html}");
 }
 
 #[test]
@@ -547,7 +547,7 @@ fn a_late_private_reply_never_lands_in_a_conversation_that_is_not_private() {
     f.cli(&format!(
         "i=0; while [ ! -e '{}' ] && [ $i -lt 200 ]; do sleep 0.05; i=$((i+1)); done\ncat <<'END'\n{}\nEND",
         go.display(),
-        result_line("The mail says 4711")
+        result_line("The mail says zebra")
     ));
     let bot = f.bot("Tom");
     f.chat(&bot, "What does the mail say?");
@@ -564,7 +564,7 @@ fn a_late_private_reply_never_lands_in_a_conversation_that_is_not_private() {
 
     std::fs::write(&go, "").unwrap();
     f.wait_until_free(&bot);
-    assert_eq!(f.stored(&bot)[1]["text"], "The mail says 4711");
+    assert_eq!(f.stored(&bot)[1]["text"], "The mail says zebra");
     assert!(conversation::is_private(&f.bots(), &bot.id));
 
     // Once it has landed, both go together.

@@ -660,14 +660,14 @@ fn a_failure_lands_in_the_conversation() {
 fn a_failure_is_told_in_plain_words_that_quote_nothing() {
     let broke = |text: &str| json!({"is_error": true, "result": text}).to_string();
     for (reply, says) in [
-        (broke("4711: it broke"), "The AI could not finish"),
-        (String::from("4711"), "The AI could not finish"),
+        (broke("zebra: it broke"), "The AI could not finish"),
+        (json!("zebra").to_string(), "The AI could not finish"),
         (reply("  "), "The AI could not finish"),
         (
-            broke("4711: Claude AI usage limit reached"),
+            broke("zebra: Claude AI usage limit reached"),
             "usage limit was reached",
         ),
-        (broke("4711: Please run /login"), "not signed in"),
+        (broke("zebra: Please run /login"), "not signed in"),
     ] {
         let f = fx();
         let name = f.routine(&args());
@@ -675,13 +675,13 @@ fn a_failure_is_told_in_plain_words_that_quote_nothing() {
         let all = f.messages();
         let text = all[0]["text"].as_str().unwrap();
         assert!(text.contains(says), "{text}");
-        for word in ["4711", "RunFailed", "loop ended", "no_progress"] {
+        for word in ["zebra", "RunFailed", "loop ended", "no_progress"] {
             assert!(!text.contains(word), "{text}");
         }
         // Nor does anything else that outlives the routine.
         for dir in ["outputs/loop-runs", "../events"] {
             let kept = read_all(&f.env.repo_root.join(dir));
-            assert!(!kept.contains("4711"), "{dir}: {kept}");
+            assert!(!kept.contains("zebra"), "{dir}: {kept}");
         }
     }
 }
