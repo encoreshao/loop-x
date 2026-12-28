@@ -21,6 +21,10 @@ fn sandbox() -> (tempfile::TempDir, UiState) {
         r#"{"projects": {"web<b>": {"project_id": "9"}}}"#,
     )
     .unwrap();
+    let bot = json!({"id": "bot-mia", "name": "Mia <3", "job": "j", "tools": ["web.search"], "budget_usd": 0.5,
+        "office_id": null, "created_at": "2026-12-28T08:00:00.000Z", "last_read_at": null});
+    std::fs::create_dir_all(home.join("bots/bot-mia")).unwrap();
+    std::fs::write(home.join("bots/bot-mia/bot.json"), bot.to_string()).unwrap();
     let state = UiState::explicit(&repo, &home, dir.path(), dir.path(), "tok", None);
     (dir, state)
 }
@@ -41,7 +45,7 @@ fn between<'a>(html: &'a str, from: &str, to: &str) -> &'a str {
     &html[start..start + end]
 }
 
-/// The five views and Settings.
+/// The six views and Settings.
 fn views(html: &str) -> String {
     let side = between(html, "<aside class=\"sidebar\">", "</aside>");
     format!(
@@ -96,6 +100,10 @@ fn every_page_has_the_same_views_and_marks_its_own() {
         ("/tasks", "/tasks"),
         ("/projects", "/projects"),
         ("/projects?project=web%3Cb%3E&view=memory", "/projects"),
+        ("/bots", "/bots"),
+        ("/bots?new=1", "/bots"),
+        ("/bots/bot-mia", "/bots"),
+        ("/bots/bot-mia?view=settings", "/bots"),
         ("/loops", "/loops"),
         ("/loops/issue-loop", "/loops"),
         ("/loops/rss-watch-loop", "/loops"),
@@ -114,6 +122,7 @@ fn every_page_has_the_same_views_and_marks_its_own() {
                 "/?view=overview",
                 "/tasks",
                 "/projects",
+                "/bots",
                 "/loops",
                 "/insights",
                 "/settings"
@@ -202,6 +211,23 @@ fn the_list_follows_the_view_and_marks_the_open_item() {
 }
 
 #[test]
+fn the_bots_list_names_every_bot_and_marks_the_open_one() {
+    let (_d, state) = sandbox();
+    let html = get(&state, "/bots");
+    let side = list(&html);
+    assert_eq!(hrefs(side), ["/bots", "/bots/bot-mia", "/bots?new=1"]);
+    assert!(
+        side.contains("Mia &lt;3") && !side.contains("Mia <3"),
+        "{side}"
+    );
+    assert_eq!(current(side), ["/bots"]);
+    let open = |path: &str| current(list(&get(&state, path))).join(" ");
+    assert_eq!(open("/bots/bot-mia"), "/bots/bot-mia");
+    assert_eq!(open("/bots/bot-mia?view=settings"), "/bots/bot-mia");
+    assert_eq!(open("/bots?new=1"), "/bots?new=1");
+}
+
+#[test]
 fn home_has_no_tabs_of_its_own() {
     let (_d, state) = sandbox();
     for path in ["/?view=overview", "/?view=activity"] {
@@ -221,6 +247,7 @@ fn the_collapsed_sidebar_can_fetch_the_list_of_any_view() {
         ("/?view=overview", "/?view=overview"),
         ("/tasks", "/tasks"),
         ("/projects", "/projects"),
+        ("/bots", "/bots"),
         ("/loops", "/loops"),
         ("/insights", "/insights"),
         ("/settings", "/settings"),

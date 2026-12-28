@@ -33,7 +33,7 @@ pub struct Facts {
 }
 
 /// Every text [`facts`] and [`schedule_text`] pass to a [`Tr`].
-pub const TEXTS: [&str; 37] = [
+pub const TEXTS: [&str; 38] = [
     "Name",
     "About",
     "When",
@@ -44,6 +44,7 @@ pub const TEXTS: [&str; 37] = [
     "Only when you run it",
     "{tools} (read only)",
     "Slack (default)",
+    "This conversation",
     "${cost} per run",
     "${cost} per run, up to ${week} a week",
     "10 minutes per run (Codex does not report its cost); ${cost} per run on Claude",
@@ -161,7 +162,7 @@ pub fn schedule_text(schedule: &Map<String, Value>, tr: Tr) -> String {
     tr("{days} at {time}", &[("days", &labels), ("time", &time)])
 }
 
-fn when(draft: &Draft, tr: Tr) -> String {
+pub(crate) fn when(draft: &Draft, tr: Tr) -> String {
     match draft.schedule.as_ref().and_then(Value::as_object) {
         Some(s) if !s.is_empty() => schedule_text(s, tr),
         _ => tr("Only when you run it", &[]),
@@ -179,7 +180,11 @@ fn sources(draft: &Draft, tr: Tr) -> String {
 
 fn targets(draft: &Draft, accounts: &[Account], tr: Tr) -> String {
     if draft.notify.is_empty() {
-        return tr("Slack (default)", &[]);
+        let place = match draft.bot {
+            Some(_) => "This conversation",
+            None => "Slack (default)",
+        };
+        return tr(place, &[]);
     }
     let names: Vec<String> = draft
         .notify

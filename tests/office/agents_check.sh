@@ -3,7 +3,7 @@
 # the loops, Priya answers the chat), each seated at their own
 # desk whatever the loop count, every loop dealt to exactly one of them, their state following
 # their loops (working > waiting > failed > idle), a chat question putting Priya to work until it
-# is answered, neighbours talking (and stopping when one gets work), the details card listing a
+# is answered (also with five Bots, whose routines stay their own), neighbours talking (and stopping when one gets work), the details card listing a
 # colleague's loops, a hostile loop name staying canvas text. Their own routines: idle colleagues
 # go on errands round the office (never leaving it or walking through a desk pod) and come back
 # when work arrives, have lunch at the kitchen table at lunchtime, hold a stand-up in the meeting
@@ -166,6 +166,25 @@ with Chrome() as c:
     c.evaluate("document.dispatchEvent(new CustomEvent('loopx:chat', {detail: {busy: false}}))")
     wait(c, "window.__office.debug().every(a => a.state === 'idle')", "chat answered: never idle again", timeout=10, interval=0.25)
 
+    # 3b. All five are Bots: each has their own routines, busy or not, the rest is dealt out as ever,
+    # and Priya still answers the chat.
+    bots = [{"id": f"bot-{n.lower()}", "office_id": n, "name": n, "job": "x", "replying": False, "last_message": None, "url": "/bots/x"} for n in NAMES]
+    own = [{**loop(f"custom-{n.lower()}", "working" if n == "E2" else "idle"), "employee": n} for n in NAMES]
+    c.evaluate(f"window.__office.setBots({json.dumps(bots)})")
+    set_loops(c, [*own, {**loop("custom-extra", "idle"), "employee": "E2"}, *IDLE])
+    want = {"E1": ["a-loop", "custom-e1"], "E2": ["b-loop", "custom-e2", "custom-extra"], "E3": ["c-loop", "custom-e3"],
+            "E4": ["custom-e4", "d-loop"], "E5": ["custom-e5"]}
+    got = {a["name"]: sorted(a["loops"]) for a in debug(c)}
+    if got != want:
+        fails.append(f"five Bots: loops dealt {got}, expected {want}")
+    c.evaluate("window.__office.chatBusy(true)")
+    answer = next(s for s in c.evaluate("window.__office.screens()") if s["name"] == "E5")
+    if [a["name"] for a in debug(c) if a["chat"]] != ["E5"] or answer["title"] != "Answering your question":
+        fails.append(f"five Bots: Priya should answer the chat: {answer}, {debug(c)}")
+    c.evaluate("window.__office.chatBusy(false); window.__office.setBots([])")
+    set_loops(c, IDLE)
+    wait(c, "window.__office.debug().every(a => a.state === 'idle')", "five Bots: not idle afterwards", timeout=10, interval=0.25)
+
     # 4. Neighbours at their desks talk, and stop when one gets work.
     set_loops(c, IDLE)
     if not c.evaluate("window.__office.talkNow()"):
@@ -240,9 +259,9 @@ with Chrome() as c:
 with Chrome() as c:
     load(c, "h=12.5")
     set_loops(c, IDLE)
-    if wait(c, "window.__office.debug().some(a => a.at === 'lunch')", "lunch: nobody had lunch at 12:30", timeout=60):
-        a = next(a for a in debug(c) if a["at"] == "lunch")
-        if not (-3.2 < a["x"] < 0.2 and -9 < a["z"] < -6) or not a["seated"]:
+    if wait(c, "window.__office.debug().some(a => a.at === 'lunch' && a.seated)", "lunch: nobody sat down to lunch at 12:30", timeout=60):
+        a = next(a for a in debug(c) if a["at"] == "lunch" and a["seated"])
+        if not (-3.2 < a["x"] < 0.2 and -9 < a["z"] < -6):
             fails.append(f"lunch: {a['name']} is not seated at the kitchen table: {a}")
         c.screenshot(f"{out}/lunch.png")
 

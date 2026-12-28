@@ -43,6 +43,7 @@ fn draft() -> Draft {
         tools: vec!["gitlab.list_issues".into(), "gitlab.read_issue".into()],
         notify: vec!["my-dm".into()],
         budget_usd: 1.0,
+        bot: None,
     }
 }
 

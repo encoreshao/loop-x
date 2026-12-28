@@ -5,7 +5,7 @@
 // on failure; `onState(state)` receives each fresh one.
 
 /// `startLive({fetchState, onState, onStale, onFresh, sse, pollMs, staleMs})` returns
-/// `{refresh, stop}`: `refresh()` fetches now, `stop()` closes the stream and the timers.
+/// `{refresh, busy, stop}`: `refresh()` fetches now, `busy` says whether one is running, `stop()` closes the stream and the timers.
 export function startLive({ fetchState, onState, onStale, onFresh, sse = "/api/events", pollMs = 30000, staleMs = 60000 }) {
   let stopped = false, stale = false, busy = false, again = false;
   let lastOk = Date.now();
@@ -57,6 +57,10 @@ export function startLive({ fetchState, onState, onStale, onFresh, sse = "/api/e
 
   return {
     refresh,
+    /// Whether a fetch is running.
+    get busy() {
+      return busy;
+    },
     stop() {
       stopped = true;
       if (source) source.close();

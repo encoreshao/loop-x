@@ -122,7 +122,10 @@ pub(crate) fn headline(ctx: &UiCtx, item: &Value) -> String {
             "Sign-in needs attention: {label} - {message}",
             &[("label", &f("label")), ("message", &f("message"))],
         ),
-        Some("loop_failed") => ctx.tf("{loop} failed its last run", &[("loop", &f("loop"))]),
+        Some("loop_failed") => {
+            let label = Some(f("label")).filter(|l| !l.is_empty()).map(|l| ctx.t(&l));
+            ctx.tf("{loop} failed its last run", &[("loop", &label.unwrap_or_else(|| f("loop")))])
+        }
         Some("profile_sync_failed") => {
             let error = crate::ui::profile_jobs::failure_text(ctx, &f("message"));
             ctx.tf("Profile sync failed for {alias}: {error}", &[("alias", &f("project")), ("error", &error)])
@@ -2188,6 +2191,21 @@ mod tests {
         assert!(html.contains("class='ny-sheet'") && !html.contains("TOP SECRET"), "{html}");
         assert!(html.contains("The output of this run was not recorded."), "{html}");
         assert!(!get(&st, "/needs-you?log=topic-loop").contains("class='ny-sheet'"));
+    }
+
+    #[test]
+    fn a_failed_automation_goes_by_its_label() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        let loops = serde_json::json!([{"name": "rss-loop", "label": "Morning <feeds>", "enabled": true}]);
+        std::fs::write(st.loops_config_path(), loops.to_string()).unwrap();
+        failed_rss_loop(d.path(), "x.log");
+        let html = get(&st, "/needs-you?log=rss-loop");
+        assert_eq!(html.matches("Morning &lt;feeds&gt; failed its last run").count(), 2, "{html}");
+        assert!(!html.contains("rss-loop failed its last run"), "{html}");
+        // As the Mac app and the Office get it.
+        assert_eq!(super::items(&st)[0]["title"], "Morning <feeds> failed its last run");
+        assert_eq!(super::items(&st)[0]["loop"], "rss-loop");
     }
 
     #[test]

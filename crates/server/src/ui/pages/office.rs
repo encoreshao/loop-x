@@ -249,7 +249,14 @@ fn script_json(v: &Value) -> String {
 
 fn client_strings(ctx: &UiCtx) -> Value {
     let mut all = base_strings(ctx);
-    for more in [assign_strings(ctx), persona_strings(ctx), routine_strings(ctx), toast_strings(ctx), needs_you_strings(ctx)] {
+    for more in [
+        assign_strings(ctx),
+        persona_strings(ctx),
+        routine_strings(ctx),
+        toast_strings(ctx),
+        needs_you_strings(ctx),
+        bot_strings(ctx),
+    ] {
         all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
     }
     all
@@ -260,6 +267,17 @@ fn needs_you_strings(ctx: &UiCtx) -> Value {
     json!({
         "needs_you": ctx.t("Needs you"),
         "open_in_needs_you": ctx.t("Open in Needs you"),
+    })
+}
+
+/// The card and the screen of a colleague who is a Bot, and the way to make one of them.
+fn bot_strings(ctx: &UiCtx) -> Value {
+    json!({
+        "replying": ctx.t("Replying"),
+        "job": ctx.t("Job"),
+        "last_message": ctx.t("Latest message"),
+        "open_chat": ctx.t("Open chat"),
+        "make_bot": ctx.t("Make {name} a Bot"),
     })
 }
 
@@ -448,6 +466,10 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 .office-panel-needs p{{margin:0 0 .4rem;line-height:1.35;word-break:break-word}}\
 .office-panel-needs a{{display:inline-flex;align-items:center;box-sizing:border-box;height:28px;padding:0 .8rem;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;font-size:.8rem;text-decoration:none;transition:background .2s ease}}\
 .office-panel-needs a:hover{{background:rgba(255,255,255,.22)}}\
+.office-panel-bot{{margin:0 0 .9rem}}.office-panel .office-panel-bot h3{{margin:.55rem 0 .15rem}}.office-panel .office-panel-bot h3:first-child{{margin-top:0}}\
+.office-panel-bot p{{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;margin:0;line-height:1.4;overflow-wrap:anywhere}}\
+.office-panel-bot a{{display:inline-flex;align-items:center;box-sizing:border-box;min-height:28px;margin-top:.7rem;padding:.2rem .8rem;border-radius:999px;background:rgba(255,255,255,.14);color:#fff;font-size:.8rem;line-height:1.25;overflow-wrap:anywhere;text-decoration:none;transition:background .2s ease}}\
+.office-panel-bot a:hover{{background:rgba(255,255,255,.22)}}.office-panel-bot a:only-child{{margin-top:0}}\
 .office-panel[aria-busy='true']{{cursor:progress}}\
 .office-stale{{position:absolute;left:50%;top:12px;transform:translateX(-50%);margin:0;padding:.25rem .8rem;border-radius:999px;background:rgba(120,70,0,.88);color:#fff;font-size:.8rem}}\
 .office-stale[hidden]{{display:none}}\
@@ -488,6 +510,7 @@ mod tests {
     use crate::ui::routes::UiRequest;
     use crate::ui::state::UiState;
     use loopx_core::approvals::{self, NewApproval};
+    use loopx_core::bots::{conversation, Bot, BotDraft, Bots};
     use serde_json::{json, Value};
 
     struct Fx {
@@ -839,6 +862,166 @@ mod tests {
         let f = fx(four());
         assert_eq!(by(&f.get(None), "never-loop")["reason"], "Idle until the next run");
         assert_ne!(by(&f.get(Some("fr")), "never-loop")["reason"], "Idle until the next run");
+    }
+
+    // ---- employees who are Bots ----
+
+    impl Fx {
+        fn bots(&self) -> Bots {
+            crate::ui::bots_chat::bots(&self.state)
+        }
+
+        fn bot(&self, name: &str, seat: Option<&str>) -> Bot {
+            let draft = BotDraft {
+                name: name.into(),
+                job: "Watch <b>my</b> issues".into(),
+                tools: vec!["web.search".into()],
+                budget_usd: 0.5,
+                office_id: seat.map(String::from),
+            };
+            self.bots().create(&draft, chrono::Utc::now()).unwrap()
+        }
+
+        fn says(&self, bot: &Bot, from: &str, text: &str, tools: Value) {
+            conversation::store(&self.bots(), &bot.id).append_message(from, text, Some(&bot.id), Some(&tools));
+        }
+
+        fn last_message(&self) -> Value {
+            self.get(None)["bots"][0]["last_message"].clone()
+        }
+    }
+
+    fn routine(name: &str, bot: &str) -> Value {
+        let entry_point = format!("custom:{name}");
+        json!({"name": name, "label": name, "entry_point": entry_point, "enabled": true, "custom": {"bot": bot}})
+    }
+
+    #[test]
+    fn a_seated_bots_routine_names_its_employee() {
+        let f = fx(json!([routine("custom-morning", "bot-mia"), {"name": "issue-loop", "enabled": true}]));
+        let mia = f.bot("Mia", Some("E2"));
+        let doc = f.get(None);
+        assert_eq!(by(&doc, "custom-morning")["employee"], "E2");
+        assert_eq!(doc["names"]["E2"], "Mia");
+        assert_eq!(
+            doc["bots"],
+            json!([{"id": mia.id, "name": "Mia", "office_id": "E2", "job": "Watch <b>my</b> issues",
+                "replying": false, "last_message": null, "url": "/bots/bot-mia"}])
+        );
+    }
+
+    #[test]
+    fn a_seatless_bots_routine_and_a_built_in_have_none() {
+        let f = fx(json!([
+            routine("custom-a", "bot-rex"),
+            routine("custom-gone", "bot-gone"),
+            {"name": "issue-loop", "enabled": true},
+        ]));
+        f.bot("Rex", None);
+        f.bot("Mia", Some("E1"));
+        let doc = f.get(None);
+        for name in ["custom-a", "custom-gone", "issue-loop"] {
+            let l = by(&doc, name).as_object().unwrap();
+            assert_eq!(l.get("employee"), Some(&Value::Null), "{name}");
+        }
+        assert_eq!(doc["bots"].as_array().unwrap().len(), 1, "only a Bot with a seat is in the Office");
+    }
+
+    #[test]
+    fn five_seated_bots_leave_every_enabled_loop_in_the_state() {
+        let mut loops = four();
+        let all = loops.as_array_mut().unwrap();
+        all.extend((1..=5).map(|i| routine(&format!("custom-{i}"), &format!("bot-b{i}"))));
+        all.push(routine("custom-none", "bot-seatless"));
+        let f = fx(loops.clone());
+        for i in 1..=5 {
+            f.bot(&format!("B{i}"), Some(&format!("E{i}")));
+        }
+        f.bot("Seatless", None);
+        let doc = f.get(None);
+        for l in loops.as_array().unwrap() {
+            let name = l["name"].as_str().unwrap();
+            let want = name.strip_prefix("custom-").filter(|n| *n != "none").map(|n| format!("E{n}"));
+            assert_eq!(by(&doc, name)["employee"], json!(want), "{name}");
+        }
+        assert_eq!(doc["loops"].as_array().unwrap().len(), 10);
+        assert_eq!(doc["bots"].as_array().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn the_last_message_is_cut_to_120_characters() {
+        let f = fx(json!([]));
+        let bot = f.bot("Mia", Some("E1"));
+        let exact = "é".repeat(120);
+        f.says(&bot, "loop", &exact, json!([]));
+        assert_eq!(f.last_message(), exact.as_str());
+        f.says(&bot, "loop", &"日".repeat(121), json!([]));
+        assert_eq!(f.last_message(), format!("{}…", "日".repeat(119)));
+    }
+
+    #[test]
+    fn the_last_message_is_what_the_bot_said_last_as_one_plain_line() {
+        let f = fx(json!([]));
+        let bot = f.bot("Mia", Some("E1"));
+        f.says(
+            &bot,
+            "loop",
+            "## Stuck\n\n- **#41** by [Ann](https://x.test/a?b=1&c=2)\n- `a < b` & <img src=x onerror=1>\r\n",
+            json!([]),
+        );
+        // None of these is something it said: its memory chips, a card's note, the user.
+        f.says(&bot, "loop", "", json!([{"name": "memory.save", "memory_id": "m1"}]));
+        f.says(&bot, "loop", "", json!([{"name": "memory.forget", "memory_id": "m1", "text": "secret"}]));
+        f.says(&bot, "loop", "", json!([{"name": "routine.added", "routine": "custom-a", "pending_id": "p"}]));
+        f.says(&bot, "loop", " \n ", json!([]));
+        f.says(&bot, "user", "And today?", json!([]));
+        assert_eq!(f.last_message(), "Stuck #41 by Ann a < b & <img src=x onerror=1>");
+    }
+
+    #[test]
+    fn a_bots_reply_shows_while_it_runs_and_looking_changes_nothing() {
+        let f = fx(json!([]));
+        let bot = f.bot("Mia", Some("E1"));
+        conversation::add_routine_result(&f.bots(), &bot.id, "custom-a", "A", true, "Three are stuck").unwrap();
+        let busy = conversation::try_busy(&f.bots(), &bot.id).unwrap().unwrap();
+        let doc = f.get(None);
+        assert_eq!(doc["bots"][0]["replying"], true);
+        assert_eq!(doc["bots"][0]["last_message"], "Three are stuck");
+        drop(busy);
+        assert_eq!(f.get(None)["bots"][0]["replying"], false);
+        assert!(crate::ui::bots_chat::unread(&f.bots(), &bot), "the Office marks nothing as read");
+        assert_eq!(f.bots().get(&bot.id), Some(bot));
+    }
+
+    #[test]
+    fn deleting_a_seated_bot_leaves_the_employee_and_the_name() {
+        let f = fx(json!([routine("custom-a", "bot-mia"), {"name": "issue-loop", "enabled": true}]));
+        f.bot("Mia", Some("E3"));
+        let req = UiRequest::new("POST".parse().unwrap(), "/bots/bot-mia/delete").with_body("csrf_token=tok");
+        assert_eq!(Registry::with_pages().dispatch(&f.state, &req).expect("route").status, 303);
+        assert!(f.bots().list().is_empty());
+        let doc = f.get(None);
+        assert_eq!((&doc["bots"], &doc["names"]["E3"]), (&json!([]), &json!("Mia")));
+        assert_eq!(doc["loops"].as_array().unwrap().len(), 1, "its routine went with it");
+    }
+
+    #[test]
+    fn office_page_ships_the_strings_of_a_bots_card() {
+        let f = fx(four());
+        let strings = |lang: Option<&str>| -> Value {
+            let body = page(&f, "/office", None, lang).body_text();
+            let json = body.split("id='office-i18n'>").nth(1).unwrap().split("</script>").next().unwrap();
+            serde_json::from_str(json).unwrap()
+        };
+        let en = strings(None);
+        assert_eq!(en["make_bot"], "Make {name} a Bot");
+        for lang in ["ja", "zh", "fr"] {
+            let other = strings(Some(lang));
+            for key in ["replying", "open_chat", "make_bot", "job", "last_message"] {
+                assert!(other[key].is_string() && other[key] != en[key], "{lang} {key}");
+            }
+            assert!(other["make_bot"].as_str().unwrap().contains("{name}"), "{lang}");
+        }
     }
 
     fn get_asset(path: &str) -> UiResponse {

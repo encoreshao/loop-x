@@ -576,6 +576,7 @@ pub fn replace_notify_id(
     let mut loops = read_json_array(config_path)?;
     let mut changed = 0;
     for entry in &mut loops {
+        let of_bot = custom_loops::bot_of(entry).is_some();
         let Some(obj) = entry.as_object_mut() else {
             continue;
         };
@@ -601,10 +602,13 @@ pub fn replace_notify_id(
         if updated.is_empty() {
             obj.shift_remove("notify");
             // Its results went only where the user chose: never fall back to the
-            // default webhook behind their back.
+            // default webhook behind their back. A Bot's routine still reports to
+            // its conversation, so it stays on.
             if let Some(Value::Object(custom)) = obj.get_mut("custom") {
-                custom.insert("off_reason".into(), json!("no_target"));
-                obj.insert("enabled".into(), json!(false));
+                if !of_bot {
+                    custom.insert("off_reason".into(), json!("no_target"));
+                    obj.insert("enabled".into(), json!(false));
+                }
             }
         } else {
             obj.insert("notify".into(), Value::Array(updated));

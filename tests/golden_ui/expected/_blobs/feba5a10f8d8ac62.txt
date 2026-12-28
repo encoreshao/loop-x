@@ -1,0 +1,171 @@
+
+.bot-page{color:var(--md-on-surface);display:grid;grid-template-columns:minmax(0,1fr);gap:1rem;min-width:0}
+.bot-page>*{margin:0;min-width:0}
+.bot-page h1{margin:0;overflow-wrap:anywhere}
+.bot-page .btn{height:36px;box-sizing:border-box}
+.bot-page :is(.btn,.bot-row,.bot-send,.bot-link,.bot-routine-row,.bot-memory>summary,.bot-earlier>summary):focus-visible{outline:2px solid var(--md-primary);outline-offset:2px}
+.bot-list-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.bot-new{flex:none}
+.bot-page .bot-list{padding:.5rem}
+.bot-row{position:relative;display:flex;align-items:center;gap:.85rem;min-height:60px;box-sizing:border-box;padding:.6rem .75rem;border-radius:12px;color:var(--md-on-surface);text-decoration:none;transition:background-color 200ms ease}
+.bot-row+.bot-row::before{content:'';position:absolute;top:0;left:calc(.75rem + 36px + .85rem);right:.75rem;height:1px;background:var(--md-outline-variant)}
+.bot-row:hover{background:var(--md-surface-container-high);text-decoration:none}
+.bot-row .bot-avatar{width:36px;height:36px;font-size:.95rem}
+.bot-row-name{flex:1 1 auto;display:flex;flex-direction:column;min-width:0}
+.bot-row-name strong,.bot-row-name small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bot-row-name strong{font-size:.95rem;font-weight:600}
+.bot-row-name small{font-size:.82rem;color:var(--md-on-surface-variant)}
+.bot-row-state{flex:none;font-size:.8rem;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+.bot-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--md-error)}
+.bot-none{padding:3rem 1.5rem;text-align:center}
+.bot-none>.icon{font-size:32px;color:var(--md-on-surface-variant)}
+.bot-none h1{margin:.6rem 0 0;font-size:1.2rem}
+.bot-none p{max-width:30rem;margin:.4rem auto 1.25rem;color:var(--md-on-surface-variant);line-height:1.5}
+
+/* The conversation fills the page, so the composer is at the bottom from the start. */
+.wrap:has(>.bot-page>.bot-chat){min-height:100%;box-sizing:border-box;display:flex;flex-direction:column;padding-bottom:0}
+.bot-page:has(>.bot-chat){flex:1 0 auto;width:100%;max-width:760px;margin:0 auto}
+.bot-chat{display:flex;flex-direction:column;min-height:100%}
+.bot-head{display:flex;align-items:center;gap:.85rem;padding-bottom:1rem;border-bottom:1px solid var(--md-outline-variant)}
+.bot-head>.bot-avatar{width:44px;height:44px;font-size:1.15rem}
+.bot-title{flex:1 1 auto;min-width:0}
+.bot-title h1{font-size:1.25rem;line-height:1.25}
+.bot-title p{margin:.15rem 0 0;font-size:.85rem;color:var(--md-on-surface-variant);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bot-actions{flex:none;display:flex;gap:.5rem}
+.bot-actions form{margin:0}
+.bot-thread{padding-top:1.25rem}
+.bot-thread:focus{outline:none}
+.bot-messages{display:flex;flex-direction:column;gap:1.1rem;margin:0;padding:0;list-style:none}
+.bot-day{align-self:center;font-size:.75rem;font-weight:500;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+.bot-msg{display:flex;gap:.7rem;min-width:0}
+.bot-msg>.bot-avatar{width:28px;height:28px;font-size:.8rem}
+.bot-msg.is-user{align-self:flex-end;flex-direction:column;align-items:flex-end;gap:.2rem;max-width:85%}
+.bot-msg.is-user .bot-text{padding:.55rem .95rem;border-radius:18px;background:color-mix(in srgb,var(--md-primary) 14%,var(--md-surface-container-lowest))}
+.bot-said{flex:1 1 auto;min-width:0}
+/* The hidden name is placed in it, else it makes the page as tall as the conversation. */
+.bot-meta{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:.2rem .55rem;min-height:28px;font-size:.85rem}
+.is-user .bot-meta{min-height:0}
+.bot-meta strong{font-weight:600}
+.bot-meta time{font-size:.75rem;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+.bot-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.bot-routine{display:inline-flex;align-items:center;gap:.3rem;min-width:0;padding:.12rem .55rem;border-radius:999px;font-size:.75rem;font-weight:500;background:var(--md-surface-container-high);color:var(--md-on-surface-variant);overflow-wrap:anywhere}
+.bot-routine .icon{flex:none;font-size:13px}
+.bot-routine.is-failed{background:var(--md-error-container);color:var(--md-on-error-container)}
+.bot-text{min-width:0;color:var(--md-on-surface);font-size:.95rem;line-height:1.6;overflow-wrap:anywhere}
+.bot-text>:last-child{margin-bottom:0}
+.bot-stream{white-space:pre-wrap}
+.bot-said:has(.bot-stream:not(:empty)) .tool-status{display:none}
+.bot-working{display:flex;align-items:center;gap:.5rem;min-height:28px;margin:0;font-size:.88rem;color:var(--md-on-surface-variant)}
+.bot-live{margin-top:1.1rem}
+/* The tools say themselves that work goes on. */
+.bot-live:not(.is-stopping) .bot-said:has(.tool-chips) .bot-working{display:none}
+.bot-live[hidden],.bot-working[hidden],.bot-send[hidden]{display:none}
+.bot-start{display:flex;flex-direction:column;align-items:center;gap:.9rem;padding:14vh 1rem 2rem;text-align:center;color:var(--md-on-surface-variant)}
+.bot-start .bot-avatar{width:64px;height:64px;font-size:1.7rem}
+.bot-start p{max-width:26rem;margin:0;line-height:1.5}
+
+/* A memory in the conversation: a card between the messages. */
+.bot-buttons{display:flex;flex:none;gap:.5rem;margin:0}
+.bot-page .bot-buttons .btn{height:30px;padding:0 .9rem;font-size:.8rem}
+.bot-msg.is-memory,.bot-msg.is-failure{margin-left:calc(28px + .7rem)}
+.bot-chip{flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .7rem;min-width:0;padding:.6rem .8rem;border:1px solid var(--md-outline-variant);border-radius:12px;background:var(--md-surface-container-low);font-size:.85rem}
+.bot-chip>.icon{flex:none;font-size:16px;color:var(--md-primary)}
+.bot-chip-body{flex:1 1 12rem;min-width:0}
+.bot-chip-body strong{font-weight:600}
+.bot-chip-text{margin:.1rem 0 0;color:var(--md-on-surface-variant);line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.bot-msg.is-failure{flex-wrap:wrap;align-items:center;gap:.5rem .7rem;padding:.6rem .8rem;border:1px solid var(--md-outline-variant);border-radius:12px;font-size:.85rem}
+.bot-msg.is-failure.is-failed{border-color:color-mix(in srgb,var(--md-error) 35%,transparent)}
+.bot-msg.is-failure>.icon{flex:none;font-size:16px;color:var(--md-on-surface-variant)}
+.bot-msg.is-failed>.icon{color:var(--md-error)}
+.bot-msg.is-failure p{flex:1 1 12rem;min-width:0;margin:0;line-height:1.45;overflow-wrap:anywhere}
+
+/* A routine that keeps failing is one row; the failures before the latest open under it. */
+.bot-earlier{margin-top:.5rem;font-size:.85rem}
+.bot-earlier>summary{display:inline-flex;align-items:center;height:28px;box-sizing:border-box;padding:0 .7rem;border-radius:999px;background:var(--md-surface-container-high);color:var(--md-on-surface-variant);font-size:.78rem;font-weight:500;cursor:pointer;list-style:none;transition:color 200ms ease}
+.bot-earlier>summary::-webkit-details-marker{display:none}
+.bot-earlier>summary::after{content:"";width:5px;height:5px;margin:-3px 0 0 .5rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);transition:transform 200ms ease}
+.bot-earlier[open]>summary::after{margin-top:3px;transform:rotate(225deg)}
+.bot-earlier>summary:hover{color:var(--md-on-surface)}
+.bot-earlier>ol{display:flex;flex-direction:column;gap:.5rem;margin:.6rem 0 0;padding:0 0 0 .8rem;border-left:2px solid var(--md-outline-variant);list-style:none}
+.bot-earlier li:not(.bot-day){display:grid;grid-template-columns:auto minmax(0,1fr);gap:.7rem;align-items:baseline}
+.bot-earlier .bot-day{align-self:flex-start}
+.bot-earlier time{font-size:.75rem;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
+
+/* A routine the Bot proposes. The user says yes to all of it, so nothing is cut off. */
+.bot-card{display:flex;flex-direction:column;gap:.75rem;min-width:0;margin-top:.75rem;padding:1rem;border:1px solid var(--md-outline-variant);border-radius:14px;background:var(--md-surface-container-low);box-shadow:var(--shadow-1)}
+.bot-card>header{display:flex;align-items:center;gap:.4rem;font-size:.8rem;font-weight:500;color:var(--md-on-surface-variant)}
+.bot-card>header .icon{flex:none;font-size:16px;color:var(--md-primary)}
+.bot-card>h2{margin:0;font-size:1.05rem;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+.bot-card>dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:.5rem 1rem;margin:0;font-size:.87rem;line-height:1.5}
+.bot-card dt{color:var(--md-on-surface-variant)}
+.bot-card dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.bot-card dd small{display:block;font-size:.78rem;line-height:1.45;color:var(--md-on-surface-variant)}
+.bot-card-note{display:flex;align-items:flex-start;gap:.45rem;margin:0;font-size:.84rem;line-height:1.45}
+.bot-card-note .icon{flex:none;margin-top:.12rem;font-size:15px;color:var(--md-warning,#b25000)}
+.bot-card .bot-buttons{flex-wrap:wrap;align-items:center}
+/* The sheet's blur makes it the frame of a fixed menu, whose place is computed for
+   the window; so the menu goes by its own control here. */
+.bot-sheet .custom-select{position:relative}
+.bot-sheet .custom-select-menu{position:absolute;top:0!important;left:0!important}
+/* The clock of the time field follows the page. */
+.bot-sheet input[type=time]{color-scheme:light dark}
+:root[data-color-mode=light] .bot-sheet input[type=time]{color-scheme:light}
+:root[data-color-mode=dark] .bot-sheet input[type=time]{color-scheme:dark}
+.bot-page .bot-card .bot-buttons .btn{height:34px}
+.bot-said>.bot-chip{margin-top:.75rem}
+.bot-link{border-radius:4px;color:var(--md-primary);font-weight:600;text-decoration:none;overflow-wrap:anywhere}
+.bot-link:hover{text-decoration:underline}
+.bot-routine-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:.1rem .75rem;min-height:52px;box-sizing:border-box;padding:.55rem .8rem;color:var(--md-on-surface);text-decoration:none;transition:background-color 200ms ease}
+.bot-routine-row:hover{background:var(--md-surface-container-high);text-decoration:none}
+.bot-items .bot-routine-row:focus-visible{outline-offset:-2px}
+.bot-routine-row strong{font-size:.88rem;font-weight:500;overflow-wrap:anywhere}
+.bot-routine-row small{grid-row:2;font-size:.78rem;color:var(--md-on-surface-variant)}
+.bot-routine-row .icon{grid-row:1/3;grid-column:2;font-size:16px;color:var(--md-on-surface-variant)}
+
+/* Under the messages, and over them while they scroll: they blur away behind it. */
+.bot-dock{position:sticky;bottom:0;z-index:5;margin-top:auto;padding:1.25rem 0 1rem}
+.bot-dock::before{content:'';position:absolute;inset:0 -1rem;z-index:-1;background:color-mix(in srgb,var(--md-surface-dim) 72%,transparent);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);-webkit-mask-image:linear-gradient(to bottom,transparent,#000 1.25rem);mask-image:linear-gradient(to bottom,transparent,#000 1.25rem)}
+.bot-composer{display:flex;align-items:flex-end;gap:.5rem;margin:0;padding:.4rem .4rem .4rem 1rem;border:1px solid var(--md-outline-variant);border-radius:22px;background:var(--md-surface-container-lowest);box-shadow:var(--shadow-1);transition:border-color 200ms ease,box-shadow 200ms ease}
+.bot-composer:focus-within{border-color:var(--md-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--md-primary) 25%,transparent)}
+.bot-composer textarea{flex:1 1 auto;min-width:0;height:34px;max-height:200px;box-sizing:border-box;margin:0;padding:.4rem 0;border:0;background:none;color:var(--md-on-surface);font:inherit;font-size:.95rem;line-height:1.4;resize:none;outline:none}
+.bot-send{flex:none;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:var(--md-primary);color:var(--md-on-primary);cursor:pointer;transition:opacity 200ms ease}
+.bot-send .icon{font-size:18px;color:inherit}
+.bot-send:disabled{opacity:.35;cursor:default}
+.bot-stop{background:var(--md-on-surface);color:var(--md-surface)}
+.bot-note{margin:.5rem 1rem 0;font-size:.78rem;text-align:center;color:var(--md-on-surface-variant)}
+
+.bot-sheet{width:min(520px,var(--sheet-room))}
+.bot-form{display:flex;flex-direction:column;gap:1.15rem;margin:0}
+.bot-field{display:flex;flex-direction:column;gap:.45rem;min-width:0}
+.bot-label{font-size:.85rem;font-weight:600}
+.bot-hint{margin:0;font-size:.78rem;line-height:1.45;color:var(--md-on-surface-variant)}
+.bot-hint:empty{display:none}
+.bot-form :is(input[type='text'],input[type='number'],textarea),.bot-memory-text{box-sizing:border-box;width:100%;border:1px solid var(--md-outline-variant);border-radius:10px;background:var(--md-surface-container-low);color:var(--md-on-surface);font:inherit;font-size:.9rem}
+.bot-form :is(input[type='text'],input[type='number']){height:36px;padding:0 .7rem}
+.bot-form textarea{height:9rem;min-height:5rem;padding:.55rem .7rem;line-height:1.5;resize:vertical}
+.bot-memory-text{display:block;height:3.9rem;min-height:3.9rem;padding:.5rem .7rem;line-height:1.45;resize:vertical}
+.bot-form :is(input[type='text'],input[type='number'],textarea):focus-visible,.bot-memory-text:focus-visible{outline:2px solid transparent;border-color:var(--md-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--md-primary) 25%,transparent)}
+.bot-seat .custom-select{flex:none;width:100%;max-width:16rem}
+.bot-seat .custom-select-trigger{width:100%;height:36px;box-sizing:border-box}
+.bot-money{display:inline-flex;align-items:center;gap:.4rem;font-size:.9rem}
+.bot-page .bot-money input[type='number']{width:6.5rem}
+.bot-form-foot{display:flex}
+.bot-section .flash{margin:0}
+.bot-section{display:flex;flex-direction:column;gap:.75rem;padding-top:1.25rem;border-top:1px solid var(--md-outline-variant)}
+.bot-page .bot-sheet:focus-visible,.bot-page .bot-section h3:focus-visible{outline:none}
+.bot-section h3{margin:0;font-size:1rem;font-weight:600}
+.bot-items{margin:0;padding:0;list-style:none;border:1px solid var(--md-outline-variant);border-radius:12px;overflow:hidden}
+.bot-items li+li{border-top:1px solid var(--md-outline-variant)}
+.bot-memory>summary{display:flex;align-items:baseline;gap:.75rem;padding:.6rem .8rem;font-size:.88rem;line-height:1.45;list-style:none;cursor:pointer}
+.bot-memory>summary::-webkit-details-marker{display:none}
+.bot-memory>summary:hover{background:var(--md-surface-container-high)}
+.bot-items .bot-memory>summary:focus-visible{outline-offset:-2px}
+.bot-memory-line{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.bot-memory-edit{flex:none;font-size:.8rem;color:var(--md-primary)}
+.bot-memory[open]>summary{display:none}
+.bot-memory-form{display:flex;flex-direction:column;gap:.55rem;margin:0}
+.bot-memory .bot-memory-form{padding:.7rem .8rem}
+@media (max-width:860px){
+.bot-head{flex-wrap:wrap}
+.bot-title{flex-basis:12rem}
+}

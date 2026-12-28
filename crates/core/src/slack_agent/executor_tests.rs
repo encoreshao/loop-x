@@ -153,6 +153,7 @@ fn runtime(dir: &Path, bin: &Path) -> ChatRuntime {
         tools_description: Arc::new(|| "tools".to_string()),
         pending_lookup: Arc::new(|_, _| None),
         env: vec![("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))],
+        turn: None,
     }
 }
 

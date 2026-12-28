@@ -276,6 +276,12 @@ pub trait LoopPlugin: Send + Sync {
         None
     }
 
+    /// Tells the Bot whose routine this is how the run ended, just before the
+    /// targets hear of it.
+    fn tell_bot(&self, _outcomes: &[Outcome], _ctx: &LoopContext) -> Told {
+        Told::NoBot
+    }
+
     /// Markdown kept under the outcome list in the run's History file.
     fn report_body(&self, _outcomes: &[Outcome]) -> Option<String> {
         None
@@ -924,17 +930,38 @@ fn archive_content(run_id: &str, now: DateTime<Utc>, outcomes: &[Outcome], path:
     let _ = content_archive::append(path, &records, content_archive::DEFAULT_CAP);
 }
 
+/// What became of a run's report in the conversation of its Bot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// It is not the routine of a Bot.
+    NoBot,
+    Yes,
+    /// Nobody was to be told: the run was stopped, or its Bot was deleted.
+    Nobody,
+    /// The conversation could not be written.
+    Failed,
+}
+
 /// Add notification status to last-run.json: connector ids and ok flags only,
 /// never the result messages.
-fn record_notified(last_run_path: &Path, results: &[NotifyResult]) {
+fn record_notified(last_run_path: &Path, results: &[NotifyResult], told: Told) {
+    if told == Told::Nobody && results.is_empty() {
+        return record_delivery(last_run_path, "not delivered");
+    }
     let Ok(text) = std::fs::read_to_string(last_run_path) else {
         return;
     };
     let Ok(Value::Object(mut data)) = serde_json::from_str::<Value>(&text) else {
         return;
     };
-    data.insert("notified".into(), json!(results.iter().any(|r| r.1)));
-    data.insert("delivery".into(), json!(delivery(results)));
+    let sent = results.iter().any(|r| r.1);
+    let (notified, delivery) = match told {
+        Told::Yes if results.is_empty() => (true, "conversation"),
+        Told::Failed if sent => (true, "partly sent"),
+        _ => (sent, delivery(results)),
+    };
+    data.insert("notified".into(), json!(notified));
+    data.insert("delivery".into(), json!(delivery));
     data.insert(
         "notify_targets".into(),
         Value::Array(
@@ -952,7 +979,8 @@ fn record_notified(last_run_path: &Path, results: &[NotifyResult]) {
 
 /// What a run's notification did: `sent` when every target took it, `queued`
 /// when the rest wait for a retry or quiet hours to end, `partly sent` when some
-/// targets failed, `failed` when all did.
+/// targets failed, `failed` when all did. ([`record_notified`] has two more for a
+/// Bot's routine without a target: `conversation` and `not delivered`.)
 fn delivery(results: &[NotifyResult]) -> &'static str {
     if !results.iter().any(|r| r.1) {
         "failed"
@@ -999,7 +1027,8 @@ pub struct RunOptions {
 /// What `run_plugin` hands back besides the outcomes (`report` in Python).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct RunReport {
-    /// A digest was produced and every notification target failed.
+    /// A digest was produced and every notification target failed, or a Bot's
+    /// conversation could not be written.
     pub notify_failed: bool,
 }
 
@@ -1195,6 +1224,7 @@ pub fn run_plugin(
     let text = plugin.digest(&outcomes, &ctx).filter(|t| !t.is_empty());
     let failed = counts.get("failed").and_then(Value::as_u64).unwrap_or(0);
     let mut sends: Vec<NotifyResult> = Vec::new();
+    let mut told = Told::NoBot;
     // One message for the run: the plugin's digest and any failed items.
     if text.is_some() || failed > 0 {
         let report = run_report(
@@ -1203,13 +1233,18 @@ pub fn run_plugin(
             &outcomes,
             started.elapsed().as_secs_f64(),
         );
+        told = plugin.tell_bot(&outcomes, &ctx);
         sends = send(&report);
-        record_notified(&last_run, &sends);
+        record_notified(&last_run, &sends, told);
     } else {
         record_delivery(&last_run, "nothing to send");
     }
     let report = RunReport {
-        notify_failed: text.is_some() && !sends.iter().any(|r| r.1),
+        notify_failed: match told {
+            Told::Failed => true,
+            Told::Yes | Told::Nobody if sends.is_empty() => false,
+            _ => text.is_some() && !sends.iter().any(|r| r.1),
+        },
     };
     Ok((outcomes, report))
 }

@@ -289,6 +289,7 @@ fn a_changed_limit_shows_with_codex_too() {
         tools: vec!["web.search".into()],
         notify: Vec::new(),
         budget_usd: 1.0,
+        bot: None,
     };
     let mut new = old.clone();
     new.budget_usd = 10.0;

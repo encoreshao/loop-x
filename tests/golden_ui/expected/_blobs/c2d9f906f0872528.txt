@@ -423,6 +423,15 @@ button:focus-visible,
 .nav-count + .nav-dot { margin-left: 0.4rem; }
 .nav-marks .nav-spinner { flex-shrink: 0; }
 .nav-spinner + .nav-dot { margin-left: 0.4rem; }
+/* A Bot: its initial on one of six tones, the accent turned around the colour wheel
+   by its id. Mixed with what is around it, as the sidebar stays light in dark mode.
+   Pages set the size. */
+.bot-avatar { --bot-tone: var(--md-primary); display: inline-flex; align-items: center; justify-content: center; flex: none; width: 18px; height: 18px; border-radius: 50%; font-size: 0.65rem; font-weight: 600; line-height: 1; background: color-mix(in srgb, var(--bot-tone) 28%, transparent); color: color-mix(in srgb, var(--bot-tone) 45%, currentColor); }
+.bot-avatar.is-tone-1 { --bot-tone: oklch(from var(--md-primary) l c calc(h + 60)); }
+.bot-avatar.is-tone-2 { --bot-tone: oklch(from var(--md-primary) l c calc(h + 120)); }
+.bot-avatar.is-tone-3 { --bot-tone: oklch(from var(--md-primary) l c calc(h + 180)); }
+.bot-avatar.is-tone-4 { --bot-tone: oklch(from var(--md-primary) l c calc(h + 240)); }
+.bot-avatar.is-tone-5 { --bot-tone: oklch(from var(--md-primary) l c calc(h + 300)); }
 /* The heading of the tasks that belong to no project. */
 .sidebar-group-label {
   margin: 0.75rem 0.5rem 0.25rem;

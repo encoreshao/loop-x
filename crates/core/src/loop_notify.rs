@@ -185,7 +185,8 @@ fn result(id: &str, sent: Result<(), SendError>) -> NotifyResult {
 }
 
 /// The account ids `loop_name` notifies, or [`DEFAULT_ID`] when its `notify`
-/// field is missing, not a list or empty.
+/// field is missing, not a list or empty; then a Bot's routine notifies nobody,
+/// since its result is in the Bot's conversation.
 pub fn targets(loop_name: &str, loop_lookup: LoopLookup) -> Vec<String> {
     let entry = loop_lookup(loop_name).ok();
     // A custom automation whose only target was removed: its results stay on its
@@ -196,10 +197,14 @@ pub fn targets(loop_name: &str, loop_lookup: LoopLookup) -> Vec<String> {
     {
         return Vec::new();
     }
+    let of_bot = entry
+        .as_ref()
+        .is_some_and(|e| crate::custom_loops::bot_of(e).is_some());
     let ids: Option<Vec<Value>> = entry
         .and_then(|l| l.get("notify").and_then(Value::as_array).cloned())
         .filter(|a| !a.is_empty());
     match ids {
+        None if of_bot => Vec::new(),
         None => vec![DEFAULT_ID.to_string()],
         Some(ids) => ids
             .iter()

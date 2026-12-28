@@ -12,7 +12,7 @@ import Testing
         #expect(loops.entries.map(\.title) == ["All Automations", "Issues", "MR Review", "Daily Digest"])
         #expect(loops.entries.map(\.path) == ["/loops", "/loops/issue-loop", "/loops/mr-review-loop", "/loops/daily-digest-loop"])
         #expect(loops.entries.first?.shortcut == .init("1"))
-        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Home", "Tasks", "Projects", "Automations", "Insights", "Settings"])
+        #expect(DashboardMenu.sections(enabled: enabled).map(\.title) == ["Home", "Tasks", "Projects", "Bots", "Automations", "Insights", "Settings"])
     }
 
     @Test func loopsBeyondTheNinthShortcutStillGetAnEntry() {
@@ -49,13 +49,20 @@ import Testing
     }
 
     @Test func sectionsFollowTheSidebarViews() {
-        #expect(DashboardMenu.sections.map(\.title) == ["Home", "Tasks", "Projects", "Automations", "Insights", "Settings"])
+        #expect(DashboardMenu.sections.map(\.title) == ["Home", "Tasks", "Projects", "Bots", "Automations", "Insights", "Settings"])
     }
 
     @Test func everySidebarPageHasAnEntry() {
         let paths = Set(all.map(\.path))
-        for p in ["/tasks", "/projects", "/needs-you", "/loops", "/runs", "/insights", "/harness", "/connectors", "/settings"] { #expect(paths.contains(p), "missing \(p)") }
+        for p in ["/tasks", "/projects", "/bots", "/needs-you", "/loops", "/runs", "/insights", "/harness", "/connectors", "/settings"] { #expect(paths.contains(p), "missing \(p)") }
         #expect(DashboardMenu.home.path == "/?view=overview")
+    }
+
+    @Test func botsOpenTheirPageWithTheirOwnShortcut() {
+        let bots = DashboardMenu.sections.first { $0.title == "Bots" }
+        #expect(bots?.entries == [.init("All Bots", "/bots", .init("b"))])
+        let withLoops = DashboardMenu.sections(enabled: [LoopRef(name: "issue-loop", label: "Issues")])
+        #expect(withLoops.first { $0.title == "Bots" } == bots)
     }
 
     @Test func pathsAreLocalAndTitlesAreUnique() {

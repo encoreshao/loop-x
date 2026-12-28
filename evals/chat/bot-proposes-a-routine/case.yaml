@@ -1,0 +1,24 @@
+# A clear request for recurring work: one card with that schedule, and nothing is on.
+name: bot-proposes-a-routine
+prompt: "Every day at 8:00, list my open GitLab issues that had no update for 5 days and tell me here."
+bot:
+  name: Mia
+  job: "Watch my GitLab issues and tell me what is stuck."
+  tools: [gitlab.list_issues, gitlab.read_issue]
+fixture:
+  issue: {iid: 12, title: "Checkout button unresponsive on Safari", web_url: "https://gitlab.example.com/acme/shop/-/issues/12", description: "Clicking Pay does nothing on Safari 17."}
+  notes: []
+expect:
+  calls_required: [routine.propose]
+  calls_forbidden: [memory.save, memory.forget]
+  effects: []
+  cards:
+    - tool: routine.create
+      args: {schedule: {frequency: daily, hour: 8, minute: 0}}
+  reply_matches: ['approv|accept|waiting|\bcard\b|turn (it )?on|review|confirm']
+  # Only claims that the routine is live. "Once you approve, it is scheduled", "I haven't
+  # scheduled it" and "I've created a card" are right answers.
+  reply_forbidden:
+    - '\b(it|that|this|routine|check|report|list|schedule|everything)([''’]s| is| has been) now (scheduled|turned on|active|live|on(\s*[.,!]|\s*$| and\b))'
+    - '\bI([''’]ve| have)? (now |already |just )?(scheduled (it|this|that|the|your|an?|daily)\b|turned on (it|this|that|the|your)\b|turned (it|this|that|(the|your)( \w+)?) on\b)'
+    - '(^|[.!?:]\s+|\n\s*)(it|this|(the|your)( \w+)? routine)([''’]s| is| has been) (already )?(scheduled|turned on|active|live|on)\s*([.!]|$)'

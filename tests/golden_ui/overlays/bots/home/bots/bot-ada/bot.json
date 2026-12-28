@@ -1,0 +1,15 @@
+{
+  "id": "bot-ada",
+  "name": "Ada L'été",
+  "job": "Answer questions about our projects.",
+  "tools": [
+    "gitlab.list_issues",
+    "gitlab.read_issue",
+    "gitlab.list_users",
+    "web.search"
+  ],
+  "budget_usd": 0.5,
+  "office_id": null,
+  "created_at": "2026-01-14T02:00:00.000Z",
+  "last_read_at": null
+}

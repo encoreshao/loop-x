@@ -1271,9 +1271,19 @@ fn automation_text(state: &UiState, lang: Lang, tool: &str, choice: Choice, resu
     })
 }
 
+/// Whether the card is a Bot's routine: only the Bot's own conversation answers it,
+/// so here it is refused and stays waiting there.
+fn is_routine_card(env: &chat_tools::Env, id: &str, session: &str) -> bool {
+    chat_tools::pending::lookup(env, id, session, None)
+        .is_some_and(|r| r.tool == loopx_core::bots::routines::CREATE)
+}
+
 /// `_chat_approve`.
 pub fn chat_approve(state: &UiState, lang: Lang, pending_id: &str, session: &str, choice: Choice) -> Value {
     let env = tools_env(state).with_session(session);
+    if is_routine_card(&env, pending_id, session) {
+        return json!({"ok": false, "error": t(lang, "Unknown action.")});
+    }
     if choice == Choice::Try {
         let waiting = chat_tools::pending::lookup(&env, pending_id, session, Some(epoch(state)));
         if waiting.is_some_and(|r| r.tool != automation::CREATE) {
@@ -1319,7 +1329,8 @@ pub fn chat_approve(state: &UiState, lang: Lang, pending_id: &str, session: &str
 
 /// Discards a pending approval card; `false` when it expired or was already handled.
 pub fn chat_reject(state: &UiState, pending_id: &str, session: &str) -> bool {
-    chat_tools::pending::discard(&tools_env(state), pending_id, session)
+    let env = tools_env(state);
+    !is_routine_card(&env, pending_id, session) && chat_tools::pending::discard(&env, pending_id, session)
 }
 
 fn post_approve(ctx: &UiCtx) -> UiResponse {
@@ -1356,6 +1367,7 @@ pub fn chat_runtime(state: &UiState) -> ChatRuntime {
             chat_tools::pending::lookup(&env, id, session, now).map(|p| p.to_value())
         }),
         env: Vec::new(),
+        turn: None,
     }
 }
 

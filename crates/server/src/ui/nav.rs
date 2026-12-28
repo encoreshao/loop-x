@@ -1,12 +1,14 @@
 //! The persistent left sidebar: the main views, always in reach, and under them the
 //! list of the view the page belongs to. Also the AI panel's page-to-hub mapping.
 
+use super::bots_chat::{self, Glance};
 use super::i18n::{self, Lang};
 use super::routes::UiCtx;
 use super::state::UiState;
 use super::tasks::ActiveTasks;
 use super::template::{Scope, Template};
 use super::{components, consts, hub, icons, pages, pyfmt, sidebar_loops};
+use loopx_core::bots::Bot;
 use loopx_core::work::{Group, Kind, StepState, Task};
 use serde_json::Value;
 
@@ -70,16 +72,18 @@ enum View {
     Home,
     Tasks,
     Projects,
+    Bots,
     Automations,
     Insights,
     Settings,
 }
 
 impl View {
-    const ALL: [View; 6] = [
+    const ALL: [View; 7] = [
         View::Home,
         View::Tasks,
         View::Projects,
+        View::Bots,
         View::Automations,
         View::Insights,
         View::Settings,
@@ -91,6 +95,7 @@ impl View {
             "overview" | "needs-you" | "office" => View::Home,
             "tasks" => View::Tasks,
             "projects" => View::Projects,
+            "bots" => View::Bots,
             "loops" => View::Automations,
             "runs" | "insights" | "harness" | "terminal" => View::Insights,
             "connectors" | "settings" | "update" => View::Settings,
@@ -105,6 +110,7 @@ impl View {
             View::Home => ("/?view=overview", "Home", "overview"),
             View::Tasks => ("/tasks", "Tasks", "tasks"),
             View::Projects => ("/projects", "Projects", "projects"),
+            View::Bots => ("/bots", "Bots", "bots"),
             View::Automations => ("/loops", "Automations", "loops"),
             View::Insights => ("/insights", "Insights", "insights"),
             View::Settings => ("/settings", "Settings", "settings"),
@@ -125,9 +131,13 @@ fn t(lang: Lang, text: &str) -> String {
 }
 
 fn dot(lang: Lang) -> String {
+    dot_for(lang, "Needs you")
+}
+
+fn dot_for(lang: Lang, why: &str) -> String {
     format!(
         "<span class='nav-dot' role='img' aria-label='{}'></span>",
-        pyfmt::escape(&t(lang, "Needs you"))
+        pyfmt::escape(&t(lang, why))
     )
 }
 
@@ -502,6 +512,83 @@ fn automations_html(ctx: &UiCtx, page: &str, loops: &[sidebar_loops::SidebarLoop
     out
 }
 
+/// A Bot's initial on the colour its id gives.
+pub fn bot_avatar(bot: &Bot) -> String {
+    let tone = bot.id.bytes().map(usize::from).sum::<usize>() % BOT_TONES;
+    let initial = bot
+        .name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string());
+    format!(
+        "<span class='bot-avatar is-tone-{tone}' aria-hidden='true'>{}</span>",
+        pyfmt::escape(&initial.unwrap_or_default())
+    )
+}
+
+/// How many `.bot-avatar.is-tone-N` the stylesheet has.
+const BOT_TONES: usize = 6;
+
+/// What a Bot does now, or when its last message came: the time today, the day
+/// before that.
+pub fn bot_state(ctx: &UiCtx, glance: &Glance) -> String {
+    if glance.busy {
+        return t(ctx.lang, "Replying");
+    }
+    let local = |at: chrono::DateTime<chrono::Utc>| at.with_timezone(&chrono::Local);
+    let Some(at) = glance.last_at.map(local) else {
+        return String::new();
+    };
+    let today = at.date_naive() == local(ctx.state.now()).date_naive();
+    at.format(if today { "%H:%M" } else { "%m-%d" }).to_string()
+}
+
+/// The Bots view's list. `on_page` as above.
+fn bots_html(ctx: &UiCtx, on_page: bool) -> String {
+    let bots = bots_chat::bots(ctx.state);
+    let path = ctx.req.path.strip_prefix("/bots").filter(|_| on_page);
+    let open = path.and_then(|p| p.split('/').nth(1)).unwrap_or_default();
+    let adding = open == "new" || path == Some("") && ctx.query().first("new") == Some("1");
+    let mut out = row(
+        "",
+        "/bots",
+        &t(ctx.lang, "All Bots"),
+        item_glyph("bots"),
+        on_page && !adding && !bots.list().iter().any(|b| b.id == open),
+        "",
+    );
+    out.extend(bots.list().iter().map(|bot| {
+        let glance = bots_chat::glance(&bots, bot);
+        let marks = format!(
+            "<span class='nav-state is-{}'>{}</span>{}",
+            if glance.busy { "active" } else { "idle" },
+            pyfmt::escape(&bot_state(ctx, &glance)),
+            if glance.unread {
+                dot_for(ctx.lang, "New result")
+            } else {
+                String::new()
+            }
+        );
+        row(
+            "",
+            &pages::bots::href(&bot.id),
+            &bot.name,
+            &bot_avatar(bot),
+            bot.id == open,
+            &marks,
+        )
+    }));
+    out.push_str(&row(
+        "",
+        "/bots?new=1",
+        &t(ctx.lang, "New Bot"),
+        &icons::icon("add"),
+        adding,
+        "",
+    ));
+    out
+}
+
 /// The list of the view at `href`, for the collapsed sidebar of a page in another
 /// view. `None` when no view has that address.
 pub fn list_html(ctx: &UiCtx, href: &str) -> Option<String> {
@@ -514,6 +601,7 @@ pub fn list_html(ctx: &UiCtx, href: &str) -> Option<String> {
             let needs = needs();
             projects_list_html(ctx, &needs, &super::tasks::active(ctx.state, &needs), false)
         }
+        View::Bots => bots_html(ctx, false),
         View::Automations => {
             automations_html(ctx, "", &sidebar_loops::for_state(ctx.state, &needs()))
         }
@@ -529,6 +617,7 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
     let needs = pages::needs_you::items(state);
     let active = super::tasks::active(state, &needs);
     let loops = sidebar_loops::for_state(state, &needs);
+    let bots = bots_chat::bots(state);
     let link = |v: View| {
         let (href, label, icon) = v.parts();
         let marks = match v {
@@ -541,6 +630,9 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
             }
             // Waiting tasks already mark Tasks.
             View::Projects if needs.iter().any(is_memory_proposal) => dot(lang),
+            View::Bots if bots.list().iter().any(|b| bots_chat::unread(&bots, b)) => {
+                dot_for(lang, "New result")
+            }
             View::Automations if loops.iter().any(|l| l.attention) => dot(lang),
             _ => String::new(),
         };
@@ -557,6 +649,7 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
         View::Home,
         View::Tasks,
         View::Projects,
+        View::Bots,
         View::Automations,
         View::Insights,
     ];
@@ -566,6 +659,7 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
         View::Home => items_html(ctx, page, HOME, needs.len()),
         View::Tasks => tasks_list_html(ctx, &active, true),
         View::Projects => projects_list_html(ctx, &needs, &active, true),
+        View::Bots => bots_html(ctx, true),
         View::Automations => automations_html(ctx, page, &loops),
         View::Insights => items_html(ctx, page, INSIGHTS, 0),
         View::Settings => items_html(ctx, page, SETTINGS, 0),
@@ -645,6 +739,10 @@ mod tests {
             "All projects",
             "Not configured",
             "Add project",
+            "All Bots",
+            "New Bot",
+            "New result",
+            "Replying",
         ] {
             assert!(i18n::has_translation(Lang::Fr, label), "{label}");
         }

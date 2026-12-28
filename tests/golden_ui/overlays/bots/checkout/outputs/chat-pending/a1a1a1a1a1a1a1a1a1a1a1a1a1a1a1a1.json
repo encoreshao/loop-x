@@ -1,0 +1,22 @@
+{
+  "tool": "routine.create",
+  "args": {
+    "label": "Release news",
+    "description": "New versions of the tools we use",
+    "instructions": "Search for new releases of the tools we use since yesterday:\n\n- PostgreSQL\n- Redis\n- nginx\n\nFor each one say what changed & whether <we> must update. Say nothing when there is no news.",
+    "schedule": {
+      "frequency": "daily",
+      "hour": 9,
+      "minute": 30
+    },
+    "tools": [
+      "gitlab.list_issues",
+      "web.search"
+    ],
+    "notify": [],
+    "budget_usd": 0.5
+  },
+  "session": "bot-mia",
+  "summary": "Release news",
+  "created": 1768469100.0
+}

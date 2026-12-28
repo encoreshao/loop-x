@@ -13,8 +13,8 @@ mod loops;
 mod setup;
 
 use crate::{
-    accounting_cmds, app_cmd, automation_tool_cmd, chat_tool_cmd, inbox_cmd, loopkit_cmd, mcp_cmd,
-    mr_fix_cmd, release_mr_cmd, run_cmds,
+    accounting_cmds, app_cmd, automation_tool_cmd, bot_tool_cmd, chat_tool_cmd, inbox_cmd,
+    loopkit_cmd, mcp_cmd, mr_fix_cmd, release_mr_cmd, run_cmds,
 };
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use std::process::ExitCode;
@@ -203,6 +203,9 @@ pub enum Command {
     /// The one command a custom automation's agent runs: `<name> call <tool> '<json>'`
     #[command(name = "automation-tool", hide = true)]
     AutomationTool(Rest),
+    /// The one command a replying Bot runs: `<id> call <tool> '<json>'`
+    #[command(name = "bot-tool", hide = true)]
+    BotTool(Rest),
     /// Offline stand-in for `chat-tool` used only by the chat eval
     #[command(name = "_chat-eval-stub", hide = true)]
     ChatEvalStub(Rest),
@@ -370,6 +373,7 @@ pub fn run(cli: Cli) -> ExitCode {
         Command::App(r) => app_cmd::run(&r.args),
         Command::ChatTool(r) => chat_tool_cmd::run(&r.args),
         Command::AutomationTool(r) => automation_tool_cmd::run(&r.args),
+        Command::BotTool(r) => bot_tool_cmd::run(&r.args),
         Command::Agent(r) => chat_tool_cmd::agent(&r.args),
         Command::ChatEvalStub(r) => chat_tool_cmd::eval_stub(&r.args),
         Command::AgentHook(r) => {

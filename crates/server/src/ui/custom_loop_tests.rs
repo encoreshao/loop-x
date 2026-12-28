@@ -396,3 +396,22 @@ fn the_list_says_why_one_was_turned_off() {
     f.set_loops(json!([e]));
     assert!(f.get("/loops").contains("the place it sent results to was removed"));
 }
+
+#[test]
+fn the_main_chat_leaves_a_bots_routine_card_alone() {
+    let f = fx();
+    let bot = "bot-mia";
+    let env = crate::chat_tool::tools_env(&f.st);
+    let create = loopx_core::bots::routines::CREATE;
+    let id = pending::create(&env, create, &news(), bot, "News", None).unwrap();
+    let before = std::fs::read_to_string(f.st.loops_config_path()).unwrap();
+    for (route, extra) in [("approve", ""), ("approve", "&choice=try"), ("reject", "")] {
+        let body = format!("id={id}&session={bot}{extra}");
+        let r = f.post(&format!("/activity/chat/{route}"), &body);
+        let v: Value = serde_json::from_str(&r.body_text()).unwrap();
+        assert_eq!(v["ok"], false, "{route}{extra}");
+        assert!(pending::lookup(&env, &id, bot, None).is_some(), "{route}{extra} used it up");
+    }
+    assert_eq!(std::fs::read_to_string(f.st.loops_config_path()).unwrap(), before);
+    assert_eq!(f.queued(), 0);
+}

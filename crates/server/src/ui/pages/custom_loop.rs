@@ -5,6 +5,7 @@
 use super::connectors as conn;
 use super::loops::catalog_with;
 use super::loops_common::{custom_select, flash_html, schedule_from_form};
+use crate::ui::bots_chat;
 use crate::ui::icons::icon;
 use crate::ui::pyfmt::{escape as h, quote, Form};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
@@ -26,7 +27,7 @@ fn store(ctx: &UiCtx) -> Store {
     Store::at(ctx.state.loops_config_path(), Some(ctx.state.loops_template_path()))
 }
 
-fn accounts(ctx: &UiCtx) -> Vec<Account> {
+pub(crate) fn accounts(ctx: &UiCtx) -> Vec<Account> {
     cc::list_accounts(&conn::paths(ctx.state)).unwrap_or_default()
 }
 
@@ -45,9 +46,36 @@ struct Card {
     session: String,
 }
 
+impl Card {
+    fn fields(&self) -> String {
+        format!(
+            "<input type='hidden' name='draft' value='{}'><input type='hidden' name='session' value='{}'>",
+            h(&self.id),
+            h(&self.session)
+        )
+    }
+}
+
+/// The Bot whose routine a form is about.
+pub(crate) struct Owner {
+    name: String,
+    /// What it may use, and so the most its routine can.
+    tools: Vec<String>,
+}
+
+impl Owner {
+    /// `None` for an automation of the user's own.
+    pub(crate) fn of(ctx: &UiCtx, bot: Option<&str>) -> Option<Owner> {
+        let id = bot?;
+        // A routine whose Bot is gone can use nothing.
+        let gone = || Owner { name: id.into(), tools: Vec::new() };
+        Some(bots_chat::bots(ctx.state).get(id).map_or_else(gone, |b| Owner { name: b.name, tools: b.tools }))
+    }
+}
+
 /// What the form's controls hold, as typed.
 #[derive(Clone)]
-struct Values {
+pub(crate) struct Values {
     label: String,
     description: String,
     instructions: String,
@@ -78,12 +106,12 @@ impl Values {
         }
     }
 
-    fn from_draft(d: &Draft) -> Self {
+    pub(crate) fn from_draft(d: &Draft) -> Self {
         let mut v = Values {
             label: d.label.clone(),
             description: d.description.clone(),
             instructions: d.instructions.clone(),
-            sources: source_keys().filter(|k| has_source(&d.tools, k)).map(String::from).collect(),
+            sources: sources_of(&d.tools),
             notify: d.notify.clone(),
             budget: d.budget_usd.to_string(),
             frequency: "Manual".into(),
@@ -117,7 +145,7 @@ impl Values {
         v
     }
 
-    fn from_form(form: &Form) -> Self {
+    pub(crate) fn from_form(form: &Form) -> Self {
         let text = |k: &str| form.first(k).unwrap_or("").replace("\r\n", "\n").trim().to_string();
         Values {
             label: text("label"),
@@ -134,9 +162,25 @@ impl Values {
         }
     }
 
-    /// The draft these values describe. A source that was already on keeps exactly
-    /// the tools it had in `before`; a new one gets all of its reading tools.
-    fn draft(&self, ctx: &UiCtx, form: &Form, before: Option<&Draft>) -> Result<Draft, String> {
+    /// The tools of the ticked sources; `had` as in [`chosen_tools`]. For a routine
+    /// only those its Bot may use.
+    fn tools(&self, ctx: &UiCtx, had: &[String], owner: Option<&Owner>) -> Result<Vec<String>, String> {
+        let Some(owner) = owner else {
+            return Ok(chosen_tools(&self.sources, had));
+        };
+        let its = |t: &String| owner.tools.contains(t);
+        let had: Vec<String> = had.iter().filter(|t| its(t)).cloned().collect();
+        let mut tools = chosen_tools(&self.sources, &had);
+        tools.retain(its);
+        // The Bot lost it after the form was opened.
+        match self.sources.iter().filter(|s| !has_source(&tools, s)).find_map(|s| source_label(s)) {
+            Some(label) => Err(lost_source(ctx, &owner.name, label)),
+            None => Ok(tools),
+        }
+    }
+
+    /// The draft these values describe; `before` as in [`chosen_tools`].
+    pub(crate) fn draft(&self, ctx: &UiCtx, form: &Form, before: Option<&Draft>) -> Result<Draft, String> {
         let schedule = if self.frequency == "Manual" {
             None
         } else {
@@ -145,17 +189,9 @@ impl Values {
         if self.frequency == "Weekly" && self.weekdays.is_empty() {
             return Err(ctx.t("Choose at least one day"));
         }
-        let mut tools: Vec<String> = Vec::new();
-        for key in source_keys().filter(|k| self.sources.iter().any(|s| s == k)) {
-            let kept: Vec<String> = before
-                .map(|d| d.tools.iter().filter(|t| of_source(t, key)).cloned().collect())
-                .unwrap_or_default();
-            if kept.is_empty() {
-                tools.extend(source_tools(key).map(String::from));
-            } else {
-                tools.extend(kept);
-            }
-        }
+        let bot = before.and_then(|d| d.bot.clone());
+        let owner = Owner::of(ctx, bot.as_deref());
+        let tools = self.tools(ctx, before.map_or(&[], |d| &d.tools), owner.as_ref())?;
         let draft = Draft {
             label: self.label.clone(),
             description: self.description.clone(),
@@ -167,11 +203,45 @@ impl Values {
                 .budget
                 .parse()
                 .map_err(|_| ctx.t("The limit per run must be a number"))?,
+            bot,
         };
         draft.validate()?;
         check_setup(&draft, &accounts(ctx))?;
         Ok(draft)
     }
+}
+
+/// The tools of the ticked `sources`. A source that was already on keeps exactly the
+/// tools it had in `before`; a new one gets all of its reading tools.
+pub(crate) fn chosen_tools(sources: &[String], before: &[String]) -> Vec<String> {
+    let mut tools: Vec<String> = Vec::new();
+    for key in source_keys().filter(|k| sources.iter().any(|s| s == k)) {
+        let kept: Vec<String> = before.iter().filter(|t| of_source(t, key)).cloned().collect();
+        if kept.is_empty() {
+            tools.extend(source_tools(key).map(String::from));
+        } else {
+            tools.extend(kept);
+        }
+    }
+    tools
+}
+
+/// The sources `tools` belong to.
+pub(crate) fn sources_of(tools: &[String]) -> Vec<String> {
+    source_keys().filter(|k| has_source(tools, k)).map(String::from).collect()
+}
+
+/// What people call the source `key`.
+fn source_label(key: &str) -> Option<&'static str> {
+    describe::SOURCES.into_iter().find(|(prefix, _)| prefix.trim_end_matches('.') == key).map(|(_, label)| label)
+}
+
+/// Why a routine cannot have a tool of the source `label`.
+pub(crate) fn lost_source(ctx: &UiCtx, bot: &str, label: &str) -> String {
+    ctx.tf(
+        "{name} can no longer use {source}. Allow it in the Bot's settings, or edit the routine.",
+        &[("name", bot), ("source", &ctx.t(label))],
+    )
 }
 
 fn source_keys() -> impl Iterator<Item = &'static str> {
@@ -268,18 +338,37 @@ fn schedule_controls(ctx: &UiCtx, v: &Values) -> String {
     )
 }
 
-fn source_controls(ctx: &UiCtx, v: &Values, accounts: &[Account]) -> String {
+/// Which sources a form offers.
+pub(crate) enum Offer<'a> {
+    /// To an automation of the user's own.
+    All,
+    /// To a Bot.
+    Bot,
+    /// To the routine of a Bot that has these tools.
+    Routine(&'a [String]),
+}
+
+/// The boxes for what it can read, one for each connector: `sources` are ticked.
+pub(crate) fn source_controls(ctx: &UiCtx, sources: &[String], accounts: &[Account], offer: &Offer) -> String {
     let mut missing = false;
     let boxes: String = describe::SOURCES
         .iter()
+        .filter(|(prefix, _)| match offer {
+            Offer::Routine(tools) => tools.iter().any(|t| t.starts_with(prefix)),
+            Offer::All | Offer::Bot => true,
+        })
         .map(|(prefix, label)| {
             let key = prefix.trim_end_matches('.');
-            let on = v.sources.iter().any(|s| s == key);
+            let on = sources.iter().any(|s| s == key);
             let here = source_tools(key).all(|t| connected(t, accounts));
             missing |= !here;
             // One that was chosen and is gone stays ticked, so saving says so
             // instead of dropping it.
-            check("source", key, on, !here && !on, &ctx.t(label))
+            let mut label = ctx.t(label);
+            if on && !here && !matches!(offer, Offer::All) {
+                label = not_connected(ctx, &label);
+            }
+            check("source", key, on, !here && !on, &label)
         })
         .collect();
     let connect = if missing {
@@ -290,7 +379,12 @@ fn source_controls(ctx: &UiCtx, v: &Values, accounts: &[Account]) -> String {
     format!("<div class='auto-checks auto-sources'>{boxes}{connect}</div>")
 }
 
-fn notify_controls(ctx: &UiCtx, v: &Values, accounts: &[Account]) -> String {
+/// How a source or tool is named whose connector was removed.
+pub(crate) fn not_connected(ctx: &UiCtx, name: &str) -> String {
+    ctx.tf("{name} (not connected)", &[("name", name)])
+}
+
+fn notify_controls(ctx: &UiCtx, v: &Values, accounts: &[Account], owner: Option<&Owner>) -> String {
     let mut boxes: String = accounts
         .iter()
         .filter(|a| can_notify(a) && cc::is_valid_id(&a.id))
@@ -299,25 +393,31 @@ fn notify_controls(ctx: &UiCtx, v: &Values, accounts: &[Account]) -> String {
     for gone in v.notify.iter().filter(|id| !accounts.iter().any(|a| &a.id == *id && can_notify(a))) {
         boxes.push_str(&check("notify", gone, true, false, &ctx.tf("{name} (not available)", &[("name", gone)])));
     }
-    if boxes.is_empty() {
-        format!("<p class='auto-static'>{}</p>", h(&ctx.t("Slack (default)")))
-    } else {
-        format!("<div class='auto-checks'>{boxes}</div>")
+    let always = |place: &str| format!("<p class='auto-static'>{}</p>", h(place));
+    let boxes = if boxes.is_empty() { boxes } else { format!("<div class='auto-checks'>{boxes}</div>") };
+    match owner {
+        // A Bot is always told; the boxes are for other places as well.
+        Some(_) => format!("{}{boxes}", always(&ctx.t("This conversation"))),
+        None if boxes.is_empty() => always(&ctx.t("Slack (default)")),
+        None => boxes,
     }
 }
 
-/// The form itself. `action` is where it posts; `buttons` end it.
-fn form_html(ctx: &UiCtx, v: &Values, action: &str, card: Option<&Card>, buttons: &str) -> String {
+/// The form itself. `action` is where it posts, with the hidden `fields`; `buttons`
+/// end it. `owner` is the Bot whose routine it is.
+pub(crate) fn form_html(ctx: &UiCtx, v: &Values, action: &str, fields: &str, buttons: &str, owner: Option<&Owner>) -> String {
     let accounts = accounts(ctx);
     let cli = loopx_core::ai_cli_config::get_selected_cli(&ctx.state.ai_cli_config_path());
     let tr = |text: &str, vars: &[(&str, &str)]| ctx.tf(text, vars);
-    let hidden = card.map_or_else(String::new, |c| {
-        format!(
-            "<input type='hidden' name='draft' value='{}'><input type='hidden' name='session' value='{}'>",
-            h(&c.id),
-            h(&c.session)
-        )
-    });
+    let offer = owner.map_or(Offer::All, |o| Offer::Routine(&o.tools));
+    let mut use_hint = ctx.t("Read only. Web searches run before it reads anything private, so nothing private ends up in a search.");
+    let mut send_hint = ctx.t("With none chosen, results go to the default Slack.");
+    if let Some(owner) = owner {
+        if has_source(&owner.tools, "web") {
+            use_hint = format!("{use_hint} {}", web_note(ctx));
+        }
+        send_hint = ctx.tf("Results always go to the conversation with {name}. They also go to the places you choose here.", &[("name", &owner.name)]);
+    }
     let limit_hint = if cli == "codex" {
         h(&ctx.t("10 minutes per run (Codex does not report its cost)"))
     } else {
@@ -327,7 +427,7 @@ fn form_html(ctx: &UiCtx, v: &Values, action: &str, card: Option<&Card>, buttons
         .map(|n| format!("<p class='auto-note'>{}{}</p>", icon("smart_toy"), h(&n)))
         .unwrap_or_default();
     format!(
-        "<form method='post' action='{}' class='auto-form' data-hold-refresh>{}{hidden}{}{}{}{}{}{}{}{note}<div class='auto-foot'>{buttons}</div></form>",
+        "<form method='post' action='{}' class='auto-form' data-hold-refresh>{}{fields}{}{}{}{}{}{}{}{note}<div class='auto-foot'>{buttons}</div></form>",
         h(action),
         ctx.csrf_input(),
         row(
@@ -356,16 +456,16 @@ fn form_html(ctx: &UiCtx, v: &Values, action: &str, card: Option<&Card>, buttons
         row(
             &ctx.t("Can use"),
             "",
-            &source_controls(ctx, v, &accounts),
-            &h(&ctx.t("Read only. Web searches run before it reads anything private, so nothing private ends up in a search."))
+            &source_controls(ctx, &v.sources, &accounts, &offer),
+            &h(&use_hint)
         ),
         row(
             &ctx.t("Sends to"),
             "",
-            &notify_controls(ctx, v, &accounts),
+            &notify_controls(ctx, v, &accounts, owner),
             &format!(
                 "{}<span class='auto-private'>{}{}</span>",
-                h(&ctx.t("With none chosen, results go to the default Slack.")),
+                h(&send_hint),
                 icon("warning"),
                 h(&ctx.t("Results may include your mail or calendar"))
             )
@@ -391,6 +491,20 @@ fn form_html(ctx: &UiCtx, v: &Values, action: &str, card: Option<&Card>, buttons
             ),
             ""
         ),
+    )
+}
+
+/// What to know before a routine with web search is turned on.
+pub(crate) fn web_note(ctx: &UiCtx) -> String {
+    ctx.t("Its instructions can be sent to a web search, so check that they hold nothing private.")
+}
+
+/// The two ways to save a new one.
+pub(crate) fn new_buttons(ctx: &UiCtx) -> String {
+    format!(
+        "{}<button type='submit' class='btn btn-neutral'>{}</button>",
+        primary("turn_on", &ctx.t("Turn on")),
+        h(&ctx.t("Save turned off"))
     )
 }
 
@@ -470,7 +584,7 @@ fn sheet(ctx: &UiCtx, v: &Values, target: &Target, error: Option<&str>) -> Strin
         h(&ctx.t("Describe a task once; LoopX does it on schedule and sends you the result.")),
         icon("close"),
         flash_html(error, false),
-        form_html(ctx, v, &target.action(), target.card.as_ref(), &target.buttons(ctx)),
+        form_html(ctx, v, &target.action(), &target.fields(), &target.buttons(ctx), target.owner.as_ref()),
     )
 }
 
@@ -478,6 +592,8 @@ fn sheet(ctx: &UiCtx, v: &Values, target: &Target, error: Option<&str>) -> Strin
 struct Target {
     name: Option<String>,
     card: Option<Card>,
+    /// The Bot, when it is a routine.
+    owner: Option<Owner>,
 }
 
 impl Target {
@@ -488,13 +604,13 @@ impl Target {
         }
     }
 
+    fn fields(&self) -> String {
+        self.card.as_ref().map_or_else(String::new, Card::fields)
+    }
+
     fn buttons(&self, ctx: &UiCtx) -> String {
         match self.name {
-            None => format!(
-                "{}<button type='submit' class='btn btn-neutral'>{}</button>",
-                primary("turn_on", &ctx.t("Turn on")),
-                h(&ctx.t("Save turned off"))
-            ),
+            None => new_buttons(ctx),
             Some(_) => primary("", &ctx.t("Save")),
         }
     }
@@ -520,7 +636,10 @@ pub(crate) fn requested_sheet(ctx: &UiCtx) -> String {
     if let (Some(id), Some(session)) = (q.first("draft"), q.first("session")) {
         let card = Card { id: id.into(), session: session.into() };
         return match card_draft(ctx, &card) {
-            Some((draft, name)) => sheet(ctx, &Values::from_draft(&draft), &Target { name, card: Some(card) }, None),
+            Some((draft, name)) => {
+                let owner = Owner::of(ctx, draft.bot.as_deref());
+                sheet(ctx, &Values::from_draft(&draft), &Target { name, card: Some(card), owner }, None)
+            }
             None => flash_html(Some(&ctx.t("This action expired or was already handled.")), false),
         };
     }
@@ -533,7 +652,7 @@ pub(crate) fn requested_sheet(ctx: &UiCtx) -> String {
         values = starter;
         values.sources.retain(|s| source_tools(s).all(|t| connected(t, &accounts)));
     }
-    sheet(ctx, &values, &Target { name: None, card: None }, None)
+    sheet(ctx, &values, &Target { name: None, card: None, owner: None }, None)
 }
 
 pub(crate) fn new_button(ctx: &UiCtx) -> String {
@@ -563,7 +682,7 @@ fn settings_with(ctx: &UiCtx, name: &str, v: &Values, target: &Target, error: Op
 <form method='post' action='{}/delete'>{}<button type='submit' class='btn btn-warning' data-confirm='{}'>{} {delete}</button></form></section>",
         flash_html(error, false),
         h(&ctx.t("Settings")),
-        form_html(ctx, v, &target.action(), target.card.as_ref(), &target.buttons(ctx)),
+        form_html(ctx, v, &target.action(), &target.fields(), &target.buttons(ctx), target.owner.as_ref()),
         h(&ctx.t("Removes it with its history and results. This cannot be undone.")),
         page(name),
         ctx.csrf_input(),
@@ -577,7 +696,7 @@ pub(crate) fn settings_view(ctx: &UiCtx, name: &str, entry: &Value) -> String {
     let Some(draft) = Draft::from_entry(entry) else {
         return String::new();
     };
-    let target = Target { name: Some(name.into()), card: None };
+    let target = Target { name: Some(name.into()), card: None, owner: Owner::of(ctx, draft.bot.as_deref()) };
     settings_with(ctx, name, &Values::from_draft(&draft), &target, None)
 }
 
@@ -608,7 +727,7 @@ fn create(ctx: &UiCtx) -> UiResponse {
         return used(ctx);
     }
     let again = |error: &str| {
-        let target = Target { name: None, card: card.clone() };
+        let target = Target { name: None, card: card.clone(), owner: None };
         UiResponse::html(catalog_with(ctx, &sheet(ctx, &values, &target, Some(error))))
     };
     let draft = match values.draft(ctx, &form, before.as_ref()) {
@@ -669,7 +788,7 @@ fn edit(ctx: &UiCtx) -> UiResponse {
         ),
         Err(e) => {
             let e = ctx.t(&e);
-            let target = Target { name: Some(name.clone()), card };
+            let target = Target { name: Some(name.clone()), card, owner: Owner::of(ctx, before.bot.as_deref()) };
             if target.card.is_some() {
                 return UiResponse::html(catalog_with(ctx, &sheet(ctx, &values, &target, Some(&e))));
             }

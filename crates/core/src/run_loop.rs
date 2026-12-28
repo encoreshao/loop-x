@@ -6,6 +6,7 @@
 
 use crate::account_switch;
 use crate::ai_cli_safety::{self, CallSite};
+use crate::bots::routines;
 use crate::config::default_config_path as projects_config_path;
 use crate::events::EventFields;
 use crate::issue_runner::{self, RunCtx};
@@ -199,6 +200,18 @@ fn already_told(root: &Path, loop_name: &str, run_id: &str) -> bool {
         .is_some_and(|v| v["run_id"] == run_id && v.get("notified").is_some())
 }
 
+/// Tells the Bot whose routine `loop_name` is why its run failed, unless the run did.
+/// A run the user stops never gets here: that ends this process too. `false` when it is
+/// no Bot's routine.
+fn tell_bot(root: &Path, loop_name: &str, run_id: &str, why: &str) -> bool {
+    let bots = crate::bots::Bots {
+        repo_root: root.to_path_buf(),
+        ..crate::bots::Bots::live()
+    };
+    let store = crate::custom_loops::Store::live();
+    crate::loop_plugins::custom::tell_failure(&bots, &store, loop_name, run_id, why)
+}
+
 /// The one Slack message for a loop run that failed outright.
 pub fn failed_report(loop_name: &str, status: &str, detail: &str) -> slack_report::Report {
     slack_report::alert(
@@ -226,14 +239,10 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
                 ),
                 &unified,
             );
-            slack_report::send(
-                &failed_report(
-                    loop_name,
-                    "Could not start",
-                    &format!("Its loop registry entry could not be resolved: {msg}"),
-                ),
-                None,
-            );
+            let why = format!("Its loop registry entry could not be resolved: {msg}");
+            if !tell_bot(&opts.root, loop_name, &fresh_run_id(), routines::FAILED) {
+                slack_report::send(&failed_report(loop_name, "Could not start", &why), None);
+            }
             return 1;
         }
     };
@@ -332,6 +341,13 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
         }
     };
     let fail = |exit: i32| {
+        if custom {
+            let why = match exit {
+                TIMEOUT_EXIT_CODE => routines::TIME_LIMIT,
+                _ => routines::FAILED,
+            };
+            tell_bot(&opts.root, loop_name, &run_id, why);
+        }
         let failures = repeated_failures(&previous, exit) + 1;
         let output = run_output(&log_path, log_start.get());
         if let Some(until) = (!own_account)
@@ -500,6 +516,10 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     let mut switched: Vec<String> = Vec::new();
     let mut tried = vec![start];
     let exit = loop {
+        if custom {
+            // What an earlier attempt told its Bot says nothing about this one.
+            crate::custom_loops::gate::clear_told(&opts.root, loop_name, &run_id);
+        }
         let env_args = if switched.is_empty() {
             &account
         } else {
@@ -615,7 +635,7 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
             .join("outputs")
             .join("handoffs")
             .join(&run_id)
-            .join("account-switch.md");
+            .join(account_switch::NOTE_FILE);
         let from = tried.last().cloned().unwrap_or_else(|| tried[0].clone());
         let note = account_switch::handoff_note(&account_switch::Handoff {
             loop_name,
@@ -1119,6 +1139,97 @@ mod tests {
         );
         std::fs::write(&last, r#"{"run_id": "run_2", "notified": false}"#).unwrap();
         assert!(already_told(d.path(), "custom-a", "run_2"));
+    }
+
+    /// Runs `custom-a`, the routine of a Bot unless `bot` is off, on a child that
+    /// does `body`; the exit code and what the conversation got.
+    fn routine_run(bot: bool, body: &str) -> (i32, Vec<Value>) {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        setup_custom(dir);
+        let clis = r#"{"cli": "claude", "fallback_cli": "codex"}"#;
+        std::fs::write(dir.join("ai_cli.json"), clis).unwrap();
+        let bots = crate::bots::Bots {
+            home: dir.to_path_buf(),
+            repo_root: dir.to_path_buf(),
+        };
+        let mia = crate::bots::BotDraft {
+            name: "Mia".into(),
+            job: "x".into(),
+            tools: vec!["mail.search".into()],
+            budget_usd: 1.0,
+            office_id: None,
+        };
+        let mia = bots.create(&mia, Utc::now()).unwrap();
+        let mut loops: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("loops.json")).unwrap())
+                .unwrap();
+        // Nowhere to send, so that no test can reach a real place.
+        loops[0]["custom"]["off_reason"] = json!("no_target");
+        if bot {
+            loops[0]["custom"]["bot"] = json!(mia.id);
+        }
+        if body == "bad entry" {
+            loops[0]["timeout_seconds"] = json!("soon");
+        }
+        std::fs::write(dir.join("loops.json"), loops.to_string()).unwrap();
+        let exe = match body {
+            "no exe" => dir.join("missing").display().to_string(),
+            body => fake_exe(dir, body),
+        };
+        let code = with_env(dir, || run_loop_now(&opts(dir, exe), "custom-a", &[]));
+        let told = crate::bots::conversation::store(&bots, &mia.id).read_messages();
+        assert!(bot || !bots.output_dir(&mia.id).exists());
+        (code, told)
+    }
+
+    #[test]
+    fn a_routine_whose_process_dies_tells_its_bot_once() {
+        for body in [
+            "exit 3",
+            "kill -9 $$",
+            "kill -TERM $$",
+            "no exe",
+            // The runner's skip code without its skip line is a failure.
+            "exit 75",
+            "bad entry",
+        ] {
+            let (exit, told) = routine_run(true, body);
+            assert_ne!(exit, 0, "{body}");
+            assert_eq!(told.len(), 1, "{body}: {told:?}");
+            let text = told[0]["text"].as_str().unwrap();
+            assert!(text.contains("could not finish"), "{body}: {text}");
+            assert_eq!(told[0]["tools"][0]["ok"], false);
+        }
+        for body in ["exit 3", "kill -9 $$"] {
+            assert!(routine_run(false, body).1.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_routine_that_told_its_bot_or_succeeded_is_not_told_again() {
+        let told = "d=outputs/loops/custom-a/usage; mkdir -p $d; : > $d/$3.told; exit 1";
+        for body in [told, "exit 0"] {
+            assert_eq!(routine_run(true, body).1, Vec::<Value>::new(), "{body}");
+        }
+    }
+
+    #[test]
+    fn what_an_earlier_attempt_told_does_not_hide_a_later_one() {
+        // On the first CLI it tells its Bot of the usage limit; then it runs again.
+        let attempts = |then: &str| {
+            format!(
+                "d=outputs/loops/custom-a/usage\n\
+                 if [ \"$LOOPX_AI_CLI\" != codex ]; then mkdir -p $d; : > $d/$3.told; \
+                 echo 'Claude AI usage limit reached'; exit 1; fi\n\
+                 {then}"
+            )
+        };
+        let (code, told) = routine_run(true, &attempts("kill -9 $$"));
+        assert_eq!((code, told.len()), (137, 1), "{told:?}");
+        let (code, told) = routine_run(true, &attempts(": > $d/$3.told; exit 1"));
+        assert_eq!((code, told.len()), (1, 0), "{told:?}");
+        assert_eq!(routine_run(true, &attempts("exit 0")), (0, Vec::new()));
     }
 
     fn pause_file(dir: &Path) -> Value {

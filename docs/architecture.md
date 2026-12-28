@@ -434,6 +434,33 @@ Slack --Socket Mode (outbound wss)--> loopx slack listen   (launchd agent com.he
 - Everything the executor posts is mrkdwn-escaped (`slack_bot::escape_mrkdwn`)
   before it is split, and the split never cuts an entity.
 
+## Bots
+
+A Bot is a named teammate with a job, its own conversation and a memory. Behavior, limits and
+files: [`docs/tasks/bots.md`](tasks/bots.md).
+
+```text
+Bot page --> ui/bots_chat.rs --> bots::turn::build --> claude or codex --> loopx bot-tool <id> --> bots::gate
+Routine  --> loops.json --> loop_plugins/custom.rs --> claude or codex --> loopx automation-tool --> custom_loops::gate
+                                     | result or failure
+                                     v
+                          the Bot's conversation
+```
+
+- `loopx bot-tool <id>` is hidden. It is the only command a replying Bot may run, and it works
+  only during a reply: the server passes the turn in `LOOP_BOT_TURN`. Each call checks the Bot's
+  own sources again.
+- A turn ends with its reply. Every call, reads included, needs the Bot's `busy.lock` held and its
+  turn in `turns/current`, and checks both again before it saves anything or answers. So a CLI that
+  outlives a Stop, a crash or a restart can do nothing more, even while a newer reply runs. LoopX
+  does not stop such a process: it keeps no start time to prove that a pid is still the same one.
+- The gate marks a turn as read, and a conversation as private, before a source is read. So a
+  crash cannot leave private data without its mark.
+- A Bot proposes a routine as a card in `outputs/chat-pending/`. Only the user's approval writes
+  it to `loops.json`. An entry's `custom.bot` names its Bot.
+- Replies hold the Bot's `busy.lock`, so two processes never write one conversation together. The
+  order of the locks is at `delete_bot` in `crates/core/src/bots/routines.rs`.
+
 ## LoopKit
 
 `crates/core/src/loopkit.rs` is a small plugin runner for "discover items, ask the model

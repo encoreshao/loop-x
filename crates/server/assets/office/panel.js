@@ -1,8 +1,9 @@
 // The details card of a colleague in the Office view: what they wait on you for (their
-// Needs you items, linked to that page), their state and loops, each with Run now and
+// Needs you items, linked to that page), their Bot (its job, latest message and chat) or the way
+// to make them one, their state and loops, each with Run now and
 // Enable/Disable. A keyboard-reachable HTML overlay inside
 // #office, cloned from the server-rendered `<template id="office-panel">`. Every
-// piece of loop data goes in through `textContent` or `encodeURIComponent`d URLs,
+// piece of loop and Bot data goes in through `textContent` or `encodeURIComponent`d URLs,
 // never as markup. Actions are same-origin POSTs carrying the page's CSRF token;
 // the routes answer with a redirect and a flash that `redirect: "manual"` hides,
 // so the panel just refetches the state (`hooks.refresh`) and shows a generic
@@ -16,10 +17,16 @@ const enc = encodeURIComponent;
 /// close button).
 export function createPanel(root, i18n, csrfToken, hooks = {}) {
   const template = document.getElementById("office-panel");
-  let el = null, current = null, busy = false, topicMenu = null;
+  let el = null, current = null, drawn = null, busy = false, topicMenu = null;
 
   const t = (k) => i18n[k] || "";
   const q = (sel) => el.querySelector(sel);
+
+  /// Names a control, so that the focus finds it again after a redraw.
+  const control = (e, key) => {
+    e.dataset.control = key;
+    return e;
+  };
 
   /// One row per loop of the colleague: its name (a link), state, Run now and Enable/Disable.
   function row(loop) {
@@ -27,14 +34,14 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     const li = document.createElement("li");
     li.className = "office-panel-loop";
     li.dataset.loop = name;
-    const a = document.createElement("a");
+    const a = control(document.createElement("a"), "open:" + name);
     a.href = typeof loop.href === "string" && loop.href.startsWith("/") ? loop.href : "/loops/" + enc(name);
     a.textContent = loop.title ? String(loop.title) : name;
     const chip = document.createElement("span");
     chip.className = "office-panel-state";
     chip.dataset.state = state;
     chip.textContent = t("state_" + state) || state;
-    const run = document.createElement("button");
+    const run = control(document.createElement("button"), "run:" + name);
     run.type = "button";
     run.dataset.act = "run";
     run.textContent = t("run_now");
@@ -42,7 +49,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     const runOff = state === "working" || state === "disabled";
     run.setAttribute("aria-disabled", String(runOff));
     run.classList.toggle("is-disabled", runOff);
-    const toggle = document.createElement("button");
+    const toggle = control(document.createElement("button"), "toggle:" + name);
     toggle.type = "button";
     toggle.dataset.act = "toggle";
     toggle.textContent = loop.enabled ? t("disable") : t("enable");
@@ -73,7 +80,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
       p.textContent = it.title;
       li.append(p);
       if (typeof it.href === "string" && it.href.startsWith("/needs-you#")) {
-        const a = document.createElement("a");
+        const a = control(document.createElement("a"), "needs:" + it.href);
         a.href = it.href;
         a.textContent = t("open_in_needs_you");
         li.append(a);
@@ -84,13 +91,38 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     return sec;
   }
 
+  /// The Bot a colleague is: its job, the last thing it said and its chat. For anyone else, the
+  /// link that makes them one.
+  function botSection(who) {
+    const sec = document.createElement("section");
+    sec.className = "office-panel-bot";
+    const add = (tag, text) => {
+      const e = document.createElement(tag);
+      e.textContent = text;
+      sec.append(e);
+      return e;
+    };
+    const bot = who.bot;
+    if (!bot) {
+      control(add("a", t("make_bot").replace("{name}", () => String(who.first || who.name))), "bot").href = "/bots?new=1&seat=" + enc(who.name);
+      return sec;
+    }
+    for (const [title, text] of [["job", bot.job], ["last_message", bot.last_message]]) {
+      if (typeof text !== "string" || !text) continue;
+      add("h3", t(title));
+      add("p", text);
+    }
+    if (typeof bot.url === "string" && bot.url.startsWith("/bots/")) control(add("a", t("open_chat")), "bot").href = bot.url;
+    return sec;
+  }
+
   /// The "Take a break" and "Talk" controls: a coffee or a read, calling back to the desk, and a
   /// conversation with a colleague about a topic (typed, or one of the everyday suggestions).
   function assignSection(who) {
     const sec = document.createElement("div");
     sec.className = "office-panel-assign";
-    const btn = (text, onClick, off) => {
-      const b = document.createElement("button");
+    const btn = (key, text, onClick, off) => {
+      const b = control(document.createElement("button"), key);
       b.type = "button";
       b.textContent = text;
       b.setAttribute("aria-disabled", String(!!off));
@@ -99,6 +131,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
         const ok = onClick();
         if (!ok) say(t("unavailable").replace("{name}", String(who.first || who.name)));
         else if (hooks.people) {
+          say("");
           const next = hooks.people().find((p) => p.name === who.name);
           if (next) render(next);
         }
@@ -110,10 +143,10 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     const breaks = document.createElement("div");
     breaks.className = "office-panel-row";
     breaks.dataset.row = "breaks";
-    if (who.away) breaks.append(btn(t("call_back"), () => hooks.assign(who.name, "back")));
+    if (who.away) breaks.append(btn("back", t("call_back"), () => hooks.assign(who.name, "back")));
     else {
-      breaks.append(btn(t("coffee_break"), () => hooks.assign(who.name, "coffee"), !who.free));
-      breaks.append(btn(t("read_break"), () => hooks.assign(who.name, "read"), !who.free));
+      breaks.append(btn("coffee", t("coffee_break"), () => hooks.assign(who.name, "coffee"), !who.free));
+      breaks.append(btn("read", t("read_break"), () => hooks.assign(who.name, "read"), !who.free));
     }
     const h2 = document.createElement("h3");
     h2.textContent = t("talk_about");
@@ -127,7 +160,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     chats.dataset.row = "chats";
     const others = hooks.people ? hooks.people().filter((p) => p.name !== who.name) : [];
     for (const o of others) {
-      chats.append(btn(t("chat_with").replace("{name}", String(o.first || o.name)), () => hooks.assign(who.name, "talk", { with: o.name, topic: topic.value }), !who.canTalk || !o.canTalk));
+      chats.append(btn("talk:" + o.name, t("chat_with").replace("{name}", String(o.first || o.name)), () => hooks.assign(who.name, "talk", { with: o.name, topic: topic.value }), !who.canTalk || !o.canTalk));
     }
     const msg = document.createElement("p");
     msg.className = "office-panel-assign-msg";
@@ -147,7 +180,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
   function topicCombo(options) {
     const wrap = document.createElement("div");
     wrap.className = "office-combo";
-    const input = document.createElement("input");
+    const input = control(document.createElement("input"), "topic");
     input.type = "text";
     input.maxLength = 60;
     input.className = "office-panel-topic";
@@ -251,9 +284,26 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     return { wrap, input, open, close, get isOpen() { return !menu.hidden; } };
   }
 
+  /// All that the card shows of `who`, and what its buttons need. Whatever is not in it, such as
+  /// a loop's last run, does not draw the card again.
+  function contents(who) {
+    const loops = (Array.isArray(who.loops) ? who.loops : []).map((l) =>
+      [l.name, l.title, l.href, l.state, l.enabled, l.run_now_url, l.toggle_url, l.needs_you]);
+    const others = hooks.people ? hooks.people().map((p) => [p.name, p.first, p.canTalk]) : [];
+    return JSON.stringify([who.name, who.title, who.first, who.role, who.bio, who.state, who.note, who.away, who.free, who.canTalk, who.bot, loops, others]);
+  }
+
   function render(who) {
-    const focused = el.contains(document.activeElement);
     current = who;
+    const next = contents(who);
+    if (next === drawn) return;
+    drawn = next;
+    draw(who);
+  }
+
+  function draw(who) {
+    const active = document.activeElement;
+    const focused = el.contains(active), had = focused ? active.dataset.control : null;
     q(".office-panel-name").textContent = String(who.title || who.name);
     const role = q(".office-panel-role");
     role.textContent = who.role ? String(who.role) : "";
@@ -273,9 +323,13 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     if (oldNeeds && needs) oldNeeds.replaceWith(needs);
     else if (oldNeeds) oldNeeds.remove();
     else if (needs) note.after(needs);
+    const oldBot = q(".office-panel-bot");
+    const bot = botSection(who);
+    if (oldBot) oldBot.replaceWith(bot);
+    else (needs || note).after(bot);
     const old = q(".office-panel-assign");
     const keep = old ? old.querySelector(".office-panel-topic") : null;
-    const hadFocus = !!keep && document.activeElement === keep;
+    const caret = keep ? [keep.selectionStart, keep.selectionEnd, keep.selectionDirection] : null;
     const wasOpen = !!keep && keep.getAttribute("aria-expanded") === "true";
     const fresh = assignSection(who);
     const next = fresh.querySelector(".office-panel-topic");
@@ -285,8 +339,10 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     const list = q(".office-panel-loops");
     list.replaceChildren(...(Array.isArray(who.loops) ? who.loops : []).map(row));
     q(".office-panel-empty").hidden = !!list.children.length;
-    if (hadFocus) {
-      next.focus();
+    // What came must not take the focus off a control that is still there.
+    if (had) [...el.querySelectorAll("[data-control]")].find((e) => e.dataset.control === had)?.focus({ preventScroll: true });
+    if (had === "topic" && keep) {
+      next.setSelectionRange(...caret);
       if (wasOpen && topicMenu) topicMenu.open("");
     }
     // What had the focus may be gone (the "Needs you" link of the colleague shown before).
@@ -369,6 +425,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
       if (!template || !loop) return;
       if (!el) {
         el = template.content.firstElementChild.cloneNode(true);
+        drawn = null;
         q(".office-panel-close").addEventListener("click", () => close());
         // A fixed-position menu would drift away from its field as the card scrolls.
         el.addEventListener("scroll", () => topicMenu && topicMenu.close());

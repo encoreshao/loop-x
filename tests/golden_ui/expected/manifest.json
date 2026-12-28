@@ -2678,6 +2678,281 @@
      "file": "fr/terminal-profile-running.html"
     }
    }
+  },
+  {
+   "id": "bots-none",
+   "path": "/bots",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-none.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/bots-none.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/bots-none.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/bots-none.html"
+    }
+   }
+  },
+  {
+   "id": "bots-new",
+   "path": "/bots?new=1&seat=E1",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-new.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/bots-new.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/bots-new.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/bots-new.html"
+    }
+   }
+  },
+  {
+   "id": "bots-list",
+   "path": "/bots",
+   "overlay": "bots",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-list.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/bots-list.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/bots-list.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/bots-list.html"
+    }
+   }
+  },
+  {
+   "id": "bots-chat",
+   "path": "/bots/bot-mia",
+   "overlay": "bots",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-chat.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/bots-chat.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/bots-chat.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/bots-chat.html"
+    }
+   }
+  },
+  {
+   "id": "bots-chat-messages",
+   "path": "/bots/bot-mia/messages",
+   "overlay": "bots",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-chat-messages.html"
+    }
+   }
+  },
+  {
+   "id": "bots-empty",
+   "path": "/bots/bot-ada",
+   "overlay": "bots",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-empty.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/bots-empty.html"
+    }
+   }
+  },
+  {
+   "id": "bots-settings",
+   "path": "/bots/bot-mia?view=settings",
+   "overlay": "bots",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-settings.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/bots-settings.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/bots-settings.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/bots-settings.html"
+    }
+   }
+  },
+  {
+   "id": "bots-card",
+   "path": "/bots/bot-mia?card=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+   "overlay": "bots",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-card.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/bots-card.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/bots-card.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/bots-card.html"
+    }
+   }
+  },
+  {
+   "id": "bots-automations",
+   "path": "/loops",
+   "overlay": "bots",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-automations.html"
+    }
+   }
+  },
+  {
+   "id": "bots-routine-settings",
+   "path": "/loops/custom-morning-issues?view=settings",
+   "overlay": "bots",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-routine-settings.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/bots-routine-settings.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/bots-routine-settings.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/bots-routine-settings.html"
+    }
+   }
+  },
+  {
+   "id": "bots-missing",
+   "path": "/bots/bot-gone",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 404,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/bots-missing.html"
+    }
+   }
   }
  ]
 }

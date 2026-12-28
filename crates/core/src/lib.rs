@@ -16,6 +16,7 @@ pub mod approval_park;
 pub mod approval_relay;
 pub mod approvals;
 pub mod auth_health;
+pub mod bots;
 pub mod budget;
 pub mod bundled;
 pub mod chat;

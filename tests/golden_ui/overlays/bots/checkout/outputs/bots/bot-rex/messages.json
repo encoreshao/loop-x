@@ -1,0 +1,16 @@
+[
+  {
+    "from": "loop",
+    "text": "Nothing new.",
+    "timestamp": "2026-01-15T09:10:00+00:00",
+    "session": "bot-mia",
+    "tools": [
+      {
+        "name": "routine.result",
+        "routine": "custom-rel",
+        "label": "Releases",
+        "ok": true
+      }
+    ]
+  }
+]

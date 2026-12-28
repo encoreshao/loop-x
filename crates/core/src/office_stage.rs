@@ -120,8 +120,8 @@ fn scope_of(event: &Value) -> Option<String> {
 /// The stage of every issue run that has not finished, newest first. Events
 /// are grouped by `issue_run_id`, or `run_id` for the runtime's own events
 /// (whose run id is the issue run id).
-pub fn issue_stages(events: &[Value]) -> Vec<ActiveStage> {
-    let mut groups: BTreeMap<String, Vec<&Value>> = BTreeMap::new();
+pub fn issue_stages<'a>(events: impl IntoIterator<Item = &'a Value>) -> Vec<ActiveStage> {
+    let mut groups: BTreeMap<String, Vec<&'a Value>> = BTreeMap::new();
     for e in events {
         if let Some(g) = group_of(e) {
             groups.entry(g).or_default().push(e);
@@ -171,9 +171,9 @@ pub fn issue_stages(events: &[Value]) -> Vec<ActiveStage> {
 
 /// When the newest issue-loop run started: its `run.started` event, which only
 /// the issue loop emits and nothing rewrites mid-run.
-pub fn latest_run_start(events: &[Value]) -> Option<String> {
+pub fn latest_run_start<'a>(events: impl IntoIterator<Item = &'a Value>) -> Option<String> {
     events
-        .iter()
+        .into_iter()
         .filter(|e| e.get("event_type").and_then(Value::as_str) == Some("run.started"))
         .map(timestamp)
         .filter(|t| !t.is_empty())

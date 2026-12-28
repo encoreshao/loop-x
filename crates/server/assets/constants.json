@@ -261,6 +261,12 @@
     "<svg class='icon' aria-hidden='true'><use href='#i-folder'/></svg>"
    ],
    [
+    "bots",
+    "/bots",
+    "Bots",
+    "<svg class='icon' aria-hidden='true'><use href='#i-group'/></svg>"
+   ],
+   [
     "loops",
     "/loops",
     "Automations",

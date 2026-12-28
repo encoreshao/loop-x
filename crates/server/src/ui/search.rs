@@ -23,6 +23,7 @@ struct Entry {
 const PAGES: &[(&str, &str, &str)] = &[
     ("/tasks", "Tasks", "task_alt"),
     ("/projects", "Projects", "folder"),
+    ("/bots", "Bots", "group"),
     ("/needs-you", "Needs you", "bell"),
     ("/office", "Office", components::ICON_OFFICE),
     ("/terminal", "Terminal", "terminal"),
