@@ -13,7 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
-- Bots: create named teammates with a job, their own conversation and a memory you can edit. They read and report on a schedule you approve, and Office employees can be Bots too.
+- Bots: create named teammates with a job, their own conversation and a memory you can edit. They read and report on a schedule you approve, and Office employees can be Bots too. Each has a robot icon in a color you pick. In the conversation you can switch the model, dictate, and attach images, PDFs, text, Word and Excel files.
 - Correct a wrong link in the project graph: open the link, choose "Something wrong?" and say what is wrong: the projects are not related, the link type is wrong, a name is not really shared, or it is a different project. LoopX remembers it when profiles are rebuilt, agents that read the graph see it too, and you can undo it under the graph.
 - Your own automations: describe a recurring task in Chat, or use New automation on Automations, and LoopX runs it on schedule and sends you the result. You see when it runs, what it can read, where the result goes and its cost limit before you turn it on, and can try it once first. They read and report only: GitLab, GitHub, mail, calendar, feeds, web search and project profiles.
 - Tasks page: every issue, orchestration and Fix now job in one list, with its project and the step it is on. Open a task for its progress, what the agent is doing now, plan, steps, changes, branch, checks and cost, and to approve, stop or resume it. While you are in Tasks, the sidebar lists each project's tasks with the step they are on.

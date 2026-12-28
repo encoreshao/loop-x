@@ -24,7 +24,7 @@ Using the default install path, everything lands under one folder:
 │   ├── messages.json             #   Dashboard → Activity message thread
 │   ├── status.json               #   GitLab loop's current/last run status
 │   ├── status/<loop_name>.json   #   every other registered loop's current/last run status
-│   ├── bots/<id>/                #   a Bot's conversation
+│   ├── bots/<id>/                #   a Bot's conversation and the files attached to it
 │   └── history/<date>.{md,log}   #   every past run's report + log
 └── worktrees/                    # ← per-issue git worktrees for tracked projects (gitignored)
     └── <project>-issue-<iid>/    #   that project's own checkout, on branch feature#<iid>-<slug>

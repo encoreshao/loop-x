@@ -456,6 +456,12 @@ Routine  --> loops.json --> loop_plugins/custom.rs --> claude or codex --> loopx
   does not stop such a process: it keeps no start time to prove that a pid is still the same one.
 - The gate marks a turn as read, and a conversation as private, before a source is read. So a
   crash cannot leave private data without its mark.
+- A file the user attaches goes to `POST /api/bots/:id/files` (`api_bot_files.rs`, 20 MB). The
+  conversation is private before the file is read. `bots::extract` tells the type from the content
+  and makes a text or a small image of it in a child process: macOS's own tools, and
+  `loopx _sheet-text` for Excel. A message claims its files. The prompt has the start of each text
+  as untrusted content, `file.read` gives the rest, and images go to Claude on stdin and to Codex
+  as `--image`. A turn with a file or an image counts as one that has read something.
 - A Bot proposes a routine as a card in `outputs/chat-pending/`. Only the user's approval writes
   it to `loops.json`. An entry's `custom.bot` names its Bot.
 - Replies hold the Bot's `busy.lock`, so two processes never write one conversation together. The

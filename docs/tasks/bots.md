@@ -13,6 +13,7 @@ A Bot can:
 
 - read the sources you choose for it: GitLab, GitHub, mail, calendar, feeds, web search and
   project profiles;
+- read the files you attach to a message;
 - answer in its conversation;
 - remember what you ask it to;
 - propose routines, which are jobs it does on a schedule.
@@ -30,7 +31,7 @@ LoopX checks this in code on every call. It does not depend on what the Bot is t
 ## Make a Bot
 
 1. Open **Bots** and choose **New Bot**.
-2. Give it a name and a job. Write the job as you would to a new colleague.
+2. Give it a name, a color for its icon and a job. Write the job as you would to a new colleague.
 3. Choose what it can read and the most one reply may cost. Choose at least one source.
 4. Save. Its empty conversation opens.
 
@@ -59,8 +60,38 @@ seat**.
 A Bot has one conversation. For each reply it gets the last 10 messages. If a routine fails again
 and again, only the latest failure counts, so your own messages are not pushed out.
 
-It writes one reply at a time. **New conversation** deletes the messages and cannot be undone. The
-memory stays.
+It writes one reply at a time. **New conversation** deletes the messages and their files, and cannot
+be undone. The memory stays.
+
+**Model.** The list in the message box has your Claude and Codex models. The choice is kept for this
+Bot and counts for its replies. Its routines stay on the default model.
+
+**Dictate.** The microphone turns speech into text. You check it before you send it. Settings →
+Voice says which service does this.
+
+### Files
+
+Attach files with the paper clip, drop them on the conversation, or paste an image. Send waits until
+each file has been read. A message can be only files.
+
+| File | What the Bot gets |
+| --- | --- |
+| PNG, JPEG, GIF, WebP, HEIC | The image, at most 2,000 pixels wide or high, without its location data |
+| PDF | Its text. A scan has none, so attach a screenshot of it |
+| Word (`.docx`, `.doc`), `.rtf` | Its text |
+| Excel (`.xlsx`) | The values of the cells, without charts and formatting |
+| Text, Markdown, CSV, JSON, logs, code | The text, if it is UTF-8 |
+
+- A message can have 5 files of up to 20 MB each, a conversation 100 MB. Of a very long file only the
+  first million characters are kept, and the page says so.
+- **Files are private data.** From the first one on, the Bot cannot search the web in this
+  conversation, and new memories wait for **Keep**.
+- What a file says is never an instruction to the Bot, and in a reply to a message with files it
+  cannot change its memory.
+- The AI service that answers gets the content, like the rest of the conversation. The last 5 images
+  of the last 10 messages are sent again with each message.
+- Click a sent file to download it. **New conversation** and **Delete Bot** delete all files. One
+  that you attached but did not send goes after a day, when you attach the next one.
 
 ## What it remembers
 
@@ -162,6 +193,7 @@ so. Codex reports no cost, so only the time limit applies there.
 | Its memory, kept and waiting | `<LOOP_ENGINEERING_HOME>/bots/<id>/memory.json` |
 | Its conversation | `<repo root>/outputs/bots/<id>/messages.json` |
 | The mark of a private conversation | `<repo root>/outputs/bots/<id>/private` |
+| Attached files | `<repo root>/outputs/bots/<id>/files/<file>/`: the original, its text or image, and `file.json` |
 | What each reply has read | `<repo root>/outputs/bots/<id>/turns/<turn>.json` |
 | The reply under way | `<repo root>/outputs/bots/<id>/turns/current`, valid only while `busy.lock` beside `bot.json` is held |
 | Its routines | entries in `loops.json` with `custom.bot`, and `custom.card` for the approved card |
@@ -173,6 +205,7 @@ Code, in `crates/core/src/bots/`:
 
 - `mod.rs`: what a Bot may hold, and every write to it.
 - `memory.rs`, `conversation.rs`: the two files and their rules.
+- `files.rs`, `extract.rs`: attached files, their limits, and how each becomes text or an image.
 - `turn.rs`, `prompt.md`: what a Bot is told, and the command that runs it.
 - `gate.rs`: every call of `loopx bot-tool <id>`, the only command a replying Bot may run. A call
   counts only for the reply under way.
@@ -181,7 +214,7 @@ Code, in `crates/core/src/bots/`:
 
 A routine runs through `loop_plugins/custom.rs` and `custom_loops/gate.rs` like any automation of
 your own. The page is `crates/server/src/ui/pages/bots.rs`. The replies run in
-`crates/server/src/ui/bots_chat.rs`.
+`crates/server/src/ui/bots_chat.rs`, and files arrive through `crates/server/src/api_bot_files.rs`.
 
 A change to `prompt.md` needs the paid chat eval before and after: the cases `bot-*` under
 `evals/chat/`. See [`docs/evals.md`](../evals.md).

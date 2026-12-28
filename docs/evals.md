@@ -59,7 +59,8 @@ A case with a `bot: {name, job, tools}` key runs as a reply of that Bot, with th
 and gate. Run these cases for a change to `crates/core/src/bots/prompt.md` too. The Bot is made in
 the case's temporary home and removed with it, so your own Bots are never read. Besides the usual
 checks, `expect.cards` lists exactly the cards that may be left waiting (`{tool, args}`), and
-`expect.effects` can hold `memory.saved`, `memory.waiting` and `memory.forgotten`. A Bot case always
+`expect.effects` can hold `memory.saved`, `memory.waiting` and `memory.forgotten`. With `files:
+[{name, text}]` beside `bot`, the message has those text files attached. A Bot case always
 fails if anything was written to `loops.json`.
 
 The MR Review loop has its own paid suite too. Any change to

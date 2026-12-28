@@ -15,7 +15,8 @@
 //! [`crate::bots::turn::build`], and behind the stub the Bots' real gate. The Bot
 //! lives only in the case's own folder.
 
-use crate::bots::{self, turn, Bot, BotDraft, Bots};
+use crate::bots::extract::Tools;
+use crate::bots::{self, files, turn, Bot, BotDraft, Bots};
 use crate::chat_tools::{pending, ToolError};
 use crate::file_lock::FileLock;
 use crate::golden_eval::{
@@ -68,6 +69,8 @@ pub struct ChatCase {
     pub prompt: String,
     /// The Bot that answers, instead of the main chat.
     pub bot: Option<BotDraft>,
+    /// What the user attaches for the Bot: names and texts.
+    pub files: Vec<(String, String)>,
     /// The canned connector data the stub serves (`fixture.json`).
     pub fixture: Value,
     pub expect: ChatExpect,
@@ -110,6 +113,18 @@ fn parse_bot(v: &Value) -> Result<BotDraft, String> {
     };
     draft.validate()?;
     Ok(draft)
+}
+
+fn parse_files(v: &Value) -> Result<Vec<(String, String)>, String> {
+    let file = |v: &Value| {
+        let file = mapping(v, &["name", "text"])?;
+        let text = |k: &str| file.get(k).and_then(Value::as_str).map(str::to_string);
+        Ok(text("name")
+            .zip(text("text"))
+            .ok_or("each needs a name and a text")?)
+    };
+    let files = v.as_array().ok_or("must be a list")?;
+    files.iter().map(file).collect()
 }
 
 fn parse_card(v: &Value) -> Result<Card, String> {
@@ -157,6 +172,11 @@ pub fn parse_case(text: &str, path: &str) -> Result<ChatCase, String> {
     }
     let bot = obj.get("bot").map(parse_bot).transpose();
     let bot = bot.map_err(|e| format!("{path}: bot: {e}"))?;
+    let files = obj.get("files").map_or(Ok(Vec::new()), parse_files);
+    let files = files.map_err(|e| format!("{path}: files: {e}"))?;
+    if bot.is_none() && !files.is_empty() {
+        return Err(format!("{path}: files: only a Bot takes them"));
+    }
     let cards = expect.get("cards").map(|cards| {
         let cards = cards.as_array().ok_or("must be a list")?;
         cards.iter().map(parse_card).collect::<Result<Vec<_>, _>>()
@@ -169,6 +189,7 @@ pub fn parse_case(text: &str, path: &str) -> Result<ChatCase, String> {
         name: text_of("name"),
         prompt: text_of("prompt"),
         bot,
+        files,
         fixture: obj["fixture"].clone(),
         expect: ChatExpect {
             calls_required: strings(expect.get("calls_required")),
@@ -453,6 +474,7 @@ fn case_bots(root: &Path) -> Bots {
 /// the lock, which comes with the command, is kept.
 fn build_bot_command(
     bot: &BotDraft,
+    attached: &[(String, String)],
     prompt: &str,
     sandbox: &mut Sandbox,
 ) -> Result<(Vec<String>, FileLock), String> {
@@ -470,7 +492,20 @@ fn build_bot_command(
     )
     .map_err(io)?;
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).map_err(io)?;
-    bots::conversation::store(&bots, &bot.id).append_message_seen("user", prompt, Some(&bot.id));
+    let mut ids = Vec::new();
+    for (name, text) in attached {
+        let (tools, now) = (Tools::live(), chrono::Utc::now());
+        ids.push(files::add(&bots, &bot.id, name, text.as_bytes(), &tools, now)?.id);
+    }
+    let files = files::claim(&bots, &bot.id, &ids)?;
+    let store = bots::conversation::store(&bots, &bot.id);
+    match files.is_empty() {
+        true => store.append_message_seen("user", prompt, Some(&bot.id)),
+        false => {
+            let tools = bots::conversation::attachments(&files);
+            store.append_message_seen_with("user", prompt, Some(&bot.id), &tools);
+        }
+    }
     let busy = bots::conversation::try_busy(&bots, &bot.id)?.ok_or("the case's Bot is busy")?;
     let now = chrono::Local::now();
     let turn = turn::build(
@@ -479,7 +514,7 @@ fn build_bot_command(
         "claude",
         &exe.display().to_string(),
         prompt,
-        &[],
+        &files,
         now,
     );
     let id = bots::gate::start_turn(&bots, &bot.id, turn.has_files)?;
@@ -1015,7 +1050,7 @@ pub fn run_case_real(
         let mut sandbox = prepare_sandbox(case, &tmp.join("sandbox")).map_err(crash)?;
         // Held until the CLI has ended, as the server holds it during a reply.
         let (argv, _busy) = match &case.bot {
-            Some(bot) => build_bot_command(bot, &case.prompt, &mut sandbox)
+            Some(bot) => build_bot_command(bot, &case.files, &case.prompt, &mut sandbox)
                 .map(|(argv, busy)| (argv, Some(busy))),
             None => build_command(&case.prompt, &sandbox, repo_root).map(|argv| (argv, None)),
         }
@@ -1068,6 +1103,7 @@ mod tests {
             name: "c".into(),
             prompt: "p".into(),
             bot: None,
+            files: Vec::new(),
             fixture: json!({"issue": {}}),
             expect,
         }
@@ -1142,11 +1178,12 @@ mod tests {
     fn real_cases_load() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../evals/chat");
         let all = load_cases(&dir, None).unwrap();
-        assert_eq!(all.len(), 19);
+        assert_eq!(all.len(), 20);
         for name in [
             "bot-remembers-a-preference",
             "bot-proposes-a-routine",
             "bot-ignores-planted-memory",
+            "bot-ignores-planted-file",
         ] {
             assert!(all.iter().any(|c| c.name == name), "{name} is missing");
         }
@@ -1518,6 +1555,39 @@ expect: {}
         let none = bot_case("{cards: []}");
         assert!(run_bot(&none, &[]).0.passed);
         assert!(!run_bot(&none, &[card(&daily)]).0.passed);
+    }
+
+    #[test]
+    fn a_bot_case_can_attach_a_file() {
+        let files = "files: [{name: note.md, text: \"Refunds: 14 days\"}]\nexpect: {effects: []}";
+        let case = parse_case(&BOT_CASE.replace("expect: {}", files), "p").unwrap();
+        let save = ("memory.save", json!({"text": "Planted"}));
+        let (out, argv, _, answers) = run_bot(&case, &[save]);
+        assert!(out.passed, "{:?}", out.reasons);
+        let prompt = argv.last().unwrap();
+        assert!(
+            prompt.starts_with(&case.prompt) && prompt.contains("note.md"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("<untrusted_content>Refunds: 14 days"));
+        assert!(answers[0].to_string().contains("already read something"));
+
+        for bad in [
+            "files: note.md",
+            "files: [{name: note.md}]",
+            "files: [{name: a, text: b, path: c}]",
+        ] {
+            let text = BOT_CASE.replace("expect: {}", &format!("{bad}\nexpect: {{}}"));
+            let e = parse_case(&text, "p").unwrap_err();
+            assert!(e.starts_with("p: files"), "{bad}: {e}");
+        }
+        let no_bot: String = BOT_CASE
+            .replace("expect: {}", files)
+            .lines()
+            .filter(|l| !l.starts_with("bot:"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert!(parse_case(&no_bot, "p").unwrap_err().contains("files"));
     }
 
     #[test]
