@@ -186,6 +186,13 @@ pub fn file_ids(message: &Value) -> Vec<&str> {
     files.iter().filter_map(|f| f["id"].as_str()).collect()
 }
 
+pub fn size_label(bytes: u64) -> String {
+    match bytes {
+        0..1_000_000 => format!("{} KB", bytes.div_ceil(1000).max(1)),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+    }
+}
+
 /// Whether the message with this text and these files waits for an answer.
 fn waits(store: &MessageStore, text: &str, files: &[String]) -> bool {
     let messages = store.read_messages();

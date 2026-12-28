@@ -20,6 +20,7 @@ pub const NAMES: &[&str] = &[
     "arrow_back",
     "arrow_forward",
     "arrow_upward",
+    "attach_file",
     "auto_awesome",
     "autorenew",
     "bell",

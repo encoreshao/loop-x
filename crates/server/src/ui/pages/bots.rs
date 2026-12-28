@@ -11,7 +11,7 @@ use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::shell::{render_shell, ShellOpts};
 use crate::ui::{assets, badge, gitlab, markdown};
 use chrono::{DateTime, Local, NaiveDate};
-use loopx_core::bots::{self, conversation, memory, Bot, BotDraft, Bots};
+use loopx_core::bots::{self, conversation, files, memory, Bot, BotDraft, Bots};
 use loopx_core::chat::STOPPED_MESSAGE;
 use loopx_core::chat_tools::{automation::connected, office};
 use loopx_core::custom_loops::describe;
@@ -40,6 +40,8 @@ pub fn register(r: &mut Registry) {
     r.post("/bots/:id/memory", change_memory);
     r.post("/bots/:id/card", card);
     r.post("/bots/:id/delete", delete);
+    r.get("/bots/:id/files/:file", download);
+    r.post("/bots/:id/files/:file/remove", remove_file);
 }
 
 pub fn href(id: &str) -> String {
@@ -479,13 +481,32 @@ fn text_of(ctx: &UiCtx, message: &Value) -> String {
     if own { ctx.t(text) } else { text.into() }
 }
 
-/// One message with text: the user's, the Bot's or a routine's result.
+/// The files the user sent with `message`, to download.
+fn sent_files_html(ctx: &UiCtx, bot: &Bot, message: &Value) -> String {
+    let one = |f: &Value| {
+        let field = |k: &str| f[k].as_str().unwrap_or_default();
+        format!(
+            "<li><a class='bot-file' href='{}' title='{}' download>{}<span class='bot-file-lines'><span class='bot-file-name'>{}</span><span class='bot-file-about'>{}</span></span></a></li>",
+            h(&format!("{}/files/{}", href(&bot.id), quote(field("id"), ""))),
+            h(&ctx.t("Download")),
+            icon("description"),
+            h(field("file")),
+            h(&bots_chat::size_label(f["size"].as_u64().unwrap_or_default()))
+        )
+    };
+    let files: String = conversation::attached(message).into_iter().map(one).collect();
+    if files.is_empty() { files } else { format!("<ul class='bot-files'>{files}</ul>") }
+}
+
+/// One message: the user's, the Bot's or a routine's result.
 /// `more` goes under its text.
 fn message_html(ctx: &UiCtx, bot: &Bot, m: &Value, time: &str, prefixes: &markdown::GitlabPrefixes, more: &str) -> String {
     let body = format!("<div class='bot-text markdown'>{}</div>", markdown::render_markdown(&text_of(ctx, m), prefixes));
     let who = |name: &str| format!("<div class='bot-meta'>{name}<time>{time}</time></div>");
     if m["from"] == "user" {
-        return format!("<li class='bot-msg is-user'>{}{body}</li>", who(&format!("<span class='bot-sr'>{}</span>", h(&ctx.t("You")))));
+        let body = if m["text"] == "" { String::new() } else { body };
+        let you = who(&format!("<span class='bot-sr'>{}</span>", h(&ctx.t("You"))));
+        return format!("<li class='bot-msg is-user'>{you}{}{body}</li>", sent_files_html(ctx, bot, m));
     }
     let tools: Vec<&Value> = m["tools"].as_array().into_iter().flatten().collect();
     let mut name = format!("<strong>{}</strong>", h(&bot.name));
@@ -727,11 +748,34 @@ fn model_picker_html(ctx: &UiCtx, bot: &Bot) -> String {
     )
 }
 
+/// The chips of the message that is being written; `bots_files.js` fills them.
+fn attachments_html(ctx: &UiCtx, bot: &Bot) -> String {
+    let bots = bots_chat::bots(ctx.state);
+    let words = json!({
+        "reading": ctx.t("Reading…"),
+        "cut": ctx.t("Only the beginning can be read"),
+        "remove": ctx.t("Remove {name}"),
+        "pasted": ctx.t("Pasted image"),
+        "failed": ctx.t("Something went wrong - try again."),
+        "tooLarge": ctx.t(files::TOO_LARGE),
+        "tooMany": ctx.t(files::TOO_MANY),
+        "max": files::MAX_PER_MESSAGE,
+        "maxBytes": files::MAX_BYTES,
+    });
+    format!(
+        "<ul class='bot-files' data-bot-files data-words='{}' data-unsent='{}'{} hidden></ul><p class='bot-files-note' data-bot-files-note hidden>{}</p><input type='file' multiple hidden data-bot-file-input>",
+        h(&words.to_string()),
+        files::unsent(&bots, &bot.id).join(" "),
+        if conversation::is_private(&bots, &bot.id) { " data-private" } else { "" },
+        h(&ctx.t("Files are private: the Bot cannot search the web until you start a new conversation.")),
+    )
+}
+
 fn composer_html(ctx: &UiCtx, bot: &Bot) -> String {
     let ask = h(&ctx.tf("Message {name}", &[("name", &bot.name)]));
     format!(
-        "<form method='post' action='{0}/chat' class='bot-composer' data-bot-composer>{1}\
-<textarea name='text' rows='1' required placeholder='{ask}' aria-label='{ask}'></textarea><div class='bot-bar'>{7}\
+        "<form method='post' action='{0}/chat' class='bot-composer' data-bot-composer>{1}{10}\
+<textarea name='text' rows='1' placeholder='{ask}' aria-label='{ask}'></textarea><div class='bot-bar'><button type='button' class='bot-tool bot-attach' data-bot-attach title='{11}' aria-label='{11}'>{12}</button>{7}\
 <button type='button' class='bot-tool' data-voice-input aria-pressed='false' title='{8}' aria-label='{8}'>{9}</button>\
 <button type='submit' class='bot-send' title='{2}' aria-label='{2}'>{3}</button>\
 <button type='button' class='bot-send bot-stop' title='{4}' aria-label='{4}' data-bot-stop hidden>{5}</button></div></form><div data-bot-note>{6}</div>",
@@ -745,6 +789,9 @@ fn composer_html(ctx: &UiCtx, bot: &Bot) -> String {
         model_picker_html(ctx, bot),
         h(&ctx.t("Dictate")),
         icon("mic"),
+        attachments_html(ctx, bot),
+        h(&ctx.t("Attach files")),
+        icon("attach_file"),
     )
 }
 
@@ -770,7 +817,7 @@ fn bot_page(ctx: &UiCtx, bots: &Bots, bot: &Bot, sheet: &str) -> UiResponse {
 <a class='btn btn-neutral' href='{}'>{}</a></div></header>\
 <div class='bot-thread' tabindex='-1' data-bot-thread>{thread}</div>\
 <div class='bot-msg is-bot bot-live' data-bot-live hidden>{}<div class='bot-said'><div class='bot-meta'><strong>{}</strong></div><p class='bot-working'><span class='md-spinner md-spinner-pill' aria-hidden='true'></span><span role='status' data-bot-status></span></p><div class='bot-text bot-stream message-text' data-bot-stream></div></div></div>\
-<div class='bot-dock'>{}</div></div>{sheet}<script>{}</script>",
+<div class='bot-dock'>{}</div><div class='bot-drop' data-bot-drop hidden>{}<span>{}</span></div></div>{sheet}<script>{}</script><script>{}</script>",
         h(&words.to_string()),
         bot_avatar(bot),
         h(&bot.name),
@@ -783,6 +830,9 @@ fn bot_page(ctx: &UiCtx, bots: &Bots, bot: &Bot, sheet: &str) -> UiResponse {
         bot_avatar(bot),
         h(&bot.name),
         composer_html(ctx, bot),
+        icon("attach_file"),
+        h(&ctx.t("Drop files to attach them")),
+        assets::text("bots_files.js").expect("bots_files.js"),
         assets::text("bots.js").expect("bots.js"),
     );
     UiResponse::html(page(ctx, &bot.name, &body))
@@ -1019,6 +1069,34 @@ fn reset(ctx: &UiCtx) -> UiResponse {
 
 /// `action` = `add|edit|remove|keep|discard`, from the conversation (`back=chat`) or
 /// from Settings, where a text that cannot be saved stays in its box.
+/// Never shown in the page: it could be anything, HTML included.
+fn download(ctx: &UiCtx) -> UiResponse {
+    let bots = bots_chat::bots(ctx.state);
+    let (bot, id) = (ctx.param("id"), ctx.param("file"));
+    let Some(file) = files::get(&bots, bot, id) else {
+        return UiResponse::not_found(ctx.lang);
+    };
+    let Some(Ok(bytes)) = files::original(&bots, bot, id).map(std::fs::read) else {
+        return UiResponse::not_found(ctx.lang);
+    };
+    let plain: String =
+        file.name.chars().map(|c| if matches!(c, ' '..='~') && !matches!(c, '"' | '\\') { c } else { '_' }).collect();
+    let name = format!("attachment; filename=\"{plain}\"; filename*=UTF-8''{}", quote(&file.name, ""));
+    let headers = [("Content-Disposition", name.as_str()), ("X-Content-Type-Options", "nosniff"), ("Cache-Control", "no-store")];
+    UiResponse::bytes(200, "application/octet-stream", &headers, bytes)
+}
+
+fn remove_file(ctx: &UiCtx) -> UiResponse {
+    let (bots, bot) = match asked(ctx) {
+        Ok(found) => found,
+        Err(answer) => return answer,
+    };
+    match files::remove(&bots, &bot.id, ctx.param("file")) {
+        Ok(()) => done(ctx, &ctx.t("File removed"), &href(&bot.id)),
+        Err(e) => refused(ctx, 409, &ctx.t(&e), &href(&bot.id)),
+    }
+}
+
 fn change_memory(ctx: &UiCtx) -> UiResponse {
     let (bots, bot) = match asked(ctx) {
         Ok(found) => found,

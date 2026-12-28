@@ -281,7 +281,7 @@ fn every_post_needs_the_csrf_token() {
             .filter(|r| r.method == Method::POST && r.pattern.starts_with("/bots/"))
             .map(|r| r.pattern.replace(":id", &bot.id))
             .collect();
-    assert_eq!(posts.len(), 10, "{posts:?}");
+    assert_eq!(posts.len(), 11, "{posts:?}");
     for path in posts {
         for token in ["", "csrf_token=wrong&"] {
             let body = format!("{token}{FORM}&text=hi&action=add");
@@ -2578,4 +2578,93 @@ fn a_bot_cannot_forge_an_attachment() {
     let store = conversation::store(&f.bots(), &bot.id);
     store.append_message("loop", "Look", Some(&bot.id), Some(&forged));
     assert!(conversation::attached(&f.stored(&bot)[0]).is_empty());
+}
+
+#[test]
+fn a_download_is_an_attachment_with_nosniff() {
+    let f = fx();
+    let bot = f.bot("Dow");
+    let id = f.attach(
+        &bot,
+        "a \"b\"\r\nX-Evil: 1 計画.html",
+        "<script>alert(1)</script>",
+    );
+    let r = f.dispatch(&UiRequest::get(&format!("/bots/{}/files/{id}", bot.id)));
+    assert_eq!(
+        (r.status, r.body_text().as_str()),
+        (200, "<script>alert(1)</script>")
+    );
+    let header = |name: &str| {
+        let found = r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name));
+        found.map(|(_, v)| v.as_str()).unwrap_or_default()
+    };
+    assert_eq!(header("content-type"), "application/octet-stream");
+    assert_eq!(header("x-content-type-options"), "nosniff");
+    assert_eq!(
+        header("content-disposition"),
+        "attachment; filename=\"a _b_X-Evil: 1 __.html\"; \
+         filename*=UTF-8''a%20%22b%22X-Evil%3A%201%20%E8%A8%88%E7%94%BB.html"
+    );
+    let rex = f.bot("Rex");
+    for path in [
+        format!("/bots/{}/files/{id}", rex.id),
+        format!("/bots/{}/files/..%2F..%2Fbot.json", bot.id),
+        format!("/bots/bot-gone/files/{id}"),
+    ] {
+        assert_ne!(f.dispatch(&UiRequest::get(&path)).status, 200, "{path}");
+    }
+}
+
+#[test]
+fn a_sent_file_shows_on_its_message_escaped() {
+    let mut f = fx();
+    f.answers("Fine");
+    let bot = f.bot("Sen");
+    let id = f.attach(&bot, &format!("{EVIL}.txt"), "hello");
+    f.send(&bot, "", &[&id]);
+    f.wait_until_free(&bot);
+    let html = f.thread(&bot);
+    assert!(
+        html.contains(&format!("href='/bots/{}/files/{id}'", bot.id)),
+        "{html}"
+    );
+    assert!(
+        html.contains("&lt;img src=x onerror=1&gt;.txt") && !html.contains("<img"),
+        "{html}"
+    );
+    assert!(html.contains("1 KB"));
+    let mine = html
+        .split("is-user")
+        .nth(1)
+        .unwrap()
+        .split("</li>")
+        .next()
+        .unwrap();
+    assert!(!mine.contains("bot-text"), "no empty bubble: {mine}");
+}
+
+#[test]
+fn remove_deletes_an_unsent_file_and_refuses_a_sent_one() {
+    let mut f = fx();
+    f.answers("Fine");
+    let bot = f.bot("Rem");
+    let (one, two) = (
+        f.attach(&bot, "a.txt", "one"),
+        f.attach(&bot, "b.txt", "two"),
+    );
+    let page = f.get(&format!("/bots/{}", bot.id));
+    assert!(
+        page.contains(&one) && page.contains(&two),
+        "the page knows what is attached"
+    );
+    let remove = |id: &str| {
+        f.fetch(&format!("/bots/{}/files/{id}/remove", bot.id), "")
+            .0
+    };
+    assert_eq!(remove(&one), 200);
+    assert!(files::get(&f.bots(), &bot.id, &one).is_none());
+    f.send(&bot, "", &[&two]);
+    f.wait_until_free(&bot);
+    assert_eq!(remove(&two), 409);
+    assert!(files::get(&f.bots(), &bot.id, &two).is_some());
 }

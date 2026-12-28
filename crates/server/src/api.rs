@@ -87,6 +87,7 @@ pub fn router(state: Shared) -> Router {
         .route("/api/hooks/:name", post(signed_webhook));
     app = app.merge(crate::api_island::routes());
     app = app.merge(crate::api_voice::routes());
+    app = app.merge(crate::api_bot_files::routes());
     match loopx_core::oauth::OauthContext::from_env() {
         Ok(ctx) => app = app.merge(crate::oauth_routes::routes(std::sync::Arc::new(ctx))),
         Err(e) => eprintln!("oauth routes disabled: {e}"),

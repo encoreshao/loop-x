@@ -192,6 +192,12 @@ pub fn remove(bots: &Bots, bot: &str, id: &str) -> Result<(), String> {
     })
 }
 
+/// The ids of the files that belong to no message yet.
+pub fn unsent(bots: &Bots, bot: &str) -> Vec<String> {
+    let files = list(bots, bot).into_iter().filter(|f| !f.sent);
+    files.map(|f| f.id).collect()
+}
+
 /// Gives the files `ids` to one message. All of them, or none and why.
 pub fn claim(bots: &Bots, bot: &str, ids: &[String]) -> Result<Vec<File>, String> {
     if ids.len() > MAX_PER_MESSAGE {

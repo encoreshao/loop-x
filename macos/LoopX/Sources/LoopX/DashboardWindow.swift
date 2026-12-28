@@ -5,7 +5,7 @@ import LoopXKit
 /// The dashboard: a plain WKWebView on the backend's own pages. Same server a browser tab would use,
 /// so having both open at once is fine.
 @MainActor
-final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
+final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler {
     private(set) var window: NSWindow?
     private(set) var webView: WKWebView?
     private var loadedBase: URL?
@@ -207,7 +207,8 @@ final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDeleg
         }
         if url?.scheme == "mailto", let url { NSWorkspace.shared.open(url); decisionHandler(.cancel); return }
         let local = url?.host == "127.0.0.1" || url?.host == "localhost" || url?.scheme == "about"
-        if local { decisionHandler(.allow); return }
+        // A link that downloads, such as a file sent to a Bot.
+        if local { decisionHandler(action.shouldPerformDownload ? .download : .allow); return }
         if let url, ["http", "https"].contains(url.scheme?.lowercased()) { NSWorkspace.shared.open(url) }
         decisionHandler(.cancel)
     }
@@ -218,6 +219,38 @@ final class DashboardWindowController: NSObject, WKNavigationDelegate, WKUIDeleg
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         let local = origin.protocol == "http" && ["127.0.0.1", "localhost"].contains(origin.host)
         decisionHandler(local && type == .microphone ? .grant : .deny)
+    }
+
+    // A file input of the local backend's pages; without this WebKit ignores the click.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let origin = frame.securityOrigin
+        guard origin.protocol == "http", ["127.0.0.1", "localhost"].contains(origin.host) else {
+            completionHandler(nil); return
+        }
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.canChooseDirectories = false
+        let done: (NSApplication.ModalResponse) -> Void = { completionHandler($0 == .OK ? panel.urls : nil) }
+        if let w = window { panel.beginSheetModal(for: w, completionHandler: done) } else { panel.begin(completionHandler: done) }
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = suggestedFilename
+        panel.canCreateDirectories = true
+        let done: (NSApplication.ModalResponse) -> Void = { answer in
+            guard answer == .OK, let url = panel.url else { completionHandler(nil); return }
+            // The panel has asked whether to replace it, and WebKit does not write over a file.
+            try? FileManager.default.removeItem(at: url)
+            completionHandler(url)
+        }
+        if let w = window { panel.beginSheetModal(for: w, completionHandler: done) } else { panel.begin(completionHandler: done) }
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,

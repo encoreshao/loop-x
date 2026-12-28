@@ -18,6 +18,7 @@
   var stop = composer.querySelector('[data-bot-stop]');
   var model = composer.querySelector('[data-bot-model]');
   var note = root.querySelector('[data-bot-note]');
+  var files = window.loopxBotFiles(composer);
   var picked = model.value; // as the server has it
   var picking = false;
   var scroller = document.querySelector('.main-scroll') || document.scrollingElement;
@@ -66,7 +67,7 @@
   function controls() {
     send.hidden = !!source;
     stop.hidden = !source;
-    send.disabled = sending || busy || picking || !box.value.trim();
+    send.disabled = sending || busy || picking || !files.ready() || !(box.value.trim() || files.ids().length);
     model.disabled = sending || busy || picking || !!source;
   }
   function grow() {
@@ -237,17 +238,18 @@
     es.addEventListener('error', finish);
   }
 
-  // `files`: the ids of the files that go with it.
-  function say(text, files, from) {
-    if (sending || source || busy || picking || !(text.trim() || files.length)) return;
+  // `attached`: the ids of the files that go with it.
+  function say(text, attached, from) {
+    if (sending || source || busy || picking || !(text.trim() || attached.length) || (from && !files.ready())) return;
     sending = true;
     atEnd = true;
     asked++; // a poll under way knows nothing of this message
     controls();
-    var fields = files.map(function (id) { return ['file', id]; });
+    var fields = attached.map(function (id) { return ['file', id]; });
     post('/chat', [['text', text]].concat(fields)).then(function () {
       if (from === box) {
         box.value = '';
+        files.clear();
         sessionStorage.removeItem(draftKey);
         grow();
       }
@@ -258,11 +260,11 @@
     }).then(function () { sending = false; controls(); });
   }
 
-  composer.addEventListener('submit', function (e) { e.preventDefault(); say(box.value, [], box); });
+  composer.addEventListener('submit', function (e) { e.preventDefault(); say(box.value, files.ids(), box); });
   box.addEventListener('keydown', function (e) {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
-    say(box.value, [], box);
+    say(box.value, files.ids(), box);
   });
   box.addEventListener('input', function () {
     sessionStorage.setItem(draftKey, box.value);
@@ -415,6 +417,7 @@
     if (!source && !sending && !acting) refresh(true);
   });
 
+  files.onchange = controls;
   if (!box.value) box.value = sessionStorage.getItem(draftKey) || '';
   grow();
   follow(shown);
