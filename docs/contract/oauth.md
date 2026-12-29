@@ -98,16 +98,20 @@ never touched), otherwise the Keychain. Service names get `.sandbox-<sha256(real
 
 ## Secret migration
 
-`loopx secret migrate [--dry-run] [--yes] [--gitlab-config P] [--slack-config P]` moves `~/.gitlab/config.json`
-`instances.*.token`, `bundles.*.token` and `~/.slack/config.json` `webhook_url`, `bundle_webhooks.*` into the store and leaves
-`keychain:loop-engineering.config/<account>` (accounts: `gitlab/instances/<name>/token`, `gitlab/bundles/<name>/token`,
-`slack/webhook_url`, `slack/bundle_webhooks/<name>`). It refuses without `--yes`, writes a 0600 `config.json.bak-<timestamp>` first,
-reads each value back from the store before rewriting the file, and is idempotent. `--dry-run` prints field paths and
-references only. `loopx secret list|set <account>|remove <account>` never print values (`set` reads stdin).
+LoopX never uses a plain-text secret. Whenever it reads `~/.gitlab/config.json` (`instances.*.token`, `bundles.*.token`),
+`~/.slack/config.json` (`webhook_url`, `bundle_webhooks.*`) or `<home>/mail_oauth.json` (`google|linkedin.client_secret`), and once
+when `loopx serve` starts, it moves plain values into the store and leaves `keychain:loop-engineering.config/<account>`
+(accounts: `gitlab/instances/<name>/token`, `gitlab/bundles/<name>/token`, `slack/webhook_url`, `slack/bundle_webhooks/<name>`,
+`oauth-client/<provider>/client_secret`). Each value is read back from the store before the file is replaced, and no
+plain-text backup is left. A value that cannot be moved is refused with the file and field in the error, never used.
 
-`loopx gitlab`, `loopx issue`, `loopx notify` etc. resolve references transparently (`gitlab::Client::from_config`,
-`slack::load_webhook_url`) and still accept plain values. A reference that cannot be resolved is an error, never an empty token.
+`loopx secret migrate [--dry-run] [--yes] [--gitlab-config P] [--slack-config P] [--oauth-config P]` does the same by hand;
+`--dry-run` prints field paths and references only. `loopx secret list|set <account>|remove <account>` never print values (`set` reads
+stdin). `loopx doctor` lists secrets still in plain text and the `*.bak-<timestamp>` copies older versions left. A reference that
+cannot be resolved is an error, never an empty token. `GITLAB_TOKEN`, `GITLAB_URL` and `OPENAI_API_KEY` are not read.
 
-**WARNING: the external Python `gitlab-config` skill (`gitlab_api.py`) and `bin/slack_notify.py` read the plaintext values directly and
-cannot resolve references. After a migration they stop working** until the Python callers are replaced by `loopx gitlab` / `loopx notify`.
-Restore from the printed backup file to go back.
+The exception is `loopx.lock`: a random token for the Mac app, made anew at each start, readable by the user only, and good
+for nothing but LoopX on this Mac.
+
+The `gitlab-config` skill of encore-skills cannot read a reference itself; from its version with `loopx_bridge.py` it hands its
+calls to `loopx gitlab` and `loopx mr create`. Older versions stop working once the token has moved.

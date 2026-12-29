@@ -462,10 +462,10 @@ rest as opaque and preserve them.
 | `default` | string | optional | Default instance name; must be a key of `instances` (`set_default_gitlab_instance` rejects unknown). The default instance cannot be deleted. |
 | `instances` | object name -> instance | yes for any use | |
 | `instances.<name>.url` | string | yes | Base URL, e.g. `https://gitlab.example.com`. Trailing slash tolerated (consumers `rstrip('/')`). Non-empty on save. |
-| `instances.<name>.token` | string | yes (secret) | Personal access token. On edit, a blank submitted token means "keep the existing one"; required (non-blank) for a new instance. |
+| `instances.<name>.token` | string | yes | `keychain:` reference to the personal access token; a plain one is moved when read. On edit, a blank submitted token means "keep the existing one"; required (non-blank) for a new instance. |
 | `bundles` | object name -> bundle | optional | An "access bundle": an alternate identity (token) on an instance. |
 | `bundles.<name>.instance` | string | yes | Must be a key of `instances`. Cannot be changed while a project references the bundle. |
-| `bundles.<name>.token` | string | yes (secret) | Same blank-means-keep rule on edit. |
+| `bundles.<name>.token` | string | yes | `keychain:` reference, as above. Same blank-means-keep rule on edit. |
 | `projects` | object alias -> `{ "bundle"?: string, "instance"?: string }` | optional | Per-alias access mapping, keyed by the same alias as `projects.json`. Dashboard blocks deleting an instance/bundle that any project/bundle still references. This repo only reads `bundle` (and `instance` for referential checks). |
 
 Delete rules (referential integrity, enforced by the dashboard, not by any
@@ -484,7 +484,7 @@ Consumers must tolerate: missing file, non-dict, missing `instances`,
 {
   "default": "work",
   "instances": {
-    "work": {"url": "https://gitlab.example.com", "token": "glpat-REDACTED-EXAMPLE"},
+    "work": {"url": "https://gitlab.example.com", "token": "keychain:loop-engineering.config/gitlab/instances/work/token"},
     "partner": {"url": "https://git.partner.example", "token": "glpat-REDACTED-EXAMPLE-2"}
   },
   "bundles": {
@@ -520,7 +520,7 @@ Consumers must tolerate: missing file, non-dict, missing `instances`,
 
 | Field | Type | Required | Notes |
 |---|---|---|---|
-| `webhook_url` | string | yes for posting | Default Slack incoming webhook. |
+| `webhook_url` | string | yes for posting | `keychain:` reference to the default Slack incoming webhook; a plain one is moved when read. |
 | `bundle_webhooks` | object bundle-name -> webhook url string | optional | Per-bundle override. `slack_notify --bundle=<name>` uses `bundle_webhooks[name]` **if truthy**, else falls back to `webhook_url`. The bundle name is shared with `~/.gitlab/config.json` `bundles` and `topics.json` `slack_bundle`; the two files are joined only by that name. |
 | `message_template` | string | optional | The run-report layout every loop's Slack message uses: `report` (default; Block Kit status line, lists, table, "needs you" callout) or `classic` (the same content as plain mrkdwn text). Unknown values fall back to `report`. Set from Settings → General → Slack. |
 | `block_templates` | object name -> template | optional | Block Kit templates. |
@@ -543,9 +543,9 @@ this file unless the user saves them.
 
 ```json
 {
-  "webhook_url": "https://hooks.slack.example/services/T000/B000/REDACTEDEXAMPLE",
+  "webhook_url": "keychain:loop-engineering.config/slack/webhook_url",
   "bundle_webhooks": {
-    "ops": "https://hooks.slack.example/services/T000/B001/REDACTEDEXAMPLE2"
+    "ops": "keychain:loop-engineering.config/slack/bundle_webhooks/ops"
   },
   "block_templates": {
     "inbox-digest": {

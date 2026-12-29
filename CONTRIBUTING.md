@@ -69,8 +69,8 @@ file must also be added to `bundled.rs`.
 | Event ledger | Append-only JSONL events | `LOOP_EVENTS_DIR` |
 | Eval results | `golden-last.json`, `chat-last.json` | `LOOP_EVALS_DIR` |
 | Update check state | Background `git fetch` results | `LOOP_UPDATE_DIR` |
-| macOS Keychain | Tokens, under `loop-engineering.connectors` and `loop-engineering.mail` | Suffixed `.sandbox-<hash>` when `LOOP_ENGINEERING_HOME` is set |
-| `~/.gitlab/config.json`, `~/.slack/config.json` | External GitLab instances and Slack webhooks, read through | `HOME` |
+| macOS Keychain | Tokens, under `loop-engineering.*` | Suffixed `.sandbox-<hash>` when `LOOP_ENGINEERING_HOME` is set |
+| `~/.gitlab/config.json`, `~/.slack/config.json` | External GitLab instances and Slack webhooks, read through; secrets are `keychain:` references | `HOME` |
 
 ## Build
 

@@ -114,6 +114,45 @@ fn json_file_report(path: &Path) -> Value {
     })
 }
 
+/// Secrets still in plain text, by file and field, and the plain-text copies older
+/// versions left when they moved secrets. Never a value, and nothing is changed.
+fn secrets_report(env: &Env) -> Value {
+    use crate::secrets::{plan, Kind, Status};
+    let (mut plain, mut backups) = (vec![], vec![]);
+    for (kind, path) in [
+        (Kind::Gitlab, env.home.join(".gitlab").join("config.json")),
+        (Kind::Slack, env.home.join(".slack").join("config.json")),
+        (Kind::OauthClients, env.loop_home.join("mail_oauth.json")),
+    ] {
+        let config = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .unwrap_or(Value::Null);
+        for item in plan(kind, &config) {
+            if item.status == Status::Plain {
+                plain.push(
+                    json!({"file": path.display().to_string(), "field": item.display_path()}),
+                );
+            }
+        }
+        let Some(dir) = path.parent() else { continue };
+        let prefix = format!(
+            "{}.bak-",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        );
+        let mut found: Vec<String> = std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&prefix))
+            .map(|e| e.path().display().to_string())
+            .collect();
+        found.sort();
+        backups.extend(found);
+    }
+    json!({"plain": plain, "backups": backups})
+}
+
 #[cfg(unix)]
 fn pid_alive(pid: u32) -> bool {
     let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
@@ -179,6 +218,7 @@ pub fn check(env: &Env) -> Value {
     let projects = json_file_report(&env.loop_home.join("projects.json"));
     let loops = json_file_report(&env.loop_home.join("loops.json"));
     let topics = json_file_report(&env.loop_home.join("topics.json"));
+    let secrets = secrets_report(env);
     let backend = backend_report(&env.loop_home.join("loopx.lock"));
     let scheduler =
         crate::scheduler_health::tick_status(&env.loop_home, chrono::Local::now().naive_local());
@@ -197,17 +237,28 @@ pub fn check(env: &Env) -> Value {
     }
     if !flag(&gitlab, "/exists") {
         steps.push(
-            "Add your GitLab instance and token to ~/.gitlab/config.json (`loopx gitlab` reads it).".into(),
+            "Add your GitLab instance and token on the dashboard, under Automations > GitLab Issues; the token goes to the Keychain.".into(),
         );
     } else if !flag(&gitlab, "/valid") {
         steps.push("~/.gitlab/config.json is not valid JSON; fix it.".into());
     }
     if !flag(&slack, "/exists") {
         steps.push(
-            "Optional: add a Slack webhook to ~/.slack/config.json for notifications.".into(),
+            "Optional: add a Slack webhook on the dashboard, under Settings > Notifications."
+                .into(),
         );
     } else if !flag(&slack, "/valid") {
         steps.push("~/.slack/config.json is not valid JSON; fix it.".into());
+    }
+    if secrets["plain"].as_array().is_some_and(|a| !a.is_empty()) {
+        steps.push(
+            "Some secrets are still in plain text: run `loopx secret migrate --yes` to move them to the Keychain.".into(),
+        );
+    }
+    if secrets["backups"].as_array().is_some_and(|a| !a.is_empty()) {
+        steps.push(
+            "An old copy of a config file may hold secrets in plain text: delete it once you have checked it.".into(),
+        );
     }
     for (name, f) in [
         ("projects.json", &projects),
@@ -251,6 +302,7 @@ pub fn check(env: &Env) -> Value {
         "config": { "projects": projects, "loops": loops, "topics": topics },
         "backend": backend,
         "scheduler": scheduler,
+        "secrets": secrets,
         "keychain": {"locked": env.keychain_locked},
         "next_steps": steps,
     })
@@ -312,6 +364,23 @@ pub fn render(report: &Value) -> String {
         s.push_str("  [ok     ] Keychain: only LoopX can read its secrets\n");
     } else {
         s.push_str("  [OPEN   ] Keychain: any program running as you can read LoopX's secrets (this build is not signed with an Apple-issued identity)\n");
+    }
+    for p in report["secrets"]["plain"].as_array().into_iter().flatten() {
+        s.push_str(&format!(
+            "  [PLAIN  ] {}: {}\n",
+            p["file"].as_str().unwrap_or_default(),
+            p["field"].as_str().unwrap_or_default()
+        ));
+    }
+    for b in report["secrets"]["backups"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        s.push_str(&format!(
+            "  [OLD    ] copy left by an older version: {}\n",
+            b.as_str().unwrap_or_default()
+        ));
     }
     s.push_str("\nLoop config\n");
     for (label, key) in [
@@ -421,6 +490,37 @@ mod tests {
             "{}",
             render(&r)
         );
+    }
+
+    #[test]
+    fn doctor_reports_plain_text_and_old_backups_without_values() {
+        let f = fx();
+        let dir = f.env.home.join(".gitlab");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = r#"{"instances":{"work":{"url":"https://g","token":"glpat-plain"},"ok":{"token":"keychain:loop-engineering.config/x"}}}"#;
+        let backup = dir.join("config.json.bak-20260101T000000");
+        for p in [&dir.join("config.json"), &backup] {
+            std::fs::write(p, text).unwrap();
+        }
+        std::fs::write(dir.join("config.json.example"), "{}").unwrap();
+        let r = check(&f.env);
+        assert_eq!(
+            r["secrets"]["plain"],
+            json!([{"file": dir.join("config.json").display().to_string(), "field": "instances.work.token"}])
+        );
+        assert_eq!(
+            r["secrets"]["backups"],
+            json!([backup.display().to_string()])
+        );
+        let shown = render(&r);
+        assert!(shown.contains("instances.work.token"), "{shown}");
+        assert!(shown.contains("config.json.bak-20260101T000000"));
+        let steps = r["next_steps"].to_string();
+        assert!(steps.contains("loopx secret migrate") && steps.contains("old copy"));
+        assert!(!format!("{r}{shown}").contains("glpat-"));
+        for p in [&dir.join("config.json"), &backup] {
+            assert_eq!(std::fs::read_to_string(p).unwrap(), text);
+        }
     }
 
     #[test]

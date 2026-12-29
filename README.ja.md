@@ -141,7 +141,7 @@ curl -fsSL https://raw.githubusercontent.com/encoreshao/loop-x/main/bin/scripts/
 
 > [https://github.com/encoreshao/loop-x](https://github.com/encoreshao/loop-x) をセットアップしてください。オンラインインストーラー
 > （`curl -fsSL https://raw.githubusercontent.com/encoreshao/loop-x/main/bin/scripts/install-loopx.sh | bash`）を実行し、
-> その後、`~/.loopx/projects.json` に私の GitLab プロジェクトを、`~/.gitlab/config.json` に私の GitLab トークンを記入するのを手伝ってください。
+> その後、`~/.loopx/projects.json` に私の GitLab プロジェクトを、ダッシュボードから私の GitLab トークンを追加する（ファイルではなく macOS キーチェーンに保存される）のを手伝ってください。
 
 `gitlab-config` スキル（「必要要件」を参照）は、ダッシュボードの **Settings → Skills** ページからインストールできます（`bin/scripts/setup.sh` を実行します）。このスクリプトを手動で実行しても構いません。
 
@@ -209,8 +209,8 @@ bin/scripts/uninstall-loopx.sh --keep-config   # すべて削除するには --k
 | `~/.loopx/loop_scheduler_state.json` | ループごとの最終試行日。スケジューラーが同じループを 1 日に 2 回実行しないようにするためのもので、手動で編集するものではありません                                                                               | `loopx scheduler` が自動で書き込みます。`install-loopx.sh` が登録済みの全ループについて今日の日付で初期化するため、スケジューラーを有効にしても即座に実行が走ることはありません |
 | `~/.loopx/instructions.md` | 自由記述の独自指示。毎回の実行開始時にループが読み込みます                                                                                                                                                              | ダッシュボードの **Settings** ページの Instructions タブ                                                                                                                     |
 | `~/.loopx/ai_cli.json`     | `loopx run` が登録済みの全ループで呼び出す AI CLI（Claude Code または Codex CLI）。デフォルトは `claude`                                                                                                           | ダッシュボードの **Settings** ページの AI CLI タブ、または `install-loopx.sh` に任せる                                                                                                    |
-| `~/.gitlab/config.json`               | GitLab インスタンスの URL、トークン、プロジェクトエイリアス → プロジェクト ID の対応（`gitlab-config` スキルが読み込みます）                                                                                            | ダッシュボードの **Loops → GitLab Issues → Projects** ページ                                                                                                                                            |
-| `~/.slack/config.json`                | Slack incoming webhook の URL（およびバンドルごとの上書き）                                                                                                                                                              | ダッシュボードの **Settings** ページの Notifications タブ（デフォルトの webhook）/ **Loops → GitLab Issues → Projects** ページの Access bundles セクション（バンドルごとの上書き）                              |
+| `~/.gitlab/config.json`               | GitLab インスタンスの URL、プロジェクトエイリアス → プロジェクト ID の対応、各トークンの代わりの `keychain:` 参照                                                                                            | ダッシュボードの **Loops → GitLab Issues → Projects** ページ                                                                                                                                            |
+| `~/.slack/config.json`                | Slack incoming webhook への `keychain:` 参照（およびバンドルごとの上書き）                                                                                                                                                              | ダッシュボードの **Settings** ページの Notifications タブ（デフォルトの webhook）/ **Loops → GitLab Issues → Projects** ページの Access bundles セクション（バンドルごとの上書き）                              |
 
 
 `loopx config` が `projects.json` を読む唯一のコードです。ターミナルから設定を確認するのに使えます。

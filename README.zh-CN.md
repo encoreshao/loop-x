@@ -141,7 +141,7 @@ curl -fsSL https://raw.githubusercontent.com/encoreshao/loop-x/main/bin/scripts/
 
 > 请帮我设置 [https://github.com/encoreshao/loop-x](https://github.com/encoreshao/loop-x)：运行它的在线安装程序
 > （`curl -fsSL https://raw.githubusercontent.com/encoreshao/loop-x/main/bin/scripts/install-loopx.sh | bash`），
-> 然后帮我在 `~/.loopx/projects.json` 中填入我自己的 GitLab 项目，并在 `~/.gitlab/config.json` 中填入我的 GitLab 令牌。
+> 然后帮我在 `~/.loopx/projects.json` 中填入我自己的 GitLab 项目，并在仪表盘中添加我的 GitLab 令牌（存入 macOS 钥匙串，不写入文件）。
 
 `gitlab-config` skill（见“环境要求”）可在仪表盘的 **Settings → Skills** 页面安装，该页面会运行 `bin/scripts/setup.sh`；你也可以手动运行这个脚本。
 
@@ -209,8 +209,8 @@ bin/scripts/uninstall-loopx.sh --keep-config   # 去掉 --keep-config 则全部�
 | `~/.loopx/loop_scheduler_state.json` | 每个循环上次尝试运行的日期，确保调度器不会在同一天重复运行同一循环——不需要手动编辑                                                                                            | 由 `loopx scheduler` 自动写入；`install-loopx.sh` 会为每个已注册循环预填当天日期，因此启用调度器时不会立即触发一次运行 |
 | `~/.loopx/instructions.md` | 你自己的自由文本指令，循环在每次运行开始时读取                                                                                                                                             | 仪表盘 **Settings** 页面的 Instructions 标签页                                                                                                                               |
 | `~/.loopx/ai_cli.json`     | `loopx run` 为每个已注册循环调用哪个 AI CLI（Claude Code 或 Codex CLI）；默认为 `claude`                                                                                                        | 仪表盘 **Settings** 页面的 AI CLI 标签页，或交给 `install-loopx.sh` 完成                                                                                                                |
-| `~/.gitlab/config.json`               | GitLab 实例 URL、令牌，以及项目别名 → 项目 ID 的映射（由 `gitlab-config` skill 读取）                                                                                                               | 仪表盘 **Loops → GitLab Issues → Projects** 页面                                                                                                                                                     |
-| `~/.slack/config.json`                | 你的 Slack incoming webhook URL（以及各 bundle 的覆盖设置）                                                                                                                                                          | 仪表盘 **Settings** 页面的 Notifications 标签页（默认 webhook）/ **Loops → GitLab Issues → Projects** 页面的 Access bundles 区域（各 bundle 覆盖设置）                                                              |
+| `~/.gitlab/config.json`               | GitLab 实例 URL、项目别名 → 项目 ID 的映射，以及代替各令牌的 `keychain:` 引用                                                                                                               | 仪表盘 **Loops → GitLab Issues → Projects** 页面                                                                                                                                                     |
+| `~/.slack/config.json`                | 指向你的 Slack incoming webhook 的 `keychain:` 引用（以及各 bundle 的覆盖设置）                                                                                                                                                          | 仪表盘 **Settings** 页面的 Notifications 标签页（默认 webhook）/ **Loops → GitLab Issues → Projects** 页面的 Access bundles 区域（各 bundle 覆盖设置）                                                              |
 
 
 `loopx config` 是唯一读取 `projects.json` 的代码——可以在终端用它来检查你的配置是否正确：

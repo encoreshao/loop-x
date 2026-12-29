@@ -38,9 +38,12 @@ that do not come from the user.
 
 ### Secrets
 
-- Tokens and OAuth refresh tokens live in the macOS Keychain (services
-  `loop-engineering.connectors`, `loop-engineering.mail`, `loop-engineering.oauth`), never
-  in the JSON config under `~/.loopx/`.
+- Every key, token, webhook URL and client secret LoopX uses lives in the macOS Keychain
+  (services `loop-engineering.*`). The config files, `~/.gitlab/config.json` and
+  `~/.slack/config.json` included, hold only `keychain:` references. A secret found in plain
+  text is moved to the Keychain, or refused if it cannot be; it is never used from the file.
+- The one exception is `~/.loopx/loopx.lock`: a random token for the Mac app, replaced at
+  every start, readable only by you, and useless outside LoopX on this Mac.
 - Google sign-in uses a loopback redirect; its pending state is single-use and expires
   after 10 minutes. Details: [`docs/authentication.md`](docs/authentication.md) and
   [`docs/contract/oauth.md`](docs/contract/oauth.md).

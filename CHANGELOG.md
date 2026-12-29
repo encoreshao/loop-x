@@ -13,6 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
+- `loopx mr create`: open a GitLab merge request from a pushed branch, with its description on standard input. It is for you and your skills; the loops' own agents cannot run it.
 - Bots: create named teammates with a job, their own conversation and a memory you can edit. They read and report on a schedule you approve, and Office employees can be Bots too. Each has a robot icon in a color you pick. In the conversation you can switch the model, dictate, and attach images, PDFs, text, Word and Excel files.
 - Correct a wrong link in the project graph: open the link, choose "Something wrong?" and say what is wrong: the projects are not related, the link type is wrong, a name is not really shared, or it is a different project. LoopX remembers it when profiles are rebuilt, agents that read the graph see it too, and you can undo it under the graph.
 - Your own automations: describe a recurring task in Chat, or use New automation on Automations, and LoopX runs it on schedule and sends you the result. You see when it runs, what it can read, where the result goes and its cost limit before you turn it on, and can try it once first. They read and report only: GitLab, GitHub, mail, calendar, feeds, web search and project profiles.
@@ -23,6 +24,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The encore-skills that use GitLab need their latest version, and LoopX installed, once your token is in the Keychain. Update encore-skills before LoopX.
+- The GitLab, Notifications, Voice and Inbox Setup pages say whether each secret is in the Keychain, and no longer show its last characters.
 - The chat panel on the right follows the theme you picked: its background, the replies, your messages and the suggested prompts are no longer gray.
 - An open task takes most of the Tasks page, with the list in a narrow column beside it. Its stages, what the agent is doing now and its steps are together under Progress, with the details and changes beside them.
 - The Office looks like a real one: colleagues with faces, hands and bending elbows, and detailed desks, chairs, computers, printer, water dispenser, kitchen and rooms. Each colleague's monitor shows the automation they are on, with its stage, issue and current step, and a board in the meeting room lists everything running, waiting for you or failed. Click a colleague at their desk to read their screen, or click the board.
@@ -57,6 +60,16 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - On Automations, a long "when it runs" text wraps inside its card instead of running out of it.
 - Issues: running an escalated issue again no longer posts the same report twice. If it stops on the same kind of problem and nobody has commented since, the earlier comment is updated instead.
 - The Update page checks the latest release on GitHub, when you click "Check now" and when you open it after 6 hours. Before, an installed LoopX was never checked and the page always said it was up to date.
+
+### Removed
+
+- `GITLAB_TOKEN`, `GITLAB_URL` and `OPENAI_API_KEY` are no longer read from the environment. Save the token or key in LoopX instead.
+- Moving secrets to the Keychain no longer leaves a plain-text backup of the config file. `loopx doctor` lists the ones older versions left.
+
+### Security
+
+- Every key and token LoopX uses is kept in the macOS Keychain: GitLab tokens, Slack webhooks and Google and LinkedIn app secrets are moved out of their files when LoopX starts, and new ones are saved there. If the Keychain cannot be used, LoopX says so instead of using plain text.
+
 ## [0.26.0] - 2026-12-25
 
 ### Added

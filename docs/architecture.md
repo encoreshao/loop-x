@@ -367,8 +367,8 @@ capabilities (`issues`, `merge_requests`, `pipelines`, `notify`, `feed`,
 **Native vs external accounts.** *Native* accounts are the ones added on the
 dashboard's `/connectors` page: non-secret settings live in
 `~/.loopx/connectors.json`, secrets only in the Keychain. *External*
-accounts are read through, never copied or migrated, from the files that
-already own them: `~/.gitlab/config.json` (GitLab instances, id = alias),
+accounts are read through, never copied, from the files that already own
+them (their secrets are in the Keychain, referenced from the file): `~/.gitlab/config.json` (GitLab instances, id = alias),
 `~/.slack/config.json` (`slack-default`, `slack-<bundle>`), and `inboxes.json`
 (mailboxes, id = inbox name). They carry a `managed_by` marker so the page can
 show a "Managed on …" link instead of edit/delete controls. Last Test results
