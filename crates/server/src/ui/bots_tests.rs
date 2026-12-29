@@ -2235,7 +2235,7 @@ fn a_card_that_a_routine_names_is_used() {
 #[test]
 fn a_reason_ends_before_the_dropped_routine_is_named() {
     let mut f = fx();
-    let bot = f.bot("Eve");
+    let bot = f.bot("Ezra");
     let shows = |f: &Fx, lang: &str, text: &str| {
         let req = UiRequest::get(&format!("/bots/{}/messages", bot.id))
             .with_header("cookie", &format!("loop_lang={lang}"));
