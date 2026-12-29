@@ -3,12 +3,14 @@
 //!
 //! Which backend `open_store` picks:
 //! - `LOOPX_KEYCHAIN=file:<dir>` selects the file store (mode 0600 files under `<dir>`).
-//!   Every test and sandbox must set it: nothing below ever reaches the real Keychain then.
 //! - `LOOPX_KEYCHAIN=keychain:<file>` uses a scratch keychain file (`security
 //!   create-keychain`) instead of the login keychain, to check the Keychain backends.
-//! - otherwise the macOS Keychain. The service name gets a `.sandbox-<hash>` suffix whenever
-//!   `LOOP_ENGINEERING_HOME` is set (same policy as `bin/mail_auth.py`), so a sandboxed run
-//!   can never read or overwrite a real secret.
+//! - `LOOPX_KEYCHAIN=login`, or a release build without the variable, selects the
+//!   macOS Keychain. The service name gets a `.sandbox-<hash>` suffix whenever
+//!   `LOOP_ENGINEERING_HOME` is set, so a sandboxed run can never read or overwrite a
+//!   real secret.
+//! - a debug build without the variable (every `cargo test`) never opens the Keychain:
+//!   files under `<LOOP_ENGINEERING_HOME>/dev-secrets`, or memory when that is unset.
 //!
 //! A *reference* (`keychain:<service>/<account>`) is what config files keep instead of a
 //! plaintext secret; `resolve_value` turns one back into the secret.
@@ -618,27 +620,129 @@ impl SecretStore for KeychainStore {
 
 // ------------------------------------------------------------------ selection
 
+/// Which store a process uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Backend {
+    /// The user's login keychain.
+    Login,
+    File(PathBuf),
+    KeychainFile(PathBuf),
+    /// Kept for this process only.
+    Memory,
+}
+
+/// The backend for a `LOOPX_KEYCHAIN` value (`spec`) and `LOOP_ENGINEERING_HOME`
+/// (`loop_home`). A debug build reaches the login keychain only with `login`.
+pub fn backend_for(
+    debug: bool,
+    spec: Option<&str>,
+    loop_home: Option<&Path>,
+) -> Result<Backend, SecretError> {
+    let Some(spec) = spec.filter(|s| !s.is_empty()) else {
+        return Ok(match (debug, loop_home) {
+            (false, _) => Backend::Login,
+            (true, Some(home)) => Backend::File(home.join("dev-secrets")),
+            (true, None) => Backend::Memory,
+        });
+    };
+    if spec == "login" {
+        return Ok(Backend::Login);
+    }
+    match (spec.strip_prefix("file:"), spec.strip_prefix("keychain:")) {
+        (Some(dir), _) if !dir.is_empty() => Ok(Backend::File(dir.into())),
+        (_, Some(file)) if !file.is_empty() => Ok(Backend::KeychainFile(file.into())),
+        _ => Err(SecretError::Unavailable(format!(
+            "LOOPX_KEYCHAIN must be login, file:<dir> or keychain:<keychain file>, got {spec:?}"
+        ))),
+    }
+}
+
+fn env_value(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// Whether this process is a development or test run, whose secrets are not the
+/// user's: see [`may_rewrite`].
+pub fn sandboxed_process() -> bool {
+    match env_value("LOOPX_KEYCHAIN").as_deref() {
+        Some("login") => env_value("LOOP_ENGINEERING_HOME").is_some(),
+        Some(_) => true,
+        None => cfg!(debug_assertions) || env_value("LOOP_ENGINEERING_HOME").is_some(),
+    }
+}
+
+/// `path` with symlinks followed, as far as it exists.
+fn resolved_path(path: &Path) -> PathBuf {
+    for dir in path.ancestors() {
+        if let Ok(real) = std::fs::canonicalize(dir) {
+            return match path.strip_prefix(dir) {
+                Ok(rest) if !rest.as_os_str().is_empty() => real.join(rest),
+                _ => real,
+            };
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Whether secrets may be moved out of `path`. A sandboxed process must leave the
+/// files of the user's real home alone: it would replace a live token by a
+/// reference only the sandbox can follow. An unknown home is not taken for safe.
+pub fn may_rewrite(path: &Path, real_home: Option<&Path>, sandboxed: bool) -> bool {
+    if !sandboxed {
+        return true;
+    }
+    real_home.is_some_and(|home| !resolved_path(path).starts_with(resolved_path(home)))
+}
+
+/// One in-memory store per service, shared by the whole process.
+struct SharedMemory(String);
+
+fn shared_items() -> std::sync::MutexGuard<'static, BTreeMap<(String, String), String>> {
+    static ITEMS: Mutex<BTreeMap<(String, String), String>> = Mutex::new(BTreeMap::new());
+    ITEMS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl SecretStore for SharedMemory {
+    fn service(&self) -> String {
+        self.0.clone()
+    }
+    fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
+        Ok(shared_items()
+            .get(&(self.0.clone(), account.to_string()))
+            .cloned())
+    }
+    fn set(&self, account: &str, secret: &str) -> Result<(), SecretError> {
+        shared_items().insert((self.0.clone(), account.to_string()), secret.to_string());
+        Ok(())
+    }
+    fn delete(&self, account: &str) -> Result<(), SecretError> {
+        shared_items().remove(&(self.0.clone(), account.to_string()));
+        Ok(())
+    }
+    fn list(&self) -> Result<Vec<String>, SecretError> {
+        Ok(shared_items()
+            .keys()
+            .filter(|(service, _)| *service == self.0)
+            .map(|(_, account)| account.clone())
+            .collect())
+    }
+}
+
 /// The store for `base_service` (e.g. [`SERVICE_CONFIG`]); see the module docs.
 pub fn open_store(base_service: &str) -> Result<Box<dyn SecretStore>, SecretError> {
     let service = sandboxed_service(base_service);
-    match std::env::var("LOOPX_KEYCHAIN")
-        .ok()
-        .filter(|v| !v.is_empty())
-    {
-        Some(spec) => match (spec.strip_prefix("file:"), spec.strip_prefix("keychain:")) {
-            (Some(dir), _) if !dir.is_empty() => {
-                Ok(Box::new(FileStore::new(Path::new(dir), &service)))
-            }
-            (_, Some(file)) if !file.is_empty() => Ok(Box::new(KeychainStore::in_file(
-                &service,
-                Some(Path::new(file)),
-            ))),
-            _ => Err(SecretError::Unavailable(format!(
-                "LOOPX_KEYCHAIN must be file:<dir> or keychain:<keychain file>, got {spec:?}"
-            ))),
-        },
-        None => Ok(Box::new(KeychainStore::new(&service))),
-    }
+    let loop_home = env_value("LOOP_ENGINEERING_HOME").map(PathBuf::from);
+    let backend = backend_for(
+        cfg!(debug_assertions),
+        env_value("LOOPX_KEYCHAIN").as_deref(),
+        loop_home.as_deref(),
+    )?;
+    Ok(match backend {
+        Backend::Login => Box::new(KeychainStore::new(&service)),
+        Backend::File(dir) => Box::new(FileStore::new(&dir, &service)),
+        Backend::KeychainFile(file) => Box::new(KeychainStore::in_file(&service, Some(&file))),
+        Backend::Memory => Box::new(SharedMemory(service)),
+    })
 }
 
 // ----------------------------------------------------------------- references
@@ -683,6 +787,81 @@ pub fn resolve_value_with(value: &str, open: &StoreOpener) -> Result<String, Sec
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn a_debug_build_opens_the_login_keychain_only_when_told_to() {
+        let home = Path::new("/scratch/lx");
+        let is_file = |b: Result<Backend, SecretError>, want: &Path| matches!(b, Ok(Backend::File(p)) if p == want);
+        assert!(matches!(backend_for(true, None, None), Ok(Backend::Memory)));
+        assert!(is_file(
+            backend_for(true, None, Some(home)),
+            &home.join("dev-secrets")
+        ));
+        assert!(matches!(
+            backend_for(true, Some("login"), None),
+            Ok(Backend::Login)
+        ));
+        assert!(matches!(backend_for(false, None, None), Ok(Backend::Login)));
+        assert!(matches!(
+            backend_for(false, None, Some(home)),
+            Ok(Backend::Login)
+        ));
+        assert!(is_file(
+            backend_for(false, Some("file:/k"), None),
+            Path::new("/k")
+        ));
+        assert!(matches!(
+            backend_for(true, Some("keychain:/k.keychain"), None),
+            Ok(Backend::KeychainFile(p)) if p == Path::new("/k.keychain")
+        ));
+        for bad in ["nonsense", "file:", "keychain:"] {
+            assert!(backend_for(false, Some(bad), None).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_sandbox_may_not_rewrite_files_in_the_real_home() {
+        let real = Some(Path::new("/Users/me"));
+        let config = Path::new("/Users/me/.gitlab/config.json");
+        assert!(!may_rewrite(config, real, true));
+        assert!(may_rewrite(config, real, false));
+        let scratch = Path::new("/scratch/.gitlab/config.json");
+        assert!(may_rewrite(scratch, real, true));
+        assert!(!may_rewrite(scratch, None, true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_the_real_home_is_still_the_real_home() {
+        let d = tempfile::tempdir().unwrap();
+        let real = d.path().join("me");
+        std::fs::create_dir_all(real.join(".gitlab")).unwrap();
+        let scratch = d.path().join("scratch");
+        std::fs::create_dir_all(&scratch).unwrap();
+        std::os::unix::fs::symlink(real.join(".gitlab"), scratch.join(".gitlab")).unwrap();
+        assert!(!may_rewrite(
+            &scratch.join(".gitlab/config.json"),
+            Some(&real),
+            true
+        ));
+        std::fs::write(real.join("other.json"), "{}").unwrap();
+        std::os::unix::fs::symlink(real.join("other.json"), scratch.join("c.json")).unwrap();
+        assert!(!may_rewrite(&scratch.join("c.json"), Some(&real), true));
+    }
+
+    #[test]
+    fn the_shared_memory_store_keeps_values_between_openings() {
+        let a = SharedMemory("loop-engineering.test-shared".into());
+        let b = SharedMemory("loop-engineering.test-shared".into());
+        a.set("shared-1", "v").unwrap();
+        assert_eq!(b.get("shared-1").unwrap().as_deref(), Some("v"));
+        assert_eq!(
+            SharedMemory("loop-engineering.test-other".into())
+                .get("shared-1")
+                .unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn sandbox_suffix_is_stable_and_home_specific() {

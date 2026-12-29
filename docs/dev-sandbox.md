@@ -13,7 +13,10 @@ running anything in dev/verification. `LOOPX_ROOT` is the per-checkout root
 
 The Keychain service names (`loop-engineering.mail`, `loop-engineering.connectors`)
 get a `.sandbox-<hash>` suffix whenever `LOOP_ENGINEERING_HOME` is set, so a
-sandboxed run can never read or overwrite the real tokens. Unit tests must still use
+sandboxed run can never read or overwrite the real tokens. A debug build does not open
+the Keychain at all: it keeps secrets in `$LOOP_ENGINEERING_HOME/dev-secrets`, or in
+memory when that is unset, and never moves secrets out of files in your real home.
+`LOOPX_KEYCHAIN=login` turns the real Keychain back on for a debug build. Unit tests must still use
 the in-memory store (`loopx_core::keychain::MemoryStore`) rather than touch any
 Keychain at all. For connector work, a scratch `HOME` matters too:
 `connectors_config` reads GitLab instances and Slack webhooks from
