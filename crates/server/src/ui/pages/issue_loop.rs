@@ -37,6 +37,8 @@ macro_rules! tryw {
     };
 }
 
+use loopx_core::secrets::{account_for, Kind};
+
 #[path = "issue_loop/project_forms.rs"]
 pub(super) mod project_forms;
 #[cfg(test)]
@@ -2278,7 +2280,11 @@ fn forget_secrets(ctx: &UiCtx, values: &[String], done: String) -> (bool, String
     let forget = |store: std::sync::Arc<dyn loopx_core::keychain::SecretStore>| {
         values.iter().try_for_each(|v| loopx_core::secrets::forget(store.as_ref(), v))
     };
-    if values.iter().all(String::is_empty) {
+    // A block copied by hand shares its secret with the copy, which still needs it.
+    let (gitlab, slack) = (read_json_or_empty(&gitlab_config_path(ctx)), read_json_or_empty(&slack_config_path(ctx)));
+    let used = |v: &str| loopx_core::secrets::uses(Kind::Gitlab, &gitlab, v) || loopx_core::secrets::uses(Kind::Slack, &slack, v);
+    let values: Vec<&String> = values.iter().filter(|v| !v.is_empty() && !used(v)).collect();
+    if values.is_empty() {
         return (true, done);
     }
     match crate::ui::voice::config_store(ctx.state).and_then(forget) {
@@ -2314,6 +2320,7 @@ fn upsert_instance(ctx: &UiCtx, alias: &str, url: &str, token: &str) -> (bool, S
         return (false, ctx.t("URL is required"));
     }
     change(ctx, &gitlab_config_path(ctx), |config| {
+    let account = account_for(Kind::Gitlab, config, &["instances", alias, "token"], &loopx_core::secrets::instance_account(alias));
     let instances = obj_mut(config, "instances");
     let is_new = !instances.contains_key(alias);
     if is_new && token.is_empty() {
@@ -2322,7 +2329,7 @@ fn upsert_instance(ctx: &UiCtx, alias: &str, url: &str, token: &str) -> (bool, S
     let mut entry = instances.get(alias).cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
     entry["url"] = json!(url);
     if !token.is_empty() {
-        entry["token"] = store_secret(ctx, &loopx_core::secrets::instance_account(alias), token)?;
+        entry["token"] = store_secret(ctx, &account, token)?;
     }
     instances.insert(alias.to_string(), entry);
     Ok(name_msg(ctx, if is_new { "Added instance {name}" } else { "Updated instance {name}" }, alias))
@@ -2462,15 +2469,19 @@ fn upsert_bundle(ctx: &UiCtx, name: &str, instance: &str, token: &str, webhook_u
 );
         }
     }
+    let account = account_for(Kind::Gitlab, config, &["bundles", name, "token"], &loopx_core::secrets::bundle_account(name));
     let bundles = obj_mut(config, "bundles");
     let mut entry = bundles.get(name).cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
     entry["instance"] = json!(instance);
     // Both secrets are stored before either file changes.
     if !token.is_empty() {
-        entry["token"] = store_secret(ctx, &loopx_core::secrets::bundle_account(name), token)?;
+        entry["token"] = store_secret(ctx, &account, token)?;
     }
     if !webhook_url.is_empty() {
-        webhook = Some(store_secret(ctx, &loopx_core::secrets::bundle_webhook_account(name), webhook_url)?);
+        let slack = read_json_or_empty(&spath);
+        let standard = loopx_core::secrets::bundle_webhook_account(name);
+        let account = account_for(Kind::Slack, &slack, &["bundle_webhooks", name], &standard);
+        webhook = Some(store_secret(ctx, &account, webhook_url)?);
     }
     bundles.insert(name.to_string(), entry);
     Ok(name_msg(ctx, if is_new { "Added bundle {name}" } else { "Updated bundle {name}" }, name))

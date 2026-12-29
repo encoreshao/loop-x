@@ -319,3 +319,59 @@ fn a_file_that_is_not_json_is_left_alone() {
     }
     assert_eq!(f.text(), "{broken{broken{broken");
 }
+
+/// `work` was copied by hand to `twin`, reference included.
+fn with_a_copy() -> Fx {
+    let f = fx();
+    f.save_all(SECRET);
+    let mut v = f.at(f.gitlab(), "");
+    v["instances"]["twin"] = v["instances"]["work"].clone();
+    std::fs::write(f.gitlab(), v.to_string()).unwrap();
+    f
+}
+
+#[test]
+fn deleting_an_entry_keeps_a_secret_another_entry_uses() {
+    let f = with_a_copy();
+    assert!(f
+        .post("/settings/gitlab/instances/work/delete", &[])
+        .contains("ok=1"));
+    assert_eq!(
+        f.stored("gitlab/instances/work/token").as_deref(),
+        Some(SECRET)
+    );
+    assert!(f
+        .post("/settings/gitlab/instances/twin/delete", &[])
+        .contains("ok=1"));
+    assert_eq!(
+        f.stored("gitlab/instances/work/token"),
+        None,
+        "the last one takes it along"
+    );
+}
+
+#[test]
+fn saving_an_entry_never_changes_a_secret_another_entry_uses() {
+    let f = with_a_copy();
+    let form = [
+        ("alias", "work"),
+        ("url", "https://w.example"),
+        ("token", "glpat-new"),
+    ];
+    assert!(f.post("/settings/gitlab/instances", &form).contains("ok=1"));
+    let token = |name: &str| {
+        let value = f.at(f.gitlab(), &format!("/instances/{name}/token"));
+        let account = value
+            .as_str()
+            .unwrap()
+            .rsplit_once("config/")
+            .unwrap()
+            .1
+            .to_string();
+        f.stored(&account).unwrap()
+    };
+    assert_eq!(
+        (token("work").as_str(), token("twin").as_str()),
+        ("glpat-new", SECRET)
+    );
+}

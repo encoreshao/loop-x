@@ -145,20 +145,60 @@ fn set_at(config: &mut Value, path: &[String], new: Value) {
     cur[path[path.len() - 1].as_str()] = new;
 }
 
+/// Whether any field of `config` holds the reference `value`.
+pub fn uses(kind: Kind, config: &Value, value: &str) -> bool {
+    fields(kind, config)
+        .iter()
+        .any(|f| value_at(config, &f.path).and_then(Value::as_str) == Some(value))
+}
+
+/// The account to store the secret of the field at `path` under: the one it uses now,
+/// else `standard`. Never one another field refers to, as after a block was copied or
+/// renamed by hand: writing there would change that field's secret too.
+pub fn account_for(kind: Kind, config: &Value, path: &[&str], standard: &str) -> String {
+    let (mut own, mut others) = (None, Vec::new());
+    for f in fields(kind, config) {
+        let value = value_at(config, &f.path).and_then(Value::as_str);
+        if let Some((service, account)) = value.and_then(keychain::parse_ref) {
+            if f.path != path {
+                others.push(account);
+            } else if service == SERVICE_CONFIG {
+                own = Some(account);
+            }
+        }
+    }
+    let numbered = (2..).map(|n| format!("{standard}-{n}"));
+    own.map(str::to_string)
+        .into_iter()
+        .chain([standard.to_string()])
+        .chain(numbered)
+        .find(|a| !others.contains(&a.as_str()))
+        .expect("the numbers do not end")
+}
+
 /// What a migration of `config` would touch, without values.
 pub fn plan(kind: Kind, config: &Value) -> Vec<Item> {
     fields(kind, config)
         .into_iter()
         .map(|f| {
-            let status = match value_at(config, &f.path).and_then(Value::as_str) {
+            let value = value_at(config, &f.path).and_then(Value::as_str);
+            let status = match value {
                 Some(s) if keychain::is_ref(s) => Status::Reference,
                 Some(s) if !s.is_empty() => Status::Plain,
                 _ => Status::Empty,
             };
+            let path: Vec<&str> = f.path.iter().map(String::as_str).collect();
+            let account = match value.and_then(keychain::parse_ref) {
+                Some((_, account)) => account.to_string(),
+                None => account_for(kind, config, &path, &f.account),
+            };
             Item {
                 kind,
-                reference: keychain::format_ref(SERVICE_CONFIG, &f.account),
-                account: f.account,
+                reference: match value {
+                    Some(s) if status == Status::Reference => s.to_string(),
+                    _ => keychain::format_ref(SERVICE_CONFIG, &account),
+                },
+                account,
                 path: f.path,
                 status,
             }
@@ -214,6 +254,20 @@ pub fn update_file<T>(
     path: &Path,
     f: impl FnOnce(&mut Value) -> Result<T, String>,
 ) -> Result<T, String> {
+    update_file_with(path, may_move(path), f)
+}
+
+fn update_file_with<T>(
+    path: &Path,
+    allowed: bool,
+    f: impl FnOnce(&mut Value) -> Result<T, String>,
+) -> Result<T, String> {
+    if !allowed {
+        return Err(format!(
+            "{}: a development build may not change this file",
+            path.display()
+        ));
+    }
     let path = real_path(path);
     let _lock = lock(&path)?;
     let mut config = match std::fs::read_to_string(&path) {
@@ -679,5 +733,45 @@ mod tests {
         });
         assert_eq!(r, Err("no".into()));
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn a_moved_secret_never_lands_on_an_account_another_entry_uses() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.json");
+        let store = crate::keychain::MemoryStore::new(SERVICE_CONFIG);
+        let old = put(&store, &instance_account("work"), "the first").unwrap();
+        // `work` was renamed to `office` by hand, then a new `work` was pasted in.
+        std::fs::write(
+            &p,
+            json!({"instances": {"office": {"token": old}, "work": {"token": "the second"}}})
+                .to_string(),
+        )
+        .unwrap();
+        migrate_file(Kind::Gitlab, &p, &store, false).unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let secret = |name: &str| {
+            let (_, account) =
+                keychain::parse_ref(v["instances"][name]["token"].as_str().unwrap()).unwrap();
+            store.get(account).unwrap().unwrap()
+        };
+        assert_eq!(
+            (secret("office").as_str(), secret("work").as_str()),
+            ("the first", "the second")
+        );
+    }
+
+    #[test]
+    fn a_process_that_may_not_change_the_file_saves_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("config.json");
+        let e = update_file_with(&p, false, |_| Ok(())).unwrap_err();
+        assert!(
+            e.contains("config.json") && e.contains("development build"),
+            "{e}"
+        );
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+        update_file_with(&p, true, |_| Ok(())).unwrap();
+        assert!(p.exists());
     }
 }

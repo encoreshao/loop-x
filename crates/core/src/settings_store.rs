@@ -138,13 +138,14 @@ pub fn update_slack_webhook(
     config_path: &Path,
     store: &dyn SecretStore,
 ) -> Outcome {
-    use crate::secrets::{put, SLACK_WEBHOOK_ACCOUNT};
+    use crate::secrets::{account_for, put, Kind, SLACK_WEBHOOK_ACCOUNT};
     let webhook_url = webhook_url.trim();
     if webhook_url.is_empty() {
         return fail(Msg::tr("Webhook URL is required"));
     }
     change(config_path, |config| {
-        let reference = put(store, SLACK_WEBHOOK_ACCOUNT, webhook_url).map_err(Msg::raw)?;
+        let account = account_for(Kind::Slack, config, &["webhook_url"], SLACK_WEBHOOK_ACCOUNT);
+        let reference = put(store, &account, webhook_url).map_err(Msg::raw)?;
         obj_mut(config).insert("webhook_url".into(), json!(reference));
         Ok(Msg::tr("Slack webhook updated"))
     })

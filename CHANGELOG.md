@@ -13,7 +13,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Added
 
-- `loopx mr create`: open a GitLab merge request from a pushed branch, with its description on standard input. It is for you and your skills; the loops' own agents cannot run it.
+- `loopx mr create`: open a GitLab merge request from a pushed branch, with its description on standard input. It is for you and your skills; Claude agents in the loops are denied it.
 - Bots: create named teammates with a job, their own conversation and a memory you can edit. They read and report on a schedule you approve, and Office employees can be Bots too. Each has a robot icon in a color you pick. In the conversation you can switch the model, dictate, and attach images, PDFs, text, Word and Excel files.
 - Correct a wrong link in the project graph: open the link, choose "Something wrong?" and say what is wrong: the projects are not related, the link type is wrong, a name is not really shared, or it is a different project. LoopX remembers it when profiles are rebuilt, agents that read the graph see it too, and you can undo it under the graph.
 - Your own automations: describe a recurring task in Chat, or use New automation on Automations, and LoopX runs it on schedule and sends you the result. You see when it runs, what it can read, where the result goes and its cost limit before you turn it on, and can try it once first. They read and report only: GitLab, GitHub, mail, calendar, feeds, web search and project profiles.
