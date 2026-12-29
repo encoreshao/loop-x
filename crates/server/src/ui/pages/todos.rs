@@ -122,11 +122,8 @@ fn store_path(ctx: &UiCtx) -> std::path::PathBuf {
     ctx.state.home_dir.join("todos.json")
 }
 
-/// The GitLab config under the dashboard's own `user_home`, so a sandboxed run
-/// never reads the real `~/.gitlab`.
 fn gitlab_config(ctx: &UiCtx) -> Option<Value> {
-    let text = std::fs::read_to_string(ctx.state.user_home.join(".gitlab").join("config.json")).ok()?;
-    serde_json::from_str(&text).ok()
+    crate::ui::gitlab::config(ctx.state)
 }
 
 /// The view a form was submitted from: only the known filters are echoed back.

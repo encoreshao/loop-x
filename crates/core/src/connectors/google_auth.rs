@@ -29,13 +29,15 @@ pub type ClientFn = Arc<dyn Fn() -> Value + Send + Sync>;
 /// `(refresh_token, client)` -> access token.
 pub type RefreshFn = Arc<dyn Fn(&str, &Value) -> Result<String, RefreshError> + Send + Sync>;
 
-/// The Google client from `mail_oauth.json` (`inbox_config.load_oauth()["google"]`, read from `<home>/mail_oauth.json`).
+/// The Google client from `mail_oauth.json`, with its real secret. `{"error": why}`
+/// when that secret cannot be read.
 pub fn default_client() -> Value {
-    std::fs::read_to_string(crate::config::home_dir().join("mail_oauth.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.get("google").filter(|g| g.is_object()).cloned())
-        .unwrap_or_else(|| json!({}))
+    let path = crate::inbox_config::default_oauth_path();
+    match crate::inbox_config::oauth_client("google", &path) {
+        Ok(client) if client.is_object() => client,
+        Ok(_) => json!({}),
+        Err(e) => json!({ "error": e }),
+    }
 }
 
 /// `mail_auth.google_refresh`: exchange the refresh token for an access token.
@@ -182,6 +184,9 @@ impl GoogleAuth {
             return Err("Not connected - click Connect with Google".to_string());
         };
         let client = (self.client_fn)();
+        if let Some(why) = client.get("error").and_then(Value::as_str) {
+            return Err(why.to_string());
+        }
         let has = |k: &str| {
             client
                 .get(k)

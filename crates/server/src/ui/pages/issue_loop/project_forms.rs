@@ -56,7 +56,7 @@ fn names_in(gitlab: &Value, config: &Value) -> Vec<String> {
 
 /// Every configured project, in the order of [`names`].
 pub(in crate::ui::pages) fn all(ctx: &UiCtx) -> Vec<ProjectInfo> {
-    let gitlab = read_json_or_empty(&gitlab_config_path(ctx));
+    let gitlab = read_gitlab_config(ctx);
     let config = read_json_or_empty(&projects_path(ctx));
     let accounts = connected_accounts(ctx);
     names_in(&gitlab, &config)
@@ -128,7 +128,7 @@ pub(in crate::ui::pages) fn uses_worktree(p: &ProjectInfo) -> bool {
 pub(in crate::ui::pages) fn default_source(ctx: &UiCtx) -> Provider {
     let accounts = connected_accounts(ctx);
     let gitlab = accounts.iter().any(|a| a.provider == Provider::Gitlab)
-        || !keys_of(&read_json_or_empty(&gitlab_config_path(ctx)), "instances").is_empty();
+        || !keys_of(&read_gitlab_config(ctx), "instances").is_empty();
     match accounts.first() {
         Some(a) if !gitlab => a.provider,
         _ => Provider::Gitlab,
@@ -143,7 +143,7 @@ fn section_of(config: &Value, alias: &str) -> Option<&'static str> {
 }
 
 fn is_gitlab_alias(ctx: &UiCtx, alias: &str) -> bool {
-    has_key(&read_json_or_empty(&gitlab_config_path(ctx)), "projects", alias)
+    has_key(&read_gitlab_config(ctx), "projects", alias)
 }
 
 fn unknown(ctx: &UiCtx, alias: &str) -> (bool, String) {
@@ -174,7 +174,7 @@ pub(super) fn retrack_project(ctx: &UiCtx, alias: &str) -> (bool, String) {
     }
     let mut entry = obj_mut(&mut config, UNTRACKED).shift_remove(alias).unwrap_or(Value::Null);
     // The GitLab alias may have changed meanwhile.
-    let gitlab = read_json_or_empty(&gitlab_config_path(ctx));
+    let gitlab = read_gitlab_config(ctx);
     if let Some(now) = gitlab.get("projects").and_then(|p| p.get(alias)).filter(|_| !loopx_core::hosted::is_hosted(&entry)) {
         entry["project_id"] = json!(text(now, "project_id"));
         set_instance(&mut entry, &text(now, "instance"));
@@ -388,7 +388,7 @@ fn source_fields(ctx: &UiCtx, p: &ProjectInfo) -> String {
             ),
         );
     }
-    let config = read_json_or_empty(&gitlab_config_path(ctx));
+    let config = read_gitlab_config(ctx);
     let bundle = p.gitlab.as_ref().map(|g| text(g, "bundle")).unwrap_or_default();
     // What the project has stays the chosen one, so a save never moves it to another server.
     let mut instances = keys_of(&config, "instances");
@@ -481,7 +481,7 @@ pub(in crate::ui::pages) fn add_html(ctx: &UiCtx, source: Provider, alias: &str)
         return connected_add_form(ctx, &csrf, source, &accounts, alias);
     }
     if source == Provider::Gitlab {
-        let config = read_json_or_empty(&gitlab_config_path(ctx));
+        let config = read_gitlab_config(ctx);
         let instances = keys_of(&config, "instances");
         if !instances.is_empty() {
             return legacy_add_project_form(ctx, &csrf, &instances, &keys_of(&config, "bundles"), alias);

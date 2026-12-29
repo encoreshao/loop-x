@@ -197,10 +197,7 @@ fn action_html(ctx: &UiCtx, topic: &Value, csrf: &str) -> String {
 /// `_topic_settings_body`.
 fn topics_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     let topics = configured_topics(ctx);
-    let gitlab: Value = std::fs::read_to_string(ctx.state.user_home.join(".gitlab").join("config.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or(Value::Null);
+    let gitlab = crate::ui::gitlab::config(ctx.state).unwrap_or(Value::Null);
     let bundles: Vec<String> = gitlab
         .get("bundles")
         .and_then(Value::as_object)

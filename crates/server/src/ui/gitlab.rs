@@ -8,6 +8,13 @@ fn read_json(path: &std::path::Path) -> Option<Value> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
+/// The GitLab config under the dashboard's own `user_home`, so a sandboxed run never
+/// reads the real `~/.gitlab`. Tokens are references: see [`loopx_core::secrets::load`].
+pub fn config(state: &UiState) -> Option<Value> {
+    let path = state.user_home.join(".gitlab").join("config.json");
+    loopx_core::secrets::load(loopx_core::secrets::Kind::Gitlab, &path)
+}
+
 /// `gitlab_issue_url_prefixes()`: `{alias: "https://host/namespace/project"}` for
 /// every project in `projects.json` whose instance has a URL in
 /// `~/.gitlab/config.json` (only `url`, never the token). Empty when either file
@@ -17,7 +24,7 @@ pub fn issue_url_prefixes(state: &UiState) -> GitlabPrefixes {
     let Some(loop_cfg) = read_json(&state.home_dir.join("projects.json")) else {
         return out;
     };
-    let Some(gitlab_cfg) = read_json(&state.user_home.join(".gitlab").join("config.json")) else {
+    let Some(gitlab_cfg) = config(state) else {
         return out;
     };
     let default_instance = loop_cfg.get("gitlab_instance").and_then(Value::as_str);

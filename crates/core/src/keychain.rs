@@ -674,6 +674,24 @@ pub fn sandboxed_process() -> bool {
     }
 }
 
+/// Marks a service of [`service_for_file`]; only a debug build knows it.
+const FILE_SERVICE: &str = ".file-";
+
+/// The service [`crate::secrets::load`] moves the secrets of `path` to: `base`, except
+/// in the shared memory of a debug process, where every test's files would otherwise
+/// meet under the same account names. This crate's unit tests always use it, since some
+/// of them change the environment while others run.
+pub fn service_for_file(base: &str, path: &Path) -> String {
+    let home = env_value("LOOP_ENGINEERING_HOME").map(PathBuf::from);
+    let spec = env_value("LOOPX_KEYCHAIN");
+    let backend = backend_for(cfg!(debug_assertions), spec.as_deref(), home.as_deref());
+    if !cfg!(test) && !matches!(backend, Ok(Backend::Memory)) {
+        return base.to_string();
+    }
+    let digest = hex(&sha256(resolved_path(path).to_string_lossy().as_bytes()));
+    format!("{base}{FILE_SERVICE}{}", &digest[..10])
+}
+
 /// `path` with symlinks followed, as far as it exists.
 fn resolved_path(path: &Path) -> PathBuf {
     for dir in path.ancestors() {
@@ -733,6 +751,9 @@ impl SecretStore for SharedMemory {
 
 /// The store for `base_service` (e.g. [`SERVICE_CONFIG`]); see the module docs.
 pub fn open_store(base_service: &str) -> Result<Box<dyn SecretStore>, SecretError> {
+    if cfg!(debug_assertions) && base_service.contains(FILE_SERVICE) {
+        return Ok(Box::new(SharedMemory(base_service.to_string())));
+    }
     let service = sandboxed_service(base_service);
     let loop_home = env_value("LOOP_ENGINEERING_HOME").map(PathBuf::from);
     let backend = backend_for(

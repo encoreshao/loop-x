@@ -230,7 +230,26 @@ pub fn update_file<T>(
 /// plain secret is ever in it: one is moved to the secret store, and one that cannot be
 /// moved is replaced by a refusal that [`keychain::resolve_value`] turns into an error.
 pub fn load(kind: Kind, path: &Path) -> Option<Value> {
-    load_with(kind, path, &keychain::open_store, may_move(path))
+    let service = keychain::service_for_file(SERVICE_CONFIG, path);
+    load_as(&service, kind, path, &keychain::open_store, may_move(path))
+}
+
+/// Loads each file once, so its plain secrets move now rather than at first use.
+/// Returns why one could not, never a value.
+pub fn move_all(files: &[(Kind, PathBuf)]) -> Vec<String> {
+    let mut failed = Vec::new();
+    for (kind, path) in files {
+        let Some(config) = load(*kind, path) else {
+            continue;
+        };
+        for item in plan(*kind, &config) {
+            let value = value_at(&config, &item.path).and_then(Value::as_str);
+            if let Some(why) = value.and_then(|v| v.strip_prefix(keychain::REFUSED_PREFIX)) {
+                failed.push(why.to_string());
+            }
+        }
+    }
+    failed
 }
 
 /// Whether this process may move secrets out of `path`; see [`keychain::may_rewrite`].
@@ -241,6 +260,16 @@ pub fn may_move(path: &Path) -> bool {
 
 /// [`load`] with the store and the permission to rewrite the file given.
 pub fn load_with(kind: Kind, path: &Path, open: &StoreOpener, may_rewrite: bool) -> Option<Value> {
+    load_as(SERVICE_CONFIG, kind, path, open, may_rewrite)
+}
+
+fn load_as(
+    service: &str,
+    kind: Kind,
+    path: &Path,
+    open: &StoreOpener,
+    may_rewrite: bool,
+) -> Option<Value> {
     let read = || parse(path, &std::fs::read_to_string(path).ok()?).ok();
     let config = read()?;
     let has_plain = |c: &Value| plan(kind, c).iter().any(|i| i.status == Status::Plain);
@@ -248,9 +277,9 @@ pub fn load_with(kind: Kind, path: &Path, open: &StoreOpener, may_rewrite: bool)
         return Some(config);
     }
     let moved = if may_rewrite {
-        open(SERVICE_CONFIG)
+        open(service)
             .map_err(|e| e.to_string())
-            .and_then(|store| migrate_file(kind, path, store.as_ref(), false))
+            .and_then(|store| migrate_as(service, kind, path, store.as_ref(), false))
             .map(|_| ())
     } else {
         Err("LoopX may not change this file from here".to_string())
@@ -288,6 +317,16 @@ pub fn migrate_file(
     store: &dyn SecretStore,
     dry_run: bool,
 ) -> Result<Outcome, String> {
+    migrate_as(SERVICE_CONFIG, kind, path, store, dry_run)
+}
+
+fn migrate_as(
+    service: &str,
+    kind: Kind,
+    path: &Path,
+    store: &dyn SecretStore,
+    dry_run: bool,
+) -> Result<Outcome, String> {
     let path = real_path(path);
     let _lock = if dry_run { None } else { Some(lock(&path)?) };
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -301,8 +340,9 @@ pub fn migrate_file(
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string();
-            let reference = put(store, &item.account, &secret)
+            put(store, &item.account, &secret)
                 .map_err(|e| format!("{}: {e}", item.display_path()))?;
+            let reference = keychain::format_ref(service, &item.account);
             set_at(&mut config, &item.path, Value::String(reference));
         }
         write_config(&path, &config)?;

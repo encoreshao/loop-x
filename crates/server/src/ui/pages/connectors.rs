@@ -169,14 +169,14 @@ fn preset_for_account<'a>(cls: &'a TypeInfo, settings: &Map<String, Value>) -> O
         .find(|p| p.settings.iter().any(|(k, v)| *k == "format" && *v == fmt))
 }
 
-/// The Google OAuth client saved on Inbox Triage setup (both fields set), else `None`.
-pub fn google_oauth_client(state: &UiState) -> Option<(String, String)> {
-    let text = std::fs::read_to_string(state.home_dir.join("mail_oauth.json")).ok()?;
-    let doc: Value = serde_json::from_str(&text).ok()?;
-    let g = doc.get("google")?.as_object()?;
-    let id = g.get("client_id")?.as_str().filter(|s| !s.is_empty())?;
-    let secret = g.get("client_secret")?.as_str().filter(|s| !s.is_empty())?;
-    Some((id.to_string(), secret.to_string()))
+/// The client ID of the Google OAuth client saved on Inbox Triage setup, `None` until
+/// both its fields are set.
+pub fn google_oauth_client_id(state: &UiState) -> Option<String> {
+    let doc = loopx_core::inbox_config::load_oauth(&state.home_dir.join("mail_oauth.json"));
+    let google = doc.get("google")?;
+    let field = |k: &str| google.get(k)?.as_str().filter(|s| !s.is_empty()).map(str::to_string);
+    field("client_secret")?;
+    field("client_id")
 }
 
 // ---- accounts view ------------------------------------------------------------------
@@ -832,7 +832,7 @@ aria-controls='cf-secret' hidden>{}</button></span>",
     }
     let oauth = is_google(Some(cls));
     if oauth {
-        let google_client_missing = google_client_missing || google_oauth_client(ctx.state).is_none();
+        let google_client_missing = google_client_missing || google_oauth_client_id(ctx.state).is_none();
         let connected = account.is_some_and(|a| a.oauth_connected);
         let status = if connected { ctx.t("Connected") } else { ctx.t("Not connected") };
         let missing_html = if google_client_missing {
@@ -1460,7 +1460,7 @@ fn google_start_inner(ctx: &UiCtx) -> Start {
             );
         }
     }
-    let Some((client_id, _)) = google_oauth_client(ctx.state) else {
+    let Some(client_id) = google_oauth_client_id(ctx.state) else {
         return Start::Flash(
             false,
             ctx.t("Add a Google OAuth client on the Inbox Triage setup page first"),
@@ -1555,7 +1555,7 @@ pub fn google_callback(
             tf("Connector {id} does not use Google sign-in", &[("id", &account_id)]),
         );
     }
-    if google_oauth_client(state).is_none() {
+    if google_oauth_client_id(state).is_none() {
         return (
             false,
             t("Add a Google OAuth client on the Inbox Triage setup page first"),

@@ -213,7 +213,13 @@ pub fn get_access_token(
 /// [`get_access_token`] with the production defaults: `mail_oauth.json` from the
 /// loop-engineering home, the process's token store and endpoints.
 pub fn get_access_token_default(inbox: &Value) -> Result<String, MailError> {
-    let oauth = inbox_config::load_oauth(&inbox_config::default_oauth_path());
+    let provider = match inbox.get("provider").and_then(Value::as_str) {
+        Some("gmail") => "google",
+        _ => "microsoft",
+    };
+    let client = inbox_config::oauth_client(provider, &inbox_config::default_oauth_path())
+        .map_err(MailError::Other)?;
+    let oauth = Map::from_iter([(provider.to_string(), client)]);
     get_access_token(
         inbox,
         &oauth,

@@ -2612,9 +2612,7 @@ pub fn project_slack_target(
     gitlab_config_path: Option<&Path>,
 ) -> (Option<String>, Option<String>) {
     let config: Value = match gitlab_config_path {
-        Some(p) => std::fs::read_to_string(p)
-            .ok()
-            .and_then(|t| serde_json::from_str(&t).ok()),
+        Some(p) => crate::secrets::load(crate::secrets::Kind::Gitlab, p),
         None => gitlab::load_config(),
     }
     .filter(Value::is_object)

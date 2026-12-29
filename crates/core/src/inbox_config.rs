@@ -575,15 +575,25 @@ pub fn set_enabled(name: &str, enabled: bool, path: &Path) -> (bool, String) {
     )
 }
 
+/// `mail_oauth.json`, with a reference in place of each client secret.
 pub fn load_oauth(path: &Path) -> Map<String, Value> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| match v {
-            Value::Object(m) => Some(m),
-            _ => None,
-        })
-        .unwrap_or_default()
+    match crate::secrets::load(crate::secrets::Kind::OauthClients, path) {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
+}
+
+/// One provider's OAuth client with its real secret, for a token exchange; `Null`
+/// when none is saved. Never show it.
+pub fn oauth_client(provider: &str, path: &Path) -> Result<Value, String> {
+    let Some(mut client) = load_oauth(path).remove(provider) else {
+        return Ok(Value::Null);
+    };
+    if let Some(secret) = client.get("client_secret").and_then(Value::as_str) {
+        let secret = crate::keychain::resolve_value(secret).map_err(|e| e.to_string())?;
+        client["client_secret"] = json!(secret);
+    }
+    Ok(client)
 }
 
 pub fn save_oauth_client(
@@ -860,8 +870,11 @@ mod tests {
             0o600
         );
         assert_eq!(
-            Value::Object(load_oauth(&p)),
-            json!({"google": {"client_id": "gid", "client_secret": "gsecret"}, "microsoft": {"client_id": "mid"}})
+            [oauth_client("google", &p), oauth_client("microsoft", &p)],
+            [
+                Ok(json!({"client_id": "gid", "client_secret": "gsecret"})),
+                Ok(json!({"client_id": "mid"}))
+            ]
         );
     }
 
@@ -1001,5 +1014,34 @@ mod tests {
         // Resolved at call time from the (process-wide) home; only the file name is checked.
         assert!(default_config_path().ends_with("inboxes.json"));
         assert!(default_oauth_path().ends_with("mail_oauth.json"));
+    }
+
+    #[test]
+    fn load_oauth_has_references_and_oauth_client_has_the_secret() {
+        let d = tempdir().unwrap();
+        let p = d.path().join("mail_oauth.json");
+        std::fs::write(
+            &p,
+            r#"{"linkedin":{"client_id":"lid","client_secret":"load-oauth-secret"},"microsoft":{"client_id":"mid"},"google":{"client_id":"g","client_secret":"keychain:loop-engineering.config/no-such-item"}}"#,
+        )
+        .unwrap();
+        let refs = Value::Object(load_oauth(&p));
+        assert!(crate::keychain::is_ref(
+            refs["linkedin"]["client_secret"].as_str().unwrap()
+        ));
+        assert_eq!(
+            oauth_client("linkedin", &p).unwrap(),
+            json!({"client_id": "lid", "client_secret": "load-oauth-secret"})
+        );
+        // One provider's missing secret does not stop another.
+        assert_eq!(
+            oauth_client("microsoft", &p).unwrap(),
+            json!({"client_id": "mid"})
+        );
+        assert!(oauth_client("google", &p).is_err());
+        assert_eq!(
+            oauth_client("google", &d.path().join("nope")).unwrap(),
+            Value::Null
+        );
     }
 }

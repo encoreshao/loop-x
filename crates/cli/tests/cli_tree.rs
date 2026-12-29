@@ -1413,6 +1413,45 @@ fn secret_migrate_moves_all_three_files_and_keeps_no_copy() {
 }
 
 #[test]
+fn gitlab_tokens_come_from_the_secret_store_only() {
+    let d = sandbox();
+    let whoami = |env: &[(&str, &str)]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_loopx"));
+        c.args(["gitlab", "whoami"])
+            .env("LOOP_ENGINEERING_HOME", d.path().join("loopx"))
+            .env("HOME", d.path().join("home"))
+            .env(
+                "LOOPX_KEYCHAIN",
+                format!("file:{}", d.path().join("keys").display()),
+            )
+            .current_dir(d.path());
+        for (k, v) in env {
+            c.env(k, v);
+        }
+        let o = c.output().unwrap();
+        assert!(!o.status.success());
+        err(&o)
+    };
+    let e = whoami(&[
+        ("GITLAB_URL", "http://127.0.0.1:9"),
+        ("GITLAB_TOKEN", "env-token"),
+    ]);
+    assert!(e.contains("GitLab configuration not found"), "{e}");
+    // A config in the current folder may belong to a checkout: refused, not changed.
+    let local = d.path().join("gitlab_config.json");
+    let text =
+        r#"{"default":"w","instances":{"w":{"url":"http://127.0.0.1:9","token":"plain-token"}}}"#;
+    std::fs::write(&local, text).unwrap();
+    let e = whoami(&[]);
+    assert!(
+        e.contains("gitlab_config.json") && e.contains("instances.w.token is plain text"),
+        "{e}"
+    );
+    assert!(!e.contains("plain-token"), "{e}");
+    assert_eq!(std::fs::read_to_string(&local).unwrap(), text);
+}
+
+#[test]
 fn approval_get_matches_approvals_show() {
     let d = sandbox();
     let dir = d.path().join("root/outputs/approvals");

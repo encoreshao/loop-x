@@ -10,8 +10,15 @@ pub fn default_config_path() -> PathBuf {
 }
 
 fn read_config(path: &Path) -> Result<Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+    if let Some(config) = crate::secrets::load(crate::secrets::Kind::Slack, path) {
+        return Ok(config);
+    }
+    // Only for the reason it could not be read.
+    match std::fs::read_to_string(path).map(|t| serde_json::from_str::<Value>(&t)) {
+        Err(e) => Err(format!("{}: {e}", path.display())),
+        Ok(Err(e)) => Err(format!("{}: {e}", path.display())),
+        Ok(Ok(_)) => Err(format!("{}: not a JSON object", path.display())),
+    }
 }
 
 /// The webhook for `bundle` if it has a non-empty override, else the default.
@@ -32,7 +39,7 @@ pub fn load_webhook_url(path: &Path, bundle: Option<&str>) -> Result<String, Str
     resolve(url)
 }
 
-/// A plain webhook URL, or a `keychain:` reference resolved through the secret store.
+/// The webhook URL behind a config value: see [`crate::secrets::load`].
 fn resolve(value: &str) -> Result<String, String> {
     crate::keychain::resolve_value(value).map_err(|e| e.to_string())
 }
@@ -152,6 +159,17 @@ mod tests {
         for needle in ["127.0.0.1", "SECRETTOKEN", "/services", "http://"] {
             assert!(!err.contains(needle), "leaked {needle}: {err}");
         }
+    }
+
+    #[test]
+    fn a_plain_webhook_is_moved_then_used() {
+        let (_d, p) = config(r#"{"bundle_webhooks":{"moved-b":"https://hooks/moved"}}"#);
+        assert_eq!(
+            load_webhook_url(&p, Some("moved-b")).unwrap(),
+            "https://hooks/moved"
+        );
+        let text = std::fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("https://hooks/moved"), "{text}");
     }
 
     #[test]

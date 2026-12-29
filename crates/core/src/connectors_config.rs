@@ -17,6 +17,7 @@ use crate::connectors::{
 };
 use crate::loop_notify::{self, LoadError, NotifyResult, SendError};
 use crate::outbox::{Attempt, Outbox, Outgoing, Target, Urgency};
+use crate::secrets::Kind;
 use crate::{config, keychain, loops_config, pydumps, pyjson, runner_util, slack};
 use chrono::Utc;
 use serde_json::{json, Map, Value};
@@ -112,6 +113,14 @@ fn read_external(path: &Path) -> Map<String, Value> {
     }
 }
 
+/// [`read_external`] for a file that names secrets.
+fn read_secret_file(kind: Kind, path: &Path) -> Map<String, Value> {
+    match crate::secrets::load(kind, path) {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    }
+}
+
 fn read_native_raw(config_path: &Path) -> Result<Vec<Map<String, Value>>, ConnectorConfigError> {
     match read_json(config_path, json!([]))? {
         Value::Array(a) => Ok(a
@@ -173,7 +182,8 @@ fn external_account(
 
 fn external(gitlab: &Path, slack_path: &Path, inbox: &Path) -> Vec<Account> {
     let mut accounts = Vec::new();
-    if let Some(Value::Object(instances)) = read_external(gitlab).get("instances") {
+    if let Some(Value::Object(instances)) = read_secret_file(Kind::Gitlab, gitlab).get("instances")
+    {
         for (name, inst) in instances {
             if let Value::Object(inst) = inst {
                 accounts.push(external_account(
@@ -186,7 +196,7 @@ fn external(gitlab: &Path, slack_path: &Path, inbox: &Path) -> Vec<Account> {
             }
         }
     }
-    let slack_cfg = read_external(slack_path);
+    let slack_cfg = read_secret_file(Kind::Slack, slack_path);
     if slack_cfg.get("webhook_url").is_some_and(slack::is_truthy) {
         accounts.push(external_account(
             "slack-default",
@@ -651,7 +661,7 @@ fn account_secret(
             .get(account_id)
             .map_err(|_| LoadFailure::Other("KeychainError".into()))?,
         "gitlab-config" => {
-            let cfg = read_external(&paths.gitlab());
+            let cfg = read_secret_file(Kind::Gitlab, &paths.gitlab());
             let token = cfg
                 .get("instances")
                 .and_then(|i| i.get(account_id))
@@ -660,7 +670,7 @@ fn account_secret(
             resolve(token)?
         }
         "slack-config" => {
-            let cfg = read_external(&paths.slack());
+            let cfg = read_secret_file(Kind::Slack, &paths.slack());
             let url = if account_id == "slack-default" {
                 cfg.get("webhook_url").and_then(Value::as_str)
             } else {

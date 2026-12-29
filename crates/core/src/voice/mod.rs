@@ -142,13 +142,12 @@ pub fn save(cfg: &VoiceConfig, path: &Path) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// The stored OpenAI key, else `OPENAI_API_KEY`.
+/// The stored OpenAI key. The environment is not asked: it is plain text.
 pub fn openai_key(store: &dyn SecretStore) -> Option<String> {
     store
         .get(OPENAI_KEY_ACCOUNT)
         .ok()
         .flatten()
-        .or_else(|| std::env::var("OPENAI_API_KEY").ok())
         .map(|k| k.trim().to_string())
         .filter(|k| !k.is_empty())
 }
@@ -419,6 +418,14 @@ mod tests {
         let store = MemoryStore::new("loop-engineering.config");
         store.set(OPENAI_KEY_ACCOUNT, " sk-abc \n").unwrap();
         assert_eq!(openai_key(&store).as_deref(), Some("sk-abc"));
+    }
+
+    #[test]
+    fn only_the_stored_key_is_used() {
+        std::env::set_var("OPENAI_API_KEY", "sk-from-env");
+        let key = openai_key(&MemoryStore::new("loop-engineering.config"));
+        std::env::remove_var("OPENAI_API_KEY");
+        assert_eq!(key, None);
     }
 
     #[test]

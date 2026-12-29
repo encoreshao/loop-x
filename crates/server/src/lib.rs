@@ -232,6 +232,7 @@ pub async fn serve(opts: ServeOptions, on_ready: impl FnOnce(u16)) -> Result<(),
     lock::spawn_keeper(opts.lock_path.clone(), info.clone());
 
     let state = AppState::new(opts.root.clone(), token);
+    move_plain_secrets(&state);
     todos_tick::start_todos_sync();
     profile_tick::start_profile_sync(loopx_core::agent_activity::beside(
         &opts.root.join("outputs").join("status.json"),
@@ -254,6 +255,23 @@ pub async fn serve(opts: ServeOptions, on_ready: impl FnOnce(u16)) -> Result<(),
         }
     };
     run_on_with_grace(listener, state, app, shutdown, SHUTDOWN_GRACE).await
+}
+
+/// Moves secrets an older LoopX left in plain text to the Keychain, in the background:
+/// every later read does the same, so a slow or locked Keychain never delays the start.
+fn move_plain_secrets(state: &AppState) {
+    use loopx_core::secrets::{move_all, Kind};
+    let (home, user) = (&state.ui.home_dir, &state.ui.user_home);
+    let files = [
+        (Kind::Gitlab, user.join(".gitlab").join("config.json")),
+        (Kind::Slack, user.join(".slack").join("config.json")),
+        (Kind::OauthClients, home.join("mail_oauth.json")),
+    ];
+    std::thread::spawn(move || {
+        for why in move_all(&files) {
+            eprintln!("loopx: {why}");
+        }
+    });
 }
 
 pub fn crate_name() -> &'static str {

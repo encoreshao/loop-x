@@ -23,7 +23,7 @@ fn fx() -> Fx {
     let repo = f.repo("repo");
     f.write(
         &f.gitlab(),
-        &json!({"instances": {"g": {"url": "https://g.example", "token": "t"}},
+        &json!({"instances": {"g": {"url": "https://g.example", "token": "keychain:loop-engineering.config/gitlab/instances/g/token"}},
             "projects": {"app": {"project_id": "g/app", "instance": "g"}, "idle": {"project_id": "g/idle", "instance": "g"}}}),
     );
     f.write(
@@ -271,7 +271,7 @@ fn a_second_click_on_track_changes_nothing() {
 fn a_project_without_its_own_instance_stays_on_the_default_one() {
     let f = fx();
     let mut gitlab = f.read(&f.gitlab());
-    gitlab["instances"] = json!({"a": {"url": "https://a.example", "token": "t"}, "g": {"url": "https://g.example", "token": "t"}});
+    gitlab["instances"] = json!({"a": {"url": "https://a.example", "token": "keychain:loop-engineering.config/gitlab/instances/g/token"}, "g": {"url": "https://g.example", "token": "keychain:loop-engineering.config/gitlab/instances/g/token"}});
     gitlab["projects"]["app"].as_object_mut().unwrap().remove("instance");
     f.write(&f.gitlab(), &gitlab);
     let mut config = f.read(&f.projects());

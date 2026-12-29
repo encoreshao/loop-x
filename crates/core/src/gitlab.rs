@@ -30,9 +30,8 @@ pub enum GitlabError {
     #[error("Error: Bundle '{0}' has no token configured")]
     BundleNoToken(String),
     #[error(
-        "GitLab configuration not found.\n\nOption 1 - Config file:\n  Create \
-         ~/.gitlab/config.json with your GitLab instances\n\nOption 2 - Environment variables:\n  \
-         export GITLAB_URL='https://gitlab.com'\n  export GITLAB_TOKEN='glpat-xxxxxxxxxxxx'"
+        "GitLab configuration not found.\n\nAdd your GitLab instance and its token in LoopX: \
+         Loops > GitLab Issues > Projects. The token is kept in the Keychain."
     )]
     NotConfigured,
     #[error("HTTP Error: {status} for url ({url})\nResponse: {body}")]
@@ -49,23 +48,19 @@ pub enum GitlabError {
     Secret(String),
 }
 
-fn config_paths() -> Vec<PathBuf> {
-    let mut paths = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        paths.push(cwd.join("gitlab_config.json"));
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        paths.push(PathBuf::from(home).join(".gitlab").join("config.json"));
-    }
-    paths
-}
-
-/// The first readable, parseable GitLab config file, if any.
+/// The first readable, parseable GitLab config file, if any: `./gitlab_config.json`,
+/// then `~/.gitlab/config.json`. The one in the current folder may belong to a
+/// checkout, so a plain token in it is refused rather than moved.
 pub fn load_config() -> Option<Value> {
-    config_paths()
-        .into_iter()
-        .filter(|p| p.exists())
-        .find_map(|p| serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok())
+    use crate::secrets::{load, load_with, Kind};
+    let local = std::env::current_dir().ok().and_then(|cwd| {
+        let path = cwd.join("gitlab_config.json");
+        load_with(Kind::Gitlab, &path, &crate::keychain::open_store, false)
+    });
+    local.or_else(|| {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        load(Kind::Gitlab, &home.join(".gitlab").join("config.json"))
+    })
 }
 
 /// Resolve a project alias to `(project_id, instance, bundle)`; an unknown
@@ -110,7 +105,7 @@ fn http_agent(io_timeout: std::time::Duration) -> ureq::Agent {
         .build()
 }
 
-/// A token as written in the config: plain, or a `keychain:` reference (see `secrets migrate`).
+/// The token behind a config value: see [`crate::secrets::load`].
 fn resolve_secret(value: &str) -> Result<String, GitlabError> {
     crate::keychain::resolve_value(value).map_err(|e| GitlabError::Secret(e.to_string()))
 }
@@ -162,12 +157,7 @@ impl Client {
                 }
             }
         }
-        let url = std::env::var("GITLAB_URL").unwrap_or_default();
-        let token = std::env::var("GITLAB_TOKEN").unwrap_or_default();
-        if url.is_empty() || token.is_empty() {
-            return Err(GitlabError::NotConfigured);
-        }
-        Ok(Self::new(url.trim_end_matches('/'), token))
+        Err(GitlabError::NotConfigured)
     }
 
     /// A client for `base_url` with an explicit token (a connector account's).

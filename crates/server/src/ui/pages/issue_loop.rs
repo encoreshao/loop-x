@@ -164,7 +164,17 @@ fn projects_path(ctx: &UiCtx) -> PathBuf {
     ctx.state.home_dir.join("projects.json")
 }
 
-/// `read_gitlab_config` & co: `{}` when the file is missing or malformed.
+/// The GitLab config with token references, `{}` when missing or malformed.
+fn read_gitlab_config(ctx: &UiCtx) -> Value {
+    crate::ui::gitlab::config(ctx.state).unwrap_or_else(|| json!({}))
+}
+
+/// The Slack config with webhook references, `{}` when missing or malformed.
+fn read_slack_config(ctx: &UiCtx) -> Value {
+    loopx_core::secrets::load(loopx_core::secrets::Kind::Slack, &slack_config_path(ctx)).unwrap_or_else(|| json!({}))
+}
+
+/// `{}` when the file is missing or malformed.
 fn read_json_or_empty(path: &Path) -> Value {
     std::fs::read_to_string(path)
         .ok()
@@ -924,7 +934,7 @@ fn worktrees_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     let cached = crate::ui::live_cache::read(ctx.state, TASKS_CACHE)
         .and_then(|(data, _)| tasks_cache_from(&data))
         .unwrap_or_default();
-    let gitlab_config = read_json_or_empty(&gitlab_config_path(ctx));
+    let gitlab_config = read_gitlab_config(ctx);
     let mut issue_rows = Vec::new();
     let mut mr_rows = Vec::new();
     let mut errors = String::new();
@@ -1366,9 +1376,7 @@ pub fn live_state(ctx: &UiCtx) -> Vec<(String, AliasState)> {
     if aliases.is_empty() {
         return Vec::new();
     }
-    let gitlab_config: Option<Value> = std::fs::read_to_string(gitlab_config_path(ctx))
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok());
+    let gitlab_config: Option<Value> = crate::ui::gitlab::config(ctx.state);
     // `code_host` projects (GitHub, ...) go through the connector accounts.
     let hosted: Vec<Option<Value>> = aliases
         .iter()
@@ -1921,8 +1929,8 @@ fn legacy_add_project_form(ctx: &UiCtx, csrf: &str, instance_names: &[String], b
 }
 
 fn settings_fragment_html(ctx: &UiCtx) -> String {
-    let gitlab_config = read_json_or_empty(&gitlab_config_path(ctx));
-    let slack_config = read_json_or_empty(&slack_config_path(ctx));
+    let gitlab_config = read_gitlab_config(ctx);
+    let slack_config = read_slack_config(ctx);
     let loop_config = read_json_or_empty(&projects_path(ctx));
     let csrf = ctx.csrf_input();
     let empty = json!({});
@@ -2494,7 +2502,7 @@ fn update_loop_settings(ctx: &UiCtx, assignee: &str, worktree_root: &str, instan
     let (assignee, worktree_root, instance) = (assignee.trim(), worktree_root.trim(), instance.trim());
     // The GitLab fields matter only once a GitLab instance is set up; a
     // GitHub-only setup saves its worktree folder alone.
-    let gitlab_config = read_json_or_empty(&gitlab_config_path(ctx));
+    let gitlab_config = read_gitlab_config(ctx);
     let uses_gitlab = !keys_of(&gitlab_config, "instances").is_empty();
     if uses_gitlab && assignee.is_empty() {
         return (false, ctx.t("GitLab username is required"));
@@ -2575,7 +2583,7 @@ fn checkout_problem_message(ctx: &UiCtx, problem: CheckoutProblem, path: &str) -
 /// only.
 fn track_project(ctx: &UiCtx, alias: &str, local_path: &str, target_branch: &str, use_worktree: bool) -> (bool, String) {
     let alias = alias.trim();
-    let gitlab_config = read_json_or_empty(&gitlab_config_path(ctx));
+    let gitlab_config = read_gitlab_config(ctx);
     let Some(gitlab_alias) = gitlab_config.get("projects").and_then(|p| p.get(alias)) else {
         return (false, name_msg(ctx, "Unknown project: {name}", alias));
     };
@@ -2735,7 +2743,7 @@ fn add_connected_project(ctx: &UiCtx, f: &ConnectedProjectForm<'_>) -> (bool, St
     let path = projects_path(ctx);
     let mut config = read_json_or_empty(&path);
     let legacy = config.get("projects").and_then(|p| p.get(alias)).is_some_and(|p| !loopx_core::hosted::is_hosted(p));
-    if legacy || has_key(&read_json_or_empty(&gitlab_config_path(ctx)), "projects", alias) {
+    if legacy || has_key(&read_gitlab_config(ctx), "projects", alias) {
         return (false, name_msg(ctx, "{name} is already a GitLab project", alias));
     }
     let code = match project_forms::checked_code(ctx, &config, f.local_path, f.target_branch) {
@@ -2885,7 +2893,7 @@ mod tests {
             std::fs::create_dir_all(home.join(".gitlab")).unwrap();
             std::fs::write(
                 home.join(".gitlab/config.json"),
-                r#"{"instances":{"g":{"url":"https://g.example","token":"t"}},"projects":{"app":{"project_id":"g/app","instance":"g"}}}"#,
+                r#"{"instances":{"g":{"url":"https://g.example","token":"keychain:loop-engineering.config/gitlab/instances/g/token"}},"projects":{"app":{"project_id":"g/app","instance":"g"}}}"#,
             )
             .unwrap();
             let state = UiState::explicit(dir.path(), &dir.path().join("loopx"), &home, dir.path(), "tok", None);

@@ -730,9 +730,7 @@ fn client_form(ctx: &UiCtx, provider: &str, title: &str, oauth: &serde_json::Map
 
 
 fn slack_bundles(ctx: &UiCtx) -> Vec<String> {
-    std::fs::read_to_string(ctx.state.user_home.join(".gitlab").join("config.json"))
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+    crate::ui::gitlab::config(ctx.state)
         .and_then(|v| v.get("bundles").and_then(Value::as_object).map(|m| m.keys().cloned().collect()))
         .unwrap_or_default()
 }
@@ -952,7 +950,7 @@ pub fn gmail_connected(name: &str) -> bool {
 /// Send the browser to Google for a Gmail inbox.
 fn google_connect(ctx: &UiCtx, name: &str, inbox: &Value, from_connectors: bool) -> UiResponse {
     let back = if from_connectors { CONNECTORS_PAGE } else { INBOXES_TAB };
-    let Some((client_id, _)) = super::connectors::google_oauth_client(ctx.state) else {
+    let Some(client_id) = super::connectors::google_oauth_client_id(ctx.state) else {
         return UiResponse::flash_redirect(
             false,
             &ctx.t("Add a Google OAuth client on the Inbox Triage setup page first"),

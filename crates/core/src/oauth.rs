@@ -232,16 +232,17 @@ impl OauthContext {
         }
     }
 
-    /// The registered client for `p`. `client_secret` may itself be a `keychain:` reference.
+    /// The registered client for `p`. Its secret comes from the secret store.
     pub fn client(&self, p: Provider) -> Result<Client, OauthError> {
-        let text = std::fs::read_to_string(&self.clients_path).map_err(|_| {
-            OauthError::Config(format!(
+        if !self.clients_path.is_file() {
+            return Err(OauthError::Config(format!(
                 "no {} OAuth client configured ({} is missing)",
                 p.name(),
                 self.clients_path.display()
-            ))
-        })?;
-        let doc: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            )));
+        }
+        let doc = crate::secrets::load(crate::secrets::Kind::OauthClients, &self.clients_path)
+            .unwrap_or(Value::Null);
         let entry = &doc[p.name()];
         let field = |k: &str| entry[k].as_str().filter(|s| !s.is_empty());
         let client_id = field("client_id").ok_or_else(|| {

@@ -48,8 +48,7 @@ fn project_id(project: &Value) -> String {
 
 /// The real GitLab for a tracked project.
 fn real_api(ctx: &UiCtx, project: &Value) -> Result<GitlabApi, String> {
-    let path = ctx.state.user_home.join(".gitlab").join("config.json");
-    let config: Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    let config = crate::ui::gitlab::config(ctx.state).unwrap_or(Value::Null);
     GitlabApi::for_project(&config, project)
 }
 

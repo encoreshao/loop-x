@@ -673,7 +673,7 @@ fn project_save(state: &UiState, fields: &[(String, String)]) -> Value {
 
 fn project_list(state: &UiState) -> Value {
     let config = read_object(&projects_path(state));
-    let gitlab = read_object(&state.user_home.join(".gitlab").join("config.json"));
+    let gitlab = crate::ui::gitlab::config(state).unwrap_or_else(|| json!({}));
     let instances: Map<String, Value> = gitlab
         .get("instances")
         .and_then(Value::as_object)
