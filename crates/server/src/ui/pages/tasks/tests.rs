@@ -184,6 +184,19 @@ fn an_issue_opens_with_its_steps_facts_and_the_stop_that_covers_the_whole_run() 
 }
 
 #[test]
+fn progress_holds_the_stages_and_the_log_with_the_facts_beside_it() {
+    let f = Fx::new();
+    f.running(me());
+    f.queued("web", 41, "Fix Pay button");
+    let (_, d) = f.fragment("?task=issue%3Aweb%3A41");
+    let (_, rest) = d.split_once("<h3>Progress</h3>").expect(&d);
+    let (progress, after) = rest.split_once("</section>").unwrap();
+    assert!(progress.contains("class='work-steps'") && progress.contains("class='work-log'"), "{progress}");
+    let (_, side) = after.split_once("class='work-side'").expect(after);
+    assert!(side.contains("<h3>Details</h3>"), "{side}");
+}
+
+#[test]
 fn text_from_an_issue_is_escaped_and_only_web_links_are_links() {
     let f = Fx::new();
     f.running(me());

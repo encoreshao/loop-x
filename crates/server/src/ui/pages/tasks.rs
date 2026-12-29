@@ -255,8 +255,8 @@ fn body_html(ctx: &UiCtx) -> String {
     };
     let open = if v.detail.is_empty() { "" } else { " has-detail" };
     format!(
-        "{STYLE}{back}<h1>{}</h1>{}<div id='work' class='work{open}'><div class='work-list' id='work-list'>{}</div>\
-         <aside class='card work-detail' id='work-detail' tabindex='-1' aria-label='{}'>{}</aside></div>{SCRIPT}",
+        "{STYLE}{back}<h1>{}</h1>{}<div class='work-room'><div id='work' class='work{open}'><div class='work-list' id='work-list'>{}</div>\
+         <aside class='card work-detail' id='work-detail' tabindex='-1' aria-label='{}'>{}</aside></div></div>{SCRIPT}",
         h(&if project.is_empty() { ctx.t("Tasks") } else { project.to_string() }),
         ctx.csrf_input(),
         v.list,

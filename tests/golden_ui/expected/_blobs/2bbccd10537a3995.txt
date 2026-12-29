@@ -345,9 +345,13 @@ button:focus-visible,
 }
 :root[data-color-mode="light"] .brand-name-img.on-light { display: block; }
 :root[data-color-mode="light"] .brand-name-img.on-dark { display: none; }
+:root:not([data-accent="default"]):not([data-accent="dark"]) .ai-panel-title .brand-name-img.on-light,
 :root:not([data-accent="default"]):not([data-accent="dark"]) .brand .brand-name-img.on-light { display: block; }
+:root:not([data-accent="default"]):not([data-accent="dark"]) .ai-panel-title .brand-name-img.on-dark,
 :root:not([data-accent="default"]):not([data-accent="dark"]) .brand .brand-name-img.on-dark { display: none; }
+:root[data-accent="dark"] .ai-panel-title .brand-name-img.on-light,
 :root[data-accent="dark"] .brand .brand-name-img.on-light { display: none; }
+:root[data-accent="dark"] .ai-panel-title .brand-name-img.on-dark,
 :root[data-accent="dark"] .brand .brand-name-img.on-dark { display: block; }
 .brand-x { color: var(--brand-x); font-weight: 800; background: var(--brand-x-gradient); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 @media (forced-colors: active) { .brand-x { -webkit-text-fill-color: currentColor; } }
@@ -595,7 +599,7 @@ button:focus-visible,
 .ai-panel-trigger .icon { font-size: 22px; }
 .ai-panel-trigger:hover { background: var(--md-nav-active-surface); }
 html.ai-panel-open .ai-panel-trigger {
-  background: color-mix(in srgb, var(--md-primary) 16%, var(--md-nav-surface));
+  background: color-mix(in srgb, var(--md-nav-accent) 16%, var(--md-nav-surface));
 }
 
 /* The AI side panel: a second rounded card to the right of the main one,
@@ -613,11 +617,27 @@ html.ai-panel-open { --shell-right: calc(var(--ai-panel-width) + var(--shell-gap
   z-index: 95;
   display: none;
   flex-direction: column;
-  background: var(--md-surface);
+  --ai-wash: var(--md-nav-surface);
+  --ai-reply: color-mix(in srgb, #fff 70%, var(--md-nav-surface));
+  --ai-mine: var(--md-primary);
+  --ai-line: color-mix(in srgb, var(--md-primary) 18%, transparent);
+  background: var(--ai-wash);
   border-radius: var(--shell-radius);
   color: var(--md-on-surface);
   overflow: hidden;
 }
+/* Default's own wash is a neutral gray, and Dark's is too dark for a near-white reply. */
+:root[data-accent="default"] .ai-panel {
+  --ai-mine: color-mix(in srgb, #000 15%, var(--md-primary));
+  --ai-wash: color-mix(in srgb, var(--md-primary) 7%, var(--md-surface-dim));
+  --ai-reply: color-mix(in srgb, var(--md-primary) 3%, var(--md-surface-container-lowest));
+  --md-surface-container-low: color-mix(in srgb, var(--md-primary) 8%, var(--md-surface-dim));
+  --md-surface-container: color-mix(in srgb, var(--md-primary) 10%, var(--md-surface-dim));
+  --md-surface-container-high: color-mix(in srgb, var(--md-primary) 14%, var(--md-surface-dim));
+  --md-surface-container-highest: color-mix(in srgb, var(--md-primary) 20%, var(--md-surface-dim));
+  --md-outline-variant: color-mix(in srgb, var(--md-primary) 22%, var(--md-surface-dim));
+}
+:root[data-accent="dark"] .ai-panel { --ai-reply: color-mix(in srgb, #fff 4%, var(--md-nav-surface)); }
 html.ai-panel-open .ai-panel { display: flex; }
 .ai-panel-resizer {
   position: absolute;
@@ -714,6 +734,11 @@ html.ai-panel-resizing, html.ai-panel-resizing * { cursor: col-resize !important
 }
 .ai-panel-context { margin: 0; font-size: 0.85rem; color: var(--md-on-surface-variant); }
 .ai-panel .message-bubble { max-width: 92%; }
+.ai-panel .message-bubble-loop { background: var(--ai-reply); border: 1px solid var(--ai-line); box-shadow: none; }
+.ai-panel .message-bubble-user { background: var(--ai-mine); color: var(--md-on-primary); }
+.ai-panel .message-bubble-user * { color: inherit; }
+.ai-panel .message-bubble-user :is(pre, :not(pre) > code) { background: color-mix(in srgb, currentColor 16%, transparent); border-color: transparent; }
+.ai-panel .message-bubble-user a { text-decoration: underline; }
 .ai-panel .message-row-user .message-body { max-width: 92%; }
 .ai-panel .message-text { font-size: 0.875rem; overflow-wrap: anywhere; }
 /* Thinking indicator (see appendThinking in _AI_PANEL_SCRIPT). Its
@@ -792,12 +817,13 @@ html.ai-panel-resizing, html.ai-panel-resizing * { cursor: col-resize !important
 .ai-panel .message-delete-form { display: none; }
 .ai-panel-footer { flex-shrink: 0; padding: 0 1rem 0.75rem; display: flex; flex-direction: column; gap: 0.6rem; }
 .ai-panel-prompts { display: flex; flex-direction: column; align-items: flex-start; gap: 0.4rem; }
-.ai-panel-prompts .ai-panel-chip { max-width: 100%; text-align: left; justify-content: flex-start; }
+.ai-panel-prompts .ai-panel-chip { max-width: 100%; text-align: left; justify-content: flex-start; background: color-mix(in srgb, var(--md-primary) 9%, var(--ai-reply)); color: color-mix(in srgb, var(--md-on-surface) 25%, var(--md-on-primary-container)); border-color: var(--ai-line); }
+.ai-panel-prompts .ai-panel-chip:hover { background: color-mix(in srgb, var(--md-primary) 18%, var(--ai-reply)); }
 .ai-panel-composer {
   margin: 0;
-  border: 1px solid var(--md-outline-variant);
+  border: 1px solid var(--ai-line);
   border-radius: 20px;
-  background: var(--md-surface);
+  background: var(--ai-reply);
   padding: 0.65rem 0.65rem 0.5rem 1rem;
   display: flex;
   flex-direction: column;
@@ -1405,6 +1431,12 @@ html .chat-page.is-empty .activity-composer {
    green/amber regardless of accent so the strip's outcome color-coding
    stays legible; only --md-primary-container (the "mr" bar) is meant to
    track the chosen accent. */
+:root[data-accent="indigo"] .ai-panel,
+:root[data-accent="blue"] .ai-panel,
+:root[data-accent="green"] .ai-panel,
+:root[data-accent="red"] .ai-panel,
+:root[data-accent="gray"] .ai-panel,
+:root[data-accent="dark"] .ai-panel,
 :root[data-accent="indigo"] .card,
 :root[data-accent="blue"] .card,
 :root[data-accent="green"] .card,

@@ -24,6 +24,13 @@ fn section(title: &str, body: &str) -> String {
     format!("<section class='work-sec'><h3>{}</h3>{body}</section>", h(title))
 }
 
+fn part(title: &str, body: &str) -> String {
+    if body.is_empty() {
+        return String::new();
+    }
+    format!("<h4>{}</h4>{body}", h(title))
+}
+
 fn link(url: &str, label: &str) -> String {
     if !is_http(url) {
         return String::new();
@@ -436,6 +443,12 @@ pub fn html(ctx: &UiCtx, src: &Sources, t: &Task, all: &[Task], project: &str) -
         Some(r) => subtasks(ctx, r),
         None => issue_plan(ctx, t),
     };
+    let so_far = [
+        progress(ctx, t),
+        part(&ctx.t("Now"), &now(ctx, src, t)),
+        part(&ctx.t("Steps"), &steps(ctx, src, t)),
+    ]
+    .concat();
     [
         close_link(ctx, project),
         format!(
@@ -444,14 +457,15 @@ pub fn html(ctx: &UiCtx, src: &Sources, t: &Task, all: &[Task], project: &str) -
             h(&title(ctx, t)),
             h(&words),
         ),
-        progress(ctx, t),
         section(&ctx.t("Needs you"), &needs(ctx, t)),
         actions(ctx, t, all, project),
-        section(&ctx.t("Now"), &now(ctx, src, t)),
+        "<div class='work-cols'><div class='work-main'>".into(),
+        section(&ctx.t("Progress"), &so_far),
         section(&if t.record.is_some() { ctx.t("Subtasks") } else { ctx.t("Plan") }, &plan),
-        section(&if t.record.is_some() { ctx.t("Branches") } else { ctx.t("Changes") }, &changes(ctx, t, &repo)),
-        section(&ctx.t("Steps"), &steps(ctx, src, t)),
+        "</div><div class='work-side'>".into(),
         section(&ctx.t("Details"), &facts(ctx, t, &repo, worktree)),
+        section(&if t.record.is_some() { ctx.t("Branches") } else { ctx.t("Changes") }, &changes(ctx, t, &repo)),
+        "</div></div>".into(),
     ]
     .concat()
 }

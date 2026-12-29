@@ -23,6 +23,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The chat panel on the right follows the theme you picked: its background, the replies, your messages and the suggested prompts are no longer gray.
+- An open task takes most of the Tasks page, with the list in a narrow column beside it. Its stages, what the agent is doing now and its steps are together under Progress, with the details and changes beside them.
 - The Office looks like a real one: colleagues with faces, hands and bending elbows, and detailed desks, chairs, computers, printer, water dispenser, kitchen and rooms. Each colleague's monitor shows the automation they are on, with its stage, issue and current step, and a board in the meeting room lists everything running, waiting for you or failed. Click a colleague at their desk to read their screen, or click the board.
 - The Office stands in a landscape: a river, woods, meadow and hills surround it and show through its windows, in place of the dark background. Its floor and rugs have soft, pale tones.
 - The project graph draws fewer wrong links: a reference to another group's repository is no longer taken for your project of the same name, and ordinary words and file names in a profile no longer count as shared services. References to submodules follow once a profile is rebuilt.
