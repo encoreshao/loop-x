@@ -29,6 +29,9 @@ pub const SERVICE_OAUTH: &str = "loop-engineering.oauth";
 /// Only services under this prefix may be named by a reference.
 pub const SERVICE_PREFIX: &str = "loop-engineering.";
 pub const REF_PREFIX: &str = "keychain:";
+/// What [`crate::secrets::load`] puts in place of a plain secret it could not move; the
+/// rest is the reason. Never written to a file.
+pub const REFUSED_PREFIX: &str = "refused:";
 
 const SECURITY_BIN: &str = "/usr/bin/security";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -773,6 +776,9 @@ pub type StoreOpener<'a> = dyn Fn(&str) -> Result<Box<dyn SecretStore>, SecretEr
 
 /// [`resolve_value`] with the store opener injected (tests).
 pub fn resolve_value_with(value: &str, open: &StoreOpener) -> Result<String, SecretError> {
+    if let Some(reason) = value.strip_prefix(REFUSED_PREFIX) {
+        return Err(SecretError::Failed(reason.to_string()));
+    }
     if !is_ref(value) {
         return Ok(value.to_string());
     }

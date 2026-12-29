@@ -1,11 +1,13 @@
-//! Moving plaintext secrets out of `~/.gitlab/config.json` and `~/.slack/config.json`
-//! into the secret store, leaving `keychain:<service>/<account>` references behind.
+//! The config files that name secrets: `~/.gitlab/config.json`, `~/.slack/config.json`
+//! and `<home>/mail_oauth.json`. The secrets live in the secret store (the macOS
+//! Keychain); the files keep `keychain:<service>/<account>` references.
 //!
-//! Warning: the external Python `gitlab-config` skill (and `bin/slack_notify.py`) read these
-//! files directly and know nothing about references, so they stop working on a migrated file.
-//! Only the Rust `loopx` binary resolves them.
+//! [`load`] is the only way to read one of these files for use. A secret found in plain
+//! text (an older LoopX wrote it, or somebody pasted it in) is moved to the store first;
+//! when that is not possible the value is refused, never used.
 
-use crate::keychain::{self, SecretStore, SERVICE_CONFIG};
+use crate::file_lock::{lock_path_for, FileLock};
+use crate::keychain::{self, SecretStore, StoreOpener, SERVICE_CONFIG};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +15,8 @@ use std::path::{Path, PathBuf};
 pub enum Kind {
     Gitlab,
     Slack,
+    /// The Google and LinkedIn OAuth clients (`mail_oauth.json`).
+    OauthClients,
 }
 
 impl Kind {
@@ -20,6 +24,7 @@ impl Kind {
         match self {
             Kind::Gitlab => "gitlab",
             Kind::Slack => "slack",
+            Kind::OauthClients => "oauth",
         }
     }
 }
@@ -56,6 +61,29 @@ struct Field {
     account: String,
 }
 
+/// The account of a GitLab instance's token.
+pub fn instance_account(name: &str) -> String {
+    format!("gitlab/instances/{name}/token")
+}
+
+/// The account of a GitLab access bundle's token.
+pub fn bundle_account(name: &str) -> String {
+    format!("gitlab/bundles/{name}/token")
+}
+
+/// The account of the default Slack webhook.
+pub const SLACK_WEBHOOK_ACCOUNT: &str = "slack/webhook_url";
+
+/// The account of an access bundle's Slack webhook.
+pub fn bundle_webhook_account(name: &str) -> String {
+    format!("slack/bundle_webhooks/{name}")
+}
+
+/// The account of an OAuth client's secret.
+pub fn oauth_client_account(provider: &str) -> String {
+    format!("oauth-client/{provider}/client_secret")
+}
+
 fn fields(kind: Kind, config: &Value) -> Vec<Field> {
     let mut out = Vec::new();
     let mut names = |section: &str, leaf: Option<&str>, account_root: &str| {
@@ -79,13 +107,26 @@ fn fields(kind: Kind, config: &Value) -> Vec<Field> {
         Kind::Slack => {
             names("bundle_webhooks", None, "slack/bundle_webhooks");
         }
+        Kind::OauthClients => {
+            for provider in ["google", "linkedin"] {
+                if config
+                    .pointer(&format!("/{provider}/client_secret"))
+                    .is_some()
+                {
+                    out.push(Field {
+                        path: vec![provider.into(), "client_secret".into()],
+                        account: oauth_client_account(provider),
+                    });
+                }
+            }
+        }
     }
     if kind == Kind::Slack && config.get("webhook_url").is_some() {
         out.insert(
             0,
             Field {
                 path: vec!["webhook_url".into()],
-                account: "slack/webhook_url".into(),
+                account: SLACK_WEBHOOK_ACCOUNT.into(),
             },
         );
     }
@@ -125,99 +166,156 @@ pub fn plan(kind: Kind, config: &Value) -> Vec<Item> {
         .collect()
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
+/// Where `path` really is: a linked config is changed at its target, so no plain
+/// text stays behind there and the link survives.
+fn real_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Replaces `path` atomically with `config`, readable by the user only.
+fn write_config(path: &Path, config: &Value) -> Result<(), String> {
+    crate::settings_store::atomic_write_json(config, path)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn lock(path: &Path) -> Result<FileLock, String> {
+    FileLock::exclusive(&lock_path_for(path)).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn parse(path: &Path, text: &str) -> Result<Value, String> {
+    match serde_json::from_str(text) {
+        Ok(v @ Value::Object(_)) => Ok(v),
+        Ok(_) => Err(format!("{}: not a JSON object", path.display())),
+        Err(e) => Err(format!("{}: {e}", path.display())),
     }
-    let mut f = opts.open(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+}
+
+/// Stores `secret` and reads it back; returns the reference to keep in the config.
+pub fn put(store: &dyn SecretStore, account: &str, secret: &str) -> Result<String, String> {
+    store.set(account, secret).map_err(|e| e.to_string())?;
+    if store.get(account).map_err(|e| e.to_string())?.as_deref() != Some(secret) {
+        return Err("the secret store did not return what was just written".into());
     }
-    f.write_all(bytes)
+    Ok(keychain::format_ref(SERVICE_CONFIG, account))
+}
+
+/// Deletes the secret `value` refers to; any other text is left alone.
+pub fn forget(store: &dyn SecretStore, value: &str) -> Result<(), String> {
+    match keychain::parse_ref(value) {
+        Some((SERVICE_CONFIG, account)) => store.delete(account).map_err(|e| e.to_string()),
+        _ => Ok(()),
+    }
+}
+
+/// Changes a config file under its lock: `f` gets the current object (`{}` when the
+/// file is missing). Nothing is written when `f` fails or the file is not valid JSON.
+/// Never give it a value from [`load`], which may hold refusals.
+pub fn update_file<T>(
+    path: &Path,
+    f: impl FnOnce(&mut Value) -> Result<T, String>,
+) -> Result<T, String> {
+    let path = real_path(path);
+    let _lock = lock(&path)?;
+    let mut config = match std::fs::read_to_string(&path) {
+        Ok(text) => parse(&path, &text)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Object(Default::default()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+    };
+    let out = f(&mut config)?;
+    write_config(&path, &config)?;
+    Ok(out)
+}
+
+/// The config at `path` for use, `None` when it is missing or not a JSON object. No
+/// plain secret is ever in it: one is moved to the secret store, and one that cannot be
+/// moved is replaced by a refusal that [`keychain::resolve_value`] turns into an error.
+pub fn load(kind: Kind, path: &Path) -> Option<Value> {
+    load_with(kind, path, &keychain::open_store, may_move(path))
+}
+
+/// Whether this process may move secrets out of `path`; see [`keychain::may_rewrite`].
+pub fn may_move(path: &Path) -> bool {
+    let home = crate::launchd::passwd_home();
+    keychain::may_rewrite(path, home.as_deref(), keychain::sandboxed_process())
+}
+
+/// [`load`] with the store and the permission to rewrite the file given.
+pub fn load_with(kind: Kind, path: &Path, open: &StoreOpener, may_rewrite: bool) -> Option<Value> {
+    let read = || parse(path, &std::fs::read_to_string(path).ok()?).ok();
+    let config = read()?;
+    let has_plain = |c: &Value| plan(kind, c).iter().any(|i| i.status == Status::Plain);
+    if !has_plain(&config) {
+        return Some(config);
+    }
+    let moved = if may_rewrite {
+        open(SERVICE_CONFIG)
+            .map_err(|e| e.to_string())
+            .and_then(|store| migrate_file(kind, path, store.as_ref(), false))
+            .map(|_| ())
+    } else {
+        Err("LoopX may not change this file from here".to_string())
+    };
+    // Read again: another process may have changed or moved it meanwhile.
+    let mut config = read()?;
+    let reason = moved.err().unwrap_or_else(|| "it changed meanwhile".into());
+    for item in plan(kind, &config) {
+        if item.status == Status::Plain {
+            let refusal = format!(
+                "{}{}: {} is plain text and could not be moved to the Keychain ({reason})",
+                keychain::REFUSED_PREFIX,
+                path.display(),
+                item.display_path()
+            );
+            set_at(&mut config, &item.path, Value::String(refusal));
+        }
+    }
+    Some(config)
 }
 
 #[derive(Debug)]
 pub struct Outcome {
     pub items: Vec<Item>,
-    /// Where the 0600 backup went (None for a dry run or when nothing was plaintext).
-    pub backup: Option<PathBuf>,
     pub applied: bool,
 }
 
-/// Migrate one config file. With `dry_run` nothing is written anywhere. Otherwise: back
-/// the file up (0600), store each plaintext secret and read it back, then rewrite the
-/// file with references. Idempotent: references and empty fields are left alone.
+/// Move one config file's plain secrets. With `dry_run` nothing is written anywhere.
+/// Otherwise, under the file's lock: store each secret and read it back, then replace
+/// the file atomically. No copy of the old file is kept. Idempotent: references and
+/// empty fields are left alone.
 pub fn migrate_file(
     kind: Kind,
     path: &Path,
     store: &dyn SecretStore,
     dry_run: bool,
 ) -> Result<Outcome, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut config: Value =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let path = real_path(path);
+    let _lock = if dry_run { None } else { Some(lock(&path)?) };
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut config = parse(&path, &text)?;
     let items = plan(kind, &config);
     let todo: Vec<&Item> = items.iter().filter(|i| i.status == Status::Plain).collect();
-    if dry_run || todo.is_empty() {
-        return Ok(Outcome {
-            items,
-            backup: None,
-            applied: false,
-        });
-    }
-    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%S");
-    let mut backup = path.as_os_str().to_owned();
-    backup.push(format!(".bak-{stamp}"));
-    let backup = PathBuf::from(backup);
-    write_private(&backup, text.as_bytes())
-        .map_err(|e| format!("cannot write backup {}: {e}", backup.display()))?;
-    for item in &todo {
-        let secret = value_at(&config, &item.path)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        store
-            .set(&item.account, &secret)
-            .map_err(|e| format!("{}: {e}", item.display_path()))?;
-        if store.get(&item.account).ok().flatten().as_deref() != Some(secret.as_str()) {
-            return Err(format!(
-                "{}: the secret store did not return what was just written; {} left untouched",
-                item.display_path(),
-                path.display()
-            ));
+    let applied = !dry_run && !todo.is_empty();
+    if applied {
+        for item in todo {
+            let secret = value_at(&config, &item.path)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let reference = put(store, &item.account, &secret)
+                .map_err(|e| format!("{}: {e}", item.display_path()))?;
+            set_at(&mut config, &item.path, Value::String(reference));
         }
+        write_config(&path, &config)?;
     }
-    for item in &todo {
-        set_at(
-            &mut config,
-            &item.path,
-            Value::String(item.reference.clone()),
-        );
-    }
-    let mut out = serde_json::to_string_pretty(&config).map_err(|e| e.to_string())?;
-    out.push('\n');
-    let tmp = path.with_extension("json.tmp");
-    write_private(&tmp, out.as_bytes()).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Outcome {
-        items,
-        backup: Some(backup),
-        applied: true,
-    })
+    Ok(Outcome { items, applied })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keychain::MemoryStore;
+    use crate::keychain::{MemoryStore, SecretError};
     use serde_json::json;
+    use std::sync::Arc;
 
     fn write(dir: &Path, name: &str, v: &Value) -> PathBuf {
         let p = dir.join(name);
@@ -244,8 +342,7 @@ mod tests {
             store.get("gitlab/bundles/ops/token").unwrap().unwrap(),
             "glpat-BBB"
         );
-        let backup = std::fs::read_to_string(out.backup.unwrap()).unwrap();
-        assert!(backup.contains("glpat-AAA"));
+        assert!(texts(d.path()).iter().all(|t| !t.contains("glpat-")));
         let v: Value = serde_json::from_str(&after).unwrap();
         assert_eq!(v["instances"]["work"]["url"], "https://gl");
         assert_eq!(v["projects"]["a"]["id"], "1");
@@ -253,7 +350,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn backup_and_rewritten_file_are_0600() {
+    fn the_rewritten_file_is_0600() {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let p = write(
@@ -263,12 +360,11 @@ mod tests {
         );
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
         let out = migrate_file(Kind::Slack, &p, &MemoryStore::new("s"), false).unwrap();
-        for f in [p, out.backup.unwrap()] {
-            assert_eq!(
-                std::fs::metadata(f).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-        }
+        assert!(out.applied);
+        assert_eq!(
+            std::fs::metadata(p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[test]
@@ -282,7 +378,7 @@ mod tests {
         let store = MemoryStore::new("s");
         let before = std::fs::read_to_string(&p).unwrap();
         let dry = migrate_file(Kind::Slack, &p, &store, true).unwrap();
-        assert!(!dry.applied && dry.backup.is_none());
+        assert!(!dry.applied);
         assert_eq!(std::fs::read_to_string(&p).unwrap(), before);
         assert!(store.list().unwrap().is_empty());
         assert_eq!(
@@ -295,7 +391,7 @@ mod tests {
         migrate_file(Kind::Slack, &p, &store, false).unwrap();
         let once = std::fs::read_to_string(&p).unwrap();
         let again = migrate_file(Kind::Slack, &p, &store, false).unwrap();
-        assert!(!again.applied && again.backup.is_none());
+        assert!(!again.applied);
         assert_eq!(std::fs::read_to_string(&p).unwrap(), once);
         assert_eq!(
             store.get("slack/bundle_webhooks/a/b").unwrap().unwrap(),
@@ -333,5 +429,214 @@ mod tests {
         let before = std::fs::read_to_string(&p).unwrap();
         assert!(migrate_file(Kind::Slack, &p, &Lossy, false).is_err());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), before);
+    }
+
+    const PLAIN: &str =
+        r#"{"default":"work","instances":{"work":{"url":"https://gl","token":"glpat-AAA"}}}"#;
+    const REF: &str = "keychain:loop-engineering.config/gitlab/instances/work/token";
+
+    /// The text of every file in `dir`.
+    fn texts(dir: &Path) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect()
+    }
+
+    struct Shared(Arc<MemoryStore>);
+    impl SecretStore for Shared {
+        fn service(&self) -> String {
+            self.0.service()
+        }
+        fn get(&self, a: &str) -> Result<Option<String>, SecretError> {
+            self.0.get(a)
+        }
+        fn set(&self, a: &str, s: &str) -> Result<(), SecretError> {
+            self.0.set(a, s)
+        }
+        fn delete(&self, a: &str) -> Result<(), SecretError> {
+            self.0.delete(a)
+        }
+        fn list(&self) -> Result<Vec<String>, SecretError> {
+            self.0.list()
+        }
+    }
+
+    fn opener(
+        store: &Arc<MemoryStore>,
+    ) -> impl Fn(&str) -> Result<Box<dyn SecretStore>, SecretError> + '_ {
+        move |_| Ok(Box::new(Shared(store.clone())) as Box<dyn SecretStore>)
+    }
+
+    fn token(v: &Value) -> &str {
+        v["instances"]["work"]["token"].as_str().unwrap()
+    }
+
+    #[test]
+    fn loading_moves_plain_text_and_leaves_no_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("g.json");
+        std::fs::write(&p, PLAIN).unwrap();
+        let store = Arc::new(MemoryStore::new("m"));
+        let v = load_with(Kind::Gitlab, &p, &opener(&store), true).unwrap();
+        assert_eq!(token(&v), REF);
+        assert_eq!(
+            store.get("gitlab/instances/work/token").unwrap().unwrap(),
+            "glpat-AAA"
+        );
+        assert!(texts(d.path()).iter().all(|t| !t.contains("glpat-")));
+        assert!(std::fs::read_to_string(&p).unwrap().contains(REF));
+    }
+
+    #[test]
+    fn a_failing_store_leaves_the_file_and_refuses_the_value() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("g.json");
+        std::fs::write(&p, PLAIN).unwrap();
+        let locked = |_: &str| Err(SecretError::Unavailable("is it locked?".into()));
+        let v = load_with(Kind::Gitlab, &p, &locked, true).unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), PLAIN);
+        let e = keychain::resolve_value(token(&v)).unwrap_err().to_string();
+        assert!(
+            e.contains("g.json")
+                && e.contains("instances.work.token")
+                && e.contains("is it locked?")
+                && !e.contains("glpat-"),
+            "{e}"
+        );
+        // The next load tries again.
+        let store = Arc::new(MemoryStore::new("m"));
+        let again = load_with(Kind::Gitlab, &p, &opener(&store), true).unwrap();
+        assert_eq!(token(&again), REF);
+    }
+
+    #[test]
+    fn a_file_that_may_not_be_rewritten_is_refused_unchanged() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("g.json");
+        std::fs::write(&p, PLAIN).unwrap();
+        let store = Arc::new(MemoryStore::new("m"));
+        let v = load_with(Kind::Gitlab, &p, &opener(&store), false).unwrap();
+        assert!(token(&v).starts_with(keychain::REFUSED_PREFIX));
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), PLAIN);
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_missing_or_broken_file_loads_as_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Arc::new(MemoryStore::new("m"));
+        let p = d.path().join("g.json");
+        assert!(load_with(Kind::Gitlab, &p, &opener(&store), true).is_none());
+        std::fs::write(&p, "{ not json").unwrap();
+        assert!(load_with(Kind::Gitlab, &p, &opener(&store), true).is_none());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not json");
+        assert!(update_file(&p, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "{ not json");
+    }
+
+    #[test]
+    fn a_save_during_a_move_loses_neither() {
+        for _ in 0..20 {
+            let d = tempfile::tempdir().unwrap();
+            let p = d.path().join("g.json");
+            std::fs::write(&p, PLAIN).unwrap();
+            let store = Arc::new(MemoryStore::new("m"));
+            let gate = std::sync::Barrier::new(2);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    gate.wait();
+                    load_with(Kind::Gitlab, &p, &opener(&store), true).unwrap();
+                });
+                s.spawn(|| {
+                    gate.wait();
+                    update_file(&p, |v| {
+                        v["projects"] = json!({"a": {"project_id": "1"}});
+                        Ok(())
+                    })
+                    .unwrap();
+                });
+            });
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
+            assert_eq!(token(&v), REF);
+            assert_eq!(v["projects"]["a"]["project_id"], "1");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_is_cleaned_where_it_really_is() {
+        let d = tempfile::tempdir().unwrap();
+        let (dots, home) = (d.path().join("dotfiles"), d.path().join("home"));
+        std::fs::create_dir_all(&dots).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(dots.join("g.json"), PLAIN).unwrap();
+        std::os::unix::fs::symlink(dots.join("g.json"), home.join("config.json")).unwrap();
+        let store = Arc::new(MemoryStore::new("m"));
+        load_with(
+            Kind::Gitlab,
+            &home.join("config.json"),
+            &opener(&store),
+            true,
+        )
+        .unwrap();
+        assert!(std::fs::read_to_string(dots.join("g.json"))
+            .unwrap()
+            .contains(REF));
+        assert!(home.join("config.json").is_symlink());
+    }
+
+    #[test]
+    fn oauth_client_secrets_move_and_client_ids_stay() {
+        let d = tempfile::tempdir().unwrap();
+        let p = write(
+            d.path(),
+            "o.json",
+            &json!({"google":{"client_id":"gid","client_secret":"gs"},"microsoft":{"client_id":"mid"}}),
+        );
+        let store = Arc::new(MemoryStore::new("m"));
+        let v = load_with(Kind::OauthClients, &p, &opener(&store), true).unwrap();
+        assert_eq!(
+            v["google"]["client_secret"],
+            "keychain:loop-engineering.config/oauth-client/google/client_secret"
+        );
+        assert_eq!(v["google"]["client_id"], "gid");
+        assert_eq!(v["microsoft"], json!({"client_id": "mid"}));
+    }
+
+    #[test]
+    fn put_returns_a_reference_and_forget_removes_only_our_items() {
+        let store = MemoryStore::new("m");
+        let r = put(&store, "gitlab/bundles/ops/token", "s3").unwrap();
+        assert_eq!(
+            r,
+            "keychain:loop-engineering.config/gitlab/bundles/ops/token"
+        );
+        assert_eq!(
+            store.get("gitlab/bundles/ops/token").unwrap().unwrap(),
+            "s3"
+        );
+        for other in [
+            "",
+            "plain",
+            "keychain:loop-engineering.mail/gitlab/bundles/ops/token",
+        ] {
+            forget(&store, other).unwrap();
+        }
+        assert_eq!(store.list().unwrap().len(), 1);
+        forget(&store, &r).unwrap();
+        assert!(store.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failed_change_writes_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("g.json");
+        let r: Result<(), String> = update_file(&p, |v| {
+            v["a"] = json!(1);
+            Err("no".into())
+        });
+        assert_eq!(r, Err("no".into()));
+        assert!(!p.exists());
     }
 }

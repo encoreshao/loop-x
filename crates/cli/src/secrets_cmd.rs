@@ -10,18 +10,16 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "Usage: loopx secret migrate [--dry-run] [--yes] [--gitlab-config P] [--slack-config P]
-       loopx secret list [--gitlab-config P] [--slack-config P]
+    "Usage: loopx secret migrate [--dry-run] [--yes] [--gitlab-config P] [--slack-config P] [--oauth-config P]
+       loopx secret list [--gitlab-config P] [--slack-config P] [--oauth-config P]
        loopx secret set <account|keychain:ref> [--service S]     (value read from stdin)
        loopx secret remove <account|keychain:ref> [--service S]
 
-migrate moves plaintext GitLab tokens and Slack webhook URLs into the secret store (the macOS
-Keychain, or the file store when LOOPX_KEYCHAIN=file:<dir>) and leaves keychain:<service>/<account>
-references in the JSON. It backs each file up (0600) first, is idempotent, and refuses to change
-anything without --yes (--dry-run only prints what it would do). Values are never printed.
-
-WARNING: the external gitlab-config skill (gitlab_api.py) and bin/slack_notify.py read these files
-directly and cannot resolve references: after a migration only `loopx` can use the config.";
+LoopX moves plaintext GitLab tokens, Slack webhook URLs and OAuth client secrets into the
+secret store (the macOS Keychain, or the file store when LOOPX_KEYCHAIN=file:<dir>) by itself
+whenever it reads them, and leaves keychain:<service>/<account> references in the JSON.
+migrate does it now: it is idempotent, keeps no copy of the old file, and changes nothing
+without --yes (--dry-run only prints what it would do). Values are never printed.";
 
 pub fn run(args: &[String]) -> ExitCode {
     match dispatch(args) {
@@ -60,7 +58,14 @@ fn config_files(args: &[String]) -> Vec<(Kind, PathBuf)> {
     let slack = opt(args, "--slack-config")
         .map(PathBuf::from)
         .unwrap_or_else(slack::default_config_path);
-    vec![(Kind::Gitlab, gitlab), (Kind::Slack, slack)]
+    let oauth = opt(args, "--oauth-config")
+        .map(PathBuf::from)
+        .unwrap_or_else(loopx_core::inbox_config::default_oauth_path);
+    vec![
+        (Kind::Gitlab, gitlab),
+        (Kind::Slack, slack),
+        (Kind::OauthClients, oauth),
+    ]
 }
 
 fn state_word(s: Status, applied: bool) -> &'static str {
@@ -153,8 +158,7 @@ fn migrate(args: &[String]) -> Result<String, String> {
     if !dry_run && !yes && pending > 0 {
         return Err(format!(
             "{pending} plaintext secret(s) would move into the secret store. Re-run with --dry-run \
-             to see which, or --yes to migrate.\nNote: the external gitlab-config skill and \
-             bin/slack_notify.py cannot read keychain: references."
+             to see which, or --yes to migrate."
         ));
     }
     let store = if dry_run || pending == 0 {
@@ -173,6 +177,12 @@ fn migrate(args: &[String]) -> Result<String, String> {
                 path.display()
             ));
             continue;
+        }
+        if store.is_some() && !secrets::may_move(path) {
+            return Err(format!(
+                "{}: a development run may not move secrets out of your real home",
+                path.display()
+            ));
         }
         let store_ref: &dyn SecretStore = match &store {
             Some(s) => s.as_ref(),
@@ -195,21 +205,11 @@ fn migrate(args: &[String]) -> Result<String, String> {
                 .filter(|i| i.status == Status::Plain)
                 .count();
         }
-        if let Some(b) = &outcome.backup {
-            out.push(format!(
-                "{}: backup written to {} (0600)",
-                kind.label(),
-                b.display()
-            ));
-        }
     }
     if dry_run {
         out.push("dry run: nothing was changed".into());
     } else if moved > 0 {
-        out.push(format!(
-            "migrated {moved} secret(s). The gitlab-config skill and bin/slack_notify.py can no \
-             longer read these files; only loopx resolves keychain: references."
-        ));
+        out.push(format!("migrated {moved} secret(s)"));
     } else {
         out.push("nothing to migrate".into());
     }

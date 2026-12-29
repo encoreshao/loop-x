@@ -208,7 +208,7 @@ pub enum SecretCmd {
     Set(SecretTarget),
     /// Remove a secret
     Remove(SecretTarget),
-    /// Move plaintext GitLab tokens and Slack webhook URLs into the secret store
+    /// Move plaintext tokens, webhook URLs and client secrets into the secret store
     Migrate(MigrateArgs),
 }
 
@@ -220,6 +220,9 @@ pub struct SecretFiles {
     /// Slack config to read
     #[arg(long, value_name = "PATH")]
     slack_config: Option<String>,
+    /// OAuth client file to read (default `~/.loopx/mail_oauth.json`)
+    #[arg(long, value_name = "PATH")]
+    oauth_config: Option<String>,
 }
 
 #[derive(Args)]
@@ -247,6 +250,7 @@ pub struct MigrateArgs {
 fn files_argv(argv: &mut Vec<String>, f: &SecretFiles) {
     push_opt(argv, "--gitlab-config", &f.gitlab_config);
     push_opt(argv, "--slack-config", &f.slack_config);
+    push_opt(argv, "--oauth-config", &f.oauth_config);
 }
 
 pub fn run_secret(c: SecretCmd) -> ExitCode {

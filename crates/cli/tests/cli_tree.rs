@@ -1368,6 +1368,51 @@ fn secret_list_matches_secrets_list() {
 }
 
 #[test]
+fn secret_migrate_moves_all_three_files_and_keeps_no_copy() {
+    let d = sandbox();
+    let write = |rel: &str, text: &str| {
+        let p = d.path().join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(&p, text).unwrap();
+        p
+    };
+    let files = [
+        write(
+            "home/.gitlab/config.json",
+            r#"{"instances":{"a":{"token":"plain-1"}}}"#,
+        ),
+        write("home/.slack/config.json", r#"{"webhook_url":"plain-2"}"#),
+        write(
+            "loopx/mail_oauth.json",
+            r#"{"google":{"client_id":"id","client_secret":"plain-3"}}"#,
+        ),
+    ];
+    let refused = lxk(d.path(), &["secret", "migrate"], "");
+    assert!(!refused.status.success());
+    assert!(
+        err(&refused).contains("3 plaintext secret(s)"),
+        "{}",
+        err(&refused)
+    );
+    let done = lxk(d.path(), &["secret", "migrate", "--yes"], "");
+    assert!(done.status.success(), "{}", err(&done));
+    assert!(!out(&done).contains("plain-"), "{}", out(&done));
+    for f in &files {
+        let text = std::fs::read_to_string(f).unwrap();
+        assert!(
+            text.contains("keychain:") && !text.contains("plain-"),
+            "{text}"
+        );
+        for e in std::fs::read_dir(f.parent().unwrap()).unwrap() {
+            let name = e.unwrap().file_name().to_string_lossy().into_owned();
+            assert!(!name.contains(".bak"), "{name}");
+        }
+    }
+    let list = out(&lxk(d.path(), &["secret", "list"], ""));
+    assert_eq!(list.matches("reference (resolves)").count(), 3, "{list}");
+}
+
+#[test]
 fn approval_get_matches_approvals_show() {
     let d = sandbox();
     let dir = d.path().join("root/outputs/approvals");
