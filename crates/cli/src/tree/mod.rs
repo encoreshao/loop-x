@@ -120,7 +120,7 @@ pub enum Command {
     Project(loops::ProjectCmd),
     /// Issues: list|assigned|get|comments|images|comment|stats|risk
     Issue(gitlab::IssueArgs),
-    /// Merge requests: list|get|diff|comment|open|push|fix
+    /// Merge requests: list|get|diff|comment|create|open|push|fix
     Mr(gitlab::MrArgs),
     /// The loop's pending approvals: list|get|approve|deny|request-changes
     #[command(subcommand)]

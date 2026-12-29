@@ -244,6 +244,11 @@ fn dispatch(argv: &[String]) -> Out {
                 .post_mr_comment(arg(1)?, int(arg(2)?)?, arg(3)?)
                 .map_err(api_err)?,
         ),
+        "create-mr" => pretty(
+            &client
+                .create_merge_request(arg(1)?, arg(2)?, arg(3)?, arg(4)?, arg(5)?)
+                .map_err(api_err)?,
+        ),
         "get-diff" => Ok(Some(
             client
                 .get_diff_content(arg(1)?, int(arg(2)?)?)
@@ -314,6 +319,11 @@ fn dispatch(argv: &[String]) -> Out {
 /// A `code_host` project's command; `sync-issue` and `cached-issue` use the
 /// same local cache, keyed on the connector account and repository.
 fn hosted(project: &Value, command: &str, rest: &[String]) -> Out {
+    if command == "create-mr" {
+        return Err(
+            "loopx mr create is only for GitLab projects from ~/.gitlab/config.json".into(),
+        );
+    }
     // `<provider>/<account>`: the account's data lives in its own folder.
     let data_key = loopx_core::hosted::data_instance(project, &Default::default());
     let account = data_key.as_str();

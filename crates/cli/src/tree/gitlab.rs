@@ -152,6 +152,20 @@ pub enum MrCmd {
         #[arg(allow_hyphen_values = true)]
         text: String,
     },
+    /// Open a merge request from a pushed branch, its description on stdin (JSON)
+    Create {
+        /// `<alias>` or `<instance>:<project_id>`
+        #[arg(value_parser = cli_ref::parse_project)]
+        project: ProjectRef,
+        /// The branch to merge; it is removed when the merge request is merged
+        #[arg(long, value_name = "BRANCH")]
+        source: String,
+        /// The branch to merge into
+        #[arg(long, value_name = "BRANCH")]
+        target: String,
+        #[arg(long, allow_hyphen_values = true)]
+        title: String,
+    },
     /// Push a loop branch and open a merge request
     Open {
         repo_path: String,
@@ -266,7 +280,7 @@ impl IssueCmd {
 impl MrCmd {
     fn project(&self) -> Option<&ProjectRef> {
         match self {
-            MrCmd::List { project, .. } => Some(project),
+            MrCmd::List { project, .. } | MrCmd::Create { project, .. } => Some(project),
             MrCmd::Get { mr } | MrCmd::Diff { mr } | MrCmd::Comment { mr, .. } => Some(&mr.project),
             MrCmd::Open { .. } | MrCmd::Push { .. } | MrCmd::Fix { .. } => None,
         }
@@ -462,6 +476,31 @@ pub fn run_mr(a: MrArgs) -> ExitCode {
         return code;
     }
     match a.cmd {
+        MrCmd::Create {
+            project,
+            source,
+            target,
+            title,
+        } => {
+            use std::io::{IsTerminal, Read};
+            let mut stdin = std::io::stdin();
+            if stdin.is_terminal() {
+                eprintln!("Give the description on standard input, e.g. `loopx mr create ... < description.md`");
+                return ExitCode::from(2);
+            }
+            let mut description = String::new();
+            if let Err(e) = stdin.read_to_string(&mut description) {
+                eprintln!("could not read the description: {e}");
+                return ExitCode::from(1);
+            }
+            let rest = vec![source, target, title, description];
+            gitlab_cmd::run(&gitlab_argv(
+                &project,
+                a.instance.as_deref(),
+                "create-mr",
+                rest,
+            ))
+        }
         MrCmd::Open {
             repo_path,
             branch,

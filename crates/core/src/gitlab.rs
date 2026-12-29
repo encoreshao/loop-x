@@ -591,6 +591,27 @@ impl Client {
         )
     }
 
+    /// Open a merge request; its source branch goes when it is merged.
+    pub fn create_merge_request(
+        &self,
+        project_id: &str,
+        source: &str,
+        target: &str,
+        title: &str,
+        description: &str,
+    ) -> Result<Value, GitlabError> {
+        self.post_json(
+            &format!("projects/{}/merge_requests", quote(project_id)),
+            &serde_json::json!({
+                "source_branch": source,
+                "target_branch": target,
+                "title": title,
+                "description": description,
+                "remove_source_branch": true,
+            }),
+        )
+    }
+
     /// Rewrite the body of one of the token's own merge request notes.
     pub fn update_mr_comment(
         &self,
@@ -790,6 +811,41 @@ mod tests {
         assert!(text.contains("Content-Type: image/png\r\n\r\nPNGDATA"));
         assert!(text.ends_with("\r\n--B--\r\n"), "{text}");
         assert_eq!(text.matches("--B").count(), 2);
+    }
+
+    #[test]
+    fn create_merge_request_posts_every_field() {
+        let served = crate::connectors::testutil::serve(vec![(
+            201,
+            "Content-Type: application/json\r\n",
+            json!({"iid": 9, "web_url": "https://g.test/mr/9"}).to_string(),
+        )]);
+        let cfg = json!({"default": "g", "instances": {"g": {"url": served.url, "token": "t"}}});
+        let client = Client::from_config(Some(&cfg), None, None).unwrap();
+        let mr = client
+            .create_merge_request(
+                "g/web",
+                "feat",
+                "main",
+                "A \"title\"",
+                "Line 1\nLine 2 \u{1f389}",
+            )
+            .unwrap();
+        assert_eq!(mr["iid"], 9);
+        let requests = served.requests.lock().unwrap();
+        let (head, body) = requests[0].split_once("\r\n\r\n").unwrap();
+        assert!(
+            head.starts_with("POST /api/v4/projects/g%2Fweb/merge_requests "),
+            "{head}"
+        );
+        assert!(head.to_lowercase().contains("private-token: t"), "{head}");
+        assert_eq!(
+            serde_json::from_str::<Value>(body).unwrap(),
+            json!({
+                "source_branch": "feat", "target_branch": "main", "title": "A \"title\"",
+                "description": "Line 1\nLine 2 \u{1f389}", "remove_source_branch": true
+            })
+        );
     }
 
     #[test]

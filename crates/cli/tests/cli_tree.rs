@@ -2283,3 +2283,96 @@ fn a_bots_routine_still_shows_a_usage_limit_and_a_lapsed_sign_in() {
     let unified = std::fs::read_to_string(d.path().join("root/logs/loop-engineering.log")).unwrap();
     assert!(unified.contains("not signed in"), "{unified}");
 }
+
+/// `loopx mr create ...` with `stdin`, against the config in `home`.
+fn mr_create(root: &Path, project: &str, stdin: &str) -> Output {
+    use std::io::Write;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_loopx"))
+        .args(["mr", "create", project])
+        .args([
+            "--source",
+            "feat",
+            "--target",
+            "main",
+            "--title",
+            "Say \"hi\"",
+        ])
+        .env("LOOP_ENGINEERING_HOME", root.join("loopx"))
+        .env("HOME", root.join("home"))
+        .env(
+            "LOOPX_KEYCHAIN",
+            format!("file:{}", root.join("keys").display()),
+        )
+        .current_dir(root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn mr_create_reads_the_description_from_stdin() {
+    use std::io::{Read, Write};
+    let d = sandbox();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut s, _) = listener.accept().unwrap();
+        s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
+        let (mut got, mut buf) = (Vec::new(), [0u8; 4096]);
+        loop {
+            let n = s.read(&mut buf).unwrap_or(0);
+            got.extend_from_slice(&buf[..n]);
+            if n == 0 || got.ends_with(b"}") {
+                break;
+            }
+        }
+        let body = r#"{"iid":3,"web_url":"https://g.test/mr/3"}"#;
+        write!(s, "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        String::from_utf8(got).unwrap()
+    });
+    std::fs::create_dir_all(d.path().join("home/.gitlab")).unwrap();
+    let config = serde_json::json!({
+        "default": "w", "instances": {"w": {"url": url, "token": "plain-mr-token"}},
+        "projects": {"web": {"project_id": "g/web", "instance": "w"}}
+    });
+    let path = d.path().join("home/.gitlab/config.json");
+    std::fs::write(&path, config.to_string()).unwrap();
+    let text = "Closes #4\n\n- \"quoted\" and `code`\n- caf\u{e9} \u{1f389}\n";
+    let o = mr_create(d.path(), "web", text);
+    assert!(o.status.success(), "{}", err(&o));
+    let printed: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(printed["web_url"], "https://g.test/mr/3");
+    let request = server.join().unwrap();
+    let (head, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(head.contains("/projects/g%2Fweb/merge_requests"), "{head}");
+    assert!(
+        head.to_lowercase()
+            .contains("private-token: plain-mr-token"),
+        "{head}"
+    );
+    let sent: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(sent["description"], text);
+    assert_eq!(sent["title"], "Say \"hi\"");
+    assert!(!std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("plain-mr-token"));
+}
+
+#[test]
+fn mr_create_on_a_github_project_is_refused() {
+    let d = sandbox();
+    std::fs::create_dir_all(d.path().join("loopx")).unwrap();
+    std::fs::write(
+        d.path().join("loopx/projects.json"),
+        r#"{"projects":{"hub":{"code_host":{"account":"gh","repo":"octo/web"}}}}"#,
+    )
+    .unwrap();
+    let o = mr_create(d.path(), "hub", "x");
+    assert!(!o.status.success());
+    assert!(err(&o).contains("only for GitLab projects"), "{}", err(&o));
+}

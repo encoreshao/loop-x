@@ -97,6 +97,9 @@ const AGENT_SUBCOMMANDS: [&str; 24] = [
 const AGENT_MR: [&str; 2] = ["mr open", "mr push"];
 /// Gate mode's deny: [`AGENT_MR`], and `mr -` for `mr --instance=x open|push`.
 const GATE_DENIED_MR: [&str; 3] = ["mr open", "mr push", "mr -"];
+/// `loopx mr create` is for people: it takes any branch and target. Refused in every
+/// run, also as `mr --instance=x create`.
+const DENIED_MR: [&str; 2] = ["mr create", "mr -"];
 /// The helpers an offline (golden eval) run keeps: task memory read/write,
 /// project lessons read only.
 const OFFLINE_SUBCOMMANDS: [&str; 11] = [
@@ -254,6 +257,7 @@ pub fn disallowed_tools(exe: &str, gate: bool, offline: bool) -> String {
         parts.push(PUSH_PATTERNS.join(" "));
     }
     parts.extend(bash_deny_patterns(exe, &ALWAYS_DENIED));
+    parts.extend(bash_deny_patterns(exe, &DENIED_MR));
     if offline {
         parts.extend(bash_deny_patterns(exe, &OFFLINE_DENIED_SUBCOMMANDS));
     } else {

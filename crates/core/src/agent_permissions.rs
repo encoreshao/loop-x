@@ -705,6 +705,25 @@ mod tests {
     }
 
     #[test]
+    fn no_loop_agent_may_create_a_merge_request() {
+        let cmds = [
+            "mr create web --source a --target b --title t",
+            "mr --instance=x create web --source a --target b --title t",
+            "mr --instance x create web",
+        ];
+        for (runner, _, after) in runners() {
+            for cmd in cmds {
+                assert_ne!(after.on(cmd), V::Allow, "{runner}: {cmd}");
+            }
+        }
+        for runner in ["issue", "issue-gated", "issue-offline", "mr-fix"] {
+            for cmd in cmds {
+                assert_eq!(lists(runner).on(cmd), V::Deny, "{runner}: {cmd}");
+            }
+        }
+    }
+
+    #[test]
     fn allow_spells_only_what_rewrites_into_the_prefix() {
         let p = bash_patterns("/x", &["event emit"]);
         assert!(p.contains(&"Bash(loopx events emit*)".to_string()), "{p:?}"); // old-name: ok
