@@ -4,8 +4,9 @@
 //! they live in the Keychain (see [`crate::mail_auth`]).
 
 use crate::config::home_dir;
+use crate::keychain::SecretStore;
 use crate::loops_config::py_truthy;
-use crate::pyjson;
+use crate::{pyjson, secrets};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 
@@ -596,11 +597,14 @@ pub fn oauth_client(provider: &str, path: &Path) -> Result<Value, String> {
     Ok(client)
 }
 
+/// Saves an app's client; its secret goes to `store`. A blank Google secret keeps the
+/// saved one.
 pub fn save_oauth_client(
     provider: &str,
     client_id: &str,
     client_secret: &str,
     path: &Path,
+    store: &dyn SecretStore,
 ) -> (bool, String) {
     if !OAUTH_PROVIDERS.contains(&provider) {
         return (
@@ -615,18 +619,29 @@ pub fn save_oauth_client(
     if client_id.is_empty() {
         return (false, "Client ID is required".into());
     }
-    if provider == "google" && client_secret.is_empty() {
-        return (false, "Google also needs its client secret".into());
-    }
-    let mut data = load_oauth(path);
-    let mut entry = Map::new();
-    entry.insert("client_id".into(), json!(client_id));
-    if provider == "google" {
-        entry.insert("client_secret".into(), json!(client_secret));
-    }
-    data.insert(provider.into(), Value::Object(entry));
-    if let Err(e) = write_json(&Value::Object(data), path, Some(0o600)) {
-        return (false, format!("cannot write {}: {e}", path.display()));
+    let saved = secrets::update_file(path, |data| {
+        let mut entry = Map::new();
+        entry.insert("client_id".into(), json!(client_id));
+        if provider == "google" {
+            let kept = data
+                .pointer("/google/client_secret")
+                .and_then(Value::as_str);
+            let value = match kept.filter(|v| !v.trim().is_empty()) {
+                _ if !client_secret.is_empty() => secrets::put(
+                    store,
+                    &secrets::oauth_client_account(provider),
+                    client_secret,
+                )?,
+                Some(kept) => kept.to_string(),
+                None => return Err("Google also needs its client secret".into()),
+            };
+            entry.insert("client_secret".into(), json!(value));
+        }
+        data[provider] = Value::Object(entry);
+        Ok(())
+    });
+    if let Err(e) = saved {
+        return (false, e);
     }
     let mut title = provider.to_string();
     title[..1].make_ascii_uppercase();
@@ -860,9 +875,10 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let d = tempdir().unwrap();
         let p = d.path().join("mail_oauth.json");
-        assert!(save_oauth_client("google", "gid", "gsecret", &p).0);
+        let store = crate::keychain::MemoryStore::new(crate::keychain::SERVICE_CONFIG);
+        assert!(save_oauth_client("google", "gid", "gsecret", &p, &store).0);
         assert_eq!(
-            save_oauth_client("microsoft", "mid", "", &p),
+            save_oauth_client("microsoft", "mid", "", &p, &store),
             (true, "Saved Microsoft OAuth client".into())
         );
         assert_eq!(
@@ -870,11 +886,19 @@ mod tests {
             0o600
         );
         assert_eq!(
-            [oauth_client("google", &p), oauth_client("microsoft", &p)],
-            [
-                Ok(json!({"client_id": "gid", "client_secret": "gsecret"})),
-                Ok(json!({"client_id": "mid"}))
-            ]
+            Value::Object(load_oauth(&p)),
+            json!({
+                "google": {"client_id": "gid", "client_secret":
+                    "keychain:loop-engineering.config/oauth-client/google/client_secret"},
+                "microsoft": {"client_id": "mid"}
+            })
+        );
+        assert_eq!(
+            store
+                .get("oauth-client/google/client_secret")
+                .unwrap()
+                .as_deref(),
+            Some("gsecret")
         );
     }
 
@@ -882,9 +906,10 @@ mod tests {
     fn oauth_client_rejects_blank_or_unknown() {
         let d = tempdir().unwrap();
         let p = d.path().join("mail_oauth.json");
-        assert!(!save_oauth_client("google", "", "s", &p).0);
-        assert!(!save_oauth_client("google", "id", "", &p).0);
-        assert!(!save_oauth_client("yahoo", "id", "", &p).0);
+        let store = crate::keychain::MemoryStore::new(crate::keychain::SERVICE_CONFIG);
+        assert!(!save_oauth_client("google", "", "s", &p, &store).0);
+        assert!(!save_oauth_client("google", "id", "", &p, &store).0);
+        assert!(!save_oauth_client("yahoo", "id", "", &p, &store).0);
         assert!(load_oauth(&d.path().join("nope.json")).is_empty());
     }
 

@@ -2141,7 +2141,6 @@
   "OpenAI API key": "OpenAI API キー",
   "Stored in the Keychain. Used when local Whisper isn't available.": "キーチェーンに保存されます。ローカル Whisper が使えないときに使います。",
   "Downloaded models: {models}": "ダウンロード済みモデル: {models}",
-  "OpenAI key saved ({masked}).": "OpenAI キーを保存済み（{masked}）。",
   "Remove key": "キーを削除",
   "Pick a speech-to-text engine.": "音声認識エンジンを選んでください。",
   "Couldn't save: {error}": "保存できませんでした: {error}",
@@ -2816,5 +2815,10 @@
   "The file has no text. If it is a scan, attach a screenshot of it instead.": "ファイルにテキストがありません。スキャンの場合は、代わりにスクリーンショットを添付してください。",
   "Reading the file took too long.": "ファイルの読み込みに時間がかかりすぎました。",
   "The file is too large once it is unpacked.": "展開後のファイルが大きすぎます。",
-  "File removed": "ファイルを削除しました"
+  "File removed": "ファイルを削除しました",
+  "In Keychain": "キーチェーンに保存済み",
+  "Missing from the Keychain. Enter it again.": "キーチェーンに見つかりません。もう一度入力してください。",
+  "The Keychain could not be used: {error}": "キーチェーンを使用できませんでした: {error}",
+  "{done}, but its secret could not be removed from the Keychain: {error}": "{done}。ただし、シークレットをキーチェーンから削除できませんでした: {error}",
+  "OpenAI key saved in the Keychain.": "OpenAI キーはキーチェーンに保存されています。"
 }

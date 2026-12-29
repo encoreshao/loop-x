@@ -2,17 +2,54 @@
 
 use super::i18n::{self, Lang};
 use super::state::UiState;
-use loopx_core::keychain::{self, MemoryStore, SecretStore, SERVICE_CONFIG};
+use crate::ui::pyfmt;
+use crate::ui::routes::UiCtx;
+use loopx_core::keychain::{self, SecretError, SecretStore, SERVICE_CONFIG};
 use loopx_core::voice::{Engine, Setup, VoiceConfig, VoiceError};
 use std::sync::Arc;
 
-pub fn secret_store(state: &UiState) -> Arc<dyn SecretStore> {
+/// Where LoopX keeps its keys and tokens. An error, never a stand-in, when the Keychain
+/// cannot be used: a key put anywhere else would be lost or readable.
+pub fn config_store(state: &UiState) -> Result<Arc<dyn SecretStore>, String> {
     match &state.voice_store {
-        Some(s) => s.clone(),
-        None => match keychain::open_store(SERVICE_CONFIG) {
-            Ok(s) => Arc::from(s),
-            Err(_) => Arc::new(MemoryStore::new(SERVICE_CONFIG)),
+        Some(s) => Ok(s.clone()),
+        None => keychain::open_store(SERVICE_CONFIG)
+            .map(Arc::from)
+            .map_err(|e| e.to_string()),
+    }
+}
+
+/// How a config field that holds a secret stands, as HTML; never the secret.
+pub fn secret_status(ctx: &UiCtx, value: &str) -> String {
+    let pill = |colour: &str, text: String| {
+        format!(
+            "<span class='pill pill-{colour}'>{}</span>",
+            pyfmt::escape(&text)
+        )
+    };
+    if value.trim().is_empty() {
+        return pill("grey", ctx.t("Not set"));
+    }
+    let found = match keychain::parse_ref(value) {
+        Some((SERVICE_CONFIG, account)) => {
+            config_store(ctx.state).and_then(|s| s.get(account).map_err(|e| e.to_string()))
+        }
+        _ => match keychain::resolve_value(value) {
+            Ok(secret) => Ok(Some(secret)),
+            Err(SecretError::NotFound(_)) => Ok(None),
+            Err(e) => Err(e.to_string()),
         },
+    };
+    match found {
+        Ok(Some(_)) => pill("green", ctx.t("In Keychain")),
+        Ok(None) => pill("red", ctx.t("Missing from the Keychain. Enter it again.")),
+        Err(why) => pill(
+            "red",
+            ctx.tf(
+                "The Keychain could not be used: {error}",
+                &[("error", &why)],
+            ),
+        ),
     }
 }
 

@@ -399,7 +399,10 @@ fn slack_config(ctx: &UiCtx) -> PathBuf {
 
 fn webhook(ctx: &UiCtx) -> UiResponse {
     let url = ctx.form().first("webhook_url").unwrap_or("").to_string();
-    outcome(ctx, store::update_slack_webhook(&url, &slack_config(ctx)), NOTIFICATIONS)
+    match crate::ui::voice::config_store(ctx.state) {
+        Ok(secrets) => outcome(ctx, store::update_slack_webhook(&url, &slack_config(ctx), secrets.as_ref()), NOTIFICATIONS),
+        Err(e) => plain(false, e, NOTIFICATIONS),
+    }
 }
 
 fn message_template(ctx: &UiCtx) -> UiResponse {
@@ -538,7 +541,10 @@ fn ai_cli_utility_model(ctx: &UiCtx) -> UiResponse {
     use loopx_core::utility_model;
     let form = ctx.form();
     let path = ctx.state.ai_cli_config_path();
-    let store = crate::ui::voice::secret_store(ctx.state);
+    let store = match crate::ui::voice::config_store(ctx.state) {
+        Ok(s) => s,
+        Err(e) => return plain(false, e, "/settings?tab=ai-cli"),
+    };
     let saved = utility_model::save(
         form.first("base_url").unwrap_or(""),
         form.first("model").unwrap_or(""),
@@ -890,7 +896,7 @@ mod tests {
         let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
         std::fs::write(d.path().join("ai_cli.json"), r#"{"cli": "claude"}"#).unwrap();
         let url = "/ai-cli/utility-model";
-        let store = crate::ui::voice::secret_store(&st);
+        let store = crate::ui::voice::config_store(&st).unwrap();
         let cfg = || -> Value {
             serde_json::from_str(&std::fs::read_to_string(d.path().join("ai_cli.json")).unwrap()).unwrap()
         };

@@ -187,7 +187,7 @@ pub(super) fn retrack_project(ctx: &UiCtx, alias: &str) -> (bool, String) {
 /// Delete: out of both config files. The repository, the checkout and the saved memory stay.
 pub(super) fn delete_everywhere(ctx: &UiCtx, alias: &str) -> (bool, String) {
     let (path, gitlab_path) = (projects_path(ctx), gitlab_config_path(ctx));
-    let (mut config, mut gitlab) = (read_json_or_empty(&path), read_json_or_empty(&gitlab_path));
+    let (mut config, gitlab) = (read_json_or_empty(&path), read_json_or_empty(&gitlab_path));
     let listed = section_of(&config, alias).is_some();
     let aliased = has_key(&gitlab, "projects", alias);
     if !listed && !aliased {
@@ -202,8 +202,13 @@ pub(super) fn delete_everywhere(ctx: &UiCtx, alias: &str) -> (bool, String) {
         tryw!(save(ctx, &config, &path));
     }
     if aliased {
-        obj_mut(&mut gitlab, "projects").shift_remove(alias);
-        tryw!(save(ctx, &gitlab, &gitlab_path));
+        let (ok, why) = change(ctx, &gitlab_path, |gitlab| {
+            obj_mut(gitlab, "projects").shift_remove(alias);
+            Ok(String::new())
+        });
+        if !ok {
+            return (ok, why);
+        }
     }
     (true, name_msg(ctx, "Deleted project {name}", alias))
 }

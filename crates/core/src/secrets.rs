@@ -217,6 +217,7 @@ pub fn update_file<T>(
     let path = real_path(path);
     let _lock = lock(&path)?;
     let mut config = match std::fs::read_to_string(&path) {
+        Ok(text) if text.trim().is_empty() => Value::Object(Default::default()),
         Ok(text) => parse(&path, &text)?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Object(Default::default()),
         Err(e) => return Err(format!("{}: {e}", path.display())),

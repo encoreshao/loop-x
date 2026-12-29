@@ -2,10 +2,10 @@
 //! Whisper model, the spoken language and the OpenAI key. The machine check (which Python,
 //! which models) is a lazy fragment, so the page itself never starts Python.
 
-use crate::ui::pages::loops_common::{custom_select, mask_secret};
+use crate::ui::pages::loops_common::{custom_select};
 use crate::ui::pyfmt::escape;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
-use crate::ui::voice::{secret_store, status_text};
+use crate::ui::voice::{config_store, status_text};
 use loopx_core::voice::{self, Engine, Setup, VoiceConfig, OPENAI_KEY_ACCOUNT};
 
 const BACK: &str = "/settings?tab=voice";
@@ -111,8 +111,7 @@ pub fn panel(ctx: &UiCtx, csrf: &str) -> String {
 
 fn status(ctx: &UiCtx) -> UiResponse {
     let cfg = voice::load(&config_path(ctx));
-    let store = secret_store(ctx.state);
-    let key = voice::openai_key(store.as_ref());
+    let key = config_store(ctx.state).ok().and_then(|s| voice::openai_key(s.as_ref()));
     let setup = Setup::detect_cached(&cfg, key.clone());
     let (ok, text) = status_text(ctx.lang, &cfg, &setup);
     let models = if setup.models.is_empty() {
@@ -123,13 +122,12 @@ fn status(ctx: &UiCtx) -> UiResponse {
             escape(&ctx.tf("Downloaded models: {models}", &[("models", &setup.models.join(", "))]))
         )
     };
-    let stored = store.get(OPENAI_KEY_ACCOUNT).ok().flatten().filter(|k| !k.trim().is_empty());
-    let key_line = match stored {
-        Some(k) => format!(
+    let key_line = match key {
+        Some(_) => format!(
             "<form method='post' action='/settings/voice/forget-key' class='voice-key-form'>{}<span>{}</span>\
 <button type='submit' class='btn btn-neutral btn-sm'>{}</button></form>",
             ctx.csrf_input(),
-            escape(&ctx.tf("OpenAI key saved ({masked}).", &[("masked", &mask_secret(&k))])),
+            escape(&ctx.t("OpenAI key saved in the Keychain.")),
             escape(&ctx.t("Remove key")),
         ),
         None => String::new(),
@@ -158,8 +156,8 @@ fn save(ctx: &UiCtx) -> UiResponse {
     }
     let key = text("openai_api_key");
     if !key.is_empty() {
-        if let Err(e) = secret_store(ctx.state).set(OPENAI_KEY_ACCOUNT, &key) {
-            return UiResponse::flash_redirect(false, &ctx.tf("Couldn't save: {error}", &[("error", &e.to_string())]), BACK);
+        if let Err(e) = config_store(ctx.state).and_then(|s| loopx_core::secrets::put(s.as_ref(), OPENAI_KEY_ACCOUNT, &key)) {
+            return UiResponse::flash_redirect(false, &ctx.tf("Couldn't save: {error}", &[("error", &e)]), BACK);
         }
     }
     Setup::forget_detected();
@@ -167,7 +165,10 @@ fn save(ctx: &UiCtx) -> UiResponse {
 }
 
 fn forget_key(ctx: &UiCtx) -> UiResponse {
-    let _ = secret_store(ctx.state).delete(OPENAI_KEY_ACCOUNT);
+    let removed = config_store(ctx.state).and_then(|s| s.delete(OPENAI_KEY_ACCOUNT).map_err(|e| e.to_string()));
+    if let Err(e) = removed {
+        return UiResponse::flash_redirect(false, &ctx.tf("The Keychain could not be used: {error}", &[("error", &e)]), BACK);
+    }
     UiResponse::flash_redirect(true, &ctx.t("OpenAI key removed."), BACK)
 }
 

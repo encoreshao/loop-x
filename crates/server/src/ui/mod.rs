@@ -44,6 +44,8 @@ pub mod pyfmt;
 pub mod release;
 pub mod routes;
 pub mod search;
+#[cfg(test)]
+mod secrets_tests;
 pub mod shell;
 pub mod sidebar_loops;
 pub mod state;

@@ -48,13 +48,13 @@ async fn transcribe(State(s): State<Shared>, headers: HeaderMap, body: Bytes) ->
         .unwrap_or("")
         .to_string();
     let config_path = s.voice_config.clone();
-    let store = crate::ui::voice::secret_store(&s.ui);
+    let store = crate::ui::voice::config_store(&s.ui);
     let result = tokio::task::spawn_blocking(move || {
         let cfg = voice::load(&config_path);
         if cfg.engine == voice::Engine::Off {
             return Err(VoiceError::Off);
         }
-        let key = voice::openai_key(store.as_ref());
+        let key = store.ok().and_then(|s| voice::openai_key(s.as_ref()));
         let setup = Setup::detect_cached(&cfg, key);
         voice::transcribe(&body, &content_type, &cfg, &setup)
     })

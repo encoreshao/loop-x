@@ -711,10 +711,14 @@ fn client_form(ctx: &UiCtx, provider: &str, title: &str, oauth: &serde_json::Map
         format!("<span class='pill pill-green'>{}</span>", e(&ctx.t("Saved")))
     };
     let secret = if with_secret {
+        let status = match oauth.get(provider).map(|c| s(c, "client_secret")).unwrap_or_default() {
+            v if v.is_empty() => String::new(),
+            v => crate::ui::voice::secret_status(ctx, &v) + " ",
+        };
         labelled(
             &ctx.t("Client secret"),
             "<input type='password' name='client_secret' autocomplete='off'>",
-            &e(&ctx.t("Leave blank to keep the saved secret.")),
+            &(status + &e(&ctx.t("Leave blank to keep the saved secret."))),
         )
     } else {
         String::new()
@@ -738,7 +742,7 @@ fn slack_bundles(ctx: &UiCtx) -> Vec<String> {
 /// `render_setup_body`.
 fn setup_body(ctx: &UiCtx, config: &Value, requested_tab: Option<&str>) -> String {
     let status = read_status(ctx);
-    let oauth = inbox_config::load_oauth(&inbox_config::default_oauth_path());
+    let oauth = inbox_config::load_oauth(&ctx.state.home_dir.join("mail_oauth.json"));
     let inboxes = inboxes_of(config);
     let bundles = slack_bundles(ctx);
     let host = ctx.req.header("host").unwrap_or("127.0.0.1:8420").to_string();
@@ -825,15 +829,12 @@ fn split_lines(text: &str) -> Vec<Value> {
 fn oauth_client(ctx: &UiCtx) -> UiResponse {
     let form = ctx.form();
     let provider = form.first("provider").unwrap_or("").to_string();
-    let mut secret = form.first("client_secret").unwrap_or("").to_string();
-    let oauth_path = inbox_config::default_oauth_path();
-    if provider == "google" && secret.is_empty() {
-        secret = inbox_config::load_oauth(&oauth_path)
-            .get("google")
-            .map(|g| s(g, "client_secret"))
-            .unwrap_or_default();
-    }
-    let (ok, message) = inbox_config::save_oauth_client(&provider, form.first("client_id").unwrap_or(""), &secret, &oauth_path);
+    let get = |k: &str| form.first(k).unwrap_or("");
+    let path = ctx.state.home_dir.join("mail_oauth.json");
+    let (ok, message) = match crate::ui::voice::config_store(ctx.state) {
+        Ok(store) => inbox_config::save_oauth_client(&provider, get("client_id"), get("client_secret"), &path, store.as_ref()),
+        Err(e) => (false, e),
+    };
     let location = match provider.as_str() {
         "google" => format!("{BASE}?view=setup&tab=gmail"),
         "microsoft" => format!("{BASE}?view=setup&tab=outlook"),

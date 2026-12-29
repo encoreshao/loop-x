@@ -1,6 +1,6 @@
 //! Helpers shared by the loop pages (`/loops/<name>`): the tabbed loop page frame
 //! (`render_loop_page`), the flash banner, the Run now / Stop / empty-state blocks,
-//! `_relative_time`, `_custom_select` and `_mask_secret`. Registers no routes.
+//! `_relative_time` and `_custom_select`. Registers no routes.
 
 use crate::ui::badge::default_badge;
 use crate::ui::hub::{self, Hub};
@@ -311,16 +311,6 @@ pub fn custom_select_plain<S: AsRef<str>>(
     custom_select(name, &pairs, selected, empty_label)
 }
 
-/// `_mask_secret`: bullets plus the last four characters.
-pub fn mask_secret(secret: &str) -> String {
-    let chars: Vec<char> = secret.chars().collect();
-    if chars.len() >= 4 {
-        format!("••••{}", chars[chars.len() - 4..].iter().collect::<String>())
-    } else {
-        "••••".to_string()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,9 +328,7 @@ mod tests {
     }
 
     #[test]
-    fn masks_and_selects() {
-        assert_eq!(mask_secret("abc"), "••••");
-        assert_eq!(mask_secret("abcdefgh"), "••••efgh");
+    fn selects_and_flashes() {
         let s = custom_select("x", &[("a".into(), "A".into())], Some("a"), Some("none"));
         assert!(s.contains("<option value='a' selected>A</option>"));
         assert!(s.contains("<span class='custom-select-value'>A</span>"));

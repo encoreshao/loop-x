@@ -2141,7 +2141,6 @@
   "OpenAI API key": "Clé d’API OpenAI",
   "Stored in the Keychain. Used when local Whisper isn't available.": "Stockée dans le trousseau. Utilisée quand Whisper local n’est pas disponible.",
   "Downloaded models: {models}": "Modèles téléchargés : {models}",
-  "OpenAI key saved ({masked}).": "Clé OpenAI enregistrée ({masked}).",
   "Remove key": "Supprimer la clé",
   "Pick a speech-to-text engine.": "Choisissez un moteur de reconnaissance vocale.",
   "Couldn't save: {error}": "Enregistrement impossible : {error}",
@@ -2816,5 +2815,10 @@
   "The file has no text. If it is a scan, attach a screenshot of it instead.": "Le fichier ne contient pas de texte. Si c'est un scan, joignez plutôt une capture d'écran.",
   "Reading the file took too long.": "La lecture du fichier a pris trop de temps.",
   "The file is too large once it is unpacked.": "Le fichier est trop volumineux une fois décompressé.",
-  "File removed": "Fichier retiré"
+  "File removed": "Fichier retiré",
+  "In Keychain": "Dans le trousseau",
+  "Missing from the Keychain. Enter it again.": "Absent du trousseau. Saisissez-le à nouveau.",
+  "The Keychain could not be used: {error}": "Impossible d’utiliser le trousseau : {error}",
+  "{done}, but its secret could not be removed from the Keychain: {error}": "{done}, mais son secret n’a pas pu être retiré du trousseau : {error}",
+  "OpenAI key saved in the Keychain.": "Clé OpenAI enregistrée dans le trousseau."
 }

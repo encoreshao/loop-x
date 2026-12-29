@@ -8,7 +8,7 @@
 //! `/settings/loop-config`, `/settings/loop-projects*`).
 
 use super::loops_common::{
-    custom_select_plain, empty_state_html, esc_t, flash_html, mask_secret, relative_time,
+    custom_select_plain, empty_state_html, esc_t, flash_html, relative_time,
     relative_time_dt, render_loop_page, run_now_action_html, stop_action_html,
 };
 use crate::ui::badge::status_badge_markup;
@@ -1963,7 +1963,7 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
         );
         rows.push(format!(
             "<tr><td>{safe}{badge}</td><td>{}</td><td><form method='post' action='/settings/gitlab/instances' class='daemon-action-form'>{csrf}<input type='hidden' name='alias' value='{safe}'><input type='text' name='url' value='{}' placeholder='https://gitlab.example.com'><input type='password' name='token' placeholder='{}'><button type='submit' class='btn btn-neutral'>{}</button></form></td><td>{}</td></tr>",
-            pyfmt::escape(&mask_secret(&text(inst, "token"))),
+            crate::ui::voice::secret_status(ctx, &text(inst, "token")),
             pyfmt::escape(&text(inst, "url")),
             et("leave blank to keep current"),
             et("Save"),
@@ -2026,11 +2026,7 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
         let safe = pyfmt::escape(name);
         let url_safe = pyfmt::quote(name, "");
         let webhook = bundle_webhooks.get(name.as_str()).map(pydumps::py_str).unwrap_or_default();
-        let webhook_cell = if webhook.is_empty() {
-            et("(not set)")
-        } else {
-            pyfmt::escape(&mask_secret(&webhook))
-        };
+        let webhook_cell = crate::ui::voice::secret_status(ctx, &webhook);
         let clear_form = if webhook.is_empty() {
             String::new()
         } else {
@@ -2047,7 +2043,7 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
         rows.push(format!(
             "<tr><td>{safe}</td><td>{}</td><td>{}</td><td>{webhook_cell}{clear_form}</td><td><form method='post' action='/settings/access-bundles' class='daemon-action-form'>{csrf}<input type='hidden' name='name' value='{safe}'>{}<input type='password' name='token' placeholder='{}'><input type='password' name='webhook_url' placeholder='{}'><button type='submit' class='btn btn-neutral'>{}</button></form></td><td>{}</td></tr>",
             pyfmt::escape(&text(bundle, "instance")),
-            pyfmt::escape(&mask_secret(&text(bundle, "token"))),
+            crate::ui::voice::secret_status(ctx, &text(bundle, "token")),
             custom_select_plain("instance", &instance_names, Some(&text(bundle, "instance")), None),
             et("leave blank to keep current token"),
             et("leave blank to keep current webhook"),
@@ -2267,15 +2263,46 @@ fn has_key(v: &Value, section: &str, key: &str) -> bool {
     v.get(section).and_then(Value::as_object).is_some_and(|o| o.contains_key(key))
 }
 
-fn set_default_instance(ctx: &UiCtx, instance: &str) -> (bool, String) {
-    let path = gitlab_config_path(ctx);
-    let mut config = read_json_or_empty(&path);
-    if !has_key(&config, "instances", instance) {
-        return (false, name_msg(ctx, "Unknown instance: {name}", instance));
+/// Changes the GitLab or Slack config under its lock; `f` returns the message, or why
+/// nothing is saved.
+fn change(ctx: &UiCtx, path: &Path, f: impl FnOnce(&mut Value) -> Result<String, String>) -> (bool, String) {
+    tryw!(writable(ctx, path));
+    match loopx_core::secrets::update_file(path, f) {
+        Ok(message) => (true, message),
+        Err(why) => (false, why),
     }
-    config["default"] = json!(instance);
-    tryw!(save(ctx, &config, &path));
-    (true, name_msg(ctx, "Default instance set to {name}", instance))
+}
+
+/// Deletes the stored secrets of an entry that is already out of its file.
+fn forget_secrets(ctx: &UiCtx, values: &[String], done: String) -> (bool, String) {
+    let forget = |store: std::sync::Arc<dyn loopx_core::keychain::SecretStore>| {
+        values.iter().try_for_each(|v| loopx_core::secrets::forget(store.as_ref(), v))
+    };
+    if values.iter().all(String::is_empty) {
+        return (true, done);
+    }
+    match crate::ui::voice::config_store(ctx.state).and_then(forget) {
+        Ok(()) => (true, done),
+        Err(e) => (
+            false,
+            ctx.tf("{done}, but its secret could not be removed from the Keychain: {error}", &[("done", &done), ("error", &e)]),
+        ),
+    }
+}
+
+fn store_secret(ctx: &UiCtx, account: &str, secret: &str) -> Result<Value, String> {
+    let store = crate::ui::voice::config_store(ctx.state)?;
+    loopx_core::secrets::put(store.as_ref(), account, secret).map(Value::String)
+}
+
+fn set_default_instance(ctx: &UiCtx, instance: &str) -> (bool, String) {
+    change(ctx, &gitlab_config_path(ctx), |config| {
+        if !has_key(config, "instances", instance) {
+            return Err(name_msg(ctx, "Unknown instance: {name}", instance));
+        }
+        config["default"] = json!(instance);
+        Ok(name_msg(ctx, "Default instance set to {name}", instance))
+    })
 }
 
 fn upsert_instance(ctx: &UiCtx, alias: &str, url: &str, token: &str) -> (bool, String) {
@@ -2286,33 +2313,30 @@ fn upsert_instance(ctx: &UiCtx, alias: &str, url: &str, token: &str) -> (bool, S
     if url.is_empty() {
         return (false, ctx.t("URL is required"));
     }
-    let path = gitlab_config_path(ctx);
-    let mut config = read_json_or_empty(&path);
-    let instances = obj_mut(&mut config, "instances");
+    change(ctx, &gitlab_config_path(ctx), |config| {
+    let instances = obj_mut(config, "instances");
     let is_new = !instances.contains_key(alias);
     if is_new && token.is_empty() {
-        return (false, ctx.t("Token is required for a new instance"));
+        return Err(ctx.t("Token is required for a new instance"));
     }
     let mut entry = instances.get(alias).cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
     entry["url"] = json!(url);
-    let old_token = entry.get("token").cloned().unwrap_or(json!(""));
-    entry["token"] = if token.is_empty() { old_token } else { json!(token) };
+    if !token.is_empty() {
+        entry["token"] = store_secret(ctx, &loopx_core::secrets::instance_account(alias), token)?;
+    }
     instances.insert(alias.to_string(), entry);
-    tryw!(save(ctx, &config, &path));
-    (
-        true,
-        name_msg(ctx, if is_new { "Added instance {name}" } else { "Updated instance {name}" }, alias),
-    )
+    Ok(name_msg(ctx, if is_new { "Added instance {name}" } else { "Updated instance {name}" }, alias))
+    })
 }
 
 fn delete_instance(ctx: &UiCtx, alias: &str) -> (bool, String) {
-    let path = gitlab_config_path(ctx);
-    let mut config = read_json_or_empty(&path);
-    if !has_key(&config, "instances", alias) {
-        return (false, name_msg(ctx, "Unknown instance: {name}", alias));
+    let mut old = String::new();
+    let (ok, message) = change(ctx, &gitlab_config_path(ctx), |config| {
+    if !has_key(config, "instances", alias) {
+        return Err(name_msg(ctx, "Unknown instance: {name}", alias));
     }
     if config.get("default").and_then(Value::as_str) == Some(alias) {
-        return (false, name_msg(ctx, "Cannot delete {name}: it is the default instance", alias));
+        return Err(name_msg(ctx, "Cannot delete {name}: it is the default instance", alias));
     }
     let referencing = |section: &str| -> Vec<String> {
         config
@@ -2336,11 +2360,12 @@ fn delete_instance(ctx: &UiCtx, alias: &str) -> (bool, String) {
         } else {
             ctx.tf("Cannot delete {name}: still used by bundle(s) {bundles}", &[("name", alias), ("bundles", &bundles)])
         };
-        return (false, msg);
+        return Err(msg);
     }
-    obj_mut(&mut config, "instances").shift_remove(alias);
-    tryw!(save(ctx, &config, &path));
-    (true, name_msg(ctx, "Deleted instance {name}", alias))
+    old = obj_mut(config, "instances").shift_remove(alias).map(|e| text(&e, "token")).unwrap_or_default();
+    Ok(name_msg(ctx, "Deleted instance {name}", alias))
+    });
+    if ok { forget_secrets(ctx, &[old], message) } else { (ok, message) }
 }
 
 fn upsert_project(ctx: &UiCtx, alias: &str, project_id: &str, instance: &str, bundle: &str) -> (bool, String) {
@@ -2363,28 +2388,26 @@ fn write_alias(
     if project_id.is_empty() {
         return (false, ctx.t("Project ID is required"));
     }
-    let path = gitlab_config_path(ctx);
-    let mut config = read_json_or_empty(&path);
+    change(ctx, &gitlab_config_path(ctx), |config| {
     let on_default = may_default && instance.is_empty();
-    if !on_default && !has_key(&config, "instances", instance) {
-        return (false, name_msg(ctx, "Unknown instance: {name}", instance));
+    if !on_default && !has_key(config, "instances", instance) {
+        return Err(name_msg(ctx, "Unknown instance: {name}", instance));
     }
     if !bundle.is_empty() {
         let Some(entry) = config.get("bundles").and_then(|b| b.get(bundle)) else {
-            return (false, name_msg(ctx, "Unknown bundle: {name}", bundle));
+            return Err(name_msg(ctx, "Unknown bundle: {name}", bundle));
         };
         if !on_default && entry.get("instance").and_then(Value::as_str) != Some(instance) {
             let bi = entry.get("instance").map(pydumps::py_str).unwrap_or_else(|| "None".into());
-            return (
-                false,
+            return Err(
                 ctx.tf(
                     "Bundle {name} is for instance {bundle_instance}, not {instance}",
                     &[("name", bundle), ("bundle_instance", &bi), ("instance", instance)],
                 ),
-            );
+);
         }
     }
-    let projects = obj_mut(&mut config, "projects");
+    let projects = obj_mut(config, "projects");
     let is_new = !projects.contains_key(alias);
     let mut entry = projects.get(alias).cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
     entry["project_id"] = json!(project_id);
@@ -2395,11 +2418,8 @@ fn write_alias(
         entry["bundle"] = json!(bundle);
     }
     projects.insert(alias.to_string(), entry);
-    tryw!(save(ctx, &config, &path));
-    (
-        true,
-        name_msg(ctx, if is_new { "Added project {name}" } else { "Updated project {name}" }, alias),
-    )
+    Ok(name_msg(ctx, if is_new { "Added project {name}" } else { "Updated project {name}" }, alias))
+    })
 }
 
 fn bundle_users(config: &Value, name: &str) -> Vec<String> {
@@ -2418,84 +2438,97 @@ fn upsert_bundle(ctx: &UiCtx, name: &str, instance: &str, token: &str, webhook_u
     if name.is_empty() {
         return (false, ctx.t("Bundle name is required"));
     }
-    let gpath = gitlab_config_path(ctx);
-    let mut config = read_json_or_empty(&gpath);
-    if !has_key(&config, "instances", instance) {
-        return (false, name_msg(ctx, "Unknown instance: {name}", instance));
+    let spath = slack_config_path(ctx);
+    tryw!(writable(ctx, &spath));
+    let mut webhook = None;
+    let (ok, message) = change(ctx, &gitlab_config_path(ctx), |config| {
+    if !has_key(config, "instances", instance) {
+        return Err(name_msg(ctx, "Unknown instance: {name}", instance));
     }
-    let is_new = !has_key(&config, "bundles", name);
+    let is_new = !has_key(config, "bundles", name);
     if is_new && token.is_empty() {
-        return (false, ctx.t("Token is required for a new bundle"));
+        return Err(ctx.t("Token is required for a new bundle"));
     }
     if !is_new
         && config["bundles"][name].get("instance").and_then(Value::as_str) != Some(instance)
     {
-        let users = bundle_users(&config, name);
+        let users = bundle_users(config, name);
         if !users.is_empty() {
-            return (
-                false,
+            return Err(
                 ctx.tf(
                     "Cannot change instance for bundle {name}: still used by project(s) {projects}",
                     &[("name", name), ("projects", &users.join(", "))],
                 ),
-            );
+);
         }
     }
-    let bundles = obj_mut(&mut config, "bundles");
+    let bundles = obj_mut(config, "bundles");
     let mut entry = bundles.get(name).cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
     entry["instance"] = json!(instance);
-    let old = entry.get("token").cloned().unwrap_or(json!(""));
-    entry["token"] = if token.is_empty() { old } else { json!(token) };
-    bundles.insert(name.to_string(), entry);
-    tryw!(save(ctx, &config, &gpath));
-    if !webhook_url.is_empty() {
-        let spath = slack_config_path(ctx);
-        let mut slack = read_json_or_empty(&spath);
-        obj_mut(&mut slack, "bundle_webhooks").insert(name.to_string(), json!(webhook_url));
-        tryw!(save(ctx, &slack, &spath));
+    // Both secrets are stored before either file changes.
+    if !token.is_empty() {
+        entry["token"] = store_secret(ctx, &loopx_core::secrets::bundle_account(name), token)?;
     }
-    (
-        true,
-        name_msg(ctx, if is_new { "Added bundle {name}" } else { "Updated bundle {name}" }, name),
-    )
+    if !webhook_url.is_empty() {
+        webhook = Some(store_secret(ctx, &loopx_core::secrets::bundle_webhook_account(name), webhook_url)?);
+    }
+    bundles.insert(name.to_string(), entry);
+    Ok(name_msg(ctx, if is_new { "Added bundle {name}" } else { "Updated bundle {name}" }, name))
+    });
+    match webhook {
+        Some(reference) if ok => change(ctx, &spath, |slack| {
+            obj_mut(slack, "bundle_webhooks").insert(name.to_string(), reference);
+            Ok(message)
+        }),
+        _ => (ok, message),
+    }
 }
 
 fn delete_bundle(ctx: &UiCtx, name: &str) -> (bool, String) {
-    let gpath = gitlab_config_path(ctx);
-    let mut config = read_json_or_empty(&gpath);
-    if !has_key(&config, "bundles", name) {
-        return (false, name_msg(ctx, "Unknown bundle: {name}", name));
+    let spath = slack_config_path(ctx);
+    tryw!(writable(ctx, &spath));
+    let mut old = vec![];
+    let (ok, message) = change(ctx, &gitlab_config_path(ctx), |config| {
+    if !has_key(config, "bundles", name) {
+        return Err(name_msg(ctx, "Unknown bundle: {name}", name));
     }
-    let users = bundle_users(&config, name);
+    let users = bundle_users(config, name);
     if !users.is_empty() {
-        return (
-            false,
+        return Err(
             ctx.tf(
                 "Cannot delete {name}: still used by project(s) {projects}",
                 &[("name", name), ("projects", &users.join(", "))],
             ),
-        );
+);
     }
-    obj_mut(&mut config, "bundles").shift_remove(name);
-    tryw!(save(ctx, &config, &gpath));
-    let spath = slack_config_path(ctx);
-    let mut slack = read_json_or_empty(&spath);
-    if has_key(&slack, "bundle_webhooks", name) {
-        obj_mut(&mut slack, "bundle_webhooks").shift_remove(name);
-        tryw!(save(ctx, &slack, &spath));
+    old.extend(obj_mut(config, "bundles").shift_remove(name).map(|e| text(&e, "token")));
+    Ok(name_msg(ctx, "Deleted bundle {name}", name))
+    });
+    if !ok {
+        return (ok, message);
     }
-    (true, name_msg(ctx, "Deleted bundle {name}", name))
+    if has_key(&read_json_or_empty(&spath), "bundle_webhooks", name) {
+        let (ok, why) = change(ctx, &spath, |slack| {
+            old.extend(obj_mut(slack, "bundle_webhooks").shift_remove(name).map(|v| pydumps::py_str(&v)));
+            Ok(String::new())
+        });
+        if !ok {
+            return (ok, why);
+        }
+    }
+    forget_secrets(ctx, &old, message)
 }
 
 fn clear_bundle_webhook(ctx: &UiCtx, name: &str) -> (bool, String) {
-    let spath = slack_config_path(ctx);
-    let mut slack = read_json_or_empty(&spath);
-    if !has_key(&slack, "bundle_webhooks", name) {
-        return (false, name_msg(ctx, "No Slack webhook override set for bundle {name}", name));
-    }
-    obj_mut(&mut slack, "bundle_webhooks").shift_remove(name);
-    tryw!(save(ctx, &slack, &spath));
-    (true, name_msg(ctx, "Cleared Slack webhook override for bundle {name}", name))
+    let mut old = String::new();
+    let (ok, message) = change(ctx, &slack_config_path(ctx), |slack| {
+        if !has_key(slack, "bundle_webhooks", name) {
+            return Err(name_msg(ctx, "No Slack webhook override set for bundle {name}", name));
+        }
+        old = obj_mut(slack, "bundle_webhooks").shift_remove(name).map(|v| pydumps::py_str(&v)).unwrap_or_default();
+        Ok(name_msg(ctx, "Cleared Slack webhook override for bundle {name}", name))
+    });
+    if ok { forget_secrets(ctx, &[old], message) } else { (ok, message) }
 }
 
 fn update_loop_settings(ctx: &UiCtx, assignee: &str, worktree_root: &str, instance: &str) -> (bool, String) {

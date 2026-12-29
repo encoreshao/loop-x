@@ -2141,7 +2141,6 @@
   "OpenAI API key": "OpenAI API 密钥",
   "Stored in the Keychain. Used when local Whisper isn't available.": "保存在钥匙串中。本地 Whisper 不可用时使用。",
   "Downloaded models: {models}": "已下载的模型：{models}",
-  "OpenAI key saved ({masked}).": "已保存 OpenAI 密钥（{masked}）。",
   "Remove key": "删除密钥",
   "Pick a speech-to-text engine.": "请选择语音转文字引擎。",
   "Couldn't save: {error}": "无法保存：{error}",
@@ -2816,5 +2815,10 @@
   "The file has no text. If it is a scan, attach a screenshot of it instead.": "文件中没有文字。如果是扫描件，请改为添加截图。",
   "Reading the file took too long.": "读取文件用时过长。",
   "The file is too large once it is unpacked.": "文件解压后过大。",
-  "File removed": "文件已移除"
+  "File removed": "文件已移除",
+  "In Keychain": "已存入钥匙串",
+  "Missing from the Keychain. Enter it again.": "钥匙串中没有找到。请重新输入。",
+  "The Keychain could not be used: {error}": "无法使用钥匙串：{error}",
+  "{done}, but its secret could not be removed from the Keychain: {error}": "{done}，但无法从钥匙串中删除其密钥：{error}",
+  "OpenAI key saved in the Keychain.": "OpenAI 密钥已存入钥匙串。"
 }

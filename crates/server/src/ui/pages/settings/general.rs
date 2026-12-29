@@ -3,7 +3,7 @@
 use crate::ui::ai_cli;
 use crate::ui::consts;
 use crate::ui::i18n;
-use crate::ui::pages::loops_common::{custom_select, flash_html, mask_secret};
+use crate::ui::pages::loops_common::{custom_select, flash_html};
 use crate::ui::pyfmt;
 use crate::ui::routes::UiCtx;
 use crate::ui::template::{Scope, Template};
@@ -96,13 +96,10 @@ fn refresh_cli_flags(path: PathBuf, names: Vec<String>) {
 }
 
 fn notifications_panel(ctx: &UiCtx, csrf: &str) -> String {
-    let slack = store::read_object(&store::slack_config_path(&ctx.state.user_home));
-    let webhook = slack.get("webhook_url").map(loopx_core::loops_config::py_str).unwrap_or_default();
-    let webhook_display = if webhook.is_empty() || slack.get("webhook_url").is_none_or(|v| !loopx_core::loops_config::py_truthy(v)) {
-        pyfmt::escape(&ctx.t("(not set)"))
-    } else {
-        mask_secret(&store::display_secret(&webhook))
-    };
+    let path = store::slack_config_path(&ctx.state.user_home);
+    let slack = loopx_core::secrets::load(loopx_core::secrets::Kind::Slack, &path).unwrap_or_else(|| Value::Object(Map::new()));
+    let webhook = slack.get("webhook_url").and_then(Value::as_str).unwrap_or_default();
+    let webhook_display = crate::ui::voice::secret_status(ctx, webhook);
     let saved = slack
         .get("block_templates")
         .and_then(Value::as_object)
@@ -428,10 +425,9 @@ fn ai_cli_panel(ctx: &UiCtx, csrf: &str, current: &str) -> String {
 fn utility_model_card(ctx: &UiCtx, csrf: &str) -> String {
     use loopx_core::utility_model;
     let stored = utility_model::load(&ctx.state.ai_cli_config_path());
-    let has_key = crate::ui::voice::secret_store(ctx.state)
-        .get(utility_model::KEY_ACCOUNT)
+    let has_key = crate::ui::voice::config_store(ctx.state)
         .ok()
-        .flatten()
+        .and_then(|s| s.get(utility_model::KEY_ACCOUNT).ok().flatten())
         .is_some();
     let state = match &stored {
         Some(m) => ctx.tf("Short text goes to {model}.", &[("model", &m.model)]),

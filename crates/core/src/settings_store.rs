@@ -3,7 +3,7 @@
 //! `chat_tools/settings.py`): atomic writes, unknown keys preserved, and
 //! `keychain:` references kept in place of plaintext secrets.
 
-use crate::keychain;
+use crate::keychain::SecretStore;
 use crate::msg::{fail, ok, Msg, Outcome};
 use crate::pyjson;
 use serde_json::{json, Map, Value};
@@ -114,49 +114,40 @@ pub fn slack_config_path(user_home: &Path) -> PathBuf {
     user_home.join(".slack").join("config.json")
 }
 
-/// A secret config field: show the value a `keychain:` reference resolves to (best
-/// effort, falling back to the reference text itself).
-pub fn display_secret(value: &str) -> String {
-    if keychain::is_ref(value) {
-        keychain::resolve_value(value).unwrap_or_else(|_| value.to_string())
-    } else {
-        value.to_string()
+/// Changes a config file under its lock; a refusal of `f` saves nothing.
+fn change(path: &Path, f: impl FnOnce(&mut Value) -> Result<Msg, Msg>) -> Outcome {
+    let mut refused = None;
+    let done = crate::secrets::update_file(path, |config| {
+        f(config).map_err(|m| {
+            let text = m.english();
+            refused = Some(m);
+            text
+        })
+    });
+    match done {
+        Ok(m) => ok(m),
+        Err(e) => fail(refused.unwrap_or_else(|| Msg::raw(e))),
     }
-}
-
-/// The value to store for a secret field being replaced by `new`: when the existing
-/// value is a `keychain:` reference the secret goes to the store it names and the
-/// reference stays; otherwise the plaintext is kept (the Python behaviour).
-pub fn store_secret(existing: Option<&str>, new: &str) -> Result<String, String> {
-    if let Some((service, account)) = existing.and_then(keychain::parse_ref) {
-        let store = keychain::open_store(service).map_err(|e| e.to_string())?;
-        store.set(account, new).map_err(|e| e.to_string())?;
-        return Ok(existing.unwrap_or_default().to_string());
-    }
-    Ok(new.to_string())
 }
 
 // ------------------------------------------------------------------- Slack config
 
-pub fn update_slack_webhook(webhook_url: &str, config_path: &Path) -> Outcome {
+/// Saves the default webhook in `store`; the config gets a reference to it.
+pub fn update_slack_webhook(
+    webhook_url: &str,
+    config_path: &Path,
+    store: &dyn SecretStore,
+) -> Outcome {
+    use crate::secrets::{put, SLACK_WEBHOOK_ACCOUNT};
     let webhook_url = webhook_url.trim();
     if webhook_url.is_empty() {
         return fail(Msg::tr("Webhook URL is required"));
     }
-    let mut config = read_object(config_path);
-    let existing = config
-        .get("webhook_url")
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let value = match store_secret(existing.as_deref(), webhook_url) {
-        Ok(v) => v,
-        Err(e) => return fail(Msg::raw(e)),
-    };
-    obj_mut(&mut config).insert("webhook_url".into(), json!(value));
-    match atomic_write_json(&config, config_path) {
-        Ok(()) => ok(Msg::tr("Slack webhook updated")),
-        Err(e) => io_fail(e),
-    }
+    change(config_path, |config| {
+        let reference = put(store, SLACK_WEBHOOK_ACCOUNT, webhook_url).map_err(Msg::raw)?;
+        obj_mut(config).insert("webhook_url".into(), json!(reference));
+        Ok(Msg::tr("Slack webhook updated"))
+    })
 }
 
 /// Pick the run-report message template (`slack_report::Template`) by id.
@@ -167,15 +158,13 @@ pub fn set_message_template(id: &str, config_path: &Path) -> Outcome {
             &[("name", id)],
         ));
     };
-    let mut config = read_object(config_path);
-    obj_mut(&mut config).insert("message_template".into(), json!(template.id()));
-    match atomic_write_json(&config, config_path) {
-        Ok(()) => ok(Msg::tra(
+    change(config_path, |config| {
+        obj_mut(config).insert("message_template".into(), json!(template.id()));
+        Ok(Msg::tra(
             "Slack messages now use the {name} template",
             &[("name", template.label())],
-        )),
-        Err(e) => io_fail(e),
-    }
+        ))
+    })
 }
 
 /// Post a sample run report to the default webhook in the selected template.
@@ -256,83 +245,78 @@ pub fn upsert_block_template(
         return fail(Msg::tr("Blocks JSON must be a list"));
     }
 
-    let mut config = read_object(config_path);
-    let templates = obj_mut(
-        obj_mut(&mut config)
-            .entry("block_templates")
-            .or_insert_with(|| json!({})),
-    );
-    let renaming = !original_name.is_empty() && original_name != name;
-    if renaming {
-        if !templates.contains_key(original_name) {
-            return fail(Msg::tra(
-                "Unknown template: {name}",
-                &[("name", original_name)],
-            ));
+    change(config_path, |config| {
+        let templates = obj_mut(
+            obj_mut(config)
+                .entry("block_templates")
+                .or_insert_with(|| json!({})),
+        );
+        let renaming = !original_name.is_empty() && original_name != name;
+        if renaming {
+            if !templates.contains_key(original_name) {
+                return Err(Msg::tra(
+                    "Unknown template: {name}",
+                    &[("name", original_name)],
+                ));
+            }
+            if templates.contains_key(name) {
+                return Err(Msg::tra(
+                    "Template name already in use: {name}",
+                    &[("name", name)],
+                ));
+            }
+            templates.shift_remove(original_name);
         }
-        if templates.contains_key(name) {
-            return fail(Msg::tra(
-                "Template name already in use: {name}",
-                &[("name", name)],
-            ));
-        }
-        templates.shift_remove(original_name);
-    }
-    let mut unbound_from: Option<String> = None;
-    if !notification_key.is_empty() {
-        for (other_name, other) in templates.iter_mut() {
-            if other_name != name
-                && other.get("notification_key").and_then(Value::as_str) == Some(notification_key)
-            {
-                other["notification_key"] = Value::Null;
-                unbound_from = Some(other_name.clone());
-                break;
+        let mut unbound_from: Option<String> = None;
+        if !notification_key.is_empty() {
+            for (other_name, other) in templates.iter_mut() {
+                if other_name != name
+                    && other.get("notification_key").and_then(Value::as_str)
+                        == Some(notification_key)
+                {
+                    other["notification_key"] = Value::Null;
+                    unbound_from = Some(other_name.clone());
+                    break;
+                }
             }
         }
-    }
-    let is_new = !templates.contains_key(name);
-    templates.insert(
+        let is_new = !templates.contains_key(name);
+        templates.insert(
         name.to_string(),
         json!({
             "blocks": blocks,
             "notification_key": if notification_key.is_empty() { Value::Null } else { json!(notification_key) },
         }),
     );
-    if let Err(e) = atomic_write_json(&config, config_path) {
-        return io_fail(e);
-    }
-    let base = if renaming {
-        Msg::tra(
-            "Renamed template {old} to {new}",
-            &[("old", original_name), ("new", name)],
-        )
-    } else if is_new {
-        Msg::tra("Added template {name}", &[("name", name)])
-    } else {
-        Msg::tra("Updated template {name}", &[("name", name)])
-    };
-    match unbound_from {
-        Some(other) => ok(Msg::tra(
-            "{message} (was previously bound to '{name}')",
-            &[("message", &base.english()), ("name", &other)],
-        )),
-        None => ok(base),
-    }
+        let base = if renaming {
+            Msg::tra(
+                "Renamed template {old} to {new}",
+                &[("old", original_name), ("new", name)],
+            )
+        } else if is_new {
+            Msg::tra("Added template {name}", &[("name", name)])
+        } else {
+            Msg::tra("Updated template {name}", &[("name", name)])
+        };
+        Ok(match unbound_from {
+            Some(other) => Msg::tra(
+                "{message} (was previously bound to '{name}')",
+                &[("message", &base.english()), ("name", &other)],
+            ),
+            None => base,
+        })
+    })
 }
 
 pub fn delete_block_template(name: &str, config_path: &Path) -> Outcome {
-    let mut config = read_object(config_path);
-    let removed = config
-        .get_mut("block_templates")
-        .and_then(Value::as_object_mut)
-        .and_then(|t| t.shift_remove(name));
-    if removed.is_none() {
-        return fail(Msg::tra("Unknown template: {name}", &[("name", name)]));
-    }
-    match atomic_write_json(&config, config_path) {
-        Ok(()) => ok(Msg::tra("Deleted template {name}", &[("name", name)])),
-        Err(e) => io_fail(e),
-    }
+    change(config_path, |config| {
+        config
+            .get_mut("block_templates")
+            .and_then(Value::as_object_mut)
+            .and_then(|t| t.shift_remove(name))
+            .ok_or_else(|| Msg::tra("Unknown template: {name}", &[("name", name)]))?;
+        Ok(Msg::tra("Deleted template {name}", &[("name", name)]))
+    })
 }
 
 /// Posts `(text, blocks)` to the webhook; injectable so tests never reach Slack.
@@ -466,6 +450,7 @@ pub fn plugin_setting_keys(entry_point: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keychain;
 
     fn dir() -> tempfile::TempDir {
         tempfile::tempdir().unwrap()
@@ -480,33 +465,21 @@ mod tests {
     #[test]
     fn webhook_update_keeps_unknown_keys_and_is_0600() {
         let d = dir();
+        let store = keychain::MemoryStore::new(keychain::SERVICE_CONFIG);
         let p = d.path().join(".slack").join("config.json");
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(&p, r#"{"webhook_url":"old","extra":{"a":1}}"#).unwrap();
-        let (okk, msg) = update_slack_webhook("  https://hooks/x ", &p);
+        let (okk, msg) = update_slack_webhook("  https://hooks/x ", &p, &store);
         assert!(okk, "{msg:?}");
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
-        assert_eq!(v["webhook_url"], "https://hooks/x");
+        let reference = format!("keychain:{}/slack/webhook_url", keychain::SERVICE_CONFIG);
+        assert_eq!(v["webhook_url"], reference.as_str());
+        let stored = store.get("slack/webhook_url").unwrap();
+        assert_eq!(stored.as_deref(), Some("https://hooks/x"));
         assert_eq!(v["extra"]["a"], 1);
         #[cfg(unix)]
         assert_eq!(mode(&p), 0o600);
-        assert!(!update_slack_webhook("  ", &p).0);
-    }
-
-    #[test]
-    fn a_keychain_reference_stays_and_the_secret_goes_to_the_store() {
-        let d = dir();
-        let store = d.path().join("kc");
-        std::env::set_var("LOOPX_KEYCHAIN", format!("file:{}", store.display()));
-        let p = d.path().join("config.json");
-        let reference = keychain::format_ref(keychain::SERVICE_CONFIG, "slack/webhook_url");
-        std::fs::write(&p, json!({"webhook_url": reference}).to_string()).unwrap();
-        let (okk, _) = update_slack_webhook("https://new", &p);
-        assert!(okk);
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(&p).unwrap()).unwrap();
-        assert_eq!(v["webhook_url"], reference.as_str());
-        assert_eq!(display_secret(&reference), "https://new");
-        std::env::remove_var("LOOPX_KEYCHAIN");
+        assert!(!update_slack_webhook("  ", &p, &store).0);
     }
 
     #[test]
