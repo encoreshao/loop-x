@@ -171,6 +171,7 @@ fn profile_lifecycle_end_to_end() {
                 project_id: "group/web".into(),
                 work_dir: web_dir.clone(),
                 managed: false,
+                target_branch: String::new(),
             },
             TrackedProject {
                 alias: "api".into(),
@@ -178,6 +179,7 @@ fn profile_lifecycle_end_to_end() {
                 project_id: "group/api".into(),
                 work_dir: api_dir.clone(),
                 managed: false,
+                target_branch: String::new(),
             },
         ]
     };

@@ -1,7 +1,8 @@
 //! A loopx-managed, read-only shallow clone of a project's repository, so Memory
 //! can profile a project known only by its GitLab path. The clone lives at
 //! `<home>/checkouts/<alias>`; it is disposable and never the issue loop's
-//! workspace. A user-owned `local_path` is never touched (see [`prepare`]).
+//! workspace. A project with its own `local_path` is read from a snapshot of its
+//! target branch instead (see [`prepare`] and `profile_snapshot`).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -11,7 +12,8 @@ pub const FETCH_THROTTLE: Duration = Duration::from_secs(10 * 60);
 /// Every git command is killed after this long.
 pub const GIT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Marker whose mtime is the last successful fetch (inside `.git`, so it is never scanned).
+/// Marker whose mtime is the last successful fetch and whose text is the branch
+/// fetched (inside `.git`, so it is never scanned).
 const MARKER: &str = "loopx-fetched";
 
 /// Where to clone from and how to authenticate.
@@ -55,11 +57,36 @@ fn remove_any(path: &Path) {
 /// 401 must not make the keychain helper erase a stored credential), no LFS
 /// download, no tracing that could print the Authorization header.
 fn run_git(args: &[&str], remote: &Remote) -> Result<String, String> {
-    use std::io::Read;
     let mut cmd = std::process::Command::new("git");
-    cmd.args(["-c", "credential.helper="])
-        .args(args)
-        .env_remove("GIT_DIR")
+    cmd.args(["-c", "credential.helper="]).args(args);
+    for (k, v) in &remote.auth_env {
+        cmd.env(k, v);
+    }
+    run_quiet(cmd).map_err(|text| {
+        if text.contains("not found in upstream") || text.contains("Remote branch") {
+            return format!("the repository is empty or has no branch {}", remote.branch);
+        }
+        failure_line(&text)
+    })
+}
+
+/// Git's own failure line out of its stderr, safe to store and show.
+pub(crate) fn failure_line(text: &str) -> String {
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| l.contains("fatal:") || l.contains("error:"))
+        .or_else(|| text.lines().rev().find(|l| !l.trim().is_empty()))
+        .unwrap_or("git failed");
+    crate::profile_sync::safe_failure_line(line)
+}
+
+/// Run a git command that never prompts, traces or downloads LFS files, killed
+/// after [`GIT_TIMEOUT`]. Its stdout, or its whole (unchecked) stderr as `Err`:
+/// pass that through [`failure_line`] before showing it.
+pub(crate) fn run_quiet(mut cmd: std::process::Command) -> Result<String, String> {
+    use std::io::Read;
+    cmd.env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE")
         .env_remove("GIT_TRACE")
@@ -74,9 +101,6 @@ fn run_git(args: &[&str], remote: &Remote) -> Result<String, String> {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    for (k, v) in &remote.auth_env {
-        cmd.env(k, v);
-    }
     let mut child = cmd.spawn().map_err(|e| format!("cannot run git: {e}"))?;
     let mut stderr = child.stderr.take();
     let mut stdout = child.stdout.take();
@@ -109,42 +133,28 @@ fn run_git(args: &[&str], remote: &Remote) -> Result<String, String> {
     let text = err_reader.join().unwrap_or_default();
     let out = out_reader.join().unwrap_or_default();
     if status.success() {
-        return Ok(out);
+        Ok(out)
+    } else {
+        Err(text)
     }
-    if text.contains("not found in upstream") || text.contains("Remote branch") {
-        return Err(format!(
-            "the repository is empty or has no branch {}",
-            remote.branch
-        ));
-    }
-    let line = text
-        .lines()
-        .rev()
-        .find(|l| l.contains("fatal:") || l.contains("error:"))
-        .or_else(|| text.lines().rev().find(|l| !l.trim().is_empty()))
-        .unwrap_or("git failed");
-    Err(crate::profile_sync::safe_failure_line(line))
 }
 
 fn marker(dir: &Path) -> PathBuf {
     dir.join(".git").join(MARKER)
 }
 
-fn touch_marker(dir: &Path) {
-    let _ = std::fs::write(marker(dir), b"");
-    // Rewrite so the mtime moves even when the file already existed.
-    let _ = std::fs::OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(marker(dir));
+fn touch_marker(dir: &Path, branch: &str) {
+    // Written whole each time, so the mtime moves even when the text is the same.
+    let _ = std::fs::write(marker(dir), branch);
 }
 
-fn fetched_recently(dir: &Path, now: SystemTime) -> bool {
-    std::fs::metadata(marker(dir))
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| now.duration_since(t).ok())
-        .is_some_and(|age| age < FETCH_THROTTLE)
+fn fetched_recently(dir: &Path, branch: &str, now: SystemTime) -> bool {
+    std::fs::read_to_string(marker(dir)).is_ok_and(|b| b == branch)
+        && std::fs::metadata(marker(dir))
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age < FETCH_THROTTLE)
 }
 
 /// The commit the remote's branch points at, from one `git ls-remote` (no objects
@@ -210,7 +220,7 @@ fn fresh_clone(dir: &Path, remote: &Remote) -> Result<(), String> {
         remove_any(&tmp);
         e.to_string()
     })?;
-    touch_marker(dir);
+    touch_marker(dir, &remote.branch);
     Ok(())
 }
 
@@ -253,14 +263,14 @@ pub fn sync_clone(dir: &Path, remote: &Remote, now: SystemTime) -> Result<Synced
         fresh_clone(dir, remote)?;
         return ok(None);
     }
-    if fetched_recently(dir, now) {
+    if fetched_recently(dir, &remote.branch, now) {
         return ok(None);
     }
     // Nothing new on the remote: no fetch (a failed lookup falls through to one).
     if remote_tip(remote)
         .is_ok_and(|tip| crate::profile_scan::head_sha(dir).as_deref() == Some(&tip))
     {
-        touch_marker(dir);
+        touch_marker(dir, &remote.branch);
         return ok(None);
     }
     let dir_s = dir.to_string_lossy().into_owned();
@@ -272,7 +282,7 @@ pub fn sync_clone(dir: &Path, remote: &Remote, now: SystemTime) -> Result<Synced
     .and_then(|_| run_git(&["-C", &dir_s, "reset", "--hard", "FETCH_HEAD"], remote));
     match update {
         Ok(_) => {
-            touch_marker(dir);
+            touch_marker(dir, &remote.branch);
             ok(None)
         }
         Err(first) => match fresh_clone(dir, remote) {
@@ -348,8 +358,18 @@ pub fn remote_for(instance: &str, project_id: &str) -> Result<Remote, String> {
     })
 }
 
-/// The directory to scan for `t`. A user-owned checkout is returned as it is and
-/// never fetched; a managed one is cloned or updated first.
+/// `remote` following `target` (a project's `target_branch`) instead of GitLab's
+/// default branch, unless it is empty.
+pub fn on_target(mut remote: Remote, target: &str) -> Remote {
+    if !target.is_empty() {
+        remote.branch = target.to_string();
+    }
+    remote
+}
+
+/// The directory to scan for `t`, holding its latest target branch. A project with
+/// its own checkout is read from a snapshot (`profile_snapshot::update`), a managed
+/// one from its clone, cloned or updated first.
 pub fn prepare(
     t: &crate::profile_sync::TrackedProject,
     home: &Path,
@@ -385,10 +405,8 @@ pub fn prepare_with(
 ) -> Result<Prepared, String> {
     if !t.managed {
         return if t.work_dir.is_dir() {
-            Ok(Prepared {
-                dir: t.work_dir.clone(),
-                warning: None,
-            })
+            crate::profile_snapshot::update(home, &t.alias, &t.work_dir, &t.target_branch)
+                .map(|dir| Prepared { dir, warning: None })
         } else {
             Err("checkout not found".into())
         };
@@ -397,7 +415,7 @@ pub fn prepare_with(
     let dir = managed_dir(home, &t.alias);
     let lock = clone_lock(&dir);
     let _turn = lock.lock().unwrap_or_else(|e| e.into_inner());
-    let remote = remote(&t.instance, &t.project_id)?;
+    let remote = on_target(remote(&t.instance, &t.project_id)?, &t.target_branch);
     let s = sync_clone(&dir, &remote, now)?;
     Ok(Prepared {
         dir: s.dir,
@@ -601,6 +619,7 @@ pub(crate) mod tests {
             project_id: "g/p".into(),
             work_dir: dir.to_path_buf(),
             managed,
+            target_branch: String::new(),
         }
     }
 
@@ -640,6 +659,24 @@ pub(crate) mod tests {
         assert_eq!(p.dir, managed_dir(&home, "scraper"));
         assert!(p.dir.join("one").is_file());
         assert_eq!(seen.borrow()[0], ("work".to_string(), "g/p".to_string()));
+    }
+
+    #[test]
+    fn a_managed_clone_follows_the_target_branch() {
+        let f = fixture();
+        let home = f.base.parent().unwrap().join("home");
+        let mut t = tracked("s", &managed_dir(&home, "s"), true);
+        let lookup = |_: &str, _: &str| -> Result<Remote, String> { Ok(remote(&f)) };
+        prepare_with(&t, &home, SystemTime::now(), &lookup).unwrap();
+        git(&f.work, &["checkout", "-q", "-b", "develop"]);
+        std::fs::write(f.work.join("dev"), "dev").unwrap();
+        git(&f.work, &["add", "."]);
+        git(&f.work, &["commit", "-q", "-m", "dev"]);
+        git(&f.work, &["push", "-q", &remote(&f).url, "develop"]);
+        // Changed right after a fetch of the old branch: the throttle does not apply.
+        t.target_branch = "develop".into();
+        let p = prepare_with(&t, &home, SystemTime::now(), &lookup).unwrap();
+        assert!(p.dir.join("dev").is_file());
     }
 
     #[test]

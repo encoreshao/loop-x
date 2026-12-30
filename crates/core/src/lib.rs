@@ -146,6 +146,7 @@ pub mod profile_notify;
 pub mod profile_progress;
 pub mod profile_read;
 pub mod profile_scan;
+pub mod profile_snapshot;
 pub mod profile_sync;
 pub mod profile_wiki;
 pub mod project_guide;

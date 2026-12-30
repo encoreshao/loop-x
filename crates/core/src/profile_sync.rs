@@ -1427,11 +1427,14 @@ pub struct TrackedProject {
     pub alias: String,
     pub instance: String,
     pub project_id: String,
-    /// The checkout to scan. For a `managed` project this is the loopx-owned clone
-    /// directory, which may not exist yet: call `profile_checkout::prepare` first.
+    /// The project's own checkout, or for a `managed` one the loopx-owned clone
+    /// directory, which may not exist yet. Never scan it as it is: call
+    /// `profile_checkout::prepare` for the folder with the latest target branch.
     pub work_dir: PathBuf,
     /// No `local_path`: profiled from `<home>/checkouts/<alias>`, never the issue loop's.
     pub managed: bool,
+    /// `target_branch` of `projects.json`; empty means the remote's default branch.
+    pub target_branch: String,
 }
 
 /// Every code-changing project of `projects.json` (the same list the Projects page
@@ -1460,6 +1463,7 @@ pub fn tracked_projects_in(config_path: &Path) -> Vec<TrackedProject> {
                 project_id: text("project_id"),
                 work_dir: PathBuf::from(text("local_path")),
                 managed: false,
+                target_branch: text("target_branch").trim().to_string(),
                 alias,
             });
         } else if clone_on
@@ -1473,6 +1477,7 @@ pub fn tracked_projects_in(config_path: &Path) -> Vec<TrackedProject> {
                 project_id: text("project_id"),
                 work_dir: crate::profile_checkout::managed_dir(home, &alias),
                 managed: true,
+                target_branch: text("target_branch").trim().to_string(),
                 alias,
             });
         }
@@ -1623,7 +1628,10 @@ fn refresh_held(
                     &p.instance,
                     &p.project_id,
                     &saved,
-                    &crate::profile_checkout::remote_for,
+                    &|i: &str, id: &str| {
+                        crate::profile_checkout::remote_for(i, id)
+                            .map(|r| crate::profile_checkout::on_target(r, &p.target_branch))
+                    },
                 )
             })
     {
@@ -2406,6 +2414,7 @@ mod tests {
             project_id: "grp/app".into(),
             work_dir: f.work.path().to_path_buf(),
             managed: false,
+            target_branch: String::new(),
         }
     }
 
@@ -2857,6 +2866,7 @@ mod tests {
             project_id: "grp/new".into(),
             work_dir: work.path().to_path_buf(),
             managed: false,
+            target_branch: String::new(),
         };
         let agent = Fake::new("Rust stack.");
         let out = sync_all(&[p], &agent, now(), Some(f.root.path()), f.apr.path());
@@ -2878,6 +2888,7 @@ mod tests {
             project_id: "grp/gone".into(),
             work_dir: f.work.path().join("does-not-exist"),
             managed: false,
+            target_branch: String::new(),
         };
         let g = Fx::new(Origin::Agent);
         g.touch_cargo("[package]\nname = \"app3\"\n");
@@ -2989,6 +3000,7 @@ mod tests {
             project_id: "g/p".into(),
             work_dir: f.work.path().to_path_buf(),
             managed: false,
+            target_branch: String::new(),
         }]
     }
 
@@ -3081,6 +3093,7 @@ mod tests {
             project_id: "grp/gone".into(),
             work_dir: f.work.path().join("does-not-exist"),
             managed: false,
+            target_branch: String::new(),
         };
         let out = tempfile::tempdir().unwrap();
         let agent = peek(Fake::new("New stack text."), out.path());
@@ -3600,6 +3613,7 @@ mod tests {
             project_id: String::new(),
             work_dir: f.work.path().to_path_buf(),
             managed: false,
+            target_branch: String::new(),
         };
         let out = sync_all(
             &[p],
@@ -3783,6 +3797,7 @@ mod tests {
             project_id: pid,
             work_dir: crate::profile_checkout::managed_dir(home.path(), &alias),
             managed: true,
+            target_branch: String::new(),
         };
         Managed {
             _fx: fx,

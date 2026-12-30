@@ -255,6 +255,7 @@ mod tests {
                 project_id: "g/app".into(),
                 work_dir: self.work.path().to_path_buf(),
                 managed: false,
+                target_branch: String::new(),
             }]
         }
         fn tick_with(&self, agent: &dyn Agent, now: DateTime<Utc>) -> bool {
@@ -526,6 +527,7 @@ mod tests {
         let list = vec![TrackedProject {
             work_dir: gone,
             managed: false,
+            target_branch: String::new(),
             ..f.projects()[0].clone()
         }];
         let ran = tick(
@@ -713,12 +715,14 @@ mod tests {
             alias: format!("{}-b", f.alias),
             work_dir: second.path().to_path_buf(),
             managed: false,
+            target_branch: String::new(),
             ..list[0].clone()
         });
         list.push(TrackedProject {
             alias: format!("{}-gone", f.alias),
             work_dir: f.work.path().join("missing"),
             managed: false,
+            target_branch: String::new(),
             ..list[0].clone()
         });
         sync::with_store(&f.store(), |s| s.sync_requested = true).unwrap();
@@ -782,6 +786,7 @@ mod tests {
         let gone = vec![TrackedProject {
             work_dir: f.work.path().join("missing"),
             managed: false,
+            target_branch: String::new(),
             ..f.projects()[0].clone()
         }];
         let sent = Sent::default();
