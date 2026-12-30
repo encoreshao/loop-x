@@ -123,7 +123,7 @@ pub fn tick_with_notify(
                     .and_then(|q| q.iter().find(|x| x.section == slug));
                 for x in s.queued.get_mut(&alias).into_iter().flatten() {
                     if x.section == slug && seen == Some(x) {
-                        x.queued_at = now;
+                        x.checked_at = Some(now);
                     }
                 }
             }
@@ -473,6 +473,7 @@ mod tests {
             let q = |slug: &str| sync::QueuedSection {
                 section: slug.into(),
                 queued_at: local(10, 9, 0),
+                checked_at: None,
                 memory: false,
                 forced: false,
                 triggers: Vec::new(),
@@ -499,6 +500,7 @@ mod tests {
                 vec![sync::QueuedSection {
                     section: "stack".into(),
                     queued_at: local(11, 9, 30),
+                    checked_at: None,
                     memory: false,
                     forced: false,
                     triggers: Vec::new(),
@@ -523,6 +525,7 @@ mod tests {
                 vec![sync::QueuedSection {
                     section: "stack".into(),
                     queued_at: local(10, 9, 0),
+                    checked_at: None,
                     memory: false,
                     forced: false,
                     triggers: Vec::new(),
@@ -544,6 +547,7 @@ mod tests {
                 vec![sync::QueuedSection {
                     section: "stack".into(),
                     queued_at: local(10, 9, 0),
+                    checked_at: None,
                     memory: false,
                     forced: false,
                     triggers: Vec::new(),
@@ -656,6 +660,7 @@ mod tests {
         let entry = |at| sync::QueuedSection {
             section: "gotchas".into(),
             queued_at: at,
+            checked_at: None,
             memory: true,
             forced: false,
             triggers: Vec::new(),
@@ -817,6 +822,7 @@ mod tests {
         let entry = sync::QueuedSection {
             section: "stack".into(),
             queued_at: local(10, 15, 0),
+            checked_at: None,
             memory: true,
             forced: false,
             triggers: Vec::new(),
@@ -857,6 +863,76 @@ mod tests {
     }
 
     #[test]
+    fn a_queued_section_is_looked_at_once_a_day_and_keeps_its_age() {
+        use loopx_core::project_profile::{Origin, Profile, Section, SectionKey, Source, Status};
+        let f = Fx::new();
+        std::fs::write(f.work.path().join("README.md"), "v1\n").unwrap();
+        let hash = |t: &str| loopx_core::sha256::hex(&loopx_core::sha256::sha256(t.as_bytes()));
+        let root = f.dir.path().join("memory");
+        let mut p = Profile {
+            alias: f.alias.clone(),
+            generated_at: None,
+            head_sha: None,
+            status: Status::Approved,
+            links: vec![],
+            sections: Default::default(),
+        };
+        p.sections.insert(
+            SectionKey::Overview,
+            Section {
+                summary: "s".into(),
+                body: "b".into(),
+                last_verified: None,
+                sources: vec![Source {
+                    path: "README.md".into(),
+                    sha256: hash("v1\n"),
+                }],
+                origin: Origin::Agent,
+            },
+        );
+        loopx_core::project_profile::save(&p, Some(&root)).unwrap();
+        let entry = sync::QueuedSection {
+            section: "overview".into(),
+            queued_at: local(10, 15, 0),
+            checked_at: None,
+            memory: false,
+            forced: false,
+            triggers: Vec::new(),
+        };
+        sync::with_store(&f.store(), |s| {
+            s.queued.insert(f.alias.clone(), vec![entry]);
+        })
+        .unwrap();
+        let agent = Counting(Cell::new(0));
+        let look = |now| {
+            sync::with_store(&f.store(), |s| s.status.last_run = Some(now)).unwrap();
+            tick(
+                &f.store(),
+                || f.projects(),
+                &agent,
+                now,
+                &mut TickState::default(),
+                Some(&root),
+                &f.dir.path().join("approvals"),
+                None,
+            )
+        };
+        // Not merged yet: looked at once, then left alone until the next day.
+        assert!(look(local(11, 9, 1)));
+        std::fs::write(f.work.path().join("README.md"), "v2\n").unwrap();
+        assert!(!look(local(11, 9, 2)) && !look(local(11, 23, 0)));
+        let q = sync::load(&f.store()).unwrap().queued;
+        assert_eq!(
+            q[&f.alias][0].queued_at,
+            local(10, 15, 0),
+            "its age is kept"
+        );
+        assert_eq!(agent.0.get(), 0);
+        assert!(look(local(12, 9, 1)));
+        assert_eq!(agent.0.get(), 1);
+    }
+
+    #[test]
     fn a_sync_removes_snapshots_of_untracked_projects() {
         let f = Fx::new();
         let old = f.dir.path().join("snapshots/old");
@@ -880,6 +956,7 @@ mod tests {
         let q = |slug: &str| sync::QueuedSection {
             section: slug.into(),
             queued_at: local(10, 9, 0),
+            checked_at: None,
             memory: false,
             forced: false,
             triggers: Vec::new(),
@@ -916,6 +993,7 @@ mod tests {
             let q = |slug: &str, forced: bool| sync::QueuedSection {
                 section: slug.into(),
                 queued_at: local(10, 9, 0),
+                checked_at: None,
                 memory: true,
                 forced,
                 triggers: Vec::new(),

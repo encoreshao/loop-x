@@ -913,6 +913,9 @@ pub struct QueuedSection {
     pub section: String,
     /// When the event was queued (refreshed when the same event repeats).
     pub queued_at: DateTime<Utc>,
+    /// When a daily batch last looked at it and left it queued.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<DateTime<Utc>>,
     /// Queued by a new task memory: that event is itself the trigger, so the
     /// section is refreshed without waiting for a source file to change.
     #[serde(default)]
@@ -1026,7 +1029,9 @@ pub fn last_daily_slot(settings: &SyncSettings, now: DateTime<Utc>) -> DateTime<
 /// anything else in the daily batch after it was queued, and only while the
 /// weekly switch is on.
 pub fn queued_is_due(settings: &SyncSettings, q: &QueuedSection, now: DateTime<Utc>) -> bool {
-    q.forced || (settings.enabled && q.queued_at < last_daily_slot(settings, now))
+    // Looking fetches the project, so an entry left queued is looked at once a day.
+    let seen = q.checked_at.map_or(q.queued_at, |c| c.max(q.queued_at));
+    q.forced || (settings.enabled && seen < last_daily_slot(settings, now))
 }
 
 /// Add `keys` to `alias`'s queue (deduped, `queued_at` refreshed). Does nothing,
@@ -1071,6 +1076,7 @@ fn enqueue_always(
                     q.push(QueuedSection {
                         section: k.slug().to_string(),
                         queued_at: now,
+                        checked_at: None,
                         memory,
                         forced,
                         triggers: Vec::new(),
@@ -1277,8 +1283,8 @@ pub struct QueueResult {
     /// (alias, one-line sanitised message) for entries dropped on a failure, for
     /// the status store so it is not silent.
     pub failures: Vec<(String, String)>,
-    /// (alias, slug) pairs that could not be looked at because the latest code could
-    /// not be fetched: they stay queued for the next daily batch.
+    /// (alias, slug) pairs that stay queued for the next daily batch: nothing changed
+    /// yet, or the latest code could not be fetched.
     pub postponed: Vec<(String, String)>,
     /// What this pass did worth a message: each proposal raised and each
     /// failure, with its fixed reason (see `profile_notify`).
@@ -1397,6 +1403,8 @@ pub fn process_queue_with_progress(
             if !go {
                 if now - e.queued_at >= chrono::Duration::days(QUEUE_MAX_AGE_DAYS) {
                     res.done.push((alias.clone(), e.section.clone()));
+                } else {
+                    res.postponed.push((alias.clone(), e.section.clone()));
                 }
                 continue;
             }
@@ -2486,6 +2494,7 @@ mod tests {
         let entry = |at, forced| QueuedSection {
             section: "stack".into(),
             queued_at: at,
+            checked_at: None,
             memory: false,
             forced,
             triggers: Vec::new(),
@@ -3072,6 +3081,7 @@ mod tests {
             vec![QueuedSection {
                 section: slug.into(),
                 queued_at: at,
+                checked_at: None,
                 memory,
                 forced: false,
                 triggers: Vec::new(),
@@ -3263,6 +3273,7 @@ mod tests {
             vec![QueuedSection {
                 section: "stack".into(),
                 queued_at: now(),
+                checked_at: None,
                 memory: false,
                 forced: false,
                 triggers: Vec::new(),

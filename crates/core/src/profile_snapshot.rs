@@ -82,9 +82,22 @@ fn common_dir(dir: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `tree` is itself a worktree of `repo`. One without its own `.git` file
-/// is not: git would look upwards and act on whatever repository is around it.
+/// is not: git would look upwards and act on whatever repository is around it. Nor
+/// is one whose entry in `repo` names another folder: after a re-clone the user's own
+/// worktree can get the entry name an old snapshot still points at, and a reset
+/// would move their branch.
 fn is_worktree_of(tree: &Path, repo: &Path) -> bool {
-    tree.join(".git").is_file() && common_dir(tree).is_some_and(|c| Some(c) == common_dir(repo))
+    let dot = tree.join(".git");
+    let entry_is_ours = || {
+        let out = git(tree, &["rev-parse", "--absolute-git-dir"]).ok()?;
+        let entry = PathBuf::from(out.trim_end_matches('\n'));
+        let named = std::fs::read_to_string(entry.join("gitdir")).ok()?;
+        let named = entry.join(named.trim_end_matches('\n'));
+        Some(named.canonicalize().ok()? == dot.canonicalize().ok()?)
+    };
+    dot.is_file()
+        && common_dir(tree).is_some_and(|c| Some(c) == common_dir(repo))
+        && entry_is_ours() == Some(true)
 }
 
 /// Fetch `target` (empty: the remote's default branch) in the repository at
@@ -126,26 +139,35 @@ pub fn update(
             "fetch",
             "--no-tags",
             "--no-recurse-submodules",
+            // Nothing else in the user's repository changes: not FETCH_HEAD, nor
+            // what their own fetch refspecs would update.
+            "--no-write-fetch-head",
+            "--refmap=",
             "origin",
             &format!("+refs/heads/{branch}:{remote_ref}"),
         ],
     )?;
     let tree = root.join("repo");
-    if is_worktree_of(&tree, local_path) {
-        git(&tree, &["reset", "-q", "--hard", &remote_ref])?;
-        git(&tree, &["clean", "-q", "-ffdx"])?;
-    } else {
+    // A git killed half way can leave a lock behind that fails every later reset:
+    // the snapshot is then made again.
+    let updated = is_worktree_of(&tree, local_path)
+        && git(&tree, &["reset", "-q", "--hard", &remote_ref])
+            .and_then(|_| git(&tree, &["clean", "-q", "-ffdx"]))
+            .is_ok();
+    if !updated {
         make_private(home, &root)?;
         if tree.exists() {
             std::fs::remove_dir_all(&tree).map_err(|e| e.to_string())?;
         }
-        // Forced: the folder may still be registered from before it was deleted.
+        // Forced twice: the folder may still be registered, even locked, from before
+        // it was deleted.
         git(
             local_path,
             &[
                 "worktree",
                 "add",
                 "-q",
+                "--force",
                 "--force",
                 "--detach",
                 &tree.to_string_lossy(),
@@ -210,7 +232,13 @@ pub fn prune(home: &Path, keep: &[String]) {
             let _repo = crate::worktree::checkout_lock(&s.local_path.to_string_lossy());
             let _ = git(
                 &s.local_path,
-                &["worktree", "remove", "--force", &tree.to_string_lossy()],
+                &[
+                    "worktree",
+                    "remove",
+                    "--force",
+                    "--force",
+                    &tree.to_string_lossy(),
+                ],
             );
         }
         let _ = std::fs::remove_dir_all(&root);
@@ -456,6 +484,66 @@ mod tests {
         git(&x.mine, &["remote", "remove", "origin"]);
         assert_eq!(x.update("main").unwrap(), x.mine);
         assert_eq!(current(&x.home, "app", &x.mine), None);
+    }
+
+    /// After a re-clone git may give the user's own worktree the entry name the old
+    /// snapshot still points at.
+    #[test]
+    fn a_users_worktree_that_took_over_the_entry_is_left_alone() {
+        let x = fx();
+        let dir = x.update("main").unwrap();
+        std::fs::remove_dir_all(&x.mine).unwrap();
+        clone_to(&x.f, &x.mine);
+        let theirs = x.home.with_file_name("theirs").join("repo");
+        let path = theirs.to_string_lossy().into_owned();
+        git(&x.mine, &["worktree", "add", "-q", "-b", "feature", &path]);
+        std::fs::write(theirs.join("wip"), "wip").unwrap();
+        git(&theirs, &["add", "."]);
+        git(&theirs, &["commit", "-q", "-m", "wip"]);
+        let before = head_sha(&theirs);
+        commit(&x.f, "two");
+        assert_eq!(x.update("main").unwrap(), dir);
+        assert_eq!(head_sha(&theirs), before);
+        assert!(out(&theirs, &["status", "--porcelain"]).is_empty());
+        assert!(dir.join("two").is_file() && !dir.join("wip").exists());
+        prune(&x.home, &[]);
+        assert_eq!(head_sha(&theirs), before);
+    }
+
+    #[test]
+    fn a_leftover_git_lock_is_recovered() {
+        let x = fx();
+        let dir = x.update("main").unwrap();
+        let git_dir = out(&dir, &["rev-parse", "--absolute-git-dir"]);
+        std::fs::write(Path::new(git_dir.trim()).join("index.lock"), "").unwrap();
+        commit(&x.f, "two");
+        assert!(x.update("main").unwrap().join("two").is_file());
+    }
+
+    #[test]
+    fn a_deleted_snapshot_with_a_locked_entry_is_recovered() {
+        let x = fx();
+        let dir = x.update("main").unwrap();
+        git(&x.mine, &["worktree", "lock", &dir.to_string_lossy()]);
+        std::fs::remove_dir_all(x.home.join("snapshots")).unwrap();
+        assert!(x.update("main").unwrap().join("one").is_file());
+    }
+
+    #[test]
+    fn only_the_target_ref_moves_in_the_users_repository() {
+        let x = fx();
+        git(&x.mine, &["fetch", "-q"]);
+        // A custom refspec would copy the branch somewhere else too.
+        let extra = "+refs/heads/*:refs/custom/*";
+        git(&x.mine, &["config", "--add", "remote.origin.fetch", extra]);
+        let fetch_head = || std::fs::read_to_string(x.mine.join(".git/FETCH_HEAD")).unwrap();
+        let before = fetch_head();
+        commit(&x.f, "two");
+        x.update("main").unwrap();
+        assert_eq!(fetch_head(), before);
+        assert_eq!(out(&x.mine, &["for-each-ref", "refs/custom"]), "");
+        let moved = out(&x.mine, &["rev-parse", "refs/remotes/origin/main"]);
+        assert_eq!(Some(moved.trim().to_string()), head_sha(&x.f.work));
     }
 
     #[test]
