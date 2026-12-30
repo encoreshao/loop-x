@@ -323,12 +323,25 @@ mod tests {
     }
 
     #[test]
-    fn tick_runs_once_per_week_slot_and_records_status() {
+    fn a_new_install_syncs_once_a_day() {
         let f = Fx::new();
         let (a, mut st) = (Counting(Cell::new(0)), TickState::default());
-        // Wednesday: first look, baseline only, no file written.
+        // First look: baseline only, no file written.
         assert!(!f.tick(&a, local(11, 10, 0), &mut st));
         assert!(!f.store().exists());
+        assert!(!f.tick(&a, local(12, 8, 59), &mut st));
+        assert!(f.tick(&a, local(12, 9, 1), &mut st));
+        assert!(!f.tick(&a, local(12, 23, 0), &mut st));
+        assert!(f.tick(&a, local(13, 9, 0), &mut st));
+    }
+
+    #[test]
+    fn tick_runs_once_per_week_slot_and_records_status() {
+        let f = Fx::new();
+        sync::with_store(&f.store(), |s| s.settings.daily = Some(false)).unwrap();
+        let (a, mut st) = (Counting(Cell::new(0)), TickState::default());
+        // Wednesday: first look, baseline only.
+        assert!(!f.tick(&a, local(11, 10, 0), &mut st));
         // Monday 09:01: due.
         assert!(f.tick(&a, local(16, 9, 1), &mut st));
         let s = sync::load(&f.store()).unwrap();

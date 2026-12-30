@@ -16,7 +16,7 @@
 //! The POST routes (all CSRF-checked by the registry) live at the end of this
 //! module: build a profile (one or all, in the background), save a section by hand,
 //! refresh one section into a proposal (background), approve or dismiss a proposal,
-//! and the weekly sync switch, schedule and "Sync now". Every form value is
+//! and the memory sync switch, schedule and "Sync now". Every form value is
 //! untrusted: aliases, slugs, ids and choices are checked against fixed or known
 //! sets, and a redirect is built only from checked values plus a `notice` code from
 //! a fixed list ([`Notice`]), which the page maps to a translated message. Nothing
@@ -124,7 +124,7 @@ pub(super) fn graph_html(ctx: &UiCtx) -> String {
     graph_view(ctx, &m)
 }
 
-/// The weekly sync's settings and buttons, and its last and next run.
+/// The memory sync's settings and buttons, and its last and next run.
 pub(super) fn list_controls(ctx: &UiCtx) -> String {
     let store = sync_store(ctx);
     format!(
@@ -540,6 +540,11 @@ fn project_of(ctx: &UiCtx, alias: &str, tracked: &[TrackedProject], config: Opti
     };
     let loaded = load(ctx, alias);
     let checkout = managed || work_dir.as_ref().is_some_and(|w| !w.as_os_str().is_empty() && w.is_dir());
+    // What the last refresh read, not the user's working files, once there is one.
+    let work_dir = work_dir.map(|w| match managed {
+        true => w,
+        false => loopx_core::profile_snapshot::current(&ctx.state.home_dir, alias, &w).unwrap_or(w),
+    });
     let check = match loaded {
         Loaded::Ready(_) => check_for(work_dir),
         _ => Check { work_dir: None, head: None },
@@ -918,14 +923,14 @@ fn sync_line(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
         Err(_) => vec![ctx.t("The sync status file could not be read.")],
         Ok(s) => {
             let last = s.status.last_run.map_or_else(
-                || ctx.t("Weekly sync has not run yet"),
-                |t| ctx.tf("Last weekly sync {when}", &[("when", &ago(ctx, t))]),
+                || ctx.t("Memory sync has not run yet"),
+                |t| ctx.tf("Last memory sync {when}", &[("when", &ago(ctx, t))]),
             );
             let next = if s.settings.enabled {
                 let at = profile_sync::next_run(&s.settings, ctx.state.now()).with_timezone(&Local);
                 ctx.tf("Next run {when}", &[("when", &at.format("%Y-%m-%d %H:%M").to_string())])
             } else {
-                ctx.t("Weekly sync is off")
+                ctx.t("Memory sync is off")
             };
             vec![last, next]
         }
@@ -1533,7 +1538,7 @@ fn project_page(ctx: &UiCtx, p: &Project, m: &Model) -> String {
             let head = format!("{}{}", head_card(ctx, p, None), wiki_card(ctx, p));
             format!(
                 "{head}{}",
-                empty_card(&ctx.t("No profile has been built for this project yet. The weekly sync drafts one for every tracked project."),
+                empty_card(&ctx.t("No profile has been built for this project yet. The memory sync drafts one for every tracked project."),
                     Some((&project_url(&p.alias, Some("lessons")), ctx.t("See its lessons")))
                 )
             )
@@ -1606,7 +1611,7 @@ fn head_card(ctx: &UiCtx, p: &Project, profile: Option<(&Profile, &Check)>) -> S
                     &[("n", &n.to_string()), ("when", &ago(ctx, s.at))],
                 ),
             };
-            rows.push((ctx.t("Weekly sync"), text));
+            rows.push((ctx.t("Memory sync"), text));
         }
     }
     let dl: String = rows
@@ -1687,7 +1692,7 @@ fn wiki_card(ctx: &UiCtx, p: &Project) -> String {
         escape(&ctx.t("Wiki pages")),
         hidden("project", &p.alias),
         escape(&ctx.t("Wiki page link")),
-        escape(&ctx.t("Paste the link of one wiki page. It is read through GitLab, kept as a short note, and the profile sections it can change are proposed for your approval. The weekly sync checks it again.")),
+        escape(&ctx.t("Paste the link of one wiki page. It is read through GitLab, kept as a short note, and the profile sections it can change are proposed for your approval. The memory sync checks it again.")),
         icon("auto_awesome"),
         escape(&ctx.t("Add wiki page"))
     )
@@ -2210,6 +2215,9 @@ label.memory-filter-chip { cursor: pointer; }\n\
 const SUMMARY_MAX: usize = 300;
 const BODY_MAX: usize = 20_000;
 
+/// The day picker's value for a sync that runs every day.
+const DAILY: &str = "daily";
+
 const WEEKDAYS: [(&str, chrono::Weekday); 7] = [
     ("mon", chrono::Weekday::Mon),
     ("tue", chrono::Weekday::Tue),
@@ -2421,9 +2429,9 @@ impl Notice {
             Notice::GraphNotSaved => ctx.t("The correction could not be saved."),
             Notice::AlreadyDecided => ctx.t("That proposal was already decided."),
             Notice::ApplyFailed => ctx.t("The proposal could not be applied to the profile."),
-            Notice::SyncOn => ctx.t("Weekly sync is on."),
-            Notice::SyncOff => ctx.t("Weekly sync is off. Sync now still runs it once."),
-            Notice::ScheduleSaved => ctx.t("Weekly sync schedule saved."),
+            Notice::SyncOn => ctx.t("Memory sync is on."),
+            Notice::SyncOff => ctx.t("Memory sync is off. Sync now still runs it once."),
+            Notice::ScheduleSaved => ctx.t("Memory sync schedule saved."),
             Notice::SyncRequested => ctx.t("Sync requested. It starts within a minute."),
             Notice::StoreBad => ctx.t("The sync settings file could not be read, so nothing was changed."),
             Notice::ProfileApproved => ctx.t("Profile approved. It is no longer marked as a draft."),
@@ -3219,12 +3227,13 @@ fn approve_profile(ctx: &UiCtx) -> UiResponse {
 fn sync_settings(ctx: &UiCtx) -> UiResponse {
     let form = ctx.form();
     let enabled = matches!(form.first("enabled"), Some("on" | "1"));
-    let Some(weekday) = form
-        .first("weekday")
-        .and_then(|w| WEEKDAYS.iter().find(|(code, _)| *code == w))
-        .map(|(_, d)| *d)
-    else {
-        return back(Back::Overview, Notice::BadInput);
+    // `None`: every day.
+    let weekday = match form.first("weekday") {
+        Some(DAILY) => None,
+        other => match other.and_then(|w| WEEKDAYS.iter().find(|(code, _)| *code == w)) {
+            Some((_, d)) => Some(*d),
+            None => return back(Back::Overview, Notice::BadInput),
+        },
     };
     let Some(hour) = form
         .first("hour")
@@ -3237,7 +3246,8 @@ fn sync_settings(ctx: &UiCtx) -> UiResponse {
     let changed = profile_sync::with_store(&store_path(ctx), |s| {
         let was = s.settings.enabled;
         s.settings.enabled = enabled;
-        s.settings.weekday = weekday;
+        s.settings.daily = Some(weekday.is_none());
+        s.settings.weekday = weekday.unwrap_or(s.settings.weekday);
         s.settings.hour = hour;
         was != enabled
     });
@@ -3509,7 +3519,7 @@ fn weekday_label(ctx: &UiCtx, d: chrono::Weekday) -> String {
     }
 }
 
-/// The overview's controls: the weekly sync switch (saves on click, like the
+/// The overview's controls: the memory sync switch (saves on click, like the
 /// Todos switch), its day and hour (each saves on change; a Save button stands in
 /// without JavaScript), "Sync now" and "Build all profiles".
 fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
@@ -3517,9 +3527,12 @@ fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
     let mut out = String::new();
     if let Ok(s) = store {
         let set = &s.settings;
-        let day = WEEKDAYS.iter().find(|(_, d)| *d == set.weekday).map_or("mon", |(c, _)| c);
+        let day = match set.is_daily() {
+            true => DAILY,
+            false => WEEKDAYS.iter().find(|(_, d)| *d == set.weekday).map_or("mon", |(c, _)| c),
+        };
         let hour = set.hour.min(23).to_string();
-        let label = escape(&ctx.t("Weekly sync"));
+        let label = escape(&ctx.t("Memory sync"));
         // The switch posts the opposite of what it shows; the schedule keeps it.
         let (class, checked, next, keep) = if set.enabled {
             (" is-on", "true", "0", "on")
@@ -3534,15 +3547,12 @@ fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
             hidden("weekday", day),
             hidden("hour", &hour)
         ));
-        let days: String = WEEKDAYS
-            .iter()
-            .map(|(code, d)| {
-                format!(
-                    "<option value='{code}'{}>{}</option>",
-                    if *d == set.weekday { " selected" } else { "" },
-                    escape(&weekday_label(ctx, *d))
-                )
-            })
+        let option = |code: &str, label: String| {
+            let selected = if code == day { " selected" } else { "" };
+            format!("<option value='{code}'{selected}>{}</option>", escape(&label))
+        };
+        let days: String = std::iter::once(option(DAILY, ctx.t("Every day")))
+            .chain(WEEKDAYS.iter().map(|(code, d)| option(code, weekday_label(ctx, *d))))
             .collect();
         let hours: String = (0..24)
             .map(|h| {
@@ -3565,7 +3575,7 @@ fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
         out.push_str(&format!(
             "<form method='post' action='/insights/memory/sync/now' class='mem-inline'>{csrf}\
              <button class='mem-btn' type='submit' title='{}'>{}{}</button></form>",
-            escape(&ctx.t("Run the weekly sync once, within a minute")),
+            escape(&ctx.t("Run the memory sync once, within a minute")),
             icon("autorenew"),
             escape(&ctx.t("Sync now"))
         ));
@@ -5443,6 +5453,45 @@ mod tests {
         }
         assert_eq!(approvals::get(&sb.approvals(), &other).unwrap()["status"], "pending");
         assert_eq!(approvals::get(&sb.approvals(), &mr).unwrap()["status"], "pending");
+    }
+
+    #[test]
+    fn every_day_is_saved_shown_and_kept_by_the_switch() {
+        let sb = Sb::new(&[("alpha", true)]);
+        let post = |body: &str| sb.post_to("/insights/memory/sync/settings", body);
+        let load = || profile_sync::load(&sb.store()).unwrap().settings;
+        assert!(post("enabled=on&weekday=daily&hour=8").ends_with("notice=schedule-saved"));
+        assert_eq!((load().daily, load().hour), (Some(true), 8));
+        let html = sb.get("/projects");
+        assert!(html.contains("<option value='daily' selected>Every day</option>"), "{html}");
+        assert_eq!(html.matches("value='daily'").count(), 2, "the switch's hidden field and the option");
+        assert!(!html.contains("<option value='mon' selected>"));
+        assert!(html.contains(">Memory sync<") && !html.contains("eekly sync"));
+        // A day makes it weekly.
+        post("enabled=on&weekday=fri&hour=8");
+        assert_eq!((load().daily, load().weekday), (Some(false), chrono::Weekday::Fri));
+        let html = sb.get("/projects");
+        assert!(html.contains("<option value='fri' selected>") && html.contains("<option value='daily'>"));
+    }
+
+    #[test]
+    fn freshness_is_checked_against_the_snapshot() {
+        let sb = Sb::new(&[("alpha", true)]);
+        let mut s = section("A.", "a");
+        s.sources.push(Source {
+            path: "README.md".into(),
+            sha256: loopx_core::sha256::hex(&loopx_core::sha256::sha256(b"latest\n")),
+        });
+        let all: Vec<(SectionKey, Section)> = SectionKey::ALL.into_iter().map(|k| (k, s.clone())).collect();
+        sb.save(&profile("alpha", &all));
+        // The user's own checkout is behind.
+        assert!(sb.get("/projects?project=alpha&view=memory").contains("mem-pill-stale'>"));
+        let root = sb.state.home_dir.join("snapshots/alpha");
+        std::fs::create_dir_all(root.join("repo")).unwrap();
+        std::fs::write(root.join("repo/README.md"), "latest\n").unwrap();
+        let source = json!({"local_path": sb.dir.path().join("repos/alpha"), "dir": root.join("repo")});
+        std::fs::write(root.join("source.json"), source.to_string()).unwrap();
+        assert!(!sb.get("/projects?project=alpha&view=memory").contains("mem-pill-stale'>"));
     }
 
     #[test]

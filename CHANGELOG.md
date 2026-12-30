@@ -24,6 +24,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Project memory is built from the latest target branch: LoopX fetches it before every refresh, without touching your checkout. The memory sync now runs every day by default; a day or hour you picked yourself is kept.
 - The encore-skills that use GitLab need their latest version, and LoopX installed, once your token is in the Keychain. Update encore-skills before LoopX.
 - The GitLab, Notifications, Voice and Inbox Setup pages say whether each secret is in the Keychain, and no longer show its last characters.
 - The chat panel on the right follows the theme you picked: its background, the replies, your messages and the suggested prompts are no longer gray.

@@ -1,7 +1,7 @@
 //! Keeping a project profile current: drift detection per section, one-section
 //! refreshes, and the event-driven refresh list.
 //!
-//! Background refreshes (the weekly sync, and the queue a merged run or a new task
+//! Background refreshes (the scheduled sync, and the queue a merged run or a new task
 //! memory fills, drained once a day at the sync hour) let the agent decide whether
 //! a section needs an update and apply it without review: [`AUTO_DECIDER`] approves
 //! the proposal. Human-written sections are never refreshed in the background; a
@@ -18,7 +18,7 @@
 //! the user's working files. When it cannot be fetched the profile stays as it is and
 //! the project's result is a failure.
 //!
-//! Weekly sync: [`sync_all`] walks the tracked projects (see [`tracked_projects`]:
+//! Memory sync, daily or weekly: [`sync_all`] walks the tracked projects (see [`tracked_projects`]:
 //! every code-changing entry of `projects.json`; issues-only entries have no checkout
 //! and are left out, and an entry whose checkout is gone is reported as failed) and
 //! drafts a missing profile or proposes a refresh for each STALE section only. The
@@ -776,6 +776,10 @@ const DEFAULT_MAX_PROJECTS: usize = 20;
 #[serde(default)]
 pub struct SyncSettings {
     pub enabled: bool,
+    /// Run every day instead of on `weekday`. `None` in a file written before this
+    /// field existed: see [`SyncSettings::is_daily`].
+    #[serde(default)]
+    pub daily: Option<bool>,
     pub weekday: chrono::Weekday,
     /// Local hour, 0..=23.
     pub hour: u32,
@@ -794,12 +798,23 @@ impl Default for SyncSettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            daily: Some(true),
             weekday: chrono::Weekday::Mon,
             hour: 9,
             max_projects_per_run: DEFAULT_MAX_PROJECTS,
             notify_slack: true,
             clone_for_memory: true,
         }
+    }
+}
+
+impl SyncSettings {
+    /// LoopX saved the schedule even when nobody had chosen one, so an older file with
+    /// exactly the old default (Monday 09:00) follows the new one; any other day or
+    /// hour was a person's choice and stays weekly.
+    pub fn is_daily(&self) -> bool {
+        self.daily
+            .unwrap_or(self.weekday == chrono::Weekday::Mon && self.hour == 9)
     }
 }
 
@@ -965,14 +980,15 @@ pub fn with_store<R>(path: &Path, f: impl FnOnce(&mut SyncStore) -> R) -> Result
     Ok(out)
 }
 
-/// The first scheduled slot (weekday at `hour`:00 local) strictly after `now`.
+/// The first scheduled slot (`hour`:00 local, on `weekday` or every day) strictly
+/// after `now`.
 pub fn next_run(settings: &SyncSettings, now: DateTime<Utc>) -> DateTime<Utc> {
     use chrono::{Datelike, Duration, Local, TimeZone};
     let local_now = now.with_timezone(&Local);
     let hour = settings.hour.min(23);
     for add in 0..=15 {
         let day = local_now.date_naive() + Duration::days(add);
-        if day.weekday() != settings.weekday {
+        if !settings.is_daily() && day.weekday() != settings.weekday {
             continue;
         }
         let Some(at) = day
@@ -2493,8 +2509,34 @@ mod tests {
     }
 
     #[test]
-    fn next_run_is_following_configured_weekday() {
+    fn an_old_schedule_becomes_daily_only_when_it_is_the_old_default() {
+        let s = |t: &str| serde_json::from_str::<SyncSettings>(t).unwrap();
+        assert!(SyncSettings::default().is_daily());
+        assert!(s(r#"{"weekday":"Mon","hour":9}"#).is_daily());
+        assert!(!s(r#"{"weekday":"Fri","hour":7}"#).is_daily());
+        assert!(!s(r#"{"weekday":"Mon","hour":10}"#).is_daily());
+        assert!(!s(r#"{"weekday":"Mon","hour":9,"daily":false}"#).is_daily());
+    }
+
+    #[test]
+    fn a_daily_schedule_runs_at_the_next_hour_slot() {
         let s = SyncSettings::default();
+        assert_eq!(
+            next_run(&s, local(2026, 11, 11, 8, 0)),
+            local(2026, 11, 11, 9, 0)
+        );
+        assert_eq!(
+            next_run(&s, local(2026, 11, 11, 10, 0)),
+            local(2026, 11, 12, 9, 0)
+        );
+    }
+
+    #[test]
+    fn next_run_is_following_configured_weekday() {
+        let s = SyncSettings {
+            daily: Some(false),
+            ..SyncSettings::default()
+        };
         assert_eq!(
             (s.enabled, s.weekday, s.hour),
             (true, chrono::Weekday::Mon, 9)
@@ -2516,6 +2558,7 @@ mod tests {
             local(2026, 11, 23, 9, 0)
         );
         let fri = SyncSettings {
+            daily: Some(false),
             weekday: chrono::Weekday::Fri,
             hour: 17,
             ..SyncSettings::default()
