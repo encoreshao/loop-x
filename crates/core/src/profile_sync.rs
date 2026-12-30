@@ -14,6 +14,10 @@
 //! time it was proposed. Nothing in the profile changes until it is approved
 //! and [`apply_proposal`] runs.
 //!
+//! Every refresh reads the latest target branch (`profile_checkout::prepare`), never
+//! the user's working files. When it cannot be fetched the profile stays as it is and
+//! the project's result is a failure.
+//!
 //! Weekly sync: [`sync_all`] walks the tracked projects (see [`tracked_projects`]:
 //! every code-changing entry of `projects.json`; issues-only entries have no checkout
 //! and are left out, and an entry whose checkout is gone is reported as failed) and
@@ -1257,6 +1261,9 @@ pub struct QueueResult {
     /// (alias, one-line sanitised message) for entries dropped on a failure, for
     /// the status store so it is not silent.
     pub failures: Vec<(String, String)>,
+    /// (alias, slug) pairs that could not be looked at because the latest code could
+    /// not be fetched: they stay queued for the next daily batch.
+    pub postponed: Vec<(String, String)>,
     /// What this pass did worth a message: each proposal raised and each
     /// failure, with its fixed reason (see `profile_notify`).
     pub rows: Vec<crate::profile_notify::QueueRow>,
@@ -1266,9 +1273,10 @@ pub struct QueueResult {
 /// path the weekly sync uses (dedupe on the source hash included). An entry is
 /// proposed only when its section is `Stale`, or it was queued by a new task
 /// memory (that event is the trigger). A source-bearing section that is still
-/// `Fresh` stays queued, since at merge-request time the checkout does not have
+/// `Fresh` stays queued, since at merge-request time the target branch does not have
 /// the change yet, until it is [`QUEUE_MAX_AGE_DAYS`] old. Human-written sections
-/// are dropped. A project whose single-flight slot is busy stays queued.
+/// are dropped. A project whose single-flight slot is busy stays queued, and one whose
+/// latest code cannot be fetched is `postponed`.
 pub fn process_queue(
     queued: &QueuedMap,
     projects: &[TrackedProject],
@@ -1316,30 +1324,35 @@ pub fn process_queue_with_progress(
             continue;
         };
         let cloned;
-        let p = if p.managed {
-            match crate::profile_checkout::prepare(p, &home_of(root), std::time::SystemTime::now())
-            {
-                Ok(done) => {
-                    cloned = TrackedProject {
-                        work_dir: done.dir,
-                        ..p.clone()
-                    };
-                    &cloned
-                }
-                Err(e) => {
-                    all_done(&mut res);
-                    let line = safe_failure_line(&e);
-                    res.rows.push(crate::profile_notify::QueueRow {
-                        alias: alias.clone(),
-                        failed: Some(crate::profile_notify::reason(&line)),
-                        ..Default::default()
-                    });
-                    res.failures.push((alias.clone(), line));
-                    continue;
-                }
+        let p = match latest(p, &home_of(root)) {
+            Ok(dir) => {
+                cloned = TrackedProject {
+                    work_dir: dir,
+                    ..p.clone()
+                };
+                &cloned
             }
-        } else {
-            p
+            Err(e) => {
+                // Offline, say: tried again with the next daily batch. A person's
+                // own add runs outside it, so it is dropped with its failure shown.
+                let later = !crate::profile_checkout::is_access_problem(&e);
+                for q in entries {
+                    let to = if later && !q.forced {
+                        &mut res.postponed
+                    } else {
+                        &mut res.done
+                    };
+                    to.push((alias.clone(), q.section.clone()));
+                }
+                let line = safe_failure_line(&e);
+                res.rows.push(crate::profile_notify::QueueRow {
+                    alias: alias.clone(),
+                    failed: Some(crate::profile_notify::reason(&line)),
+                    ..Default::default()
+                });
+                res.failures.push((alias.clone(), line));
+                continue;
+            }
         };
         let Some(profile) = project_profile::load(alias, root).ok().flatten() else {
             all_done(&mut res);
@@ -1520,6 +1533,16 @@ fn home_of(root: Option<&Path>) -> PathBuf {
         .unwrap_or_else(crate::config::home_dir)
 }
 
+/// The folder with the project's latest target branch. Unlike a build, a refresh has
+/// nothing to do with older code, so a clone that could not be updated is an `Err`.
+fn latest(p: &TrackedProject, home: &Path) -> Result<PathBuf, String> {
+    let done = crate::profile_checkout::prepare(p, home, std::time::SystemTime::now())?;
+    match done.warning {
+        Some(w) => Err(w),
+        None => Ok(done.dir),
+    }
+}
+
 fn failure(msg: &str) -> Outcome {
     Outcome::Failed(safe_failure_line(msg))
 }
@@ -1638,22 +1661,18 @@ fn refresh_held(
         return Refreshed::UpToDate;
     }
     let cloned;
-    let p = if p.managed {
-        match crate::profile_checkout::prepare(p, &home_of(root), std::time::SystemTime::now()) {
-            Ok(done) => {
-                cloned = TrackedProject {
-                    work_dir: done.dir,
-                    ..p.clone()
-                };
-                &cloned
-            }
-            Err(e) if !asked && crate::profile_checkout::is_access_problem(&e) => {
-                return Refreshed::UpToDate
-            }
-            Err(e) => return early(&e),
+    let p = match latest(p, &home_of(root)) {
+        Ok(dir) => {
+            cloned = TrackedProject {
+                work_dir: dir,
+                ..p.clone()
+            };
+            &cloned
         }
-    } else {
-        p
+        Err(e) if !asked && crate::profile_checkout::is_access_problem(&e) => {
+            return Refreshed::UpToDate
+        }
+        Err(e) => return early(&e),
     };
     let profile = match project_profile::load(&p.alias, root) {
         Ok(p) => p,
@@ -3856,6 +3875,113 @@ mod tests {
             Outcome::Failed(msg) => assert!(!msg.contains("glpat-"), "{msg}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A project with its own checkout: a clone of the remote that nobody pulls. Its
+    /// profile is built and approved, and the remote then changes `Cargo.toml`.
+    fn behind(tag: &str) -> Managed {
+        let mut m = managed(tag);
+        let mine = m.home.path().join("mine");
+        let url = co::remote(&m._fx).url;
+        co::git(&m._fx.work, &["clone", "-q", &url, &mine.to_string_lossy()]);
+        m.project.work_dir = mine;
+        m.project.managed = false;
+        m.project.target_branch = "main".into();
+        assert_eq!(m.sync(&Fake::new("Old.")), Outcome::Drafted);
+        project_profile::update_locked(&m.project.alias, Some(&m.root()), |p| {
+            let mut p = p.unwrap();
+            p.status = project_profile::Status::Approved;
+            Ok(p)
+        })
+        .unwrap();
+        fs::write(m._fx.work.join("Cargo.toml"), "[package]\nname = \"two\"\n").unwrap();
+        co::commit(&m._fx, "two");
+        m
+    }
+
+    impl Managed {
+        fn sync(&self, agent: &dyn Agent) -> Outcome {
+            let list = std::slice::from_ref(&self.project);
+            let out = sync_all(list, agent, now(), Some(&self.root()), self.apr.path());
+            out[0].1.clone()
+        }
+        fn profile_text(&self) -> String {
+            let p = project_profile::profile_path(&self.project.alias, Some(&self.root()));
+            fs::read_to_string(p).unwrap()
+        }
+    }
+
+    #[test]
+    fn a_sync_sees_a_commit_pushed_after_the_checkout() {
+        let m = behind("behind");
+        let agent = Fake::new("New.");
+        assert_eq!(m.sync(&agent), Outcome::Updated(1));
+        assert_eq!(agent.calls(), 1);
+        assert!(m.profile_text().contains("New."));
+        assert!(!m.project.work_dir.join("two").exists(), "not pulled");
+        // Nothing new on the remote: no AI call.
+        let again = Fake::new("Newer.");
+        assert_eq!(m.sync(&again), Outcome::Skipped);
+        assert_eq!(again.calls(), 0);
+    }
+
+    #[test]
+    fn a_failed_fetch_fails_the_sync_and_keeps_the_profile() {
+        let m = behind("offline");
+        let before = m.profile_text();
+        fs::remove_dir_all(&m._fx.bare).unwrap();
+        let agent = Fake::new("New.");
+        assert!(matches!(m.sync(&agent), Outcome::Failed(_)));
+        assert_eq!((agent.calls(), m.profile_text()), (0, before));
+    }
+
+    #[test]
+    fn a_managed_clone_that_cannot_update_fails_the_sync() {
+        let m = managed("offline-clone");
+        assert_eq!(m.sync(&Fake::new("Old.")), Outcome::Drafted);
+        let before = m.profile_text();
+        // The last fetch was long ago, and the remote is gone.
+        fs::write(m.project.work_dir.join(".git/loopx-fetched"), "").unwrap();
+        fs::remove_dir_all(&m._fx.bare).unwrap();
+        let agent = Fake::new("New.");
+        assert!(matches!(m.sync(&agent), Outcome::Failed(_)));
+        assert_eq!((agent.calls(), m.profile_text()), (0, before));
+    }
+
+    #[test]
+    fn a_managed_project_is_checked_against_its_target_branch() {
+        let mut m = managed("target-tip");
+        assert_eq!(m.sync(&Fake::new("Old.")), Outcome::Drafted);
+        co::git(&m._fx.work, &["checkout", "-q", "-b", "develop"]);
+        fs::write(m._fx.work.join("Cargo.toml"), "[package]\nname = \"dev\"\n").unwrap();
+        co::git(&m._fx.work, &["commit", "-q", "-am", "dev"]);
+        co::git(
+            &m._fx.work,
+            &["push", "-q", &co::remote(&m._fx).url, "develop"],
+        );
+        m.project.target_branch = "develop".into();
+        let agent = Fake::new("New.");
+        assert_eq!(m.sync(&agent), Outcome::Updated(1));
+    }
+
+    #[test]
+    fn a_failed_fetch_postpones_queued_sections() {
+        let m = behind("postpone");
+        fs::remove_dir_all(&m._fx.bare).unwrap();
+        let alias = &m.project.alias;
+        let mut q = queue(alias, "stack", now(), true);
+        let mut wiki = q[alias][0].clone();
+        (wiki.section, wiki.forced) = ("overview".into(), true);
+        q.get_mut(alias).unwrap().push(wiki);
+        let list = std::slice::from_ref(&m.project);
+        let agent = Fake::new("New.");
+        let res = process_queue(&q, list, &agent, now(), Some(&m.root()), m.apr.path());
+        assert_eq!(res.postponed, [(alias.clone(), "stack".to_string())]);
+        assert_eq!(res.done, [(alias.clone(), "overview".to_string())]);
+        assert_eq!(
+            (res.failures.len(), res.rows.len(), agent.calls()),
+            (1, 1, 0)
+        );
     }
 
     #[test]

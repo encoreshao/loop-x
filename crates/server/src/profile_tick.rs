@@ -116,6 +116,17 @@ pub fn tick_with_notify(
                     q.retain(|x| x.section != slug || seen != Some(x));
                 }
             }
+            for (alias, slug) in res.postponed {
+                let seen = store
+                    .queued
+                    .get(&alias)
+                    .and_then(|q| q.iter().find(|x| x.section == slug));
+                for x in s.queued.get_mut(&alias).into_iter().flatten() {
+                    if x.section == slug && seen == Some(x) {
+                        x.queued_at = now;
+                    }
+                }
+            }
             // A dropped-on-failure entry leaves a note, so it is not silent.
             for (alias, msg) in res.failures {
                 s.status.per_project.insert(
@@ -141,6 +152,7 @@ pub fn tick_with_notify(
         return ran_queue;
     }
     let mut list = loaded.unwrap_or_else(|| projects.take().map_or_else(Vec::new, |f| f()));
+    let tracked: Vec<String> = list.iter().map(|p| p.alias.clone()).collect();
     // Oldest-synced first, so a cap never starves the same projects every week.
     list.sort_by_key(|p| store.status.per_project.get(&p.alias).map(|s| s.at));
     list.truncate(store.settings.max_projects_per_run);
@@ -157,6 +169,10 @@ pub fn tick_with_notify(
     let began = std::time::Instant::now();
     let results = sync::sync_all_with_progress(&list, agent, now, root, approvals_dir, activity);
     let took = began.elapsed();
+    // No project at all may mean an unreadable `projects.json`.
+    if let (Some(home), false) = (store_path.parent(), tracked.is_empty()) {
+        loopx_core::profile_snapshot::prune(home, &tracked);
+    }
     let _ = sync::with_store(store_path, |s| {
         for (alias, outcome) in results.iter().cloned() {
             s.status
@@ -767,6 +783,82 @@ mod tests {
         assert!(tick_notify(&f, f.projects(), &Drafts, &sent));
         assert!(sent.borrow().is_empty());
         assert_eq!(sync::load(&f.store()).unwrap().settings, before);
+    }
+
+    #[test]
+    fn a_postponed_refresh_waits_for_the_next_day() {
+        let f = Fx::new();
+        // A checkout whose remote cannot be reached.
+        for args in [
+            &["init", "-q"][..],
+            &["remote", "add", "origin", "file:///nope/gone.git"],
+        ] {
+            let ok = std::process::Command::new("git")
+                .arg("-C")
+                .arg(f.work.path())
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(ok.success());
+        }
+        let entry = sync::QueuedSection {
+            section: "stack".into(),
+            queued_at: local(10, 15, 0),
+            memory: true,
+            forced: false,
+            triggers: Vec::new(),
+        };
+        sync::with_store(&f.store(), |s| {
+            s.queued.insert(f.alias.clone(), vec![entry]);
+            // Only the queue is under test here.
+            s.status.last_run = Some(local(11, 9, 0));
+        })
+        .unwrap();
+        let sent = Sent::default();
+        let send = |r: &loopx_core::slack_report::Report| {
+            sent.borrow_mut().push(r.clone());
+            true
+        };
+        let root = f.dir.path().join("memory");
+        let look = |now| {
+            let last = |s: &mut sync::SyncStore| s.status.last_run = Some(now);
+            sync::with_store(&f.store(), last).unwrap();
+            tick_with_notify(
+                &f.store(),
+                || f.projects(),
+                &Drafts,
+                now,
+                &mut TickState::default(),
+                Some(&root),
+                &f.dir.path().join("approvals"),
+                None,
+                Some(&send),
+            )
+        };
+        assert!(look(local(11, 10, 0)));
+        let q = sync::load(&f.store()).unwrap().queued;
+        assert_eq!(q[&f.alias][0].section, "stack", "still queued");
+        assert!(!look(local(11, 10, 1)), "not every minute");
+        assert_eq!(sent.borrow().len(), 1);
+        assert!(look(local(12, 9, 1)), "tried again the next day");
+    }
+
+    #[test]
+    fn a_sync_removes_snapshots_of_untracked_projects() {
+        let f = Fx::new();
+        let old = f.dir.path().join("snapshots/old");
+        let kept = f.dir.path().join("snapshots").join(&f.alias);
+        for d in [&old, &kept] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let sent = Sent::default();
+        // No project at all may mean an unreadable config: nothing is removed.
+        sync::with_store(&f.store(), |s| s.sync_requested = true).unwrap();
+        assert!(tick_notify(&f, vec![], &Drafts, &sent));
+        assert!(old.exists());
+        sync::with_store(&f.store(), |s| s.sync_requested = true).unwrap();
+        assert!(tick_notify(&f, f.projects(), &Drafts, &sent));
+        assert!(!old.exists() && kept.exists());
     }
 
     #[test]
