@@ -2556,6 +2556,37 @@
    }
   },
   {
+   "id": "tasks-automations",
+   "path": "/tasks?show=automations",
+   "overlay": "profile-progress",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/tasks-automations.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/tasks-automations.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/tasks-automations.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/tasks-automations.html"
+    }
+   }
+  },
+  {
    "id": "tasks-busy",
    "path": "/tasks",
    "overlay": "tasks-busy",

@@ -24,6 +24,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Tasks also shows automations that are running, waiting or failed in the last day, with a filter for issues or automations. What needs you has its own section at the top.
 - Worktrees and Setup moved from Issues to Projects, next to Graph. Old links lead there.
 - GitLab instances and access bundles are managed under Connectors: add, edit, delete, and pick the default instance. Setup no longer lists GitLab and GitHub connections.
 - Meeting Prep's Settings show your calendars with their sign-in state, and you can test, reconnect, edit or add one there. The settings are grouped, and you pick the calendar from a list, set numbers with their unit and use a switch for solo events.

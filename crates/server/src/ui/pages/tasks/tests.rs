@@ -2,6 +2,7 @@ use crate::ui::routes::{UiRequest, UiResponse};
 use crate::ui::state::UiState;
 use chrono::{DateTime, Utc};
 use loopx_core::orchestrate::record::{self, Phase, Record};
+use loopx_core::run_queue::{Reason, RunQueue};
 use axum::http::Method;
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
@@ -116,30 +117,154 @@ fn issues_are_listed_under_their_project_with_the_step_they_are_on() {
 }
 
 #[test]
-fn work_under_way_comes_before_what_needs_you() {
+fn what_needs_you_has_its_own_section_first() {
     let f = Fx::new();
     f.orch("awaiting_approval");
     f.running(me());
     f.queued("web", 41, "Fix Pay button");
     let (list, _) = f.fragment("");
     let at = |s: &str| list.find(s).unwrap_or_else(|| panic!("{s}: {list}"));
-    assert!(at("Fix Pay button") < at("Add a CSV export"), "{list}");
+    assert!(at("<h2>Needs you</h2><span>1</span>") < at("Add a CSV export"), "{list}");
+    assert!(at("Add a CSV export") < at("<h2>In progress</h2><span>1</span>"), "{list}");
+    assert!(at("<h2>In progress</h2>") < at("Fix Pay button"), "{list}");
 }
 
 #[test]
-fn automations_are_not_tasks() {
-    use loopx_core::run_queue::{Reason, RunQueue};
+fn only_needs_you_shows_no_empty_card() {
     let f = Fx::new();
-    let q = RunQueue::new(f.d.path().join("run_queue.json"));
-    for name in ["rss-watch-loop", "topic-loop", "inbox-triage-loop"] {
-        q.enqueue(name, Reason::Scheduled, "2026-12-25T11:00:00").unwrap();
-    }
-    let done = q.claim_next("2026-12-25T11:00:01", 1).unwrap().unwrap();
-    q.finish(&done.id, "done", Some(0), None, "2026-12-25T11:01:00").unwrap();
-    q.claim_next("2026-12-25T11:02:00", 1).unwrap();
+    f.orch("awaiting_approval");
     let (list, _) = f.fragment("");
-    assert!(list.contains("Nothing in progress"), "{list}");
-    assert!(!list.contains("/loops/") && !list.contains("<details"), "{list}");
+    assert!(list.contains("<h2>Needs you</h2>"), "{list}");
+    assert!(!list.contains("Nothing in progress") && !list.contains("<h2>In progress</h2>"), "{list}");
+}
+
+/// The queue's own stamp (local time, no zone) for so many minutes before NOW.
+fn stamp(minutes: i64) -> String {
+    let at = time(NOW) - chrono::Duration::minutes(minutes);
+    loopx_core::loop_scheduler::isoformat(at.with_timezone(&chrono::Local).naive_local())
+}
+
+impl Fx {
+    fn queue(&self) -> RunQueue {
+        RunQueue::new(self.d.path().join("run_queue.json"))
+    }
+
+    fn starts(&self, name: &str) -> String {
+        self.queue().enqueue(name, Reason::Scheduled, &stamp(5)).unwrap();
+        self.queue().claim_next(&stamp(5), 1).unwrap().unwrap().id
+    }
+
+    fn ends(&self, name: &str, how: &str) {
+        let id = self.starts(name);
+        self.queue().finish(&id, how, None, None, &stamp(4)).unwrap();
+    }
+}
+
+/// The part of the list under one fold ("planned", "closed"), empty without it.
+fn under<'a>(list: &'a str, fold: &str) -> &'a str {
+    list.split_once(&format!("data-work-fold='{fold}'"))
+        .map_or("", |(_, rest)| rest.split_once("</details>").unwrap().0)
+}
+
+#[test]
+fn automations_are_listed_by_where_they_stand() {
+    let f = Fx::new();
+    f.ends("rss-watch-loop", "done");
+    f.ends("mr-review-loop", "failed");
+    f.starts("topic-loop");
+    f.queue().enqueue("inbox-triage-loop", Reason::Scheduled, &stamp(1)).unwrap();
+    let (list, _) = f.fragment("");
+    let (_, now) = list.split_once("<h2>In progress</h2><span>1</span>").expect(&list);
+    let now = now.split_once("</section>").unwrap().0;
+    assert!(now.contains("class='work-task work-auto' href='/loops/topic-loop'") && now.contains("is-active"), "{now}");
+    let planned = under(&list, "planned");
+    assert!(planned.contains("/loops/inbox-triage-loop") && planned.contains(">Waiting<"), "{list}");
+    let closed = under(&list, "closed");
+    assert!(closed.contains("/loops/mr-review-loop") && closed.contains("is-failed"), "{list}");
+    assert!(!list.contains("rss-watch-loop"), "a run that went well is not listed: {list}");
+}
+
+#[test]
+fn the_issues_loop_has_a_row_only_without_issues() {
+    let f = Fx::new();
+    f.running(me());
+    for query in ["", "?show=issues", "?show=automations"] {
+        let (list, _) = f.fragment(query);
+        assert!(list.contains("/loops/issue-loop") && !list.contains("Nothing in progress"), "{query}: {list}");
+    }
+    f.queued("web", 41, "Fix Pay button");
+    for query in ["", "?show=issues"] {
+        assert!(!f.fragment(query).0.contains("/loops/issue-loop"), "{query}");
+    }
+    let (list, _) = f.fragment("?show=automations");
+    assert!(list.contains("/loops/issue-loop"), "its issues are not listed here: {list}");
+    let f = Fx::new();
+    f.ends("issue-loop", "failed");
+    assert!(!f.fragment("").0.contains("/loops/issue-loop"));
+}
+
+#[test]
+fn a_run_with_only_planned_issues_is_in_progress() {
+    let f = Fx::new();
+    f.running(me());
+    let issues = json!([{"project": "web", "iid": 41, "title": "Fix Pay button"}]);
+    f.event(json!({"event_type": "run.planned", "run_id": "r1", "data": {"issues": issues}}), 29);
+    let (list, _) = f.fragment("");
+    assert!(under(&list, "planned").contains("Fix Pay button"), "{list}");
+    assert!(list.contains("/loops/issue-loop") && !list.contains("Nothing in progress"), "{list}");
+}
+
+#[test]
+fn a_project_lists_no_automations_and_has_no_filter() {
+    let f = Fx::new();
+    f.starts("topic-loop");
+    let page = f.page("/tasks?project=web&show=automations");
+    assert!(!page.contains("class='work-task work-auto'") && !page.contains("class='work-show'"), "{page}");
+    let page = f.page("/tasks");
+    assert!(page.contains("class='work-show'") && page.contains("<a href='/tasks' aria-current='true'>All</a>"), "{page}");
+}
+
+#[test]
+fn an_automations_progress_is_escaped() {
+    let f = Fx::new();
+    f.starts("mr-review-loop");
+    let path = f.st.status_path_for_loop("mr-review-loop");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let doc = json!({"state": "running", "current_issue": XSS, "current_step": "Reviewing"});
+    std::fs::write(path, doc.to_string()).unwrap();
+    let (list, _) = f.fragment("");
+    assert!(list.contains("&lt;img src=x") && !list.contains("<img"), "{list}");
+}
+
+#[test]
+fn the_filter_shows_one_kind() {
+    let f = Fx::new();
+    f.running(me());
+    f.queued("web", 41, "Fix Pay button");
+    f.orch("awaiting_approval");
+    f.starts("topic-loop");
+    let (tasks, _) = f.fragment("?show=issues");
+    assert!(tasks.contains("Fix Pay button") && tasks.contains("Add a CSV export"), "{tasks}");
+    assert!(!tasks.contains("/loops/topic-loop"), "{tasks}");
+    let (autos, _) = f.fragment("?show=automations");
+    assert!(autos.contains("/loops/topic-loop") && !autos.contains("data-work-task"), "{autos}");
+    assert_eq!(f.fragment(&format!("?show={XSS}")).0, f.fragment("").0);
+    assert!(!f.page(&format!("/tasks?show={XSS}")).contains(XSS));
+}
+
+#[test]
+fn the_filter_is_kept() {
+    let f = Fx::new();
+    f.running(me());
+    f.queued("web", 41, "Fix Pay button");
+    f.orch("awaiting_approval");
+    let (list, detail) = f.fragment(&format!("?show=issues&task=orch:{ORCH}"));
+    assert!(list.contains("href='/tasks?show=issues&amp;task=issue%3Aweb%3A41'"), "{list}");
+    assert!(detail.contains("href='/tasks?show=issues' data-work-close"), "{detail}");
+    assert!(detail.contains("name='show' value='issues'"), "{detail}");
+    let body = format!("csrf_token=tok&id={ORCH}&task=orch:{ORCH}&show=issues");
+    let r = f.post("/tasks/orchestration/stop", &body);
+    assert!(r.header("location").unwrap().starts_with("/tasks?show=issues&task=orch%3A"), "{:?}", r.header("location"));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 //! One task's details: how far it got, what its agents do now, what it waits for,
 //! its steps, plan, changes and facts. What LoopX does not know is left out.
 
-use super::{age, h, href, standing, step_name, title};
+use super::{age, h, standing, step_name, title, Place};
 use crate::ui::pages::issue_loop::{changes_url, is_http, mr_number};
 use crate::ui::pages::loops_common::relative_time;
 use crate::ui::routes::UiCtx;
@@ -43,20 +43,20 @@ fn link(url: &str, label: &str) -> String {
     )
 }
 
-fn close_link(ctx: &UiCtx, project: &str) -> String {
+fn close_link(ctx: &UiCtx, place: &Place) -> String {
     let label = h(&ctx.t("Close"));
     format!(
         "<a class='work-close' href='{}' data-work-close aria-label='{label}' title='{label}'>{}</a>",
-        h(&href(project, "")),
+        h(&place.href("")),
         icons::icon("close")
     )
 }
 
 /// A link to a task that finished long ago, or never was.
-pub fn gone(ctx: &UiCtx, project: &str) -> String {
+pub fn gone(ctx: &UiCtx, place: &Place) -> String {
     format!(
         "{}<p class='work-gone'>{}</p>",
-        close_link(ctx, project),
+        close_link(ctx, place),
         h(&ctx.t("This task is no longer listed."))
     )
 }
@@ -107,12 +107,14 @@ fn now(ctx: &UiCtx, src: &Sources, t: &Task) -> String {
         .collect()
 }
 
-fn hidden(ctx: &UiCtx, t: &Task, project: &str) -> String {
+fn hidden(ctx: &UiCtx, t: &Task, place: &Place) -> String {
     format!(
-        "{}<input type='hidden' name='task' value='{}'><input type='hidden' name='project' value='{}'>",
+        "{}<input type='hidden' name='task' value='{}'><input type='hidden' name='project' value='{}'>\
+         <input type='hidden' name='show' value='{}'>",
         ctx.csrf_input(),
         h(&t.id),
-        h(project)
+        h(&place.project),
+        place.show.key()
     )
 }
 
@@ -154,7 +156,7 @@ fn needs(ctx: &UiCtx, t: &Task) -> String {
     }
 }
 
-fn actions(ctx: &UiCtx, t: &Task, all: &[Task], project: &str) -> String {
+fn actions(ctx: &UiCtx, t: &Task, all: &[Task], place: &Place) -> String {
     let mut out = String::new();
     if let Some(r) = &t.record {
         let button = |action: &str, style: &str, label: &str, confirm: &str| {
@@ -162,7 +164,7 @@ fn actions(ctx: &UiCtx, t: &Task, all: &[Task], project: &str) -> String {
             format!(
                 "<form method='post' action='/tasks/orchestration/{action}'>{}<input type='hidden' name='id' value='{}'>\
                  <button type='submit' class='btn {style}'{confirm}>{}</button></form>",
-                hidden(ctx, t, project),
+                hidden(ctx, t, place),
                 h(&r.id),
                 h(label)
             )
@@ -193,7 +195,7 @@ fn actions(ctx: &UiCtx, t: &Task, all: &[Task], project: &str) -> String {
         };
         out.push_str(&format!(
             "<form method='post' action='/tasks/stop-run'>{}<button type='submit' class='btn btn-warning' data-confirm='{}'>{}</button></form>",
-            hidden(ctx, t, project),
+            hidden(ctx, t, place),
             h(&ask),
             h(&ctx.t("Stop run"))
         ));
@@ -408,7 +410,7 @@ fn facts(ctx: &UiCtx, t: &Task, repo: &Repo, worktree: Option<String>) -> String
     format!("<dl class='work-facts'>{rows}</dl>")
 }
 
-pub fn html(ctx: &UiCtx, src: &Sources, t: &Task, all: &[Task], project: &str) -> String {
+pub fn html(ctx: &UiCtx, src: &Sources, t: &Task, all: &[Task], place: &Place) -> String {
     let (mark, words) = standing(ctx, t);
     let configured = tasks::projects(ctx.state);
     let entry = t.project.as_deref().map(|p| &configured["projects"][p]);
@@ -450,7 +452,7 @@ pub fn html(ctx: &UiCtx, src: &Sources, t: &Task, all: &[Task], project: &str) -
     ]
     .concat();
     [
-        close_link(ctx, project),
+        close_link(ctx, place),
         format!(
             "<header class='work-head'><p class='work-crumb'>{}</p><h2>{number}{}</h2><p class='work-standing'><span class='work-mark is-{mark}' aria-hidden='true'></span>{}</p><p class='work-links'>{links}</p>{reason}</header>",
             h(t.project.as_deref().unwrap_or_default()),
@@ -458,7 +460,7 @@ pub fn html(ctx: &UiCtx, src: &Sources, t: &Task, all: &[Task], project: &str) -
             h(&words),
         ),
         section(&ctx.t("Needs you"), &needs(ctx, t)),
-        actions(ctx, t, all, project),
+        actions(ctx, t, all, place),
         "<div class='work-cols'><div class='work-main'>".into(),
         section(&ctx.t("Progress"), &so_far),
         section(&if t.record.is_some() { ctx.t("Subtasks") } else { ctx.t("Plan") }, &plan),

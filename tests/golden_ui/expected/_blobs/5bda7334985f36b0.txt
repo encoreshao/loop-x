@@ -12,10 +12,18 @@
 .work-task:hover{background:var(--md-surface-container-high);text-decoration:none}
 .work-task[aria-current]{background:var(--md-primary-container);color:var(--md-on-primary-container)}
 .work-task:focus-visible,.work-fold summary:focus-visible,.work-close:focus-visible,.work-log:focus-visible{outline:2px solid var(--md-primary);outline-offset:-2px}
+.work-show{display:inline-flex;gap:2px;margin:0 0 1.25rem;padding:3px;border-radius:999px;background:var(--md-surface-container-high)}
+.work-show a{display:inline-flex;align-items:center;height:32px;box-sizing:border-box;padding:0 1rem;border-radius:999px;font-size:.88rem;color:var(--md-on-surface-variant);text-decoration:none;white-space:nowrap;transition:background .2s cubic-bezier(.32,.72,0,1),color .2s cubic-bezier(.32,.72,0,1)}
+.work-show a:hover{color:var(--md-on-surface);text-decoration:none}
+.work-show a[aria-current]{background:var(--md-surface);color:var(--md-on-surface);font-weight:600;box-shadow:var(--shadow-1)}
+.work-show a:focus-visible{outline:2px solid var(--md-primary);outline-offset:-2px}
 .work-num{flex-shrink:0;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
 .work-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .work-of{flex-shrink:0;max-width:35%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.8rem;color:var(--md-on-surface-variant)}
 .work-state{flex-shrink:0;font-size:.82rem;color:var(--md-on-surface-variant);white-space:nowrap}
+.work-auto .work-title{flex:0 1 auto}
+.work-auto .work-state{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;text-align:right}
+.work-auto .work-age{margin-left:auto}
 .work-age{flex:0 0 2.6rem;text-align:right;font-size:.8rem;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
 .work-task[aria-current] :is(.work-num,.work-of,.work-state:not(.is-needs),.work-age){color:inherit}
 .work-mark{flex:0 0 10px;width:10px;height:10px;box-sizing:border-box;border-radius:50%;background:var(--md-outline)}
@@ -44,6 +52,8 @@
 .work.has-detail .work-title{flex-basis:0}
 .work.has-detail .work-task::before{content:'';order:1;flex:0 0 100%;height:0}
 .work.has-detail .work-state{order:2;margin-left:calc(10px + .6rem);max-width:60%;box-sizing:border-box;overflow:hidden;text-overflow:ellipsis}
+.work.has-detail .work-auto .work-title{flex:1 1 0}
+.work.has-detail .work-auto .work-state{flex:0 1 auto;text-align:left}
 .work.has-detail .work-of{order:3;flex:0 1 auto;min-width:0}
 .work.has-detail .work-age{order:4;margin-left:auto}
 }

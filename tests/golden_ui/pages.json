@@ -91,6 +91,7 @@
     {"id": "runs-claude-logs", "path": "/runs?view=logs", "overlay": "runs-claude", "langs": ["en"]},
     {"id": "tasks-empty", "path": "/tasks"},
     {"id": "tasks-profile-running", "path": "/tasks", "overlay": "profile-progress"},
+    {"id": "tasks-automations", "path": "/tasks?show=automations", "overlay": "profile-progress"},
     {"id": "tasks-busy", "path": "/tasks", "overlay": "tasks-busy"},
     {"id": "tasks-issue", "path": "/tasks?project=proj&task=issue%3Aproj%3A41", "overlay": "tasks-busy"},
     {"id": "tasks-orchestration", "path": "/tasks?task=orch%3A20260115-081500-bbbb", "overlay": "tasks-busy"},

@@ -8,7 +8,7 @@ use crate::ui::badge::progress_text;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::state::UiState;
 use crate::ui::{consts, icons, profile_jobs, pyfmt, tasks};
-use chrono::{Local, NaiveDateTime};
+use chrono::{DateTime, Duration, Local, NaiveDateTime, TimeZone, Utc};
 use loopx_core::custom_loops;
 use loopx_core::run_queue::{self, Entry, RunQueue, Snapshot};
 use loopx_core::work::{Group, Kind};
@@ -30,15 +30,20 @@ fn now_iso() -> String {
     loopx_core::loop_scheduler::isoformat(Local::now().naive_local())
 }
 
-/// Whole seconds since a naive local ISO timestamp, with or without fractional
-/// seconds (0 when unreadable).
+/// The queue's own stamp: local time without a zone, with or without fractional seconds.
+fn parse_stamp(t: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f")
+        .or_else(|_| NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S"))
+        .ok()
+}
+
+fn stamp_utc(t: &str) -> Option<DateTime<Utc>> {
+    Local.from_local_datetime(&parse_stamp(t)?).earliest().map(|t| t.to_utc())
+}
+
+/// Whole seconds since one of the queue's stamps (0 when unreadable).
 fn age_secs(iso: Option<&str>) -> i64 {
-    let parse = |t: &str| {
-        NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S%.f")
-            .or_else(|_| NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M:%S"))
-            .ok()
-    };
-    iso.and_then(parse)
+    iso.and_then(parse_stamp)
         .map_or(0, |t| (Local::now().naive_local() - t).num_seconds().max(0))
 }
 
@@ -250,14 +255,103 @@ fn pill_parts(ctx: &UiCtx, snap: &Snapshot) -> (&'static str, String, bool) {
 
 /// The newest finished run, leaving out those of automations the user has deleted.
 fn last_run<'a>(ctx: &UiCtx, snap: &'a Snapshot) -> Option<&'a Entry> {
-    let custom = |e: &Entry| e.loop_name.starts_with(custom_loops::NAME_PREFIX);
-    let newest = snap.recent.first()?;
-    if !custom(newest) {
-        return Some(newest);
+    snap.recent.iter().find(|e| still_exists(ctx, &e.loop_name))
+}
+
+/// False only for an automation of the user's own that they have deleted.
+fn still_exists(ctx: &UiCtx, loop_name: &str) -> bool {
+    !loop_name.starts_with(custom_loops::NAME_PREFIX)
+        || loopx_core::loops_config::list_loops(&ctx.state.loops_config_path(), None)
+            .is_ok_and(|loops| loops.iter().any(|l| l["name"] == loop_name))
+}
+
+// ----- what the automations are doing -----
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ActivityState {
+    Running,
+    Waiting,
+    Failed,
+}
+
+/// One automation or job as the Tasks page lists it. Nothing in it is escaped.
+pub(super) struct Activity {
+    /// The loop's name, `release-mr`, or empty for a project profile job.
+    pub loop_name: String,
+    pub name: String,
+    pub href: String,
+    pub state: ActivityState,
+    pub text: String,
+    /// When it started, joined the queue or failed.
+    pub at: Option<DateTime<Utc>>,
+}
+
+/// How long a failure stays listed when the automation does not run again.
+const FAILED_HOURS: i64 = 24;
+
+/// Everything that runs, then what waits in start order, then the automations whose
+/// latest run failed in the last day. Fix now jobs are tasks (`loopx_core::work`).
+pub(super) fn activities(ctx: &UiCtx) -> Vec<Activity> {
+    use ActivityState::{Failed, Running, Waiting};
+    let snap = queue_for(ctx.state).snapshot(usize::MAX);
+    let of = |name: &str, state: ActivityState, text: String, at: Option<DateTime<Utc>>| Activity {
+        loop_name: name.to_string(),
+        name: match name {
+            "release-mr" => ctx.t("Release MR"),
+            n => loopx_core::loops_config::display_name(n),
+        },
+        href: match name {
+            "release-mr" => "/loops/mr-review-loop".to_string(),
+            n => format!("/loops/{}", pyfmt::quote(n, "")),
+        },
+        state,
+        text,
+        at,
+    };
+    let updated = |status: &serde_json::Value| {
+        status["updated_at"].as_str().and_then(loopx_core::needs_you::parse_time)
+    };
+    let stamp = |t: &Option<String>| t.as_deref().and_then(stamp_utc);
+    let mut out: Vec<Activity> = outside_gitlab_run(ctx, &snap)
+        .map(|status| ("issue-loop".to_string(), status))
+        .into_iter()
+        .chain(release_running(ctx))
+        .map(|(name, status)| of(&name, Running, progress_text(ctx.lang, &status), updated(&status)))
+        .collect();
+    out.extend(snap.running.iter().map(|e| {
+        let text = entry_progress(ctx, e).unwrap_or_else(|| ctx.t("Running"));
+        of(&e.loop_name, Running, text, stamp(&e.started_at))
+    }));
+    out.extend(profile_jobs::running(ctx).iter().map(|j| Activity {
+        loop_name: String::new(),
+        name: profile_jobs::title(ctx, j),
+        href: profile_jobs::href(j),
+        state: Running,
+        text: profile_jobs::step_detail(ctx, j),
+        at: loopx_core::needs_you::parse_time(&j.started_at),
+    }));
+    out.extend(
+        snap.queued.iter().map(|e| of(&e.loop_name, Waiting, ctx.t("Waiting"), stamp_utc(&e.enqueued_at))),
+    );
+    let since = ctx.state.now() - Duration::hours(FAILED_HOURS);
+    let mut seen: Vec<&str> = snap.running.iter().map(|e| e.loop_name.as_str()).collect();
+    // One removed while it waited, or a missed slot, never ran: the failure before it stands.
+    for e in snap.recent.iter().filter(|e| e.started_at.is_some()) {
+        if seen.contains(&e.loop_name.as_str()) {
+            continue;
+        }
+        seen.push(&e.loop_name);
+        let at = stamp(&e.finished_at);
+        if e.state == "failed" && at.is_some_and(|t| t >= since) && still_exists(ctx, &e.loop_name) {
+            out.push(of(&e.loop_name, Failed, ctx.t("Failed"), at));
+        }
     }
-    let loops = loopx_core::loops_config::list_loops(&ctx.state.loops_config_path(), None).ok()?;
-    let exists = |e: &Entry| loops.iter().any(|l| l["name"] == e.loop_name.as_str());
-    snap.recent.iter().find(|e| !custom(e) || exists(e))
+    out
+}
+
+/// What a running queue entry's own status file says it is doing.
+fn entry_progress(ctx: &UiCtx, e: &Entry) -> Option<String> {
+    live_status(ctx, &e.loop_name).map(|s| progress_text(ctx.lang, &s))
 }
 
 /// The widest the header pill's text gets; the full text stays in its tooltip.
@@ -496,8 +590,7 @@ fn rows(ctx: &UiCtx) -> String {
         .into_iter()
         .chain(releases)
         .chain(snap.running.iter().map(|e| {
-            let progress = live_status(ctx, &e.loop_name)
-                .map(|s| with_agent_activity(ctx, &e.loop_name, progress_text(ctx.lang, &s)));
+            let progress = entry_progress(ctx, e).map(|p| with_agent_activity(ctx, &e.loop_name, p));
             let elapsed = ctx.tf(
                 "running for {time}",
                 &[("time", &short_age(age_secs(e.started_at.as_deref())))],
@@ -1085,5 +1178,123 @@ mod tests {
         assert!(post(&st, "/queue/stop", &format!("id={b}&csrf_token=tok")).body_text().contains("true"));
         assert_eq!(q.snapshot(0).queued.len(), 1);
         assert!(post(&st, "/queue/stop", "id=nope&csrf_token=tok").body_text().contains("false"));
+    }
+
+    // ----- activities -----
+
+    fn noon() -> chrono::DateTime<chrono::Utc> {
+        "2026-10-27T12:00:00Z".parse().unwrap()
+    }
+
+    fn state_at_noon(d: &std::path::Path) -> UiState {
+        UiState::explicit(d, d, d, &d.join("update"), "tok", Some(noon()))
+    }
+
+    /// The queue's own stamp (local time, no zone) for so many hours before noon.
+    fn stamp(hours_ago: i64) -> String {
+        let at = noon() - chrono::Duration::hours(hours_ago);
+        loopx_core::loop_scheduler::isoformat(at.with_timezone(&chrono::Local).naive_local())
+    }
+
+    fn ended(q: &RunQueue, name: &str, how: &str, hours_ago: i64) {
+        q.enqueue(name, Reason::Scheduled, &stamp(hours_ago)).unwrap();
+        let e = q.claim_next(&stamp(hours_ago), 1).unwrap().unwrap();
+        q.finish(&e.id, how, None, None, &stamp(hours_ago)).unwrap();
+    }
+
+    fn activities(st: &UiState) -> Vec<super::Activity> {
+        let req = UiRequest::get("/tasks");
+        super::activities(&crate::ui::routes::UiCtx::new(st, &req))
+    }
+
+    fn standings(st: &UiState) -> Vec<(String, super::ActivityState)> {
+        activities(st).into_iter().map(|a| (a.loop_name, a.state)).collect()
+    }
+
+    #[test]
+    fn activities_list_running_then_waiting_then_failed() {
+        use super::ActivityState::{Failed, Running, Waiting};
+        let d = tempfile::tempdir().unwrap();
+        let st = state_at_noon(d.path());
+        let q = RunQueue::new(d.path().join("run_queue.json"));
+        ended(&q, "rss-watch-loop", "failed", 1);
+        q.enqueue("topic-loop", Reason::Scheduled, &stamp(0)).unwrap();
+        q.claim_next(&stamp(0), 1).unwrap();
+        q.enqueue("inbox-triage-loop", Reason::Scheduled, &stamp(0)).unwrap();
+        let all = activities(&st);
+        assert_eq!(all.iter().map(|a| a.state).collect::<Vec<_>>(), [Running, Waiting, Failed]);
+        assert_eq!(all.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Running", "Waiting", "Failed"]);
+        assert_eq!(all[0].href, "/loops/topic-loop");
+        assert_eq!(all[2].at, Some(noon() - chrono::Duration::hours(1)));
+    }
+
+    #[test]
+    fn a_failure_is_listed_for_a_day_or_until_the_next_run() {
+        use super::ActivityState::{Failed, Running};
+        let of = |setup: &dyn Fn(&RunQueue)| {
+            let d = tempfile::tempdir().unwrap();
+            setup(&RunQueue::new(d.path().join("run_queue.json")));
+            standings(&state_at_noon(d.path())).into_iter().map(|(_, s)| s).collect::<Vec<_>>()
+        };
+        assert_eq!(of(&|q| ended(q, "topic-loop", "failed", 23)), [Failed]);
+        assert_eq!(of(&|q| ended(q, "topic-loop", "failed", 25)), []);
+        assert_eq!(
+            of(&|q| {
+                ended(q, "topic-loop", "failed", 2);
+                ended(q, "topic-loop", "done", 1);
+            }),
+            []
+        );
+        assert_eq!(
+            of(&|q| {
+                ended(q, "topic-loop", "failed", 2);
+                q.enqueue("topic-loop", Reason::Manual, &stamp(0)).unwrap();
+                q.claim_next(&stamp(0), 1).unwrap();
+            }),
+            [Running]
+        );
+    }
+
+    #[test]
+    fn a_run_that_never_started_leaves_the_failure_listed() {
+        let d = tempfile::tempdir().unwrap();
+        let q = RunQueue::new(d.path().join("run_queue.json"));
+        ended(&q, "topic-loop", "failed", 2);
+        q.enqueue("topic-loop", Reason::Manual, &stamp(1)).unwrap();
+        let waiting = q.snapshot(0).queued[0].id.clone();
+        q.cancel(&waiting, &stamp(1)).unwrap();
+        q.record_skipped("topic-loop", Reason::Scheduled, "missed", &stamp(0)).unwrap();
+        assert_eq!(standings(&state_at_noon(d.path())), [("topic-loop".to_string(), super::ActivityState::Failed)]);
+    }
+
+    #[test]
+    fn the_failure_of_a_deleted_automation_is_not_listed() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state_at_noon(d.path());
+        ended(&RunQueue::new(d.path().join("run_queue.json")), "custom-a", "failed", 1);
+        std::fs::write(st.loops_config_path(), r#"[{"name": "custom-a"}]"#).unwrap();
+        assert_eq!(standings(&st).len(), 1);
+        std::fs::write(st.loops_config_path(), r#"[{"name": "custom-b"}]"#).unwrap();
+        assert_eq!(standings(&st), []);
+    }
+
+    #[test]
+    fn a_running_loops_activity_says_its_progress() {
+        let d = tempfile::tempdir().unwrap();
+        let st = mr_review_running(d.path(), "g/p!7");
+        assert_eq!(activities(&st)[0].text, "Processing g/p!7 \u{2014} Reviewing");
+    }
+
+    #[test]
+    fn a_profile_job_is_an_activity_and_a_fix_is_not() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        let _job = profile_job(d.path(), "web", 3);
+        let dir = loopx_core::mr_fix::jobs::jobs_dir(d.path());
+        loopx_core::mr_fix::jobs::start(&dir, "work:9!1", "Fix", &|_| Ok(i64::from(std::process::id()))).unwrap();
+        let all = activities(&st);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].href, "/projects?project=web&view=memory");
+        assert_eq!(all[0].text, "Asking the AI \u{b7} step 3 of 5");
     }
 }

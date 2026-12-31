@@ -1,17 +1,21 @@
-//! Tasks: `/tasks` lists every task (`loopx_core::work`): what is being worked on, then
-//! what needs you, with the planned and closed ones folded below. Automations are not
-//! tasks; their runs are on the Automations page (`queue`). `?project=` shows one project;
-//! `?task=` opens a task's details beside the list (`detail`). The page asks
-//! `/tasks/fragment` again every 3 seconds.
+//! Tasks: `/tasks` lists every task (`loopx_core::work`) and every automation that runs,
+//! waits or just failed (`automations`): what needs you, then what is being worked on,
+//! with the planned and closed ones folded below. `?project=` shows one project's tasks;
+//! `?show=issues` or `?show=automations` one kind; `?task=` opens a task's details beside
+//! the list (`detail`). The page asks `/tasks/fragment` again every 3 seconds.
 
+#[path = "tasks/automations.rs"]
+mod automations;
 #[path = "tasks/detail.rs"]
 mod detail;
 
+use super::queue::{self, ActivityState};
 use super::runs::stop_message;
 use crate::ui::badge::default_badge;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::shell::{render_shell, ShellOpts};
 use crate::ui::{icons, nav, pyfmt, tasks};
+use chrono::{DateTime, Utc};
 use loopx_core::orchestrate::{control, record};
 use loopx_core::work::{self, Group, Kind, Outcome, StepState, Task};
 use serde_json::json;
@@ -31,25 +35,71 @@ pub(super) fn h(s: &str) -> String {
 
 /// The page's own address for a project filter and an open task.
 pub(in crate::ui) fn href(project: &str, task: &str) -> String {
-    let mut q = Vec::new();
-    if !project.is_empty() {
-        q.push(format!("project={}", pyfmt::quote(project, "")));
+    Place::new(project, "").href(task)
+}
+
+/// Which kind of work the list shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Show {
+    All,
+    Issues,
+    Automations,
+}
+
+impl Show {
+    /// Its value in the address; empty for All.
+    fn key(self) -> &'static str {
+        match self {
+            Show::All => "",
+            Show::Issues => "issues",
+            Show::Automations => "automations",
+        }
     }
-    if !task.is_empty() {
-        q.push(format!("task={}", pyfmt::quote(task, "")));
+}
+
+/// What the list is narrowed to.
+struct Place {
+    project: String,
+    show: Show,
+}
+
+impl Place {
+    /// One project lists only its tasks, so there `show` says nothing.
+    fn new(project: &str, show: &str) -> Place {
+        let show = match show {
+            "issues" if project.is_empty() => Show::Issues,
+            "automations" if project.is_empty() => Show::Automations,
+            _ => Show::All,
+        };
+        Place { project: project.to_string(), show }
     }
-    if q.is_empty() {
-        "/tasks".into()
-    } else {
-        format!("/tasks?{}", q.join("&"))
+
+    fn of(ctx: &UiCtx) -> Place {
+        let q = ctx.query();
+        Place::new(q.first("project").unwrap_or_default(), q.first("show").unwrap_or_default())
+    }
+
+    /// The page's address here, with `task` open.
+    fn href(&self, task: &str) -> String {
+        let q: Vec<String> = [("project", self.project.as_str()), ("show", self.show.key()), ("task", task)]
+            .iter()
+            .filter(|(_, v)| !v.is_empty())
+            .map(|(k, v)| format!("{k}={}", pyfmt::quote(v, "")))
+            .collect();
+        if q.is_empty() {
+            "/tasks".into()
+        } else {
+            format!("/tasks?{}", q.join("&"))
+        }
     }
 }
 
 /// "now", "4m", "2h", "3d".
 pub(super) fn age(ctx: &UiCtx, at: &str) -> String {
-    let Some(at) = loopx_core::needs_you::parse_time(at) else {
-        return String::new();
-    };
+    loopx_core::needs_you::parse_time(at).map(|at| age_of(ctx, at)).unwrap_or_default()
+}
+
+fn age_of(ctx: &UiCtx, at: DateTime<Utc>) -> String {
     match (ctx.state.now() - at).num_minutes() {
         m if m < 1 => ctx.t("now"),
         m if m < 60 => format!("{m}m"),
@@ -140,7 +190,7 @@ pub(in crate::ui) fn title(ctx: &UiCtx, t: &Task) -> String {
     }
 }
 
-fn task_row(ctx: &UiCtx, t: &Task, project: &str, open: &str) -> String {
+fn task_row(ctx: &UiCtx, t: &Task, place: &Place, open: &str) -> String {
     let (mark, words) = standing(ctx, t);
     let number = t.iid.as_ref().map(|i| format!("<span class='work-num'>#{}</span>", h(i))).unwrap_or_default();
     let selected = if t.id == open { " aria-current='true'" } else { "" };
@@ -149,7 +199,7 @@ fn task_row(ctx: &UiCtx, t: &Task, project: &str, open: &str) -> String {
         Kind::Orchestration => Some(ctx.t("Orchestration")),
         Kind::MrFix => Some(ctx.t("Fix now")),
     };
-    let of: Vec<String> = kind.into_iter().chain(t.project.clone().filter(|_| project.is_empty())).collect();
+    let of: Vec<String> = kind.into_iter().chain(t.project.clone().filter(|_| place.project.is_empty())).collect();
     let of = if of.is_empty() {
         String::new()
     } else {
@@ -158,7 +208,7 @@ fn task_row(ctx: &UiCtx, t: &Task, project: &str, open: &str) -> String {
     format!(
         "<a class='work-task' href='{}' data-work-task='{}'{selected}><span class='work-mark is-{mark}' aria-hidden='true'></span>\
          {number}<span class='work-title'>{}</span>{of}<span class='work-state is-{mark}'>{}</span><span class='work-age'>{}</span></a>",
-        h(&href(project, &t.id)),
+        h(&place.href(&t.id)),
         h(&t.id),
         h(&title(ctx, t)),
         h(&words),
@@ -192,26 +242,47 @@ fn next_run(ctx: &UiCtx) -> Option<String> {
         .then(|| format!("{} · {at}", loopx_core::loops_config::display_name(NAME)))
 }
 
-fn list_html(ctx: &UiCtx, all: &[Task], project: &str, open: &str) -> String {
-    let shown: Vec<&Task> =
-        all.iter().filter(|t| project.is_empty() || t.project.as_deref() == Some(project)).collect();
-    let task = |t: &&Task| task_row(ctx, t, project, open);
-    let of = |g: Group| shown.iter().filter(move |t| t.group == g).map(task).collect::<Vec<_>>();
-    let active = [of(Group::InProgress), of(Group::NeedsYou)].concat();
-    let (planned, closed) = (of(Group::Planned), of(Group::Closed));
-    let idle = active.is_empty();
+fn group_card(title: &str, rows: &[String]) -> String {
+    if rows.is_empty() {
+        return String::new();
+    }
+    format!(
+        "<section class='card work-group'><div class='work-group-head'><h2>{}</h2><span>{}</span></div>{}</section>",
+        h(title),
+        rows.len(),
+        rows.concat()
+    )
+}
+
+fn list_html(ctx: &UiCtx, all: &[Task], place: &Place, open: &str) -> String {
+    let project = place.project.as_str();
+    let tasks = |g: Group| -> Vec<String> {
+        all.iter()
+            .filter(|t| t.group == g && place.show != Show::Automations)
+            .filter(|t| project.is_empty() || t.project.as_deref() == Some(project))
+            .map(|t| task_row(ctx, t, place, open))
+            .collect()
+    };
+    let activities = if project.is_empty() {
+        automations::shown(queue::activities(ctx), all, place.show)
+    } else {
+        Vec::new()
+    };
+    let autos = |s: ActivityState| -> Vec<String> {
+        activities.iter().filter(|a| a.state == s).map(|a| automations::row(ctx, a)).collect()
+    };
+    let needs = tasks(Group::NeedsYou);
+    let now = [tasks(Group::InProgress), autos(ActivityState::Running)].concat();
+    let planned = [tasks(Group::Planned), autos(ActivityState::Waiting)].concat();
+    let closed = [autos(ActivityState::Failed), tasks(Group::Closed)].concat();
+    let idle = needs.is_empty() && now.is_empty();
     let top = if idle {
         let next = next_run(ctx)
             .map(|n| format!("<p>{}</p>", h(&ctx.tf("Next: {run}", &[("run", &n)]))))
             .unwrap_or_default();
         format!("<section class='card work-empty'><h2>{}</h2>{next}</section>", h(&ctx.t("Nothing in progress")))
     } else {
-        format!(
-            "<section class='card work-group'><div class='work-group-head'><h2>{}</h2><span>{}</span></div>{}</section>",
-            h(&ctx.t("In progress")),
-            active.len(),
-            active.concat()
-        )
+        group_card(&ctx.t("Needs you"), &needs) + &group_card(&ctx.t("In progress"), &now)
     };
     // Both labels are spelled out for the translation check.
     let _ = (ctx.t("Planned"), ctx.t("Closed"));
@@ -223,6 +294,26 @@ fn list_html(ctx: &UiCtx, all: &[Task], project: &str, open: &str) -> String {
     .concat()
 }
 
+/// All / Issues / Automations. Outside the list, so a refresh leaves it alone.
+fn filter_html(ctx: &UiCtx, place: &Place) -> String {
+    if !place.project.is_empty() {
+        return String::new();
+    }
+    let links: String = [
+        (Show::All, ctx.t("All")),
+        (Show::Issues, ctx.t("Issues")),
+        (Show::Automations, ctx.t("Automations")),
+    ]
+    .iter()
+    .map(|(show, label)| {
+        let current = if *show == place.show { " aria-current='true'" } else { "" };
+        let to = Place { project: String::new(), show: *show }.href("");
+        format!("<a href='{}'{current}>{}</a>", h(&to), h(label))
+    })
+    .collect();
+    format!("<nav class='work-show' aria-label='{}'>{links}</nav>", h(&ctx.t("Show")))
+}
+
 struct View {
     list: String,
     detail: String,
@@ -230,24 +321,23 @@ struct View {
 }
 
 fn view(ctx: &UiCtx) -> View {
-    let q = ctx.query();
-    let project = q.first("project").unwrap_or_default().to_string();
-    let open = q.first("task").unwrap_or_default().to_string();
+    let place = Place::of(ctx);
+    let open = ctx.query().first("task").unwrap_or_default().to_string();
     tasks::with_sources(ctx.state, &super::needs_you::items(ctx.state), |src| {
         let all = work::tasks(src);
         let detail = match (open.as_str(), all.iter().find(|t| t.id == open)) {
             ("", _) => String::new(),
-            (_, Some(t)) => detail::html(ctx, src, t, &all, &project),
-            (_, None) => detail::gone(ctx, &project),
+            (_, Some(t)) => detail::html(ctx, src, t, &all, &place),
+            (_, None) => detail::gone(ctx, &place),
         };
-        View { list: list_html(ctx, &all, &project, &open), detail, active: tasks::group(&all) }
+        View { list: list_html(ctx, &all, &place, &open), detail, active: tasks::group(&all) }
     })
 }
 
 fn body_html(ctx: &UiCtx) -> String {
     let v = view(ctx);
-    let q = ctx.query();
-    let project = q.first("project").unwrap_or_default();
+    let place = Place::of(ctx);
+    let project = place.project.as_str();
     let back = if project.is_empty() {
         String::new()
     } else {
@@ -255,9 +345,10 @@ fn body_html(ctx: &UiCtx) -> String {
     };
     let open = if v.detail.is_empty() { "" } else { " has-detail" };
     format!(
-        "{STYLE}{back}<h1>{}</h1>{}<div class='work-room'><div id='work' class='work{open}'><div class='work-list' id='work-list'>{}</div>\
+        "{STYLE}{back}<h1>{}</h1>{}{}<div class='work-room'><div id='work' class='work{open}'><div class='work-list' id='work-list'>{}</div>\
          <aside class='card work-detail' id='work-detail' tabindex='-1' aria-label='{}'>{}</aside></div></div>{SCRIPT}",
         h(&if project.is_empty() { ctx.t("Tasks") } else { project.to_string() }),
+        filter_html(ctx, &place),
         ctx.csrf_input(),
         v.list,
         h(&ctx.t("Task details")),
@@ -298,7 +389,7 @@ pub(super) fn moved(ctx: &UiCtx) -> UiResponse {
 fn back(ctx: &UiCtx, ok: bool, message: &str) -> UiResponse {
     let f = ctx.form();
     let get = |k: &str| f.first(k).unwrap_or_default().to_string();
-    UiResponse::flash_redirect(ok, message, &href(&get("project"), &get("task")))
+    UiResponse::flash_redirect(ok, message, &Place::new(&get("project"), &get("show")).href(&get("task")))
 }
 
 fn post_stop_run(ctx: &UiCtx) -> UiResponse {
