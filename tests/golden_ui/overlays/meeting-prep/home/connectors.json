@@ -1,0 +1,17 @@
+[
+  {
+    "id": "work-calendar",
+    "type": "google_calendar",
+    "label": "Work calendar",
+    "enabled": true,
+    "settings": {},
+    "oauth_connected_at": "2026-01-01T10:00:00"
+  },
+  {
+    "id": "home-calendar",
+    "type": "google_calendar",
+    "label": "Home",
+    "enabled": true,
+    "settings": {}
+  }
+]

@@ -121,13 +121,20 @@ pub type ConnResult<T> = Result<T, ConnectorError>;
 pub struct Field {
     pub key: &'static str,
     pub label: &'static str,
-    /// `text`, `url`, `email`, `select` or `textarea`.
+    /// `text`, `url`, `email`, `select` or `textarea`; a loop's settings also take
+    /// `number` (see `range`), `switch` (saved as `yes`/`no`) and `calendar`.
     pub kind: &'static str,
     pub required: bool,
     pub default: &'static str,
     pub help: &'static str,
     pub options: &'static [&'static str],
     pub placeholder: &'static str,
+    /// Lowest and highest value of a `number`.
+    pub range: (i64, i64),
+    /// Unit shown after a `number`.
+    pub unit: &'static str,
+    /// Heading the field is listed under on a loop's settings.
+    pub group: &'static str,
 }
 
 impl Field {
@@ -141,6 +148,9 @@ impl Field {
             help: "",
             options: &[],
             placeholder: "",
+            range: (0, i64::MAX),
+            unit: "",
+            group: "",
         }
     }
     pub const fn kind(mut self, k: &'static str) -> Self {
@@ -165,6 +175,17 @@ impl Field {
     }
     pub const fn placeholder(mut self, p: &'static str) -> Self {
         self.placeholder = p;
+        self
+    }
+    /// A whole number from `lo` to `hi`, shown with its unit.
+    pub const fn number(mut self, lo: i64, hi: i64, unit: &'static str) -> Self {
+        self.kind = "number";
+        self.range = (lo, hi);
+        self.unit = unit;
+        self
+    }
+    pub const fn group(mut self, g: &'static str) -> Self {
+        self.group = g;
         self
     }
 }

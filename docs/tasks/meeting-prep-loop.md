@@ -92,7 +92,12 @@ yesterday when the window does):
 | `include_solo` | `no` | `yes` also briefs events with no other attendees |
 | `notes_window_hours` | 6 | summarise Gemini notes of meetings that ended this many hours ago at most, 0-24; 0 turns it off |
 
-Invalid numbers fall back to the default and are clamped to the range.
+Invalid numbers fall back to the default and are clamped to the range, both when
+saved from the dashboard and when the loop reads them.
+
+The Settings tab also lists the calendar connectors with their sign-in state,
+Test, Reconnect and Edit. Test and Reconnect are the Connectors page's own
+actions, posted with `back=meeting-prep` so they return to this tab.
 
 ## Safety boundary
 

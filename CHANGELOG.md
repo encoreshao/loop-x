@@ -24,6 +24,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Meeting Prep's Settings show your calendars with their sign-in state, and you can test, reconnect, edit or add one there. The settings are grouped, and you pick the calendar from a list, set numbers with their unit and use a switch for solo events.
 - Project memory is built from the latest target branch: LoopX fetches it before every refresh, without touching your checkout. The memory sync now runs every day by default; a day or hour you picked yourself is kept.
 - The encore-skills that use GitLab need their latest version, and LoopX installed, once your token is in the Keychain. Update encore-skills before LoopX.
 - The GitLab, Notifications, Voice and Inbox Setup pages say whether each secret is in the Keychain, and no longer show its last characters.

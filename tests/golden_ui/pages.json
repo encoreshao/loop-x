@@ -105,6 +105,7 @@
     {"id": "bots-card", "path": "/bots/bot-mia?card=a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", "overlay": "bots"},
     {"id": "bots-automations", "path": "/loops", "overlay": "bots", "langs": ["en"]},
     {"id": "bots-routine-settings", "path": "/loops/custom-morning-issues?view=settings", "overlay": "bots"},
+    {"id": "meeting-prep-settings", "path": "/loops/meeting-prep-loop?view=settings", "overlay": "meeting-prep"},
     {"id": "bots-missing", "path": "/bots/bot-gone", "langs": ["en"]}
   ]
 }

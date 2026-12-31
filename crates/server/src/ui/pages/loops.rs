@@ -1144,6 +1144,105 @@ fn clear_history(ctx: &UiCtx) -> UiResponse {
 
 // ---- Settings ----------------------------------------------------------------------------------
 
+fn setting_id(field: &Field) -> String {
+    let key: String = field
+        .key
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-' { c } else { '-' })
+        .collect();
+    format!("ls-{key}")
+}
+
+/// A `number` setting as the loop reads it: in range, or the default when it is not a number.
+fn number_setting(field: &Field, raw: &str) -> String {
+    let (lo, hi) = field.range;
+    raw.trim()
+        .parse::<i64>()
+        .map_or_else(|_| field.default.to_string(), |v| v.clamp(lo, hi).to_string())
+}
+
+/// The calendars the loop can watch. A saved id that is no longer one of them stays
+/// selected, so saving something else does not silently switch to every calendar.
+fn calendar_select(ctx: &UiCtx, field: &Field, value: &str) -> String {
+    let mut options: Vec<(String, String)> = Accounts(cc::list_accounts(&conn::paths(ctx.state)).unwrap_or_default())
+        .with(connectors::CALENDAR)
+        .into_iter()
+        .map(|a| (a.id, a.label))
+        .collect();
+    let value = value.trim();
+    if !value.is_empty() && !options.iter().any(|(id, _)| id == value) {
+        options.push((value.to_string(), ctx.tf("{id} (not available)", &[("id", value)])));
+    }
+    custom_select(field.key, &options, Some(value), Some(&ctx.t("All calendars")))
+}
+
+/// Settings as grouped rows, label on the left and control on the right.
+fn grouped_settings_card(
+    ctx: &UiCtx,
+    name: &str,
+    fields: &[Field],
+    current: &Map<String, Value>,
+    csrf: &str,
+) -> String {
+    let mut groups: Vec<(&str, String)> = Vec::new();
+    for field in fields {
+        let value = current.get(field.key).map_or_else(|| field.default.to_string(), py_str);
+        let id = setting_id(field);
+        let (key, label) = (h(field.key), h(&ctx.t(field.label)));
+        let described = if field.help.is_empty() { String::new() } else { format!(" aria-describedby='{id}-help'") };
+        let control = match field.kind {
+            "number" => format!(
+                "<input type='number' name='{key}' id='{id}' min='{}' max='{}' step='1' value='{}'{described}>\
+<span class='loop-setting-unit'>{}</span>",
+                field.range.0,
+                field.range.1,
+                h(&number_setting(field, &value)),
+                h(&ctx.t(field.unit))
+            ),
+            // The hidden `no` is what an unchecked box posts.
+            "switch" => format!(
+                "<input type='hidden' name='{key}' value='no'><span class='md-switch'>\
+<input type='checkbox' role='switch' name='{key}' value='yes' id='{id}'{described}{}>\
+<span class='md-switch-track' aria-hidden='true'></span></span>",
+                if value.trim().eq_ignore_ascii_case("yes") { " checked" } else { "" }
+            ),
+            "calendar" => calendar_select(ctx, field, &value),
+            _ => format!("<input type='text' name='{key}' id='{id}' value='{}' maxlength='1000'{described}>", h(&value)),
+        };
+        let title = if field.kind == "calendar" {
+            format!("<span class='loop-setting-label'>{label}</span>")
+        } else {
+            format!("<label class='loop-setting-label' for='{id}'>{label}</label>")
+        };
+        let help = if field.help.is_empty() {
+            String::new()
+        } else {
+            format!("<span class='loop-setting-help' id='{id}-help'>{}</span>", h(&ctx.t(field.help)))
+        };
+        let row = format!(
+            "<div class='loop-setting'><div class='loop-setting-text'>{title}{help}</div>\
+<div class='loop-setting-control'>{control}</div></div>"
+        );
+        match groups.iter_mut().find(|(g, _)| *g == field.group) {
+            Some((_, rows)) => rows.push_str(&row),
+            None => groups.push((field.group, row)),
+        }
+    }
+    let groups: String = groups
+        .iter()
+        .map(|(g, rows)| format!("<h3>{}</h3><div class='loop-setting-group'>{rows}</div>", h(&ctx.t(g))))
+        .collect();
+    format!(
+        "<section class='card'><div class='section-header'><h2>{}</h2></div>\
+<form method='post' action='/loops/{}/settings' class='loop-setting-form'>{csrf}{groups}\
+<div class='loop-setting-foot'><button type='submit' class='btn btn-primary'>{}</button></div></form></section>",
+        h(&ctx.t("Settings")),
+        h(&pyfmt::quote(name, "")),
+        h(&ctx.t("Save"))
+    )
+}
+
 fn settings_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> String {
     let loop_ = get_loop(ctx.state, name);
     let fields = loop_settings_fields(loop_.as_ref());
@@ -1154,6 +1253,14 @@ fn settings_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> Stri
         .cloned()
         .unwrap_or_default();
     let csrf = ctx.csrf_input();
+    if fields.iter().any(|f| !f.group.is_empty()) {
+        return format!(
+            "{}{}{}",
+            flash_html(flash, ok),
+            if name == MEETING_LOOP { conn::calendars_card(ctx) } else { String::new() },
+            grouped_settings_card(ctx, name, fields, &current, &csrf)
+        );
+    }
     let mut rows = String::new();
     for field in fields {
         let value = match current.get(field.key) {
@@ -1161,15 +1268,7 @@ fn settings_body(ctx: &UiCtx, name: &str, flash: Option<&str>, ok: bool) -> Stri
             None => field.default.to_string(),
             Some(_) => String::new(),
         };
-        let field_id = format!(
-            "ls-{}",
-            field
-                .key
-                .to_lowercase()
-                .chars()
-                .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-' { c } else { '-' })
-                .collect::<String>()
-        );
+        let field_id = setting_id(field);
         let help = if field.help.is_empty() { String::new() } else { ctx.t(field.help) };
         let placeholder = if field.placeholder.contains(' ') { ctx.t(field.placeholder) } else { field.placeholder.to_string() };
         let ph = if placeholder.is_empty() { String::new() } else { format!(" placeholder='{}'", h(&placeholder)) };
@@ -1816,9 +1915,23 @@ fn settings(ctx: &UiCtx) -> UiResponse {
         (false, ctx.tf("{name} has no settings", &[("name", &name)]))
     } else {
         let keys: Vec<&str> = fields.iter().map(|f| f.key).collect();
-        let values: Map<String, Value> = keys
+        let raw = conn::form_first_keep_blank(&ctx.req.body);
+        let values: Map<String, Value> = fields
             .iter()
-            .filter_map(|k| form.first(k).map(|v| (k.to_string(), Value::String(v.to_string()))))
+            .filter_map(|f| {
+                // `ctx.form()` drops blanks, but a blank calendar means every calendar.
+                let v = match raw.iter().find(|(k, _)| k == f.key) {
+                    Some((_, v)) if !f.group.is_empty() => v.as_str(),
+                    _ => form.first(f.key)?,
+                };
+                let v = match f.kind {
+                    "number" => number_setting(f, v),
+                    "switch" if form.all(f.key).iter().any(|v| v == "yes") => "yes".to_string(),
+                    "switch" => "no".to_string(),
+                    _ => v.to_string(),
+                };
+                Some((f.key.to_string(), Value::String(v)))
+            })
             .collect();
         match loops_config::set_settings(
             &name,
@@ -2401,5 +2514,139 @@ mod meeting_notes_tests {
         assert_eq!(send(&st, Method::POST, "/loops/meeting-prep-loop/meeting-notes", &body).status, 403);
         send(&st, Method::POST, "/loops/rss-watch-loop/meeting-notes", &format!("csrf_token=tok&{body}"));
         assert!(!meeting_notes_path(&st).exists());
+    }
+}
+
+#[cfg(test)]
+mod meeting_settings_tests {
+    use super::*;
+    use crate::ui::routes::UiRequest;
+    use axum::http::Method;
+
+    const PAGE: &str = "/loops/meeting-prep-loop?view=settings";
+
+    fn fixture(accounts: Value, settings: Value) -> (tempfile::TempDir, UiState) {
+        let d = tempfile::tempdir().unwrap();
+        let mut st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        st.connector_store = Some(std::sync::Arc::new(loopx_core::keychain::MemoryStore::new("test")));
+        std::fs::write(
+            d.path().join("loops.json"),
+            json!([{"name": MEETING_LOOP, "enabled": true, "entry_point": "bin.loop_plugins.calendar_prep", "settings": settings},
+                   {"name": "rss-watch-loop", "enabled": true, "entry_point": "bin.loop_plugins.rss_watch"}])
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(d.path().join("connectors.json"), accounts.to_string()).unwrap();
+        std::fs::write(d.path().join("mail_oauth.json"), r#"{"google":{"client_id":"cid","client_secret":"cs"}}"#).unwrap();
+        (d, st)
+    }
+
+    fn work() -> Value {
+        json!([{"id": "work", "type": "google_calendar", "label": "Work", "enabled": true, "settings": {},
+                "oauth_connected_at": "2026-01-01T10:00:00"}])
+    }
+
+    fn send(st: &UiState, method: Method, path: &str, body: &str) -> UiResponse {
+        st.registry
+            .dispatch(st, &UiRequest::new(method, path).with_body(body.to_string()))
+            .unwrap()
+    }
+
+    fn page(st: &UiState) -> String {
+        String::from_utf8(send(st, Method::GET, PAGE, "").body).unwrap()
+    }
+
+    fn saved(st: &UiState, body: &str) -> Value {
+        send(st, Method::POST, "/loops/meeting-prep-loop/settings", &format!("csrf_token=tok&{body}"));
+        get_loop(st, MEETING_LOOP).unwrap()["settings"].clone()
+    }
+
+    #[test]
+    fn a_connected_calendar_can_be_tested_and_reconnected_from_the_settings() {
+        let (_d, st) = fixture(work(), json!({}));
+        let html = page(&st);
+        for want in [
+            "action='/connectors/test'",
+            "action='/connectors/oauth/google/start'",
+            "name='back' value='meeting-prep'",
+            "Reconnect",
+            "/connectors?view=add&amp;type=google_calendar&amp;id=work",
+        ] {
+            assert!(html.contains(want), "{want}: {html}");
+        }
+        assert!(!html.contains("/connectors/delete"), "{html}");
+    }
+
+    #[test]
+    fn without_a_calendar_the_card_offers_to_connect_one() {
+        let (_d, st) = fixture(json!([]), json!({}));
+        let html = page(&st);
+        assert!(html.contains("Connect a calendar") && !html.contains("action='/connectors/test'"), "{html}");
+    }
+
+    #[test]
+    fn a_calendar_never_signed_in_offers_connect_not_test() {
+        let mut a = work();
+        a[0].as_object_mut().unwrap().remove("oauth_connected_at");
+        let (_d, st) = fixture(a, json!({}));
+        let html = page(&st);
+        assert!(html.contains("Connect with Google") && !html.contains("action='/connectors/test'"), "{html}");
+    }
+
+    #[test]
+    fn a_test_started_here_comes_back_here() {
+        let (_d, st) = fixture(work(), json!({}));
+        let to = |body: &str| {
+            let r = send(&st, Method::POST, "/connectors/test", &format!("csrf_token=tok&id=gone{body}"));
+            r.header("Location").unwrap().to_string()
+        };
+        assert!(to("&back=meeting-prep").starts_with(&format!("{PAGE}&flash=")));
+        assert!(to("").starts_with("/connectors?flash="));
+        assert!(to("&back=https://evil.example").starts_with("/connectors?flash="));
+    }
+
+    #[test]
+    fn a_reconnect_started_here_remembers_where_to_return() {
+        let (d, st) = fixture(work(), json!({}));
+        let r = send(&st, Method::POST, "/connectors/oauth/google/start", "csrf_token=tok&id=work&back=meeting-prep");
+        let url = r.header("Location").unwrap();
+        assert!(url.starts_with("https://accounts.google.com/"), "{url}");
+        let state = url.split("&state=").nth(1).unwrap().split('&').next().unwrap();
+        let now = loopx_core::oauth::now_secs();
+        let kind = loopx_core::oauth::peek_pending(&d.path().join("oauth"), state, now, true).unwrap().kind;
+        assert!(conn::is_connector_kind(&kind));
+        assert_eq!(conn::return_location(&kind), PAGE);
+        assert_eq!(conn::return_location(conn::FORM_KIND), "/connectors");
+    }
+
+    #[test]
+    fn settings_use_native_controls_and_show_the_saved_values() {
+        let (_d, st) = fixture(work(), json!({"calendar_account": "old", "lead_minutes": "500", "include_solo": "Yes"}));
+        let html = page(&st);
+        assert!(html.contains("<option value=''>All calendars</option>"), "{html}");
+        assert!(html.contains("<option value='work'>Work</option>"), "{html}");
+        assert!(html.contains("<option value='old' selected>old (not available)</option>"), "{html}");
+        assert!(html.contains("type='number' name='lead_minutes' id='ls-lead_minutes' min='15' max='120'"), "{html}");
+        assert!(html.contains("value='120'"), "a value over the range shows what the loop uses: {html}");
+        assert!(html.contains("role='switch' name='include_solo' value='yes'") && html.contains(" checked>"), "{html}");
+    }
+
+    #[test]
+    fn saving_turns_the_switch_off_and_keeps_numbers_in_range() {
+        let (_d, st) = fixture(work(), json!({"include_solo": "yes"}));
+        let s = saved(&st, "calendar_account=work&lead_minutes=5&mail_days=&notes_window_hours=0&include_solo=no");
+        assert_eq!(
+            s,
+            json!({"include_solo": "no", "calendar_account": "work", "lead_minutes": "15", "mail_days": "30", "notes_window_hours": "0"})
+        );
+        assert_eq!(saved(&st, "include_solo=no&include_solo=yes")["include_solo"], "yes");
+        assert_eq!(saved(&st, "calendar_account=")["calendar_account"], "", "back to every calendar");
+    }
+
+    #[test]
+    fn other_automations_have_no_calendar_card() {
+        let (_d, st) = fixture(work(), json!({}));
+        let html = String::from_utf8(send(&st, Method::GET, "/loops/rss-watch-loop?view=settings", "").body).unwrap();
+        assert!(html.contains("connector-fields") && !html.contains("/connectors/test"), "{html}");
     }
 }

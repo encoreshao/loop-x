@@ -1,0 +1,20 @@
+[
+  {
+    "name": "meeting-prep-loop",
+    "entry_point": "bin.loop_plugins.calendar_prep",
+    "label": "Meeting Prep",
+    "description": "Prep",
+    "schedule": {
+      "frequency": "hourly",
+      "interval_minutes": 15
+    },
+    "enabled": true,
+    "requires": [
+      "calendar"
+    ],
+    "settings": {
+      "calendar_account": "work-calendar",
+      "include_solo": "yes"
+    }
+  }
+]

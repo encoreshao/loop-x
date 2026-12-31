@@ -3870,3 +3870,26 @@ body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 5
 .auto-card-note { display: flex; align-items: center; gap: 0.4rem; margin: 0; font-size: 0.82rem; }
 .auto-card-note .icon { font-size: 15px; color: var(--md-warning, #b25000); }
 .auto-card .pending-card-actions .btn { height: 34px; box-sizing: border-box; }
+
+/* An automation's settings as grouped rows: label and help on the left, control on the right. */
+.loop-setting-form { display: flex; flex-direction: column; margin: 0; }
+.loop-setting-form h3 { margin: 1.25rem 0 0.5rem; font-size: 0.8rem; font-weight: 600; color: var(--md-on-surface-variant); }
+.loop-setting-form h3:first-of-type { margin-top: 0; }
+.loop-setting-group { border: 1px solid var(--md-outline-variant); border-radius: 12px; }
+.loop-setting { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem 1.5rem; min-height: 3.5rem; padding: 0.6rem 1rem; box-sizing: border-box; }
+.loop-setting + .loop-setting { border-top: 1px solid var(--md-outline-variant); }
+.loop-setting-text { display: grid; gap: 0.15rem; flex: 1 1 auto; min-width: 0; }
+.loop-setting-label { font-size: 0.95rem; color: var(--md-on-surface); }
+.loop-setting-help { font-size: 0.8rem; line-height: 1.4; color: var(--md-on-surface-variant); }
+.loop-setting-control { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; flex: 0 0 auto; max-width: 60%; }
+.loop-setting-control input[type='number'], .loop-setting-control input[type='text'] { height: 2.25rem; box-sizing: border-box; padding: 0 0.6rem; border: 1px solid var(--md-outline-variant); border-radius: 8px; background: var(--md-surface); color: var(--md-on-surface); font: inherit; font-size: 0.9rem; }
+.loop-setting-control input[type='number'] { width: 5rem; text-align: right; font-variant-numeric: tabular-nums; }
+.loop-setting-control input[type='text'] { width: 14rem; max-width: 100%; }
+.loop-setting-control input:focus-visible { outline: 2px solid transparent; border-color: var(--md-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--md-primary) 60%, transparent); }
+.loop-setting-control .custom-select { flex: 0 1 auto; width: 14rem; min-width: 0; }
+.loop-setting-control .custom-select-trigger { height: 2.25rem; box-sizing: border-box; font-size: 0.9rem; }
+.loop-setting-unit { min-width: 3.5rem; font-size: 0.85rem; color: var(--md-on-surface-variant); }
+.loop-setting-foot { display: flex; justify-content: flex-end; margin-top: 1rem; }
+.loop-setting-foot .btn { height: 2.25rem; min-width: 6rem; justify-content: center; box-sizing: border-box; }
+.calendars-card .section-header { justify-content: space-between; }
+.calendars-card .btn { height: 2rem; box-sizing: border-box; }

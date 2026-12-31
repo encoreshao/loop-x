@@ -125,10 +125,12 @@ async fn callback(
     let now = oauth::now_secs();
     // A sign-in started from the dashboard's Connectors page (the legacy `kind: connector`):
     // the refresh token becomes the connector's secret and the browser goes back to
-    // /connectors with a flash.
-    if provider == Provider::Google
-        && oauth::peek_pending(&ctx.dir, &state, now, true)
-            .is_some_and(|p| p.kind == crate::ui::pages::connectors::FORM_KIND)
+    // the page it started from (Connectors or Meeting Prep) with a flash.
+    if let Some(kind) = (provider == Provider::Google)
+        .then(|| oauth::peek_pending(&ctx.dir, &state, now, true))
+        .flatten()
+        .map(|p| p.kind)
+        .filter(|k| crate::ui::pages::connectors::is_connector_kind(k))
     {
         let ui = s.ui.clone();
         let lang = loopx_core_lang(&headers);
@@ -152,7 +154,7 @@ async fn callback(
         return crate::ui::glue::into_response(crate::ui::UiResponse::flash_redirect(
             ok,
             &message,
-            "/connectors",
+            crate::ui::pages::connectors::return_location(&kind),
         ));
     }
     // A Gmail sign-in started from the Inbox Triage setup page: the refresh token goes to the
@@ -548,6 +550,42 @@ mod tests {
             "{location}"
         );
         assert!(oauth::peek_pending(&ctx.dir, &state, oauth::now_secs(), true).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_calendar_sign_in_returns_to_the_page_it_started_from() {
+        for (kind, want) in [
+            ("connector-form", "/connectors?flash="),
+            (
+                "connector-form-meeting-prep",
+                "/loops/meeting-prep-loop?view=settings&flash=",
+            ),
+        ] {
+            let d = tempfile::tempdir().unwrap();
+            let (app, ctx) = setup(d.path());
+            let state = oauth::create_pending(
+                &ctx.dir,
+                &oauth::Pending {
+                    provider: Provider::Google,
+                    kind: kind.into(),
+                    account: "work".into(),
+                    verifier: "v".into(),
+                    redirect_uri: "http://127.0.0.1:8420/oauth/google/callback".into(),
+                    app_scheme: None,
+                    created: oauth::now_secs(),
+                },
+            )
+            .unwrap();
+            let req = HttpRequest::get(format!(
+                "/oauth/google/callback?state={state}&error=access_denied"
+            ))
+            .header("host", "127.0.0.1:8420")
+            .body(Body::empty())
+            .unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            let location = resp.headers()["location"].to_str().unwrap().to_string();
+            assert!(location.starts_with(want), "{kind}: {location}");
+        }
     }
 
     #[tokio::test]

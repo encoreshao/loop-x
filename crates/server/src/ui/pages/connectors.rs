@@ -24,6 +24,33 @@ use std::sync::Arc;
 /// `kind: connector`): the callback stores the refresh token as the connector's secret
 /// (`set_oauth_secret`) and redirects back to `/connectors` with a flash.
 pub const FORM_KIND: &str = "connector-form";
+/// The same sign-in, started from Meeting Prep's Settings.
+const MEETING_PREP_KIND: &str = "connector-form-meeting-prep";
+/// The `back` form value of an action started from Meeting Prep's Settings.
+const MEETING_PREP_BACK: &str = "meeting-prep";
+const MEETING_PREP_SETTINGS: &str = "/loops/meeting-prep-loop?view=settings";
+
+pub fn is_connector_kind(kind: &str) -> bool {
+    matches!(kind, FORM_KIND | MEETING_PREP_KIND)
+}
+
+/// The page a finished sign-in of this kind goes back to.
+pub fn return_location(kind: &str) -> &'static str {
+    if kind == MEETING_PREP_KIND {
+        MEETING_PREP_SETTINGS
+    } else {
+        "/connectors"
+    }
+}
+
+/// The pending-state kind for the page a form was posted from.
+fn kind_of_form(ctx: &UiCtx) -> &'static str {
+    if ctx.form().first("back") == Some(MEETING_PREP_BACK) {
+        MEETING_PREP_KIND
+    } else {
+        FORM_KIND
+    }
+}
 
 pub fn register(r: &mut Registry) {
     r.get("/connectors", page);
@@ -198,16 +225,7 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
             h(&owner_badge_text(ctx, managed_by))
         ),
     };
-    let mut result_html = String::new();
-    if let Some(Value::Object(r)) = result {
-        let ok = r.get("ok").is_some_and(loopx_core::loops_config::py_truthy);
-        let pill = if ok { "pill-green" } else { "pill-red" };
-        result_html = format!(
-            "<span class='pill {pill}' title=\"{}\">{}</span>",
-            h(&r.get("at").map_or(String::new(), loopx_core::pydumps::py_str)),
-            h(&r.get("message").map_or(String::new(), loopx_core::pydumps::py_str))
-        );
-    }
+    let result_html = result_pill(result);
     let notify = cls.is_some_and(|c| c.has_capability("notify"));
     let test_label = if notify {
         ctx.t("Send test message")
@@ -216,36 +234,12 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
     };
     let mut oauth_html = String::new();
     let mut connect_html = String::new();
-    let connected_pill = |connected: bool| {
-        if connected && dead {
-            return format!("<span class='pill pill-red'>{}</span>", h(&ctx.t("Needs re-auth")));
-        }
-        format!(
-            "<span class='pill {}'>{}</span>",
-            if connected { "pill-green" } else { "pill-grey" },
-            h(&if connected {
-                ctx.t("Connected")
-            } else {
-                ctx.t("Not connected")
-            })
-        )
-    };
+    let connected_pill = |connected: bool| sign_in_pill(ctx, connected, dead);
     let btn = |connected: bool| if connected { "btn-neutral" } else { "btn-primary" };
     if is_google(cls) && managed_by == "native" {
         let connected = account.oauth_connected;
         oauth_html = connected_pill(connected);
-        connect_html = format!(
-            "<form method='post' action='/connectors/oauth/google/start' class='daemon-action-form'>{csrf}\
-<input type='hidden' name='id' value=\"{safe_id}\">\
-<button type='submit' class='btn {}'>\
-<svg class='icon' aria-hidden='true'><use href='#i-login'/></svg> {}</button></form>",
-            btn(connected),
-            h(&if connected {
-                ctx.t("Reconnect")
-            } else {
-                ctx.t("Connect with Google")
-            })
-        );
+        connect_html = google_form(ctx, csrf, &account.id, connected, "");
     } else if account.kind == "mailbox" && managed_by == "inboxes" && account.setting("provider") == "gmail" {
         let connected = super::inbox_loop::gmail_connected(&account.id);
         oauth_html = connected_pill(connected);
@@ -303,11 +297,8 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
         }
     }
     let mut buttons = format!(
-        "{connect_html}<form method='post' action='/connectors/test' class='daemon-action-form'>{csrf}\
-<input type='hidden' name='id' value=\"{safe_id}\">\
-<button type='submit' class='btn btn-neutral'>{} {}</button></form>",
-        icons::icon(if notify { "send" } else { "check_circle" }),
-        h(&test_label)
+        "{connect_html}{}",
+        test_form(csrf, &account.id, if notify { "send" } else { "check_circle" }, &test_label, "")
     );
     if managed_by == "native" {
         let confirm = h(&ctx.tf("Delete connector {id}?", &[("id", &account.id)]));
@@ -336,6 +327,140 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
 <div class='account-actions'>{buttons}</div></div>",
         brand_logo_svg(&brand_key(account), &account.label, "24", "brand-logo"),
         h(&account.label)
+    )
+}
+
+fn result_pill(result: Option<&Value>) -> String {
+    let Some(Value::Object(r)) = result else {
+        return String::new();
+    };
+    let ok = r.get("ok").is_some_and(loopx_core::loops_config::py_truthy);
+    let pill = if ok { "pill-green" } else { "pill-red" };
+    format!(
+        "<span class='pill {pill}' title=\"{}\">{}</span>",
+        h(&r.get("at").map_or(String::new(), loopx_core::pydumps::py_str)),
+        h(&r.get("message").map_or(String::new(), loopx_core::pydumps::py_str))
+    )
+}
+
+fn sign_in_pill(ctx: &UiCtx, connected: bool, dead: bool) -> String {
+    let (class, text) = match (connected, dead) {
+        (true, true) => ("pill-red", ctx.t("Needs re-auth")),
+        (true, false) => ("pill-green", ctx.t("Connected")),
+        _ => ("pill-grey", ctx.t("Not connected")),
+    };
+    format!("<span class='pill {class}'>{}</span>", h(&text))
+}
+
+fn back_input(back: &str) -> String {
+    if back.is_empty() {
+        String::new()
+    } else {
+        format!("<input type='hidden' name='back' value='{}'>", h(back))
+    }
+}
+
+/// Connect with Google, or Reconnect once signed in.
+fn google_form(ctx: &UiCtx, csrf: &str, id: &str, connected: bool, back: &str) -> String {
+    let (class, label) = if connected {
+        ("btn-neutral", ctx.t("Reconnect"))
+    } else {
+        ("btn-primary", ctx.t("Connect with Google"))
+    };
+    format!(
+        "<form method='post' action='/connectors/oauth/google/start' class='daemon-action-form'>{csrf}\
+<input type='hidden' name='id' value=\"{}\">{}\
+<button type='submit' class='btn {class}'>\
+<svg class='icon' aria-hidden='true'><use href='#i-login'/></svg> {}</button></form>",
+        h(id),
+        back_input(back),
+        h(&label)
+    )
+}
+
+fn test_form(csrf: &str, id: &str, icon: &str, label: &str, back: &str) -> String {
+    format!(
+        "<form method='post' action='/connectors/test' class='daemon-action-form'>{csrf}\
+<input type='hidden' name='id' value=\"{}\">{}\
+<button type='submit' class='btn btn-neutral'>{} {}</button></form>",
+        h(id),
+        back_input(back),
+        icons::icon(icon),
+        h(label)
+    )
+}
+
+/// Meeting Prep's Settings: the calendars it can read, each with its sign-in state,
+/// Test, Reconnect and Edit. Deleting stays on Connectors, since other automations may
+/// use the same calendar.
+pub(super) fn calendars_card(ctx: &UiCtx) -> String {
+    const ADD: &str = "/connectors?view=add&amp;type=google_calendar";
+    let csrf = ctx.csrf_input();
+    let (accounts, error) = match cc::list_accounts(&paths(ctx.state)) {
+        Ok(a) => (a, String::new()),
+        Err(e) => (Vec::new(), flash_html(Some(&e.0), false)),
+    };
+    let results = cc::read_test_results(&results_path(ctx.state));
+    let auth = loopx_core::auth_health::read_state(Some(&auth_state(ctx.state)));
+    let checks = auth.get("checks").and_then(Value::as_object).cloned().unwrap_or_default();
+    let rows: String = accounts
+        .iter()
+        .filter(|a| type_or_none(&a.kind).is_some_and(|t| t.has_capability(connectors::CALENDAR)))
+        .map(|a| {
+            let (result, dead) = effective_result(a, results.get(&a.id), &checks);
+            // Only a Google sign-in can be missing; any other type is ready once saved.
+            let google = is_google(type_or_none(&a.kind));
+            let connected = !google || a.oauth_connected;
+            let mut buttons = String::new();
+            if connected {
+                buttons.push_str(&test_form(&csrf, &a.id, "check_circle", &ctx.t("Test"), MEETING_PREP_BACK));
+            }
+            if google {
+                buttons.push_str(&google_form(ctx, &csrf, &a.id, connected, MEETING_PREP_BACK));
+            }
+            buttons.push_str(&format!(
+                "<a class='btn btn-neutral' href='/connectors?view=add&amp;type={}&amp;id={}'>{} {}</a>",
+                h(&pyfmt::quote(&a.kind, "")),
+                h(&pyfmt::quote(&a.id, "")),
+                icons::icon("edit"),
+                h(&ctx.t("Edit"))
+            ));
+            let disabled = if a.enabled {
+                String::new()
+            } else {
+                format!("<span class='pill pill-grey'>{}</span>", h(&ctx.t("Disabled")))
+            };
+            format!(
+                "<div class='project-block account-row'><div class='account-main'>\
+<div class='connector-row-title'>{}<strong>{}</strong> <code>{}</code></div>\
+<div class='pill-row'>{}{disabled}{}</div></div><div class='account-actions'>{buttons}</div></div>",
+                brand_logo_svg(&brand_key(a), &a.label, "24", "brand-logo"),
+                h(&a.label),
+                h(&a.id),
+                sign_in_pill(ctx, connected, dead),
+                result_pill(result.as_ref())
+            )
+        })
+        .collect();
+    let (add, body) = if rows.is_empty() && error.is_empty() {
+        let body = format!(
+            "<p class='section-subtitle'>{}</p><a class='btn btn-primary' href='{ADD}'>{} {}</a>",
+            h(&ctx.t("Meeting Prep reads your calendar to know which meetings are coming up.")),
+            icons::icon("add"),
+            h(&ctx.t("Connect a calendar"))
+        );
+        (String::new(), body)
+    } else {
+        let add = format!(
+            "<a class='btn btn-neutral' href='{ADD}'>{} {}</a>",
+            icons::icon("add"),
+            h(&ctx.t("Add calendar"))
+        );
+        (add, format!("{error}{rows}"))
+    };
+    format!(
+        "<section class='card calendars-card'><div class='section-header'><h2>{}</h2>{add}</div>{body}</section>",
+        h(&ctx.t("Calendar"))
     )
 }
 
@@ -1057,7 +1182,7 @@ fn page(ctx: &UiCtx) -> UiResponse {
 // ---- POSTs ------------------------------------------------------------------------------
 
 /// `parse_qs(keep_blank_values=True)` with the first value of each key.
-fn form_first_keep_blank(body: &[u8]) -> Vec<(String, String)> {
+pub(super) fn form_first_keep_blank(body: &[u8]) -> Vec<(String, String)> {
     let text = String::from_utf8_lossy(body);
     let mut out: Vec<(String, String)> = Vec::new();
     for pair in text.split('&') {
@@ -1290,7 +1415,7 @@ fn delete(ctx: &UiCtx) -> UiResponse {
 
 fn test(ctx: &UiCtx) -> UiResponse {
     let (ok, message) = run_test(ctx, &id_param(ctx));
-    redirect(ok, &message)
+    UiResponse::flash_redirect(ok, &message, return_location(kind_of_form(ctx)))
 }
 
 fn linkedin_action(ctx: &UiCtx, action: &str) -> (bool, String) {
@@ -1475,7 +1600,7 @@ fn google_start_inner(ctx: &UiCtx) -> Start {
     let (verifier, challenge) = oauth::pkce();
     let pending = oauth::Pending {
         provider: oauth::Provider::Google,
-        kind: FORM_KIND.to_string(),
+        kind: kind_of_form(ctx).to_string(),
         account: account_id.clone(),
         verifier,
         redirect_uri: redirect_uri.clone(),
@@ -1509,7 +1634,7 @@ fn google_start(ctx: &UiCtx) -> UiResponse {
         Start::Redirect(url) => UiResponse::redirect(303, &url),
         Start::Html(page) => UiResponse::html(page),
         Start::Flash(ok, message, location) => {
-            UiResponse::flash_redirect(ok, &message, location.as_deref().unwrap_or("/connectors"))
+            UiResponse::flash_redirect(ok, &message, location.as_deref().unwrap_or(return_location(kind_of_form(ctx))))
         }
     }
 }
@@ -1529,7 +1654,7 @@ pub fn google_callback(
     let tf = |s: &str, a: &[(&str, &str)]| crate::ui::i18n::t(lang, s, a);
     let now = oauth::now_secs();
     let dir = state.home_dir.join("oauth");
-    let Some(pending) = oauth::consume_pending(&dir, query_state, now).filter(|p| p.kind == FORM_KIND) else {
+    let Some(pending) = oauth::consume_pending(&dir, query_state, now).filter(|p| is_connector_kind(&p.kind)) else {
         return (
             false,
             t("That sign-in link expired or was already used - click Connect again"),

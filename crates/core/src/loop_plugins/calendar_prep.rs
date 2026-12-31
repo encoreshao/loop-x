@@ -48,30 +48,34 @@ const MAX_NOTES_ENTRIES: usize = 10;
 const DOC_MIME: &str = "application/vnd.google-apps.document";
 
 pub const SETTINGS_FIELDS: [Field; 5] = [
-    Field::new("calendar_account", "Calendar account")
+    Field::new("calendar_account", "Calendar to watch")
         .optional()
-        .help("Connector id of the calendar to watch; empty watches every calendar")
-        .placeholder("google-calendar"),
-    Field::new("lead_minutes", "Minutes ahead")
+        .kind("calendar")
+        .group("Briefs"),
+    Field::new("lead_minutes", "Brief me before a meeting")
         .optional()
         .default("45")
-        .help("Brief meetings starting within this many minutes (15-120)")
-        .placeholder("45"),
-    Field::new("mail_days", "Mail lookback (days)")
-        .optional()
-        .default("30")
-        .help("Search recent mail with the attendees; 0 turns mail off")
-        .placeholder("30"),
+        .number(LEAD_RANGE.0, LEAD_RANGE.1, "minutes")
+        .group("Briefs")
+        .help("From 15 to 120 minutes ahead"),
     Field::new("include_solo", "Include solo events")
         .optional()
         .default("no")
-        .help("yes also briefs events with no other attendees")
-        .placeholder("no"),
-    Field::new("notes_window_hours", "Meeting notes (hours)")
+        .kind("switch")
+        .group("Briefs")
+        .help("Also brief events with no other attendees"),
+    Field::new("mail_days", "Search recent mail")
+        .optional()
+        .default("30")
+        .number(0, MAX_MAIL_DAYS, "days")
+        .group("Sources")
+        .help("Mail with the attendees from this many days back; 0 turns it off"),
+    Field::new("notes_window_hours", "Summarize Gemini notes")
         .optional()
         .default("6")
-        .help("Save a local summary of the Gemini notes of meetings that ended within this many hours (0-24); 0 turns it off")
-        .placeholder("6"),
+        .number(0, MAX_NOTES_HOURS, "hours")
+        .group("Sources")
+        .help("For meetings that ended within this many hours, saved on this Mac; 0 turns it off"),
 ];
 
 const OUTPUT_KEYS: [&str; 5] = [
@@ -2477,8 +2481,8 @@ mod tests {
             [
                 "calendar_account",
                 "lead_minutes",
-                "mail_days",
                 "include_solo",
+                "mail_days",
                 "notes_window_hours"
             ]
         );

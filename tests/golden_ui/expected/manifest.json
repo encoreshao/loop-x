@@ -2942,6 +2942,37 @@
    }
   },
   {
+   "id": "meeting-prep-settings",
+   "path": "/loops/meeting-prep-loop?view=settings",
+   "overlay": "meeting-prep",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/meeting-prep-settings.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/meeting-prep-settings.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/meeting-prep-settings.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/meeting-prep-settings.html"
+    }
+   }
+  },
+  {
    "id": "bots-missing",
    "path": "/bots/bot-gone",
    "overlay": null,
