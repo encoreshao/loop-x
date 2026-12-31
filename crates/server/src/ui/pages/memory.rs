@@ -1498,7 +1498,7 @@ fn subnav(ctx: &UiCtx, p: &Project, current: Option<&str>, pending: usize) -> St
         ));
     }
     format!(
-        "<nav class='card mem-subnav' aria-label='{}'>{}</nav>",
+        "<nav class='mem-subnav' aria-label='{}'>{}</nav>",
         escape(&ctx.t("Project pages")),
         out.concat()
     )
@@ -4237,16 +4237,16 @@ a.mem-card:focus-visible{outline:2px solid var(--md-primary);outline-offset:2px}
 .mem-crumbs a{color:inherit;font-weight:500;text-decoration:none}
 .mem-crumbs a:hover{text-decoration:underline}
 .mem-crumb-sep{opacity:.5}
-.mem-layout{display:grid;grid-template-columns:210px minmax(0,1fr);gap:1.25rem;align-items:start}
-.card.mem-subnav{position:sticky;top:1rem;display:flex;flex-direction:column;gap:2px;min-width:0;padding:.45rem;border-radius:14px}
-.mem-subnav a{display:flex;align-items:center;gap:.55rem;height:32px;box-sizing:border-box;padding:0 .65rem;border-radius:8px;color:var(--md-on-surface);text-decoration:none;font-size:.88rem;white-space:nowrap}
-.mem-subnav a span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.mem-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
+.mem-subnav{display:flex;gap:2px;min-width:0;flex-wrap:wrap;padding-bottom:.6rem;border-bottom:1px solid var(--md-outline-variant)}
+.mem-subnav a{flex:0 0 auto;display:flex;align-items:center;gap:.4rem;height:30px;box-sizing:border-box;padding:0 .65rem;border-radius:8px;color:var(--md-on-surface);text-decoration:none;font-size:.85rem;white-space:nowrap}
 .mem-subnav a:hover{background:var(--md-surface-container-high)}
+.mem-subnav a:focus-visible{outline:2px solid var(--md-primary);outline-offset:-2px}
 .mem-subnav a.is-active{background:var(--md-nav-active-surface);color:var(--md-nav-active-on-surface);font-weight:600}
-.mem-subnav .icon{width:16px;height:16px;flex:0 0 16px;opacity:.85}
-.mem-subnav-badge{margin-left:auto;min-width:20px;height:20px;box-sizing:border-box;padding:0 .4rem;border-radius:999px;display:inline-grid;place-items:center;background:var(--md-primary);color:var(--md-on-primary);font-size:.7rem;font-weight:600}
-.mem-subnav-sep{display:block;height:1px;margin:.3rem .5rem;background:var(--md-outline-variant)}
-.mem-content{display:flex;flex-direction:column;gap:1.25rem;min-width:0}
+.mem-subnav .icon{display:none}
+.mem-subnav-badge{min-width:18px;height:18px;box-sizing:border-box;padding:0 .35rem;border-radius:999px;display:inline-grid;place-items:center;background:var(--md-primary);color:var(--md-on-primary);font-size:.7rem;font-weight:600}
+.mem-subnav-sep{flex:0 0 1px;margin:.35rem .3rem;background:var(--md-outline-variant)}
+.mem-content{display:flex;flex-direction:column;gap:0;min-width:0}
 .mem-banner{display:flex;align-items:flex-start;gap:.7rem;padding:.85rem 1.1rem;border-radius:14px;background:var(--md-warning-container);color:var(--md-on-warning-container)}
 .mem-banner p{margin:0;line-height:1.45}
 .mem-banner .icon{width:20px;height:20px;flex:0 0 20px}
@@ -4378,13 +4378,6 @@ a.mem-btn{text-decoration:none}
 a.mem-card{transition:transform .3s cubic-bezier(.32,.72,0,1),box-shadow .3s cubic-bezier(.32,.72,0,1),border-color .3s cubic-bezier(.32,.72,0,1)}
 a.mem-card:hover{transform:translateY(-2px)}
 .mem-seg a,.mem-subnav a,.mem-link{transition:background-color .25s cubic-bezier(.32,.72,0,1),color .25s cubic-bezier(.32,.72,0,1)}
-}
-@media (max-width:760px){
-.mem-layout{grid-template-columns:minmax(0,1fr)}
-.card.mem-subnav{position:static;flex-direction:row;overflow-x:auto;scrollbar-width:none}
-.mem-subnav::-webkit-scrollbar{display:none}
-.mem-subnav a{flex:0 0 auto}
-.mem-subnav-sep{width:1px;height:auto;margin:.35rem .2rem;flex:0 0 1px}
 }
 </style>";
 
@@ -4560,7 +4553,7 @@ mod tests {
         // Neighbor strip and the proposals card.
         assert!(html.contains("project=beta'"), "neighbor link");
         assert!(html.contains("Pending proposals"));
-        assert!(html.contains("class='card mem-subnav'"));
+        assert!(html.contains("class='mem-subnav'"));
         assert!(html.contains("class='mem-actions'"));
         assert!(!html.contains("This profile is a draft"));
         // Missing sections still get a card.
@@ -4595,7 +4588,7 @@ mod tests {
         assert!(html.contains("2026-11-01"), "last verified");
         // app/cart.rb is missing from the checkout: the section is stale.
         assert!(html.contains("Stale"));
-        assert!(html.contains("class='card mem-subnav'") && html.contains("aria-current='page'"));
+        assert!(html.contains("class='mem-subnav'") && html.contains("aria-current='page'"));
     }
 
     #[test]
@@ -6766,7 +6759,7 @@ mod tests {
         let sb = Sb::new(&[("gd-empty", true), ("gd-nock", false)]);
         let html = sb.get(&guide_url("gd-empty", None));
         // The sub-nav: …Activity, Guide, | Lessons, Proposals; Guide is the current page.
-        let nav_at = html.find("class='card mem-subnav'").unwrap();
+        let nav_at = html.find("class='mem-subnav'").unwrap();
         let nav = &html[nav_at..nav_at + html[nav_at..].find("</nav>").unwrap()];
         let pos = |needle: &str| nav.find(needle).unwrap_or_else(|| panic!("{needle} missing: {nav}"));
         assert!(pos("page=activity'") < pos("page=guide'"));
@@ -6803,7 +6796,7 @@ mod tests {
         put_page(&sb, "gd-list", "feature-old", "Old export", Status::Draft, &[("what", "Exports.", Origin::Agent)]);
         let html = sb.get(&guide_url("gd-list", None));
         assert!(html.contains("class='gd-layout'"), "{html}");
-        let list_at = html.find("class='card gd-list'").unwrap();
+        let list_at = html.find("class='gd-list'").unwrap();
         let list = &html[list_at..list_at + html[list_at..].find("</nav>").unwrap()];
         let pos = |needle: &str| list.find(needle).unwrap_or_else(|| panic!("{needle} missing: {list}"));
         // Groups, in order: Project, Features, Not in the current plan.
@@ -7716,7 +7709,7 @@ mod tests {
             put_page(&sb, alias, slug, slug, Status::Draft, &[(part, "Text.", Origin::Agent)]);
         }
         let html = sb.get(&guide_url(alias, None));
-        let list_at = html.find("class='card gd-list'").unwrap();
+        let list_at = html.find("class='gd-list'").unwrap();
         let list = &html[list_at..list_at + html[list_at..].find("</nav>").unwrap()];
         assert!(list.contains(&format!("action='{APPROVE_ALL}'")), "{list}");
         assert!(list.contains("Approve all drafts"), "{list}");

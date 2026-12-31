@@ -1251,7 +1251,6 @@
   "Sign-in needs attention: {label} - {message}": "Connexion à vérifier : {label} - {message}",
   "{loop} failed its last run": "{loop} a échoué à sa dernière exécution",
   "Open AI CLI settings": "Ouvrir les réglages de la CLI IA",
-  "See the log": "Voir le journal",
   "What to change (for Request changes)": "Ce qu'il faut changer (pour Demander des modifications)",
   "Allow": "Autoriser",
   "Request changes": "Demander des modifications",
@@ -2829,5 +2828,8 @@
   "Leave blank to keep the current one.": "Laissez vide pour conserver la valeur actuelle.",
   "Slack webhook URL": "URL du webhook Slack",
   "Clear Slack webhook": "Effacer le webhook Slack",
-  "Select a task": "Sélectionnez une tâche"
+  "Select a task": "Sélectionnez une tâche",
+  "Page": "Page",
+  "Other automations": "Autres automatisations",
+  "{count} report(s)": "{count} rapport(s)"
 }

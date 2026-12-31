@@ -82,8 +82,8 @@ pub fn hubs() -> Vec<Hub> {
             "Runs",
             "_SECTION_ICON_LOOP_RUNS",
             vec![
-                v("loop-runs", "Automation Runs"),
-                v("history", "Run History"),
+                v("loop-runs", "Runs"),
+                v("history", "History"),
                 v("logs", "Logs").refreshing(),
             ],
         ),
@@ -291,8 +291,8 @@ pub fn render_hub_page(
     badge_html: &str,
 ) -> String {
     let current = resolve_view(hub, requested_view);
-    // Home's views are in the sidebar.
-    let tabs = if hub.key == "overview" {
+    // The sidebar lists the views of these.
+    let tabs = if matches!(hub.key.as_str(), "overview" | "insights" | "settings") {
         String::new()
     } else {
         tab_strip_html(ctx.lang, &hub.path, &hub.views, &current.key, "")
@@ -308,6 +308,7 @@ pub fn render_hub_page(
             refresh: current.refresh,
             refresh_note: current.refresh,
             lazy_refresh: current.lazy_refresh,
+            pane: None,
         },
     )
 }

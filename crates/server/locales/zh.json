@@ -1251,7 +1251,6 @@
   "Sign-in needs attention: {label} - {message}": "登录需要处理：{label} - {message}",
   "{loop} failed its last run": "{loop} 上次运行失败",
   "Open AI CLI settings": "打开 AI CLI 设置",
-  "See the log": "查看日志",
   "What to change (for Request changes)": "需要修改的内容（用于请求修改）",
   "Allow": "允许",
   "Request changes": "请求修改",
@@ -2829,5 +2828,8 @@
   "Leave blank to keep the current one.": "留空则保留当前值。",
   "Slack webhook URL": "Slack Webhook URL",
   "Clear Slack webhook": "清除 Slack Webhook",
-  "Select a task": "选择一个任务"
+  "Select a task": "选择一个任务",
+  "Page": "页面",
+  "Other automations": "其他自动化",
+  "{count} report(s)": "{count} 份报告"
 }

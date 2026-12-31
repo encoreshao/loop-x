@@ -13,6 +13,7 @@ use crate::snapshot::{self, Paths};
 use crate::ui::badge::default_badge;
 use crate::ui::pages::loops_common::{flash_html, relative_time, relative_time_dt};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
+use crate::ui::panes::{self, PaneList};
 use crate::ui::shell::{render_shell, ShellOpts};
 use crate::ui::state::UiState;
 use crate::ui::{icons, pyfmt};
@@ -220,7 +221,7 @@ fn link(ctx: &UiCtx, item: &Value) -> String {
         }
         Some("sign_in") if text(item, "probe") == "ai_cli" => (crate::ui::ai_cli::SETTINGS_HREF.to_string(), ctx.t("Open AI CLI settings")),
         Some("sign_in") => ("/connectors".to_string(), ctx.t("Reconnect")),
-        Some("loop_failed") => (sheet_href(&text(item, "loop")), ctx.t("See the log")),
+        Some("loop_failed") => ("/runs?view=logs".to_string(), ctx.t("Open all logs")),
         Some("slack_listener") => (
             crate::ui::pages::slack_agent::listener_href(ctx.state),
             ctx.t("Open Slack settings"),
@@ -490,8 +491,9 @@ fn ago(item: &Value) -> String {
     }
 }
 
-fn sheet_href(loop_name: &str) -> String {
-    format!("{PATH}?log={}", pyfmt::quote(loop_name, ""))
+/// The page with `id` open.
+fn item_href(id: &str) -> String {
+    format!("{PATH}?item={}", pyfmt::quote(id, ""))
 }
 
 /// The end of a failed run's own output: from where the run started writing in
@@ -514,24 +516,18 @@ fn failed_run_output(state: &UiState, status: &Value) -> Option<(String, String)
     Some((format!("outputs/history/{name}"), String::from_utf8_lossy(&buf).trim_end().to_string()))
 }
 
-/// The right-hand sheet behind a failed loop's "See the log": what failed, its
-/// recent lines in the unified log and the run's own output.
-fn loop_log_sheet(ctx: &UiCtx, items: &[Value]) -> String {
-    let Some(name) = ctx.query().first("log").map(str::to_string) else {
-        return String::new();
-    };
-    let Some(item) = items.iter().find(|i| i["kind"] == "loop_failed" && text(i, "loop") == name) else {
-        return String::new();
-    };
+/// What a failed loop's item shows: its recent lines in the unified log and the run's
+/// own output.
+fn loop_log(ctx: &UiCtx, item: &Value) -> String {
+    let name = text(item, "loop");
     let status = snapshot::loop_statuses(&paths(ctx.state).outputs).remove(&name).unwrap_or(Value::Null);
-    let mut facts = vec![ago(item)];
+    let mut facts = Vec::new();
     if let Some(code) = item["exit_code"].as_i64() {
         facts.push(ctx.tf("Exit code {code}", &[("code", &code.to_string())]));
     }
     if let Some(n) = item["consecutive_failures"].as_i64().filter(|n| *n > 1) {
         facts.push(ctx.tf("Failed {n} runs in a row", &[("n", &n.to_string())]));
     }
-    facts.retain(|f| !f.is_empty());
     let facts = pyfmt::escape(&facts.join(" · "));
 
     let log_path = loopx_core::run_history::unified_log_path(&ctx.state.repo_root);
@@ -557,37 +553,25 @@ fn loop_log_sheet(ctx: &UiCtx, items: &[Value]) -> String {
         ),
         _ => format!("<p class='muted'>{}</p>", pyfmt::escape(&ctx.t("The output of this run was not recorded."))),
     };
-    let close = pyfmt::escape(&ctx.t("Close"));
+    let facts = if facts.is_empty() { String::new() } else { format!("<p class='muted'>{facts}</p>") };
     format!(
-        "<a class='ny-sheet-backdrop' href='{PATH}' aria-label='{close}' tabindex='-1'></a>\
-<aside class='ny-sheet' role='dialog' aria-modal='true' aria-labelledby='ny-sheet-title'>\
-<header class='ny-sheet-head'><div><h2 id='ny-sheet-title'>{title}</h2><p class='muted'>{facts}</p></div>\
-<a class='ny-sheet-close' href='{PATH}' aria-label='{close}' title='{close}'>{x}</a></header>\
-<section class='ny-sheet-section'><h3>{output_label}</h3>{output}</section>\
-<section class='ny-sheet-section'><h3>{entries_label}</h3>{entries}</section>\
-<footer class='ny-sheet-foot'>\
-<form method='post' action='/needs-you/dismiss'>{csrf}<input type='hidden' name='id' value='{id}'><button type='submit' class='btn btn-neutral'>{dismiss}</button></form>\
-<a class='btn btn-neutral' href='/runs?view=logs'>{all}</a></footer></aside>\
-<script>(function(){{var o=document.querySelector('.ny-sheet-output');if(o)o.scrollTop=o.scrollHeight;\
-document.addEventListener('keydown',function(e){{if(e.key==='Escape')location.href='{PATH}';}});}})();</script>",
-        title = pyfmt::escape(&headline(ctx, item)),
-        x = icons::icon("close"),
-        output_label = pyfmt::escape(&ctx.t("Run output")),
-        entries_label = pyfmt::escape(&ctx.t("Log entries")),
-        csrf = ctx.csrf_input(),
-        id = pyfmt::escape(&text(item, "id")),
-        dismiss = pyfmt::escape(&ctx.t("Dismiss")),
-        all = pyfmt::escape(&ctx.t("Open all logs")),
+        "{facts}<section class='ny-log'><h2>{}</h2>{output}</section><section class='ny-log'><h2>{}</h2>{entries}</section>\
+<script>(function(){{var o=document.querySelector('.ny-sheet-output');if(o)o.scrollTop=o.scrollHeight;}})();</script>",
+        pyfmt::escape(&ctx.t("Run output")),
+        pyfmt::escape(&ctx.t("Log entries")),
     )
 }
 
-fn row(ctx: &UiCtx, item: &Value, prefixes: &crate::ui::markdown::GitlabPrefixes) -> String {
-    let since = ago(item);
-    let when = if since.is_empty() {
-        String::new()
+/// The open item: what it is, what is known about it and what to do.
+fn item_html(ctx: &UiCtx, item: &Value) -> String {
+    let prefixes = if item["kind"] == "mr_thread" || item["kind"] == "spec" {
+        crate::ui::gitlab::issue_url_prefixes(ctx.state)
     } else {
-        format!(" <span class='muted'>· {}</span>", pyfmt::escape(&since))
+        Default::default()
     };
+    let prefixes = &prefixes;
+    let since = ago(item);
+    let when = if since.is_empty() { String::new() } else { format!("<p class='muted'>{}</p>", pyfmt::escape(&since)) };
     let stale = stale_guide_proposal(ctx, item);
     let (details, actions) = if item["kind"] == "mr_thread" {
         (mr_thread_details(ctx, item, prefixes), mr_thread_actions(ctx, item))
@@ -595,19 +579,35 @@ fn row(ctx: &UiCtx, item: &Value, prefixes: &crate::ui::markdown::GitlabPrefixes
         (spec_details(ctx, item, prefixes), spec_actions(ctx, item))
     } else if item["kind"] == "mr_watch" {
         (watch_details(item), actions(ctx, item, false))
+    } else if item["kind"] == "loop_failed" {
+        (loop_log(ctx, item), actions(ctx, item, false))
     } else if stale {
         (stale_note(ctx), actions(ctx, item, true))
     } else {
         (String::new(), actions(ctx, item, false))
     };
-    let actions = format!("{actions}{}", snooze_form(ctx, item));
+    // A failed run's log is long, so what to do about it comes first.
+    let actions = format!("<div class='needs-you-actions'>{actions}{}</div>", snooze_form(ctx, item));
+    let (first, second) = if item["kind"] == "loop_failed" { (actions, details) } else { (details, actions) };
     format!(
-        "<li id='{anchor}' class='needs-you-item needs-you-{kind}'>{}<div class='needs-you-text'>{}{when}{details}</div><div class='needs-you-actions'>{actions}</div></li>",
+        "<article class='needs-you-item needs-you-{}'><header>{}<div><h1>{}</h1>{when}</div></header>{first}{second}</article>",
+        pyfmt::escape(&text(item, "kind")),
         icons::icon(icon_for(item["kind"].as_str().unwrap_or(""))),
         pyfmt::escape(&headline(ctx, item)),
-        anchor = anchor_id(&text(item, "id")),
-        kind = pyfmt::escape(&text(item, "kind")),
     )
+}
+
+fn list_row(ctx: &UiCtx, item: &Value, open: bool) -> String {
+    let id = text(item, "id");
+    panes::row(&panes::Row {
+        id: &anchor_id(&id),
+        href: &item_href(&id),
+        open,
+        lead: &icons::icon(icon_for(item["kind"].as_str().unwrap_or(""))),
+        title: &headline(ctx, item),
+        state: "",
+        about: &ago(item),
+    })
 }
 
 fn snooze_form(ctx: &UiCtx, item: &Value) -> String {
@@ -649,9 +649,9 @@ fn hidden_html(ctx: &UiCtx) -> String {
                 ctx.t("Dismissed")
             };
             format!(
-                "<li class='needs-you-item needs-you-hidden-item'>{}<div class='needs-you-text'>{} <span class='muted'>· {}</span></div>\
-<div class='needs-you-actions'><form method='post' action='/needs-you/restore' class='needs-you-snooze'>{}\
-<input type='hidden' name='id' value='{}'><button type='submit' class='btn btn-neutral'>{}</button></form></div></li>",
+                "<li class='ny-hidden-row'>{}<div><span>{}</span><small>{}</small>\
+<form method='post' action='/needs-you/restore'>{}\
+<input type='hidden' name='id' value='{}'><button type='submit' class='pane-tool'>{}</button></form></div></li>",
                 icons::icon(icon_for(item["kind"].as_str().unwrap_or(""))),
                 pyfmt::escape(&headline(ctx, item)),
                 pyfmt::escape(&state),
@@ -662,61 +662,77 @@ fn hidden_html(ctx: &UiCtx) -> String {
         })
         .collect();
     format!(
-        "<details class='card needs-you-hidden'><summary>{}</summary><ul class='needs-you-list'>{rows}</ul></details>",
+        "<details class='needs-you-hidden'><summary>{}</summary><ul>{rows}</ul></details>",
         pyfmt::escape(&ctx.tf("Snoozed and dismissed ({n})", &[("n", &hidden.len().to_string())])),
     )
 }
 
-fn body_html(ctx: &UiCtx) -> String {
-    let (flash, ok) = ctx.flash();
-    let items = items(ctx.state);
-    let list = if items.is_empty() {
-        format!(
-            "<div class='card'><div class='empty-state'><div class='empty-state-icon'>{}</div><p class='empty-state-message'>{}</p></div></div>",
-            icons::icon("check_circle"),
-            pyfmt::escape(&ctx.t("Nothing needs you right now.")),
-        )
-    } else {
-        let prefixes = if items.iter().any(|i| i["kind"] == "mr_thread" || i["kind"] == "spec") {
-            crate::ui::gitlab::issue_url_prefixes(ctx.state)
-        } else {
-            Default::default()
-        };
-        loopx_core::needs_you::TIERS
-            .iter()
-            .filter_map(|tier| {
-                let rows: String = items.iter().filter(|i| i["tier"] == *tier).map(|i| row(ctx, i, &prefixes)).collect();
-                let heading = match *tier {
-                    "decide" => ctx.t("Decide"),
-                    "fix" => ctx.t("Fix"),
-                    _ => ctx.t("When you have a moment"),
-                };
-                (!rows.is_empty()).then(|| {
-                    format!("<div class='card'><h2>{}</h2><ul class='needs-you-list'>{rows}</ul></div>", pyfmt::escape(&heading))
-                })
-            })
-            .collect()
-    };
-    let sheet = loop_log_sheet(ctx, &items);
-    let hidden = hidden_html(ctx);
-    format!(
-        "<h1>{}</h1><p>{}</p>{}{list}{hidden}{sheet}",
-        pyfmt::escape(&ctx.t("Needs you")),
-        pyfmt::escape(&ctx.t(
-            "What is waiting on you: approvals, escalated issues, review threads on the automation's merge requests, broken sign-ins and failed automations. Each one alerted you once; it stays here until it is dealt with."
-        )),
-        flash_html(flash.as_deref(), ok),
-    )
+/// An old address names an item after `#`, which only the page can read.
+const HASH: &str = "<script>(function(){if(location.hash.indexOf('#ny-'))return;var a=document.getElementById(location.hash.slice(1));\
+if(!a)return;if(a.hasAttribute('aria-current')){document.getElementById('panes').classList.add('has-open');return;}\
+location.replace(a.href);})();</script>";
+
+/// The item the address asks for (`?item=<id>`, or `?log=<loop>` for a failed loop).
+fn asked<'a>(ctx: &UiCtx, items: &'a [Value]) -> Option<&'a Value> {
+    let q = ctx.query();
+    match (q.first("item"), q.first("log")) {
+        (Some(id), _) => items.iter().find(|i| text(i, "id") == id),
+        (_, Some(name)) => items.iter().find(|i| i["kind"] == "loop_failed" && text(i, "loop") == name),
+        _ => None,
+    }
 }
 
 fn page(ctx: &UiCtx) -> UiResponse {
+    let items = items(ctx.state);
+    let tiers = || {
+        loopx_core::needs_you::TIERS.iter().map(|tier| (*tier, items.iter().filter(move |i| i["tier"] == *tier)))
+    };
+    let asked = asked(ctx, &items);
+    // Nothing asked for: the first of the list, so an answered item gives way to the next.
+    let open = asked.or_else(|| tiers().flat_map(|(_, rows)| rows).next());
+    let rows: String = tiers()
+        .map(|(tier, rows)| {
+            let rows: String = rows.map(|i| list_row(ctx, i, open.is_some_and(|o| o["id"] == i["id"]))).collect();
+            let heading = match tier {
+                "decide" => ctx.t("Decide"),
+                "fix" => ctx.t("Fix"),
+                _ => ctx.t("When you have a moment"),
+            };
+            if rows.is_empty() { rows } else { panes::group(&heading) + &rows }
+        })
+        .collect();
+    let rows = if rows.is_empty() {
+        format!("<p class='pane-empty'>{}</p>", pyfmt::escape(&ctx.t("Nothing needs you right now.")))
+    } else {
+        rows
+    };
+    let (flash, ok) = ctx.flash();
+    let main = open.map_or_else(
+        || {
+            format!(
+                "<div class='empty-state'><div class='empty-state-icon'>{}</div><h1>{}</h1><p>{}</p></div>",
+                icons::icon("check_circle"),
+                pyfmt::escape(&ctx.t("Nothing needs you right now.")),
+                pyfmt::escape(&ctx.t(
+                    "What is waiting on you: approvals, escalated issues, review threads on the automation's merge requests, broken sign-ins and failed automations. Each one alerted you once; it stays here until it is dealt with."
+                )),
+            )
+        },
+        |item| item_html(ctx, item),
+    );
+    let pane = PaneList {
+        title: ctx.t("Needs you"),
+        rows: format!("<div class='pane-rows'>{rows}{}</div>", hidden_html(ctx)),
+        first: asked.is_none(),
+        ..Default::default()
+    };
     UiResponse::html(render_shell(
         ctx,
         "Needs you · LoopX Engineering",
         "needs-you",
         &default_badge(ctx),
-        &body_html(ctx),
-        ShellOpts::default(),
+        &format!("{}{main}{HASH}", flash_html(flash.as_deref(), ok)),
+        ShellOpts { pane: Some(pane), ..Default::default() },
     ))
 }
 
@@ -798,11 +814,11 @@ pub(crate) fn resume_in_terminal(state: &UiState, id: &str) -> Result<std::path:
 fn post_continue(ctx: &UiCtx) -> UiResponse {
     let id = ctx.form().first("id").unwrap_or("").to_string();
     match resume_in_terminal(ctx.state, &id) {
-        Ok(_) => UiResponse::flash_redirect(true, &ctx.t("Opened in Terminal."), PATH),
+        Ok(_) => UiResponse::flash_redirect(true, &ctx.t("Opened in Terminal."), &item_href(&id)),
         Err(ContinueError::Unavailable) => {
-            UiResponse::flash_redirect(false, &ctx.t("That session is no longer available."), PATH)
+            UiResponse::flash_redirect(false, &ctx.t("That session is no longer available."), &item_href(&id))
         }
-        Err(ContinueError::Io(e)) => UiResponse::flash_redirect(false, &e, PATH),
+        Err(ContinueError::Io(e)) => UiResponse::flash_redirect(false, &e, &item_href(&id)),
     }
 }
 
@@ -811,7 +827,7 @@ fn post_dismiss(ctx: &UiCtx) -> UiResponse {
     let path = paths(ctx.state).dismissed;
     match loopx_core::needs_you::dismiss(&path, &id, Utc::now()) {
         Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Dismissed until it happens again."), PATH),
-        Err(e) => UiResponse::flash_redirect(false, &e, PATH),
+        Err(e) => UiResponse::flash_redirect(false, &e, &item_href(&id)),
     }
 }
 
@@ -820,12 +836,12 @@ fn post_snooze(ctx: &UiCtx) -> UiResponse {
     let id = form.first("id").unwrap_or("");
     let now = chrono::Local::now();
     let Some(until) = loopx_core::needs_you::snooze_until(form.first("until").unwrap_or(""), now) else {
-        return UiResponse::flash_redirect(false, &ctx.t("Pick how long to snooze it."), PATH);
+        return UiResponse::flash_redirect(false, &ctx.t("Pick how long to snooze it."), &item_href(id));
     };
     let path = loopx_core::needs_you::snoozed_path(&paths(ctx.state).dismissed);
     match loopx_core::needs_you::snooze(&path, id, until, now.with_timezone(&Utc)) {
         Ok(()) => UiResponse::flash_redirect(true, &ctx.t("Snoozed. It comes back by itself."), PATH),
-        Err(e) => UiResponse::flash_redirect(false, &e, PATH),
+        Err(e) => UiResponse::flash_redirect(false, &e, &item_href(id)),
     }
 }
 
@@ -898,7 +914,8 @@ fn parse_spec_id(id: &str) -> Option<(String, String)> {
 fn post_spec(ctx: &UiCtx) -> UiResponse {
     use loopx_core::spec_gate::{self, SpecStatus};
     let form = ctx.form();
-    let fail = |message: &str| UiResponse::flash_redirect(false, message, PATH);
+    let back = item_href(form.first("id").unwrap_or(""));
+    let fail = |message: &str| UiResponse::flash_redirect(false, message, &back);
     let root = memory_root(ctx.state);
     let waiting = parse_spec_id(form.first("id").unwrap_or(""))
         .filter(|(alias, iid)| spec_gate::load(&root, alias, iid).is_some_and(|s| s.status == SpecStatus::Awaiting));
@@ -993,7 +1010,8 @@ fn round_deps(
 fn post_mr_thread(ctx: &UiCtx) -> UiResponse {
     let form = ctx.form();
     let field = |k: &str| form.first(k).unwrap_or("").to_string();
-    let fail = |message: &str| UiResponse::flash_redirect(false, message, PATH);
+    let back = item_href(&field("id"));
+    let fail = |message: &str| UiResponse::flash_redirect(false, message, &back);
     let Some((alias, iid, repo, discussion)) = parse_thread_id(&field("id")) else {
         return fail(&ctx.t("That review thread is not waiting on you."));
     };
@@ -1207,12 +1225,11 @@ mod tests {
         let file = loopx_core::project_guide::guide_dir("ny-guide-stale", Some(&memory)).join("feature-orders.md");
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, text.replace("Old what.", "Hand what.")).unwrap();
-        let html = get(&st, "/needs-you");
         let item = |id: &str| -> String {
-            let at = html.find(&format!("value='{id}'")).unwrap_or_else(|| panic!("no item {id}: {html}"));
-            let start = html[..at].rfind("<li").unwrap();
-            let end = at + html[at..].find("</li>").unwrap();
-            html[start..end].to_string()
+            let item = super::items(&st).into_iter().find(|i| i["approval_id"] == id).expect("listed");
+            let html = get(&st, &super::item_href(item["id"].as_str().unwrap()));
+            let start = html.find("<article").expect("open");
+            html[start..start + html[start..].find("</article>").unwrap()].to_string()
         };
         let f = item(&fresh);
         assert!(f.contains("name='decision' value='approve'"), "{f}");
@@ -1366,14 +1383,15 @@ mod tests {
         assert!(html.contains("Profile sync failed for web: checkout not found"), "{html}");
         assert!(html.contains("Profile sync failed for api: details hidden"), "{html}");
         assert!(!html.contains("glpat"));
+        let html = get(&st, "/needs-you?item=profile_sync%3Aweb");
         assert!(html.contains("href='/projects?project=web&amp;view=memory'"), "{html}");
         assert!(html.contains("value='profile_sync:web'"), "dismiss form");
         let r = post(&st, "/needs-you/dismiss", "csrf_token=tok&id=profile_sync:web");
         assert!(r.header("location").unwrap_or_default().contains("ok=1"));
         let html = get(&st, "/needs-you");
-        let (active, hidden) = html.split_once("class='card needs-you-hidden'").expect(&html);
+        let (active, hidden) = html.split_once("class='needs-you-hidden'").expect(&html);
         assert!(!active.contains("failed for web"), "{active}");
-        assert!(hidden.contains("Profile sync failed for web: checkout not found <span class='muted'>· Dismissed</span>"), "{hidden}");
+        assert!(hidden.contains("Profile sync failed for web: checkout not found</span><small>Dismissed</small>"), "{hidden}");
     }
 
     #[test]
@@ -1778,9 +1796,9 @@ mod tests {
         })
         .unwrap();
         let html = get(&st, "/needs-you");
-        let decide = html.find("<h2>Decide</h2>").expect(&html);
-        let fix = html.find("<h2>Fix</h2>").expect(&html);
-        let escalated = html.find("value='escalated:web/app#7'").expect(&html);
+        let decide = html.find("<h2 class='pane-group'>Decide</h2>").expect(&html);
+        let fix = html.find("<h2 class='pane-group'>Fix</h2>").expect(&html);
+        let escalated = html.find("href='/needs-you?item=escalated%3Aweb%2Fapp%237'").expect(&html);
         let failed = html.find("Profile sync failed for web").expect(&html);
         assert!(decide < escalated && escalated < fix && fix < failed, "{html}");
         assert!(!html.contains("When you have a moment"), "an empty tier has no heading");
@@ -1968,10 +1986,11 @@ mod tests {
             "{html}"
         );
         assert!(html.contains("it already had its one automatic attempt"), "{html}");
-        assert!(html.contains("href='https://gl.example/g/p/-/merge_requests/7'"), "{html}");
-        assert_eq!(html.matches("Open the merge request").count(), 1, "{html}");
-        assert!(!html.contains("javascript:"), "{html}");
-        assert_eq!(html.matches("action='/needs-you/dismiss'").count(), 2, "{html}");
+        let good = get(&st, "/needs-you?item=mr_autofix%3Awork%3A9%217%3Aabc");
+        assert!(good.contains("href='https://gl.example/g/p/-/merge_requests/7'"), "{good}");
+        let bad = get(&st, "/needs-you?item=mr_autofix%3Awork%3A9%217%3Adef");
+        assert!(!bad.contains("Open the merge request") && !bad.contains("javascript:"), "{bad}");
+        assert_eq!(bad.matches("action='/needs-you/dismiss'").count(), 1, "{bad}");
         assert_eq!(get(&st, "/needs-you/count"), r#"{"count": 2}"#);
         assert_eq!(post(&st, "/needs-you/dismiss", "id=mr_autofix%3Awork%3A9%217%3Aabc").status, 403);
         let r = post(&st, "/needs-you/dismiss", "csrf_token=tok&id=mr_autofix%3Awork%3A9%217%3Aabc");
@@ -2005,7 +2024,7 @@ mod tests {
         let st = state(d.path());
         autofix_event(d.path(), "abc", "https://gl.example/mr/7", "fix_failed");
         let html = get(&st, "/needs-you");
-        assert!(html.contains("<li id='ny-mr_5Fautofix_3Awork_3A9_217_3Aabc' class='needs-you-item"), "{html}");
+        assert!(html.contains(" id='ny-mr_5Fautofix_3Awork_3A9_217_3Aabc' href='/needs-you?item=mr_autofix%3Awork%3A9%217%3Aabc'"), "{html}");
         assert_eq!(super::anchor_id("spec:web:12"), "ny-spec_3Aweb_3A12");
         assert_ne!(super::anchor_id("a_b"), super::anchor_id("a:b"));
         assert_ne!(super::anchor_id("a-b"), super::anchor_id("a b"));
@@ -2121,7 +2140,7 @@ mod tests {
         )
         .unwrap();
         let html = get(&st, "/needs-you");
-        assert!(html.contains("· 3h ago"), "{html}");
+        assert!(html.contains("3h ago</p>"), "{html}");
     }
 
     #[test]
@@ -2167,30 +2186,35 @@ mod tests {
     }
 
     #[test]
-    fn see_the_log_opens_a_sheet_with_the_failed_runs_output_and_log_entries() {
+    fn a_failed_loop_shows_the_runs_output_and_log_entries() {
         let d = tempfile::tempdir().unwrap();
         let st = state(d.path());
         failed_rss_loop(d.path(), "2026-11-19-rss.log");
         let html = get(&st, "/needs-you?log=rss-loop");
-        let sheet = &html[html.find("class='ny-sheet'").expect("a sheet")..];
+        let sheet = &html[html.find("<article").expect("open")..];
         assert!(sheet.contains("rss-loop failed its last run"), "{sheet}");
         assert!(sheet.contains("&lt;b&gt;boom&lt;/b&gt;: feed unreachable") && !sheet.contains("an earlier run"), "{sheet}");
         assert!(sheet.contains("run FAILED (exit 2)") && !sheet.contains("topic-loop"), "{sheet}");
         assert!(sheet.contains("outputs/history/2026-11-19-rss.log"), "{sheet}");
-        assert!(sheet.contains("href='/needs-you'") && sheet.contains("href='/runs?view=logs'"), "{sheet}");
-        assert!(sheet.contains("loop_failed:rss-loop"), "Dismiss from the sheet: {sheet}");
+        assert!(sheet.contains("href='/runs?view=logs'"), "{sheet}");
+        assert!(sheet.contains("loop_failed:rss-loop"), "Dismiss: {sheet}");
     }
 
     #[test]
-    fn the_sheet_never_reads_outside_the_run_history_or_opens_for_a_loop_that_did_not_fail() {
+    fn a_failed_loop_never_reads_outside_the_run_history() {
         let d = tempfile::tempdir().unwrap();
         let st = state(d.path());
         std::fs::write(d.path().join("secret.log"), "TOP SECRET").unwrap();
         failed_rss_loop(d.path(), "../../secret.log");
         let html = get(&st, "/needs-you?log=rss-loop");
-        assert!(html.contains("class='ny-sheet'") && !html.contains("TOP SECRET"), "{html}");
+        assert!(html.contains("<article") && !html.contains("TOP SECRET"), "{html}");
         assert!(html.contains("The output of this run was not recorded."), "{html}");
-        assert!(!get(&st, "/needs-you?log=topic-loop").contains("class='ny-sheet'"));
+        // An item that is gone gives way to the first one, and a narrow window to the list.
+        for gone in ["/needs-you?log=topic-loop", "/needs-you?item=spec%3Aweb%3A1"] {
+            let html = get(&st, gone);
+            assert!(html.contains("<article") && html.contains("<div class='panes' id='panes'>"), "{gone}");
+        }
+        assert!(get(&st, "/needs-you?log=rss-loop").contains("<div class='panes has-open' id='panes'>"));
     }
 
     #[test]
@@ -2219,8 +2243,8 @@ mod tests {
         )
         .unwrap();
         let html = get(&st, "/needs-you");
-        assert!(html.contains("rss-loop failed its last run") && html.contains("href='/needs-you?log=rss-loop'"), "{html}");
-        assert!(!html.contains("class='ny-sheet'"), "{html}");
+        assert!(html.contains("rss-loop failed its last run") && html.contains("href='/needs-you?item=loop_failed%3Arss-loop'"), "{html}");
+        assert!(html.contains("The output of this run was not recorded."), "its log is there at once: {html}");
         assert_eq!(post(&st, "/needs-you/dismiss", "id=loop_failed%3Arss-loop").status, 403);
         assert_eq!(post(&st, "/needs-you/dismiss", "csrf_token=tok&id=loop_failed%3Arss-loop").status, 303);
         assert!(get(&st, "/needs-you").contains("Nothing needs you right now."));
@@ -2242,7 +2266,7 @@ mod tests {
         let st = with_failed_loop(d.path());
         let html = get(&st, "/needs-you");
         assert!(html.contains("action='/needs-you/snooze'") && html.contains("value='tomorrow'"), "{html}");
-        assert!(!html.contains("class='card needs-you-hidden'"), "{html}");
+        assert!(!html.contains("class='needs-you-hidden'"), "{html}");
         let body = "id=loop_failed%3Arss-loop&until=tomorrow";
         assert_eq!(post(&st, "/needs-you/snooze", body).status, 403);
         let r = post(&st, "/needs-you/snooze", &format!("csrf_token=tok&{body}"));
@@ -2265,9 +2289,10 @@ mod tests {
         let st = with_failed_loop(d.path());
         post(&st, "/needs-you/dismiss", "csrf_token=tok&id=loop_failed%3Arss-loop");
         let html = get(&st, "/needs-you");
-        assert!(html.contains("rss-loop failed its last run <span class='muted'>· Dismissed</span>"), "{html}");
+        assert!(html.contains("rss-loop failed its last run</span><small>Dismissed</small>"), "{html}");
         let r = post(&st, "/needs-you/snooze", "csrf_token=tok&id=loop_failed%3Arss-loop&until=forever");
-        assert!(r.header("location").unwrap_or_default().contains("ok=0"));
+        let to = r.header("location").unwrap_or_default();
+        assert!(to.starts_with("/needs-you?item=loop_failed%3Arss-loop&") && to.contains("ok=0"), "back to the item: {to}");
     }
 
     fn post_spec(dir: &std::path::Path, spec: &str) -> UiState {

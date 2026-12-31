@@ -12,11 +12,13 @@ use super::{assets, badge, consts, csrf, icons, nav, pyfmt, search, update};
 use serde_json::{json, Value};
 
 /// The auto-refresh switches of `_render_shell(refresh=, refresh_note=, lazy_refresh=)`.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct ShellOpts {
     pub refresh: bool,
     pub refresh_note: bool,
     pub lazy_refresh: bool,
+    /// The list beside the page; else its view's own (`nav::pane_list`), if it has one.
+    pub pane: Option<super::panes::PaneList>,
 }
 
 fn render(name: &str, scope: &Scope) -> String {
@@ -302,6 +304,11 @@ pub fn render_shell(
     };
     let title = format!("{}{sep}{product}", i18n::t(lang, page_title, &[]));
 
+    let list = opts.pane.or_else(|| nav::pane_list(ctx, active_page));
+    let body_html = match &list {
+        Some(list) => super::panes::beside(lang, list, body_html),
+        None => body_html.to_string(),
+    };
     let ai_cli_badge_html = badge::ai_cli_badge(state, lang);
     let refresh_html = if opts.refresh_note {
         render("shell_refresh_html", &Scope::new(lang))
@@ -578,6 +585,7 @@ mod tests {
                 refresh: true,
                 refresh_note: true,
                 lazy_refresh: false,
+                ..Default::default()
             },
         );
         assert!(on.contains("location.reload();"));

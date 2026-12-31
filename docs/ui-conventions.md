@@ -72,17 +72,31 @@ of details. The page meets the window edge: no outer gap, no centred column, hai
 panes, and each pane scrolls on its own. Inside a pane, content is headed sections with
 hairlines, not cards.
 
-What fits is decided by container queries on the room between the sidebar and the chat panel,
-never by window width: three panes from 1100px, details slid in from 700px, one pane below that.
-A list lives in the sidebar or in a list pane, never both. A page that swaps its open item calls
-`loopxPanes.details()` afterwards and keeps the scroll position of each `[data-pane-scroll]`.
-Tasks is the example.
+What fits is the room between the sidebar and the chat panel, never the window: three panes
+from 1100px, details slid in from 700px, one pane below that. The panes script measures it and
+sets `data-fit` on `#panes`. Do not use a CSS container there: older WebKit places the fixed
+sheets of a page inside it. A list lives in the sidebar or in a list pane, never both.
 
-## Page sections: let the shared card spacing do it
+- Projects, Bots and Automations: `render_shell` adds the view's list (`nav::pane_list`) by
+  itself. A page only writes its own content.
+- A page with a list of its own (Runs, Needs you) passes `ShellOpts::pane`, with rows from
+  `panes::row`.
+- Tasks builds `panes::html` itself, for its details pane. A page that swaps its open item
+  calls `loopxPanes.details()` afterwards and keeps the scroll position of each
+  `[data-pane-scroll]`.
+- A script that scrolls a page looks for `closest('[data-pane-scroll]')`, not `.main-scroll`.
 
-`.card` has no margin by design. Sibling cards at page level (direct children of
-`.wrap`) get their 1.25rem gap from the shared `.wrap > .card + *` rule; cards inside a
-container go in `.grid` or a flex stack that sets `gap`. Never add per-page margin
-hacks, and never wrap a new view's cards in an extra div that isn't `.grid`/a gap
-stack — that silently opts out of the shared rule. This bit Connectors → Accounts and
-Harness → Gates.
+## Theme: one map
+
+The theme's colors reach a page through one rule, "The page in the theme's colors" in
+`_STYLE`: it maps the plain `--md-*` tokens to the theme for the whole page and the topbar. Use the
+plain tokens and a pane, button or selection follows the theme, light and dark. Never write a
+rule per theme for a component. White text on a theme fill needs `--seg-thumb`; text on
+`--md-primary` is `--md-on-primary`, which is dark in dark mode.
+
+## Page sections: flat, with a hairline
+
+`.card` is a section of a page: a hairline above, its heading and its content, no box. Stack
+them without a gap or margin; the padding is the space. Only separate objects in a grid keep a
+box (`.activity-loops > .card`). A page is as wide as the window, but a line of text stops at
+75 characters and a field at 640px.

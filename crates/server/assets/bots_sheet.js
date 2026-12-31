@@ -8,7 +8,7 @@
     var opener = sessionStorage.getItem(key);
     sessionStorage.removeItem(key);
     if (!opener) return;
-    var links = Array.from(document.querySelectorAll('.bot-page a')).concat(Array.from(document.querySelectorAll('.sidebar a')));
+    var links = Array.from(document.querySelectorAll('.bot-page a')).concat(Array.from(document.querySelectorAll('.pane-list a')));
     var link = links.find(function (a) { return a.getAttribute('href') === opener && a.getClientRects().length; });
     if (link) link.focus({ preventScroll: true });
     return;

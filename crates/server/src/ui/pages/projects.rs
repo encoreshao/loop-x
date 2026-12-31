@@ -172,7 +172,7 @@ fn list_head(ctx: &UiCtx, view: &str) -> String {
     ];
     format!(
         "<div class='prj-head'><h1>{}</h1><a class='btn btn-primary prj-add' href='/projects?view=add'>{}{}</a></div>{}",
-        escape(&ctx.t("Projects")),
+        escape(&ctx.t("All projects")),
         icon("add"),
         escape(&ctx.t("Add project")),
         tabs_html(ctx, &tabs)
@@ -257,8 +257,7 @@ fn add_html(ctx: &UiCtx, at: &str, alias: &str) -> String {
 
 fn add_page(ctx: &UiCtx) -> String {
     format!(
-        "{}<div class='prj-head'><h1>{}</h1></div>{}",
-        back_link(ctx),
+        "<div class='prj-head'><h1>{}</h1></div>{}",
         escape(&ctx.t("Add project")),
         add_html(ctx, "/projects?view=add", "")
     )
@@ -294,8 +293,7 @@ fn project_html(ctx: &UiCtx, alias: &str, info: Option<&ProjectInfo>, view: &str
         _ => overview_html(ctx, alias, info),
     };
     format!(
-        "{}<div class='prj-head'><div class='prj-title'><h1>{}</h1><p class='subtitle'>{about}</p></div>{refresh}</div>{}{}{body}",
-        back_link(ctx),
+        "<div class='prj-head'><div class='prj-title'><h1>{}</h1><p class='subtitle'>{about}</p></div>{refresh}</div>{}{}{body}",
         escape(alias),
         tabs_html(ctx, &tabs),
         memory::news_html(ctx, Some(alias)),

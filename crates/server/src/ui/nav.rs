@@ -453,50 +453,88 @@ fn automations_html(ctx: &UiCtx, page: &str, loops: &[sidebar_loops::SidebarLoop
     // The open one is listed even when it is paused, or neither pinned nor waiting.
     let open = page
         .strip_prefix("loop:")
-        .filter(|name| loops.iter().all(|l| l.name != *name))
-        .and_then(|name| sidebar_loops::one(ctx.state, name));
-    let mut out: String = loops
-        .iter()
-        .chain(&open)
-        .map(|l| {
-            let state = statuses
-                .get(&l.name)
-                .and_then(|s| s["state"].as_str())
-                .unwrap_or_default();
-            let class = match (state, l.attention) {
-                ("running", _) => "active",
-                (_, true) => "needs",
-                _ => "idle",
-            };
-            let marks = format!(
-                "<span class='nav-state is-{class}'>{}</span>{}",
-                pyfmt::escape(&loop_state(ctx, l, state)),
-                if l.attention {
-                    dot(ctx.lang)
-                } else {
-                    String::new()
-                }
-            );
-            // A label is a name, translated only when it is one of LoopX's own.
-            row(
-                "",
-                &l.path,
-                &t(ctx.lang, &l.label),
-                &l.icon,
-                page == format!("loop:{}", l.name),
-                &marks,
-            )
+        .filter(|name| {
+            let listed = |l: &sidebar_loops::SidebarLoop| l.name == *name;
+            !loops.iter().any(listed) && !sidebar_loops::others(ctx.state, loops).iter().any(listed)
         })
-        .collect();
-    out.push_str(&row(
+        .and_then(|name| sidebar_loops::one(ctx.state, name));
+    let line = |l: &sidebar_loops::SidebarLoop| {
+        let state = statuses
+            .get(&l.name)
+            .and_then(|s| s["state"].as_str())
+            .unwrap_or_default();
+        let class = match (state, l.attention) {
+            ("running", _) => "active",
+            (_, true) => "needs",
+            _ => "idle",
+        };
+        let marks = format!(
+            "<span class='nav-state is-{class}'>{}</span>{}",
+            pyfmt::escape(&loop_state(ctx, l, state)),
+            if l.attention {
+                dot(ctx.lang)
+            } else {
+                String::new()
+            }
+        );
+        // A label is a name, translated only when it is one of LoopX's own.
+        row(
+            "",
+            &l.path,
+            &t(ctx.lang, &l.label),
+            &l.icon,
+            page == format!("loop:{}", l.name),
+            &marks,
+        )
+    };
+    let mut out = row(
         "",
         "/loops",
         &t(ctx.lang, "All automations"),
         item_glyph("loops"),
         page == "loops",
         "",
-    ));
-    out
+    );
+    out.extend(loops.iter().map(line));
+    let rest: String = sidebar_loops::others(ctx.state, loops)
+        .iter()
+        .chain(&open)
+        .map(line)
+        .collect();
+    if !rest.is_empty() && !loops.is_empty() {
+        out.push_str(&format!(
+            "<p class='sidebar-group-label'>{}</p>",
+            pyfmt::escape(&t(ctx.lang, "Other automations"))
+        ));
+    }
+    out + &rest
+}
+
+/// The list beside every page of the Projects, Bots and Automations views.
+pub fn pane_list(ctx: &UiCtx, page: &str) -> Option<super::panes::PaneList> {
+    let view = View::of(page)?;
+    let rows = match view {
+        View::Projects => {
+            let needs = pages::needs_you::items(ctx.state);
+            let active = super::tasks::active(ctx.state, &needs);
+            projects_list_html(ctx, &needs, &active, true)
+        }
+        View::Bots => bots_html(ctx, true),
+        View::Automations => {
+            let needs = pages::needs_you::items(ctx.state);
+            automations_html(ctx, page, &sidebar_loops::for_state(ctx.state, &needs))
+        }
+        _ => return None,
+    };
+    let title = t(ctx.lang, view.parts().1);
+    Some(super::panes::PaneList {
+        rows: format!(
+            "<nav class='sidebar-nav nav-list' aria-label='{}'>{rows}</nav>",
+            pyfmt::escape(&title)
+        ),
+        title,
+        ..Default::default()
+    })
 }
 
 /// A Bot's icon on its color.
@@ -636,11 +674,8 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
     let shown = view.unwrap_or(View::Home);
     let list = match shown {
         View::Home => items_html(ctx, page, HOME, needs.len()),
-        // The page lists them itself.
-        View::Tasks => String::new(),
-        View::Projects => projects_list_html(ctx, &needs, &active, true),
-        View::Bots => bots_html(ctx, true),
-        View::Automations => automations_html(ctx, page, &loops),
+        // The page has the list beside it.
+        View::Tasks | View::Projects | View::Bots | View::Automations => String::new(),
         View::Insights => items_html(ctx, page, INSIGHTS, 0),
         View::Settings => items_html(ctx, page, SETTINGS, 0),
     };

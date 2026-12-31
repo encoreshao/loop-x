@@ -941,7 +941,7 @@ fn list_page(ctx: &UiCtx, sheet: &str) -> UiResponse {
             h(&ctx.t("A Bot is a teammate with a name, a job and its own memory. It reads what you let it and answers you here."))
         )
     } else {
-        format!("<div class='bot-list-head'><h1>{}</h1>{new}</div><div class='card bot-list'>{rows}</div>", h(&ctx.t("Bots")))
+        format!("<div class='bot-list-head'><h1>{}</h1>{new}</div><div class='card bot-list'>{rows}</div>", h(&ctx.t("All Bots")))
     };
     UiResponse::html(page(ctx, "Bots", &format!("{body}{sheet}")))
 }

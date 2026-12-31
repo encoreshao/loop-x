@@ -78,7 +78,7 @@ Details and reasons: [`docs/ui-conventions.md`](docs/ui-conventions.md).
 - New icon: append `<symbol id="i-NAME" viewBox="0 0 24 24">` to `crates/server/assets/icons/sprite.svg`, add `NAME` to `icons::NAMES`, bless the golden snapshots.
 - `.md-spinner`'s animation is deliberately NOT behind `prefers-reduced-motion`; decorative animations are.
 - A flex child with `flex-shrink: 0` pushes all shrinkage onto an `overflow: hidden` sibling and can crush it to zero; check flex math before touching `display`.
-- `.card` has no margin: page-level siblings get spacing from `.wrap > .card + *`; otherwise use `.grid` or a `gap` stack. No per-page margin hacks or extra wrapper divs.
+- `.card` is a flat page section with a hairline above and no box, gap or margin. The theme reaches a page through one token map in `_STYLE`; use the plain `--md-*` tokens, never a rule per theme.
 
 ## Lint gotchas in loop worktrees
 

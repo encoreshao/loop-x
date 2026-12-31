@@ -135,7 +135,7 @@ window.loopxBotFiles = function (composer) {
     e.preventDefault();
     if (e.type === 'dragenter') depth++;
     if (drop.hidden) {
-      var area = (document.querySelector('.main-scroll') || document.documentElement).getBoundingClientRect();
+      var area = (document.getElementById('pane-main')).getBoundingClientRect();
       ['top', 'left', 'width', 'height'].forEach(function (side) { drop.style[side] = area[side] + 'px'; });
     }
     drop.hidden = false;

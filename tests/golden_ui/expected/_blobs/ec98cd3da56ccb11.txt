@@ -1,10 +1,8 @@
 
-.upd{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
-/* An accent fixes the cards' lightness whatever the colour mode, so the tones follow the accent. */
-[data-accent]:not([data-accent='dark']) .upd .card{--md-success:#1F6B35;--md-error:#8C2A24}
-[data-accent='dark'] .upd .card{--md-success:#8CE6A1;--md-error:#FF8A84}
+.upd{display:grid;grid-template-columns:minmax(0,1fr)}
+.upd>h1{padding-bottom:.9rem}
 .upd>*{margin:0;min-width:0}
-.upd .card{margin:0;padding:1.1rem 1.25rem}
+.upd .card{margin:0;padding:1.1rem 0}
 .upd-head{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1rem}
 .upd-icon{flex:none;display:grid;color:var(--md-on-surface-variant)}
 .upd-icon .icon{width:32px;height:32px}

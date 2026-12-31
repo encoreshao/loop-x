@@ -409,7 +409,8 @@ fn list_view(
     }
     out.push_str(&deleted_list(ctx, p, deleted));
     format!(
-        "<nav class='card gd-list' aria-label='{}'>{out}</nav>",
+        "<details class='gd-menu'><summary class='pane-tool'>{}</summary><nav class='gd-list' aria-label='{}'>{out}</nav></details>",
+        icon("menu_book") + &escape(&ctx.t("Guide pages")),
         escape(&ctx.t("Guide pages"))
     )
 }
@@ -504,7 +505,7 @@ fn deleted_card(ctx: &UiCtx, p: &Project, deleted: &[String]) -> String {
     if list.is_empty() {
         String::new()
     } else {
-        format!("<section class='card gd-list'>{list}</section>")
+        format!("<section class='card'>{list}</section>")
     }
 }
 
@@ -1272,9 +1273,12 @@ const GP_STYLE: &str = "<style>
 </style>";
 
 const GUIDE_STYLE: &str = "<style>
-.gd-layout{display:grid;grid-template-columns:minmax(220px,280px) minmax(0,1fr);gap:1.25rem;align-items:start}
+.gd-layout{display:grid;grid-template-columns:minmax(0,1fr);gap:1rem}
+.gd-menu{position:relative;justify-self:start}
+.gd-menu>summary{list-style:none}
+.gd-menu>summary::-webkit-details-marker{display:none}
 .gd-main{display:flex;flex-direction:column;gap:1.25rem;min-width:0}
-.card.gd-list{position:sticky;top:1rem;max-height:calc(100vh - 7rem);overflow:auto;overscroll-behavior:contain;box-sizing:border-box;display:flex;flex-direction:column;gap:.2rem;min-width:0;padding:.6rem;border-radius:14px}
+.gd-list{position:absolute;z-index:20;top:calc(100% + 6px);left:0;width:min(340px,80vw);max-height:60vh;overflow:auto;background:var(--md-surface-container-lowest);border:1px solid var(--md-outline-variant);box-shadow:var(--shadow-2);overscroll-behavior:contain;box-sizing:border-box;display:flex;flex-direction:column;gap:.2rem;min-width:0;padding:.6rem;border-radius:14px}
 .gd-group{margin:.55rem .55rem .3rem;font-size:.72rem;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--md-on-surface-variant)}
 .gd-group:first-child{margin-top:.2rem}
 .gd-rows{display:flex;flex-direction:column;gap:2px}
@@ -1348,9 +1352,5 @@ a.gd-row:focus-visible{outline:2px solid var(--md-primary);outline-offset:1px}
 .gd-history form{margin:0}
 @media (prefers-reduced-motion:no-preference){
 .gd-row,.gd-deleted a{transition:background-color .25s cubic-bezier(0.32,0.72,0,1),color .25s cubic-bezier(0.32,0.72,0,1)}
-}
-@media (max-width:760px){
-.gd-layout{grid-template-columns:minmax(0,1fr)}
-.card.gd-list{position:static;max-height:none;overflow:visible}
 }
 </style>";

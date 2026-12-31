@@ -1195,7 +1195,7 @@
     titleEl.textContent = h1.textContent.trim();
     var observer = new IntersectionObserver(function(entries) {
       entries.forEach(function(entry) {
-        titleEl.classList.toggle('is-visible', !entry.isIntersecting);
+        titleEl.classList.toggle('is-visible', !entry.isIntersecting && h1.getClientRects().length > 0);
       });
     }, { root: document.getElementById('main-scroll') });
     observer.observe(h1);

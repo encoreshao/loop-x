@@ -89,6 +89,17 @@ pub fn build(
     out
 }
 
+/// The enabled automations `listed` leaves out, in the registry's order.
+pub fn others(state: &UiState, listed: &[SidebarLoop]) -> Vec<SidebarLoop> {
+    nav::registered_loops(state)
+        .iter()
+        .filter(|e| is_enabled(e))
+        .filter_map(|e| entry_name(e).map(|name| (e, name)))
+        .filter(|(_, name)| listed.iter().all(|l| l.name != *name))
+        .map(|(e, name)| sidebar_loop(e, name, false, false))
+        .collect()
+}
+
 /// One registered automation, whether or not the sidebar would list it.
 pub fn one(state: &UiState, name: &str) -> Option<SidebarLoop> {
     let registry = nav::registered_loops(state);

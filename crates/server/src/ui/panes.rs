@@ -1,13 +1,83 @@
 //! Mac app panes: a list on the left, the open item beside it and, when the item has
 //! them, its details on the right. The styles are under "Panes" in `_STYLE`; the script
 //! moves through the list with the arrow keys, slides the details in where there is no
-//! room for them, and keeps every pane's scroll position over a reload.
+//! room for them, and keeps every pane's scroll position over a reload. It also measures
+//! the room (`data-fit`): a CSS container would trap the fixed sheets of the page in it.
 //!
 //! `main` is `<div class='pane-item'>` (a `.pane-head` and a `.pane-scroll`), then maybe
 //! `<aside class='pane-details' id='pane-details'>`. A `[data-pane-details]` button in it
 //! shows and hides the details. Each scrolling part names itself with `data-pane-scroll`.
 
 use super::pyfmt::escape;
+use super::{
+    i18n::{self, Lang},
+    icons,
+};
+
+/// The list `render_shell` puts beside a page.
+#[derive(Debug, Clone, Default)]
+pub struct PaneList {
+    pub title: String,
+    /// Markup under the title, which does not scroll with the rows.
+    pub head: String,
+    pub rows: String,
+    /// Nothing was asked for, so where only one pane fits it is the list.
+    pub first: bool,
+}
+
+/// One row of a list with two lines: what it is and how it stands, then more about it.
+pub struct Row<'a> {
+    pub id: &'a str,
+    pub href: &'a str,
+    pub open: bool,
+    /// Markup before the text: an icon or a mark.
+    pub lead: &'a str,
+    pub title: &'a str,
+    /// Markup at the end of the first line.
+    pub state: &'a str,
+    pub about: &'a str,
+}
+
+pub fn row(r: &Row) -> String {
+    format!(
+        "<a class='pane-row{on}'{id} href='{href}'{current}>{lead}<span class='pane-row-text'>\
+         <span class='pane-row-line'><span class='pane-row-title'>{title}</span>{state}</span>{about}</span></a>",
+        on = if r.open { " is-open" } else { "" },
+        id = if r.id.is_empty() { String::new() } else { format!(" id='{}'", escape(r.id)) },
+        href = escape(r.href),
+        current = if r.open { " aria-current='true'" } else { "" },
+        lead = r.lead,
+        title = escape(r.title),
+        state = r.state,
+        about = if r.about.is_empty() { String::new() } else { format!("<span class='pane-row-about'>{}</span>", escape(r.about)) },
+    )
+}
+
+/// A heading between rows.
+pub fn group(label: &str) -> String {
+    format!("<h2 class='pane-group'>{}</h2>", escape(label))
+}
+
+/// `body`, a whole page, beside its list. An overview counts as open too, so where only
+/// one pane fits it is the page, with a button for the list.
+pub fn beside(lang: Lang, list: &PaneList, body: &str) -> String {
+    let title = escape(&list.title);
+    let main = format!(
+        "<div class='pane-item'><div class='pane-bar'><button type='button' class='pane-tool' data-pane-list>{}{title}</button></div>\
+         <div class='pane-scroll pane-page' data-pane-scroll='main'>{body}</div></div>",
+        icons::icon("arrow_back"),
+    );
+    html(&Panes {
+        list_label: &list.title,
+        main_label: &i18n::t(lang, "Page", &[]),
+        list_head: &format!("<p class='pane-title'>{title}</p>{}", list.head),
+        list_id: "pane-rows",
+        list: &list.rows,
+        main_id: "pane-main",
+        main: &main,
+        open: !list.first,
+    })
+}
 
 pub struct Panes<'a> {
     /// What the list and the open item are, for screen readers.
@@ -45,6 +115,23 @@ const SCRIPT: &str = include_str!("panes/script.html");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_beside_its_list_can_go_back_to_it() {
+        let list = PaneList {
+            title: "A<b>".into(),
+            head: "<i>tabs</i>".into(),
+            rows: "<a>row</a>".into(),
+            first: false,
+        };
+        let page = beside(Lang::En, &list, "<h1>Body</h1>");
+        assert!(page.contains("has-open") && page.contains("data-pane-list"));
+        assert!(page.contains("<p class='pane-title'>A&lt;b&gt;</p><i>tabs</i>"));
+        assert!(page.contains("data-pane-scroll='main'><h1>Body</h1></div>"));
+        // A fixed sheet in the page must be placed on the window, not on the pane.
+        let css = crate::ui::consts::ds("_STYLE");
+        assert!(!css.contains("container: panes") && !css.contains("@container panes"));
+    }
 
     #[test]
     fn labels_are_escaped_and_only_an_open_item_is_marked() {

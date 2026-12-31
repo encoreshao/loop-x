@@ -6,8 +6,8 @@
 .bot-page :is(.btn,.bot-row,.bot-send,.bot-tool,.bot-link,.bot-routine-row,.bot-memory>summary,.bot-earlier>summary):focus-visible{outline:2px solid var(--md-primary);outline-offset:2px}
 .bot-list-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}
 .bot-new{flex:none}
-.bot-page .bot-list{padding:.5rem}
-.bot-row{position:relative;display:flex;align-items:center;gap:.85rem;min-height:60px;box-sizing:border-box;padding:.6rem .75rem;border-radius:12px;color:var(--md-on-surface);text-decoration:none;transition:background-color 200ms ease}
+.bot-page .bot-list{padding:0;border:0}
+.bot-row{position:relative;display:flex;align-items:center;gap:.85rem;min-height:60px;box-sizing:border-box;margin:0 -.75rem;padding:.6rem .75rem;border-radius:12px;color:var(--md-on-surface);text-decoration:none;transition:background-color 200ms ease}
 .bot-row+.bot-row::before{content:'';position:absolute;top:0;left:calc(.75rem + 36px + .85rem);right:.75rem;height:1px;background:var(--md-outline-variant)}
 .bot-row:hover{background:var(--md-surface-container-high);text-decoration:none}
 .bot-row .bot-avatar{width:36px;height:36px}
@@ -23,7 +23,7 @@
 .bot-none p{max-width:30rem;margin:.4rem auto 1.25rem;color:var(--md-on-surface-variant);line-height:1.5}
 
 /* The conversation fills the page, so the composer is at the bottom from the start. */
-.wrap:has(>.bot-page>.bot-chat){min-height:100%;box-sizing:border-box;display:flex;flex-direction:column;padding-bottom:0}
+.pane-page:has(>.bot-page>.bot-chat){min-height:100%;box-sizing:border-box;display:flex;flex-direction:column;padding-bottom:0}
 .bot-page:has(>.bot-chat){flex:1 0 auto;width:100%;max-width:760px;margin:0 auto}
 .bot-chat{display:flex;flex-direction:column;min-height:100%}
 .bot-head{display:flex;align-items:center;gap:.85rem;padding-bottom:1rem;border-bottom:1px solid var(--md-outline-variant)}

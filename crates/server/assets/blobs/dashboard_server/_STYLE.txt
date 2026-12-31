@@ -42,24 +42,15 @@
   --md-on-error-container: #FFD9D6;
 }
 
-/* Theme/accent color (Preferences page): a fixed, mode-independent wash
-   for the sidebar/topbar background - unlike --md-primary above (the
-   app's single fixed accent for buttons/links/etc, unaffected by this
-   choice), these are deliberately light, flat colors used exactly as
-   given regardless of light/dark color mode, the way a workspace/
-   sidebar accent works in many real apps (Notion, Linear, Slack) rather
-   than a mode-aware semantic palette. `data-accent` is always present on
-   <html> (defaulted to "default" by _render_shell's pre-paint script if
-   localStorage has no saved choice yet), so "Default" - no tint, the
-   original neutral sidebar - is a plain named selector like every other
-   choice, not a special-cased absence branch.
+/* Theme/accent color (Preferences page): the sidebar, topbar and, through the map at
+   "The page in the theme's colors", everything on a page. The values here are the light
+   ones; the dark versions follow below. `data-accent` is always present on <html>
+   (indigo when nothing was chosen); "Default" is no tint, "Dark" is dark in both modes.
 
    Four tokens per accent:
    - --md-nav-surface: the sidebar/topbar background itself.
    - --md-nav-on-surface: text/icons living directly on that background
-     (brand, nav labels, the sidebar toggle) - these washes are all very
-     light, so this needs to be a dark, legible color even while the
-     rest of the page is in dark mode, hence not reusing --md-on-surface.
+     (brand, nav labels, the sidebar toggle).
    - --md-nav-active-surface / --md-nav-active-on-surface: the current
      page's nav link and hover state - a distinctly different, slightly
      deeper tint of the same hue, so the active item doesn't disappear
@@ -75,6 +66,7 @@
   --seg-thumb: var(--md-nav-accent);
 }
 :root[data-accent="indigo"] {
+  --page: color-mix(in srgb, var(--md-nav-surface) 38%, #FFFFFF);
   --md-nav-surface: #f4f0ff;
   --md-nav-on-surface: #3A3550;
   --md-nav-active-surface: #E0D6FF;
@@ -83,6 +75,7 @@
   --seg-thumb: var(--md-nav-accent);
 }
 :root[data-accent="blue"] {
+  --page: color-mix(in srgb, var(--md-nav-surface) 38%, #FFFFFF);
   --md-nav-surface: #e9f3fc;
   --md-nav-on-surface: #2C3E4A;
   --md-nav-active-surface: #CFE7FB;
@@ -91,6 +84,7 @@
   --seg-thumb: var(--md-nav-accent);
 }
 :root[data-accent="green"] {
+  --page: color-mix(in srgb, var(--md-nav-surface) 38%, #FFFFFF);
   --md-nav-surface: #ecf4ee;
   --md-nav-on-surface: #2A3B2D;
   --md-nav-active-surface: #D2E8D6;
@@ -99,6 +93,7 @@
   --seg-thumb: var(--md-nav-accent);
 }
 :root[data-accent="red"] {
+  --page: color-mix(in srgb, var(--md-nav-surface) 38%, #FFFFFF);
   --md-nav-surface: #fcf1ef;
   --md-nav-on-surface: #4A2F2B;
   --md-nav-active-surface: #F7D9D3;
@@ -107,6 +102,7 @@
   --seg-thumb: var(--md-nav-accent);
 }
 :root[data-accent="gray"] {
+  --page: color-mix(in srgb, var(--md-nav-surface) 38%, #FFFFFF);
   --md-nav-surface: #ececef;
   --md-nav-on-surface: #3A3A3D;
   --md-nav-active-surface: #D6D6DB;
@@ -118,12 +114,39 @@
   /* The one dark wash: light text on a near-black surface, still mode-independent.
      The thumb stays a mid gray so its white label reads; the accent (topbar icons)
      is light so it shows on the dark bar. */
+  --page: #151517;
   --md-nav-surface: #1C1C1F;
   --md-nav-on-surface: #E4E4E8;
   --md-nav-active-surface: #2E2E33;
   --md-nav-active-on-surface: #FFFFFF;
   --md-nav-accent: #C7C7CE;
   --seg-thumb: #55555E;
+}
+
+/* The named themes in dark mode: the same hue on a dark surface, so the frame and the
+   page never disagree. */
+:root[data-accent="indigo"] { --hue: #6A5AE0; }
+:root[data-accent="blue"] { --hue: #0B6FE8; }
+:root[data-accent="green"] { --hue: #2E9445; }
+:root[data-accent="red"] { --hue: #D6453A; }
+:root[data-accent="gray"] { --hue: #8A8A92; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-color-mode="light"]):not([data-accent="default"]):not([data-accent="dark"]) {
+    --md-nav-surface: color-mix(in srgb, var(--hue) 11%, #1C1C1E);
+    --md-nav-on-surface: #E6E5EB;
+    --md-nav-active-surface: color-mix(in srgb, var(--hue) 34%, #1C1C1E);
+    --md-nav-active-on-surface: color-mix(in srgb, var(--hue) 42%, #FFFFFF);
+    --md-nav-accent: color-mix(in srgb, var(--hue) 42%, #FFFFFF);
+    --page: color-mix(in srgb, var(--hue) 4%, #18181A); --seg-thumb: color-mix(in srgb, var(--hue) 78%, #1C1C1E);
+  }
+}
+:root[data-color-mode="dark"]:not([data-accent="default"]):not([data-accent="dark"]) {
+  --md-nav-surface: color-mix(in srgb, var(--hue) 11%, #1C1C1E);
+  --md-nav-on-surface: #E6E5EB;
+  --md-nav-active-surface: color-mix(in srgb, var(--hue) 34%, #1C1C1E);
+  --md-nav-active-on-surface: color-mix(in srgb, var(--hue) 42%, #FFFFFF);
+  --md-nav-accent: color-mix(in srgb, var(--hue) 42%, #FFFFFF);
+  --page: color-mix(in srgb, var(--hue) 4%, #18181A); --seg-thumb: color-mix(in srgb, var(--hue) 78%, #1C1C1E);
 }
 
 /* Font (Preferences page): one rule per non-default choice, generated from
@@ -241,19 +264,40 @@ body {
 .wrap { max-width: none; margin: 0; padding: 1.5rem 1.5rem 3rem; }
 
 /* Panes (ui/panes.rs): a list, the open item and its details, edge to edge. Each pane
-   scrolls on its own, so the page itself does not. What fits is measured on the room
-   between the sidebar and the chat panel, not on the window. */
+   scrolls on its own, so the page itself does not. What fits (data-fit) is measured on the
+   room between the sidebar and the chat panel, not on the window. */
 .main-scroll:has(> .wrap > .panes-room) { overflow: hidden; }
 .wrap:has(> .panes-room) { height: 100%; padding: 0; display: flex; flex-direction: column; }
 .wrap:has(> .panes-room) > :not(.panes-room, style, script) { flex: none; margin: 0.75rem 1rem; }
-.panes-room { flex: 1 1 auto; min-height: 0; container: panes / inline-size; }
+.panes-room { flex: 1 1 auto; min-height: 0; }
 .panes { height: 100%; display: grid; grid-template: minmax(0, 1fr) / 300px minmax(0, 1fr); }
 .pane-list, .pane-item { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.pane-list { background: color-mix(in srgb, var(--md-nav-accent) 4%, var(--md-surface-dim)); border-right: 1px solid var(--md-outline-variant); }
+.pane-list { background: color-mix(in srgb, var(--md-surface-container-low) 55%, var(--md-surface-dim)); border-right: 1px solid var(--md-outline-variant); }
 .pane-main { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--md-surface-dim); }
 .pane-main:has(> .pane-details) { grid-template-columns: minmax(0, 1fr) 280px; }
 .pane-head { flex: none; padding: 0.9rem 1rem; border-bottom: 1px solid var(--md-outline-variant); }
-.pane-head h1 { margin: 0; font-size: 1.25rem; line-height: 1.75rem; }
+.pane-head h1, .pane-title { margin: 0; font-weight: 700; letter-spacing: -0.018em; color: var(--md-on-surface); font-size: 1.25rem; line-height: 1.75rem; }
+.pane-page { padding: 1.25rem 1.5rem 3rem; }
+.pane-bar { display: none; flex: none; padding: 0.6rem 1rem; border-bottom: 1px solid var(--md-outline-variant); }
+.pane-list > .pane-scroll > .hub-tabs, .pane-head > .hub-tabs { margin: 0.6rem 0 0; }
+.pane-list .nav-list { flex: none; min-height: 0; margin: 0; padding: 0.5rem; border: 0; overflow: visible; }
+.pane-list .nav-list a { height: 34px; padding: 0 0.6rem; font-weight: 500; }
+.pane-list .nav-list a.active { background: var(--md-primary-container); color: var(--md-on-primary-container); }
+.pane-group { margin: 0; padding: 0.9rem 1rem 0.35rem; font-size: 0.78rem; font-weight: 600; letter-spacing: 0; color: var(--md-on-surface-variant); }
+.pane-rows { padding: 0.5rem; }
+.pane-rows .pane-group { padding: 0.8rem 0.6rem 0.35rem; }
+.pane-row { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.55rem 0.6rem; border-radius: 10px; color: var(--md-on-surface); text-decoration: none; }
+.pane-row > .icon { flex: none; width: 16px; height: 16px; margin-top: 0.15rem; color: var(--md-on-surface-variant); }
+.pane-row:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); text-decoration: none; }
+.pane-row.is-open, .pane-row.is-open > .icon { color: var(--md-on-primary-container); }
+.pane-row.is-open { background: var(--md-primary-container); }
+.pane-row:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+.pane-row-text { flex: 1 1 auto; min-width: 0; }
+.pane-row-line { display: flex; align-items: baseline; gap: 0.5rem; }
+.pane-row-title { flex: 1 1 auto; min-width: 0; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 0.88rem; line-height: 1.35; font-weight: 500; }
+.pane-row-line > .pill { flex: none; font-size: 0.75rem; }
+.pane-row-about { display: block; margin-top: 0.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.78rem; opacity: 0.8; }
+.pane-empty { margin: 0; padding: 0.35rem 0.6rem; font-size: 0.85rem; color: var(--md-on-surface-variant); }
 .pane-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .pane-scroll:focus-visible, .pane-details:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
 .pane-details { min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1rem; border-left: 1px solid var(--md-outline-variant); }
@@ -266,21 +310,18 @@ body {
 .pane-none { align-self: center; justify-self: center; padding: 2rem; text-align: center; color: var(--md-on-surface-variant); }
 .pane-none h2 { margin: 0; font-size: 1.05rem; color: var(--md-on-surface); }
 .pane-none p { margin: 0.35rem 0 0; }
-@container panes (min-width: 1100px) { [data-pane-details] { display: none; } }
-@container panes (max-width: 1099.98px) {
-  .pane-main:has(> .pane-details) { grid-template-columns: minmax(0, 1fr); }
-  .pane-details { position: absolute; inset: 0 0 0 auto; z-index: 2; width: min(320px, 88%); box-sizing: border-box; visibility: hidden; transform: translateX(100%);
-    background: color-mix(in srgb, var(--md-surface-dim) 88%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
-    transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s 260ms; }
-  .show-details .pane-details { visibility: visible; transform: none; box-shadow: var(--shadow-2); transition-delay: 0s; }
-  .pane-shut { display: inline-flex; }
-}
-@container panes (max-width: 699.98px) {
-  .panes { grid-template-columns: minmax(0, 1fr); }
-  .panes.has-open > .pane-list, .panes:not(.has-open) > .pane-main { display: none; }
-  .pane-list { border-right: 0; }
-  .pane-back { display: inline-flex; }
-}
+.panes[data-fit="three"] [data-pane-details] { display: none; }
+.panes:not([data-fit="three"]) .pane-main:has(> .pane-details) { grid-template-columns: minmax(0, 1fr); }
+.panes:not([data-fit="three"]) .pane-details { position: absolute; inset: 0 0 0 auto; z-index: 2; width: min(320px, 88%); box-sizing: border-box; visibility: hidden; transform: translateX(100%);
+  background: color-mix(in srgb, var(--md-surface-dim) 88%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s 260ms; }
+.panes.show-details:not([data-fit="three"]) .pane-details { visibility: visible; transform: none; box-shadow: var(--shadow-2); transition-delay: 0s; }
+.panes:not([data-fit="three"]) .pane-shut { display: inline-flex; }
+.panes[data-fit="one"] { grid-template-columns: minmax(0, 1fr); }
+.panes[data-fit="one"].has-open > .pane-list, .panes[data-fit="one"]:not(.has-open) > .pane-main { display: none; }
+.panes[data-fit="one"] .pane-list { border-right: 0; }
+.panes[data-fit="one"] .pane-back { display: inline-flex; }
+.panes[data-fit="one"] .pane-bar { display: block; }
 @media (prefers-reduced-motion: reduce) { .pane-details { transition: none !important; } }
 
 h1, h2, h3 { font-family: var(--font-family-stack); color: var(--md-on-surface); font-weight: 500; margin: 0 0 0.5rem; }
@@ -288,7 +329,7 @@ h1, h2, h3 { font-family: var(--font-family-stack); color: var(--md-on-surface);
    (this app's restyle deliberately keeps to 400/500/700 only, see
    test_no_font_weight_600_remains) on top of being larger, so a page's own title reads as a clear step above a card's
    section heading one size down. */
-h1 { font-size: 1.7rem; letter-spacing: -0.022em; font-weight: 700; }
+h1 { font-size: 1.35rem; line-height: 1.3; letter-spacing: -0.018em; font-weight: 700; }
 h2 { font-size: 1.05rem; letter-spacing: -0.014em; margin: 0 0 0.85rem; }
 h3 { font-size: 0.95rem; margin: 1rem 0 0.35rem; }
 h3:first-child { margin-top: 0; }
@@ -397,6 +438,12 @@ button:focus-visible,
 :root[data-accent="dark"] .brand .brand-name-img.on-light { display: none; }
 :root[data-accent="dark"] .ai-panel-title .brand-name-img.on-dark,
 :root[data-accent="dark"] .brand .brand-name-img.on-dark { display: block; }
+:root[data-color-mode="dark"][data-accent]:not(#_) :is(.brand, .ai-panel-title) .brand-name-img.on-light { display: none; }
+:root[data-color-mode="dark"][data-accent]:not(#_) :is(.brand, .ai-panel-title) .brand-name-img.on-dark { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root[data-accent]:not([data-color-mode="light"]):not(#_) :is(.brand, .ai-panel-title) .brand-name-img.on-light { display: none; }
+  :root[data-accent]:not([data-color-mode="light"]):not(#_) :is(.brand, .ai-panel-title) .brand-name-img.on-dark { display: block; }
+}
 .brand-x { color: var(--brand-x); font-weight: 800; background: var(--brand-x-gradient); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
 @media (forced-colors: active) { .brand-x { -webkit-text-fill-color: currentColor; } }
 .pill-bar { position: absolute; top: 12px; right: 12px; display: flex; align-items: center; gap: 8px; z-index: 5; }
@@ -682,7 +729,9 @@ html.ai-panel-open { --shell-right: calc(var(--ai-panel-width) + var(--shell-gap
   --md-surface-container-highest: color-mix(in srgb, var(--md-primary) 20%, var(--md-surface-dim));
   --md-outline-variant: color-mix(in srgb, var(--md-primary) 22%, var(--md-surface-dim));
 }
-:root[data-accent="dark"] .ai-panel { --ai-reply: color-mix(in srgb, #fff 4%, var(--md-nav-surface)); }
+:root[data-accent="dark"] .ai-panel,
+:root[data-color-mode="dark"]:not([data-accent="default"]) .ai-panel { --ai-reply: color-mix(in srgb, #fff 5%, var(--md-nav-surface)); }
+@media (prefers-color-scheme: dark) { :root:not([data-color-mode="light"]):not([data-accent="default"]) .ai-panel { --ai-reply: color-mix(in srgb, #fff 5%, var(--md-nav-surface)); } }
 html.ai-panel-open .ai-panel { display: flex; }
 .ai-panel-resizer {
   position: absolute;
@@ -1005,12 +1054,12 @@ html.collapsed .sidebar-top {
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
-  padding: 0.5rem 0.7rem;
+  padding: 0.7rem 0.85rem;
   border-radius: 10px;
-  background: var(--md-surface-container-high);
+  background: var(--md-surface-container-low);
 }
 .dash-stat-icon { color: var(--md-primary); font-size: 17px; }
-.dash-stat-value { font-size: 1.15rem; font-weight: 700; }
+.dash-stat-value { overflow-wrap: anywhere; font-size: 1.15rem; font-weight: 700; }
 .dash-stat-label { font-size: 0.72rem; color: var(--md-on-surface-variant); }
 .dash-stat-detail { font-size: 0.68rem; color: var(--md-on-surface-variant); opacity: 0.85; }
 .gates-grid { grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); }
@@ -1328,7 +1377,9 @@ html .chat-page.is-empty .activity-composer {
   .chat-hero-title { font-size: 2.2rem; }
 }
 
-.page-title { margin: 0.25rem 0 1.5rem; }
+.page-title { margin: 0 0 1.25rem; }
+.run-file-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.run-file-title h1, .run-file-title form { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .page-title h1 { margin-bottom: 0.35rem; }
 .page-title .subtitle { margin: 0; font-size: 0.95rem; }
 .loop-page-title { display: flex; align-items: center; gap: 0.6rem; }
@@ -1354,7 +1405,7 @@ html .chat-page.is-empty .activity-composer {
 .btn .icon { font-size: 16px; }
 .section-header h2 { margin: 0; }
 
-.grid { display: grid; grid-template-columns: 1fr; gap: 1.25rem; margin-bottom: 1.25rem; }
+.grid { display: grid; grid-template-columns: 1fr; }
 
 /* Analytics page only: its 8 sections are bare <section class="card">
    elements (not each wrapped in its own .grid like other pages, since
@@ -1362,7 +1413,7 @@ html .chat-page.is-empty .activity-composer {
    layout) - render_analytics_page wraps the whole stack in one
    .analytics-sections container instead, so consecutive cards get the
    same gap as everywhere else without a redundant per-section wrapper. */
-.analytics-sections { display: flex; flex-direction: column; gap: 1.25rem; }
+.analytics-sections { display: flex; flex-direction: column; }
 
 /* Activity page: the latest progress card on top, then one compact card per
    loop, then the run reviews - a gap stack, so the shared card spacing holds. */
@@ -1397,75 +1448,51 @@ html .chat-page.is-empty .activity-composer {
   .activity-reviews > .card { min-width: 0; }
 }
 
-.card {
-  background: var(--md-nav-surface);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-1);
-  padding: 1.25rem 1.5rem;
-  min-width: 0;
-}
-/* Page-level blocks in normal flow get the same 1.25rem gap the grid and
-   flex stacks use. Scoped to direct children of .wrap so cards inside a
-   grid/flex container (which use gap, and where item margins would
-   misalign rows) are untouched. Vertical margins collapse, so a following
-   element with its own margin-top isn't doubled. */
-.wrap > .card + * { margin-top: 1.25rem; }
+/* A section of a page: a heading and its content under a hairline, flat on the page. */
+.card { padding: 1.35rem 0; border-top: 1px solid var(--md-outline-variant); min-width: 0; }
+.card:first-child, .hub-tabs + .card { border-top: 0; padding-top: 0; }
+/* Separate objects in a grid keep a box of their own. */
+.activity-loops > .card { padding: 1.1rem 1.25rem; border: 0; border-radius: var(--radius-lg); background: var(--md-surface-container-low); }
 /* Settings > Notifications: the Block Kit Builder card sits directly
    under the Slack card, so give it the same 1.25rem gap the card
    stacks use elsewhere. */
-.block-kit-card, .learned-preferences-card { margin-top: 1.25rem; }
+.block-kit-card, .learned-preferences-card { margin-top: 0; }
 
-/* Every page section's background now matches the sidebar/topbar's own
-   accent wash (--md-nav-surface) instead of the mode-based surface tiers
-   - see .card above. For the "Default" accent that's a no-op in practice
-   (--md-nav-surface already resolves to --md-surface-container-low, a
-   mode-based tone from the same ladder .card used before), but the five
-   named accents are a fixed, mode-independent light wash (see the
-   :root[data-accent="..."] blocks above) - unlike the sidebar, which has
-   always had its own dedicated on-surface/active tokens for exactly this
-   reason, ordinary card content (headings, body text, links, buttons,
-   inputs, nested chips like .learning-item/.gitlab-item, code blocks)
-   reads its color from the plain mode-based --md-on-surface(-variant) and
-   --md-primary tokens - in dark mode those are light colors meant to sit
-   on a dark surface, so left alone they'd go straight to unreadable
-   against this now-light card background.
-   Redirecting the surface/text/primary custom properties themselves,
-   scoped to .card, fixes every one of those nested rules at once without
-   touching each individually - CSS custom properties resolve using the
-   cascade at the element that *uses* them, so anything inside .card that
-   asks for var(--md-on-surface) etc. picks up these instead. Scoped to
-   the five named accents only (not [data-accent="default"] or its
-   absence): default's own --md-nav-active-on-surface is itself defined
-   as var(--md-primary) (see :root[data-accent="default"] above), so
-   applying this same remap there would make --md-primary depend on
-   itself through --md-nav-active-on-surface - a circular custom property,
-   which computes to invalid and would blank out every link/icon/button
-   that uses it. Default doesn't need the remap anyway, since its wash
-   already tracks the current color mode.
-   --md-outline/--md-outline-variant join the same redirect for the same
-   reason: left as the plain mode-based grays, every border inside a
-   tinted card (table rows, the Dashboard's "no run logged" dashed
-   activity-bar outline) would sit as a flat gray line on top of a
-   colored wash instead of picking up the accent family like everything
-   else in the card - the "no run" bars in the Last 7 days strip were the
-   most visible instance of this. --md-success-container/
-   --md-warning-container (the strip's "quiet"/"escalation" bars) are
-   deliberately NOT redirected here - those need to stay their fixed
-   green/amber regardless of accent so the strip's outcome color-coding
-   stays legible; only --md-primary-container (the "mr" bar) is meant to
-   track the chosen accent. */
+/* The page is as wide as the window; a line of text or a field is not. */
+.main-scroll :is(.subtitle, .section-subtitle, .loop-section-hint), .card > p, .markdown > :is(p, ul, ol, blockquote) { max-width: 75ch; }
+.main-scroll form :is(input[type="text"], input[type="url"], input[type="password"], input[type="email"], input[type="number"], input:not([type]), select, .custom-select), .main-scroll :is(.card, .needs-you-item) textarea { max-width: 640px; }
+
+/* The page in the theme's colors. Everything on a page reads the plain --md-* tokens,
+   so mapping them here once gives every pane, button, field and selection the theme.
+   "Default" needs none: its own tokens are the plain ones (and mapping --md-primary to
+   --md-nav-active-on-surface, which it defines from --md-primary, would be circular).
+   Success, warning and error keep their fixed meaning. */
+:root[data-accent]:not([data-accent="default"]) :is(.main-scroll, .app-bg, .topbar) {
+  --md-surface-dim: var(--page);
+  --md-surface: var(--page);
+  --md-surface-container-lowest: var(--page);
+  --md-surface-container-low: var(--md-nav-surface);
+  --md-surface-container: color-mix(in srgb, var(--md-nav-active-surface) 40%, var(--md-nav-surface));
+  --md-surface-container-high: color-mix(in srgb, var(--md-nav-active-surface) 62%, var(--md-nav-surface));
+  --md-surface-container-highest: var(--md-nav-active-surface);
+  --md-on-surface: var(--md-nav-on-surface);
+  --md-on-surface-variant: color-mix(in srgb, var(--md-nav-on-surface) 76%, var(--page));
+  --md-outline: color-mix(in srgb, var(--md-nav-on-surface) 48%, var(--page));
+  --md-outline-variant: color-mix(in srgb, var(--md-nav-on-surface) 15%, var(--page));
+  --md-primary: var(--md-nav-active-on-surface);
+  --md-on-primary: var(--md-nav-surface);
+  --md-primary-container: var(--md-nav-active-surface);
+  --md-on-primary-container: color-mix(in srgb, var(--md-nav-active-on-surface) 86%, var(--md-nav-on-surface));
+}
+/* "Dark" is dark in light mode too, so what the browser and the plain tones draw must follow. */
+:root[data-accent="dark"] :is(.main-scroll, .sidebar, .topbar) { color-scheme: dark; --md-success: #8CE6A1; --md-warning: #FFC46B; --md-error: #FF8A84; --md-on-error: #3B0907; }
+/* The chat panel is part of the frame, so it takes the frame's own tint. */
 :root[data-accent="indigo"] .ai-panel,
 :root[data-accent="blue"] .ai-panel,
 :root[data-accent="green"] .ai-panel,
 :root[data-accent="red"] .ai-panel,
 :root[data-accent="gray"] .ai-panel,
-:root[data-accent="dark"] .ai-panel,
-:root[data-accent="indigo"] .card,
-:root[data-accent="blue"] .card,
-:root[data-accent="green"] .card,
-:root[data-accent="red"] .card,
-:root[data-accent="gray"] .card,
-:root[data-accent="dark"] .card {
+:root[data-accent="dark"] .ai-panel {
   --md-surface-dim: var(--md-nav-active-surface);
   --md-surface: var(--md-nav-active-surface);
   --md-surface-container-lowest: var(--md-nav-surface);
@@ -1903,19 +1930,14 @@ pre.log {
    _log_entry_html) gets its own bordered block instead of one continuous
    <pre> dump, so a reader can see at a glance where one call's output
    ends and the next begins. */
-.log-entries { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 0.5rem; }
-.log-entry {
-  border: 1px solid var(--md-outline-variant);
-  border-radius: 8px;
-  overflow: hidden;
-}
+.log-entries { display: flex; flex-direction: column; margin-top: 0.5rem; }
+.log-entry { border-top: 1px solid var(--md-outline-variant); }
 .log-entry-header {
   display: flex;
   align-items: baseline;
   flex-wrap: wrap;
   gap: 0.5rem;
-  padding: 0.5rem 0.85rem;
-  background: var(--md-surface-container-highest);
+  padding: 0.6rem 0 0;
   font-size: 0.8rem;
 }
 .log-entry-source { font-weight: 500; color: var(--md-on-surface); }
@@ -1923,9 +1945,8 @@ pre.log {
 .log-entry-time { margin-left: auto; color: var(--md-on-surface-variant); opacity: 0.75; font-size: 0.75rem; white-space: nowrap; }
 .log-entry-meta { color: var(--md-on-surface-variant); font-style: italic; font-size: 0.8rem; }
 .log-entry-body {
-  background: var(--md-surface-dim);
   margin: 0;
-  padding: 0.75rem 0.85rem;
+  padding: 0.4rem 0 0.75rem;
   overflow-x: auto;
   font-size: 0.85rem;
   color: var(--md-on-surface-variant);
@@ -2212,7 +2233,7 @@ ul.plain li { font-size: 0.9rem; }
 .loop-section-hint { margin: -0.35rem 0 1rem; color: var(--md-on-surface-variant); font-size: 0.87rem; }
 .loop-empty { margin: 0; color: var(--md-on-surface-variant); }
 .loop-list, .loop-gallery { list-style: none; margin: 0; padding: 0; }
-.loop-list { display: flex; flex-direction: column; gap: 0.75rem; }
+.loop-list { display: flex; flex-direction: column; }
 .loop-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 0.85rem; }
 .loop-row, .loop-tile {
   border: 1px solid var(--md-outline-variant);
@@ -2221,6 +2242,8 @@ ul.plain li { font-size: 0.9rem; }
   min-width: 0;
 }
 .loop-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 0.25rem 1rem; padding: 1rem 1.1rem; align-items: start; }
+.loop-list > .loop-row { border-width: 1px 0 0; border-radius: 0; background: none; padding: 0.9rem 0; }
+.loop-list > .loop-row:first-child { border-top: 0; }
 .loop-tile { display: flex; flex-direction: column; gap: 0.6rem; padding: 1rem; }
 .loop-icon {
   width: 40px; height: 40px; border-radius: 12px; flex: 0 0 40px;
@@ -2458,10 +2481,9 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .connector-accounts .section-header { padding-bottom: 0.75rem; margin-bottom: 0.25rem; border-bottom: 1px solid var(--md-outline-variant); }
 .connector-accounts .section-header h2 { font-size: 1.05rem; }
 .account-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem;
-  margin: 0 -0.75rem; padding: 0.9rem 0.75rem; border-radius: 12px; transition: background-color 0.15s; }
-.account-row:hover { background: var(--md-surface-container-low); }
+  padding: 0.9rem 0; }
 .project-block.account-row + .project-block.account-row { margin-top: 0; padding-top: 0.9rem; border-top: 0; }
-.account-row + .account-row { box-shadow: 0 -1px 0 var(--md-outline-variant); }
+.account-row + .account-row, .project-block.account-row + .project-block.account-row { border-top: 1px solid var(--md-outline-variant); }
 .slide-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 1rem; margin-top: 1rem; }
 .slide-card { margin: 0; border: 1px solid var(--md-outline-variant); border-radius: 12px; overflow: hidden; background: var(--md-surface); }
 .slide-thumb { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; background: var(--md-surface-container-low); }
@@ -3514,22 +3536,27 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 /* Needs-you bell (pages/needs_you.rs): a count badge on the topbar icon. */
 .needs-you-bell { position: relative; }
 .needs-you-count { position: absolute; top: 2px; right: 2px; min-width: 1.1rem; height: 1.1rem; padding: 0 0.25rem; border-radius: 999px; background: var(--md-error); color: var(--md-on-error); font-size: 0.68rem; font-weight: 600; line-height: 1.1rem; text-align: center; }
-.needs-you-list { list-style: none; margin: 0; padding: 0; }
-.needs-you-item { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; padding: 0.75rem 0; }
-.needs-you-item + .needs-you-item { border-top: 1px solid var(--md-outline-variant); }
-.needs-you-text { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+.needs-you-item { display: flex; flex-direction: column; gap: 1rem; max-width: 860px; }
+.needs-you-item > header { display: flex; align-items: flex-start; gap: 0.7rem; }
+.needs-you-item > header > .icon { flex: none; width: 20px; height: 20px; margin-top: 0.3rem; color: var(--md-primary); }
+.needs-you-item > header h1, .needs-you-item > header p { margin: 0; overflow-wrap: anywhere; }
+.needs-you-item > .muted, .ny-log > * { margin: 0; }
+.ny-log { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.5rem; padding-top: 1rem; border-top: 1px solid var(--md-outline-variant); }
+.needs-you-item > .needs-you-actions > form:not(.needs-you-snooze, .needs-you-dismiss):has(textarea) { flex: 1 1 100%; }
 .needs-you-actions, .needs-you-approval, .needs-you-dismiss { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; }
 .needs-you-approval input[type='text'] { min-width: 17rem; }
 .needs-you-snooze { display: flex; gap: 0.5rem; align-items: center; }
 .needs-you-snooze select { height: 32px; padding: 0 0.6rem; border-radius: 10px; border: 1px solid var(--md-outline-variant); background: var(--md-surface-container); color: var(--md-on-surface); font: inherit; font-size: 0.8rem; }
 .needs-you-snooze .btn { height: 32px; }
-.needs-you-hidden { padding: 0.25rem 1.25rem; }
-.needs-you-hidden > summary { cursor: pointer; padding: 0.75rem 0; font-weight: 500; color: var(--md-on-surface-variant); }
-.needs-you-hidden-item .needs-you-actions { margin-left: auto; }
+.needs-you-hidden { margin-top: 0.75rem; border-top: 1px solid var(--md-outline-variant); }
+.needs-you-hidden > summary { cursor: pointer; padding: 0.7rem 0.6rem; font-size: 0.82rem; font-weight: 500; color: var(--md-on-surface-variant); }
+.needs-you-hidden > ul { list-style: none; margin: 0; padding: 0; }
+.ny-hidden-row { display: flex; gap: 0.6rem; padding: 0.5rem 0.6rem; font-size: 0.85rem; overflow-wrap: anywhere; }
+.ny-hidden-row > .icon { flex: none; width: 16px; height: 16px; color: var(--md-on-surface-variant); }
+.ny-hidden-row small { display: block; color: var(--md-on-surface-variant); }
+.ny-hidden-row form { margin: 0.35rem 0 0; }
 /* A review thread: what the reviewer wrote, the plan, and the decision form
    below it at full width. */
-.needs-you-mr_thread { align-items: flex-start; }
-.needs-you-mr_thread .needs-you-actions { flex: 1 1 100%; }
 .needs-you-thread { display: flex; flex-direction: column; gap: 0.5rem; padding-top: 0.5rem; }
 .needs-you-links { margin: 0; font-size: 0.85rem; }
 .needs-you-comment { margin: 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--md-outline-variant); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -3544,9 +3571,7 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .needs-you-buttons { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 /* A posted spec: its opening text, then Approve or Request changes with notes
    at full width. */
-.needs-you-spec { align-items: flex-start; }
-.needs-you-spec .needs-you-actions { flex: 1 1 100%; }
-.needs-you-spec-text { margin: 0.5rem 0 0; max-height: 14rem; overflow: auto; padding: 0.6rem 0.8rem; border-radius: 12px; background: var(--md-surface-container); color: var(--md-on-surface); font-family: var(--font-family-stack); font-size: 0.85rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.needs-you-spec-text { margin: 0; padding: 0.8rem 1rem; border-radius: 12px; background: var(--md-surface-container-low); color: var(--md-on-surface); font-family: var(--font-family-stack); font-size: 0.85rem; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .needs-you-spec-form { display: flex; flex: 1 1 100%; flex-direction: column; align-items: stretch; gap: 0.5rem; margin: 0; }
 .needs-you-spec-form label { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; }
 .needs-you-spec-form textarea { box-sizing: border-box; height: 4.75rem; min-height: 4.75rem; padding: 0.45rem 0.65rem; border-radius: 12px; border: 0.5px solid color-mix(in srgb, var(--md-outline) 50%, transparent); background: var(--md-surface); color: var(--md-on-surface); font-family: var(--font-family-stack); font-size: 0.8rem; resize: vertical; transition: border-color 200ms ease; }
@@ -3555,8 +3580,6 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 /* A sheet from the right inside the main card, like Chat history: the topbar,
    sidebar and status bar stay visible and usable. */
 .ny-sheet-backdrop { position: fixed; top: var(--shell-top); left: var(--shell-left); right: var(--shell-right); bottom: var(--shell-bottom); z-index: 110; border-radius: var(--shell-radius); background: rgba(0, 0, 0, 0.28); }
-/* Not a page section: without the gap `.wrap > .card + *` gives those. */
-.wrap > .ny-sheet-backdrop { margin: 0; }
 .ny-sheet {
   --sheet-room: calc(100vw - var(--shell-left) - var(--shell-right));
   position: fixed; top: var(--shell-top); right: var(--shell-right); bottom: var(--shell-bottom); z-index: 120;
@@ -3574,8 +3597,6 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .ny-sheet-head p { margin: 0; font-size: 0.85rem; }
 .ny-sheet-close { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 999px; color: var(--md-on-surface-variant); text-decoration: none; transition: background 200ms ease; }
 .ny-sheet-close:hover { background: var(--md-surface-container-high); color: var(--md-on-surface); }
-.ny-sheet-section h3 { margin: 0 0 0.5rem; font-size: 0.8rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--md-on-surface-variant); }
-.ny-sheet-section .log-entries { margin-top: 0; }
 .ny-sheet-path { margin: 0 0 0.4rem; font-size: 0.8rem; color: var(--md-on-surface-variant); overflow-wrap: anywhere; }
 .ny-sheet-output {
   margin: 0; max-height: 55vh; overflow: auto; padding: 0.75rem 0.9rem;
@@ -3583,9 +3604,6 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
   background: var(--md-surface-dim); color: var(--md-on-surface);
   font: 0.78rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.ny-sheet-foot { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: auto; padding-top: 0.25rem; }
-.ny-sheet-foot form { margin: 0; }
-.ny-sheet-foot .btn { height: 34px; box-sizing: border-box; }
 @media (prefers-reduced-motion: no-preference) {
   .ny-sheet { animation: ny-sheet-in 300ms cubic-bezier(0.32, 0.72, 0, 1); }
   .ny-sheet-backdrop { animation: ny-fade-in 250ms ease; }
@@ -3694,7 +3712,13 @@ body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 5
 .proj-add-head p { margin: 0.15rem 0 0; font-size: 0.8125rem; color: var(--md-on-surface-variant); }
 
 /* Terminal view (/terminal): one dark monospace log of every loop step, the same lines `loopx watch` prints. */
-.term-card{display:flex;flex-direction:column;gap:.75rem;height:calc(100dvh - var(--term-top,9rem));min-height:420px;box-sizing:border-box;padding:1rem 1.1rem}
+.term-card{display:flex;flex-direction:column;gap:.75rem;height:calc(100dvh - var(--term-top,9rem));min-height:420px;box-sizing:border-box;padding:0}
+.wrap:has(>.term-card){height:100%;box-sizing:border-box;padding:0}
+.wrap>.term-card{height:100%;min-height:0;gap:0}
+.wrap>.term-card>:is(.term-head,.term-filters){padding:.6rem 1rem}
+.wrap>.term-card>.term-filters{padding-top:0}
+.wrap>.term-card>:is(.term-now,.term){border-width:1px 0 0;border-radius:0;box-shadow:none}
+.wrap>.term-card>.term-hint{padding:.5rem 1rem;border-top:1px solid var(--md-outline-variant)}
 .term-card>:not(.term){flex:none}
 .term-head{display:flex;align-items:center;gap:.75rem;min-height:32px}
 .term-title{font-size:1.05rem;font-weight:600;color:var(--md-on-surface)}

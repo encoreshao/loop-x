@@ -504,6 +504,7 @@ fn render_shell_matches_python_for_every_variant_and_language() {
                     refresh: flag("refresh"),
                     refresh_note: flag("refresh_note"),
                     lazy_refresh: flag("lazy_refresh"),
+                    pane: None,
                 },
             ));
             assert_icons_resolve(&got);

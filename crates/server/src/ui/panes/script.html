@@ -3,6 +3,12 @@
   var root = document.getElementById('panes');
   if (!root) return;
   var KEY = 'loopx-panes';
+  // Three panes, two (the details slide in) or one, by the room between the sidebar and
+  // the chat panel.
+  var room = root.parentNode;
+  function fit() { var w = room.clientWidth; root.dataset.fit = w >= 1100 ? 'three' : w >= 700 ? 'two' : 'one'; }
+  fit();
+  new ResizeObserver(fit).observe(room);
   function details() { return document.getElementById('pane-details'); }
   function slides() { var d = details(); return !!d && getComputedStyle(d).position === 'absolute'; }
   function show(on) {
@@ -14,6 +20,12 @@
   window.loopxPanes = { details: function(on) { show(on === undefined ? root.classList.contains('show-details') : on); } };
 
   root.addEventListener('click', function(ev) {
+    if (ev.target.closest('[data-pane-list]')) {
+      root.classList.remove('has-open');
+      var row = root.querySelector('.pane-list [aria-current]') || root.querySelector('.pane-list a');
+      if (row) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: 'nearest' }); }
+      return;
+    }
     if (ev.target.closest('[data-pane-details]')) {
       show(!root.classList.contains('show-details'));
       var other = root.querySelector(root.classList.contains('show-details') ? '.pane-shut' : '.pane-item [data-pane-details]');
@@ -45,16 +57,19 @@
     q.delete('flash'); q.delete('ok');
     return location.pathname + '?' + q;
   }
-  function scrollers() { return Array.prototype.slice.call(root.querySelectorAll('[data-pane-scroll]')); }
+  // A conversation goes to its own end.
+  function scrollers() { return Array.prototype.filter.call(root.querySelectorAll('[data-pane-scroll]'), function(el) { return !el.querySelector('[data-bot]'); }); }
   window.addEventListener('pagehide', function() {
     var at = {};
     scrollers().forEach(function(el) { at[el.dataset.paneScroll] = el.scrollTop; });
-    try { sessionStorage.setItem(KEY, JSON.stringify({ page: here(), at: at })); } catch (e) {}
+    try { sessionStorage.setItem(KEY, JSON.stringify({ page: here(), at: at, list: !!root.querySelector('[data-pane-list]') && !root.classList.contains('has-open') })); } catch (e) {}
   });
   try {
     var current = root.querySelector('.pane-list [aria-current]');
     if (current) current.scrollIntoView({ block: 'nearest' });
     var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    var reload = (performance.getEntriesByType('navigation')[0] || {}).type === 'reload';
+    if (reload && saved && saved.page === here() && saved.list) root.classList.remove('has-open');
     if (saved && saved.page === here()) scrollers().forEach(function(el) { el.scrollTop = saved.at[el.dataset.paneScroll] || 0; });
   } catch (e) {}
 })();

@@ -154,13 +154,38 @@ mod tests {
                 "field border collapses into the card tint: {line}"
             );
         }
-        // fill must not be the colour the card itself remaps to
-        let tinted = css.find(":root[data-accent=\"indigo\"] .card,").unwrap();
-        let remap = &css[tinted..tinted + css[tinted..].find('}').unwrap()];
-        assert!(remap.contains("--md-surface-container-lowest: var(--md-nav-surface)"));
         assert!(
             css.matches("background: var(--md-surface);").count() >= 3,
             "daemon, select and connector fields fill with --md-surface"
+        );
+    }
+
+    #[test]
+    fn the_whole_page_takes_the_theme_in_light_and_dark() {
+        let css = ds("_STYLE");
+        // One map for every page: the default theme keeps the plain tokens (mapping its
+        // --md-primary to a value made from --md-primary would be circular).
+        let a = css
+            .find(":root[data-accent]:not([data-accent=\"default\"]) :is(.main-scroll, .app-bg, .topbar) {")
+            .unwrap();
+        let map = &css[a..a + css[a..].find('}').unwrap()];
+        for token in [
+            "--md-surface-dim: var(--page);",
+            "--md-primary: var(--md-nav-active-on-surface);",
+            "--md-on-primary: var(--md-nav-surface);",
+            "--md-primary-container: var(--md-nav-active-surface);",
+        ] {
+            assert!(map.contains(token), "{token}");
+        }
+        for accent in ["indigo", "blue", "green", "red", "gray"] {
+            let rule = format!(":root[data-accent=\"{accent}\"] {{ --hue: #");
+            assert!(css.contains(&rule), "{accent} has a dark version");
+        }
+        assert_eq!(
+            css.matches("--page: color-mix(in srgb, var(--hue) 4%, #18181A);")
+                .count(),
+            2,
+            "system dark and chosen dark"
         );
     }
 
@@ -219,10 +244,6 @@ mod tests {
         let block = &css[a..a + css[a..].find('}').unwrap()];
         assert!(block.contains("--md-nav-surface: #1C1C1F;"), "{block}");
         assert!(block.contains("--md-nav-on-surface: #E4E4E8;"), "{block}");
-        assert!(
-            css.contains(":root[data-accent=\"dark\"] .card {"),
-            "cards take the wash"
-        );
         assert!(css.contains(
             ":root[data-accent=\"dark\"] .brand .brand-name-img.on-dark { display: block; }"
         ));

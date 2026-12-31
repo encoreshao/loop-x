@@ -6,8 +6,9 @@
 //! `docs/contract/http-api.md`.
 
 use crate::ui::badge::default_badge;
-use crate::ui::hub::{hub_by_key, render_hub_page, Hub};
+use crate::ui::hub::{self, hub_by_key, render_hub_page, Hub};
 use crate::ui::markdown::render_markdown;
+use crate::ui::panes::{self, PaneList};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::shell::{render_shell, ShellOpts};
 use crate::ui::state::UiState;
@@ -234,41 +235,94 @@ fn read_runs(ctx: &UiCtx) -> Vec<Value> {
         .collect()
 }
 
+/// The totals, and the runs that never recorded a result.
 fn loop_runs_body(ctx: &UiCtx) -> String {
-    let runs = read_runs(ctx);
     let mut scope = Scope::new(ctx.lang);
-    if runs.is_empty() {
-        scope.set("_incomplete_runs_html()", incomplete_runs_html(ctx));
+    scope.set("_incomplete_runs_html()", incomplete_runs_html(ctx));
+    if read_runs(ctx).is_empty() {
         return render("runs_loop_runs_empty", &scope);
     }
-    let rows: String = runs
-        .iter()
-        .map(|data| {
-            let final_state = s_of(data, "final_state");
-            let count = data
-                .get("iterations")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len);
-            let mut row = Scope::new(ctx.lang);
-            row.var("run_href", pyfmt::quote(&s_of(data, "run_id"), "/"))
-                .var("pill_class", state_pill_class(&final_state))
-                .set("html.escape(data['definition_name'])", pyfmt::escape(&s_of(data, "definition_name")))
-                .set("html.escape(data['final_state'])", pyfmt::escape(&final_state))
-                .set("html.escape(data['run_id'])", pyfmt::escape(&s_of(data, "run_id")))
-                .set(
-                    "html.escape(_t('{count} iteration(s)', count=len(data['iterations'])))",
-                    pyfmt::escape(&ctx.tf("{count} iteration(s)", &[("count", &count.to_string())])),
-                )
-                .set("html.escape(data['stop_reason'])", pyfmt::escape(&s_of(data, "stop_reason")));
-            render("runs_loop_run_row", &row)
-        })
-        .collect();
-    scope
-        .set("_loop_runs_overview_html(summary)", loop_runs_overview_html(ctx))
-        .set("''.join(rows)", rows)
-        .set("_incomplete_runs_html()", incomplete_runs_html(ctx));
+    scope.set("_loop_runs_overview_html(summary)", loop_runs_overview_html(ctx));
     render("runs_loop_runs_body", &scope)
 }
+
+// ---- the list beside a run -------------------------------------------------
+
+/// The tabs, a Summary row and the runs of `view`. `open` is the address of the open
+/// run or report.
+fn runs_list(ctx: &UiCtx, view: &str, open: &str) -> PaneList {
+    let hub: Hub = hub_by_key("runs").expect("runs hub");
+    let summary = panes::row(&panes::Row {
+        id: "",
+        href: &format!("/runs?view={view}"),
+        open: open.is_empty(),
+        lead: &icons::icon("monitoring"),
+        title: &ctx.t("Summary"),
+        state: "",
+        about: "",
+    });
+    let rows = if view == "history" { history_rows(ctx, open) } else { run_rows(ctx, open) };
+    PaneList {
+        title: ctx.t(&hub.label),
+        head: hub::tab_strip_html(ctx.lang, &hub.path, &hub.views, view, ""),
+        rows: format!("<div class='pane-rows'>{summary}{rows}</div>"),
+        first: false,
+    }
+}
+
+fn none_yet(ctx: &UiCtx) -> String {
+    format!("<p class='pane-empty'>{}</p>", esc_t(ctx, "(none yet)"))
+}
+
+fn run_rows(ctx: &UiCtx, open: &str) -> String {
+    let rows: String = read_runs(ctx)
+        .iter()
+        .map(|data| {
+            let id = s_of(data, "run_id");
+            let state = s_of(data, "final_state");
+            let href = format!("/loop-runs/{}", pyfmt::quote(&id, "/"));
+            panes::row(&panes::Row {
+                id: "",
+                href: &href,
+                open: href == open,
+                lead: "",
+                title: &s_of(data, "definition_name"),
+                state: &format!("<span class='pill {}'>{}</span>", state_pill_class(&state), pyfmt::escape(&state)),
+                about: &id,
+            })
+        })
+        .collect();
+    panes::group(&ctx.t("Runs")) + &if rows.is_empty() { none_yet(ctx) } else { rows }
+}
+
+fn history_rows(ctx: &UiCtx, open: &str) -> String {
+    let group = |label: &str, prefix: &str, query: &str, dir: PathBuf, names: Vec<String>| {
+        let rows: String = names
+            .iter()
+            .map(|name| {
+                let href = format!("{prefix}{}{query}", pyfmt::quote(name, "/"));
+                let content = run_history::read_history_file(name, &dir).unwrap_or_default();
+                panes::row(&panes::Row {
+                    id: "",
+                    href: &href,
+                    open: href == open,
+                    lead: "",
+                    title: name,
+                    state: "",
+                    about: &run_history::extract_history_overview(&content, 240),
+                })
+            })
+            .collect();
+        panes::group(&ctx.t(label)) + &if rows.is_empty() { none_yet(ctx) } else { rows }
+    };
+    let (issues, topics) = (history_dir(ctx), topic_history_dir(ctx));
+    let (issue_names, topic_names) = (run_history::list_run_history(&issues), run_history::list_topic_history(None, &topics));
+    group("Issue Automation", "/history/", "", issues, issue_names)
+        + &group("Topic Monitor", "/topic-monitor/history/", FROM_RUNS, topics, topic_names)
+}
+
+/// On a Topic Monitor report opened from Runs: the list beside it stays the runs.
+const FROM_RUNS: &str = "?from=runs";
 
 // ---- Run History ----------------------------------------------------------
 
@@ -300,49 +354,22 @@ pub(super) fn history_entry_html(
     render("runs_history_entry", &scope)
 }
 
+/// How many reports each automation has, and Clear history.
 fn history_body(ctx: &UiCtx) -> String {
-    let none_yet = format!("<p>{}</p>", esc_t(ctx, "(none yet)"));
-
-    let hist = history_dir(ctx);
-    let gitlab: String = run_history::list_run_history(&hist)
-        .iter()
-        .map(|name| {
-            let content = run_history::read_history_file(name, &hist).unwrap_or_default();
-            let safe = pyfmt::quote(name, "/");
-            history_entry_html(
-                ctx,
-                name,
-                &format!("/history/{safe}"),
-                &format!("/history/{safe}/delete"),
-                &run_history::extract_history_overview(&content, 240),
-                &run_history::gitlab_history_tags(&content),
-            )
-        })
-        .collect();
-
-    let topic_dir = topic_history_dir(ctx);
-    let topic: String = run_history::list_topic_history(None, &topic_dir)
-        .iter()
-        .map(|name| {
-            let content = run_history::read_history_file(name, &topic_dir).unwrap_or_default();
-            let safe = pyfmt::quote(name, "/");
-            history_entry_html(
-                ctx,
-                name,
-                &format!("/topic-monitor/history/{safe}"),
-                &format!("/topic-monitor/history/{safe}/delete"),
-                &run_history::extract_history_overview(&content, 240),
-                &run_history::topic_history_tags(name, &content),
-            )
-        })
-        .collect();
-
+    let counted = |n: usize, action: &str| {
+        let count = format!("<p>{}</p>", pyfmt::escape(&ctx.tf("{count} report(s)", &[("count", &n.to_string())])));
+        (super::loops::clear_history_form(ctx, action, n), count)
+    };
+    let issues = run_history::list_run_history(&history_dir(ctx)).len();
+    let topics = run_history::list_topic_history(None, &topic_history_dir(ctx)).len();
+    let (gitlab_clear, gitlab_items) = counted(issues, "/history/clear");
+    let (topic_clear, topic_items) = counted(topics, "/topic-monitor/history/clear");
     let mut scope = Scope::new(ctx.lang);
     scope
-        .var("gitlab_clear", super::loops::clear_history_form(ctx, "/history/clear", run_history::list_run_history(&hist).len()))
-        .var("topic_clear", super::loops::clear_history_form(ctx, "/topic-monitor/history/clear", run_history::list_topic_history(None, &topic_dir).len()))
-        .var("gitlab_items", if gitlab.is_empty() { none_yet.clone() } else { gitlab })
-        .var("topic_items", if topic.is_empty() { none_yet } else { topic });
+        .var("gitlab_clear", gitlab_clear)
+        .var("topic_clear", topic_clear)
+        .var("gitlab_items", gitlab_items)
+        .var("topic_items", topic_items);
     render("runs_history_body", &scope)
 }
 
@@ -409,6 +436,11 @@ fn runs_hub(ctx: &UiCtx) -> UiResponse {
         "logs" => logs_body(ctx),
         _ => loop_runs_body(ctx),
     };
+    if current != "logs" {
+        let pane = Some(runs_list(ctx, &current, ""));
+        let title = format!("{} \u{b7} LoopX Engineering", ctx.t(&hub.label));
+        return UiResponse::html(render_shell(ctx, &title, "runs", &default_badge(ctx), &body, ShellOpts { pane, ..Default::default() }));
+    }
     UiResponse::html(render_hub_page(
         ctx,
         &hub,
@@ -490,7 +522,7 @@ fn loop_run_detail(ctx: &UiCtx) -> UiResponse {
         "loop_runs",
         &default_badge(ctx),
         &body,
-        ShellOpts::default(),
+        ShellOpts { pane: Some(runs_list(ctx, "loop-runs", &ctx.req.path)), ..Default::default() },
     ))
 }
 
@@ -506,9 +538,14 @@ fn history_file_page(
     };
     let title = run_history::path_name(name);
     let prefixes = crate::ui::gitlab::issue_url_prefixes(ctx.state);
+    let pane = (active_page == "history").then(|| {
+        let from = if prefix == "/history/" { "" } else { FROM_RUNS };
+        runs_list(ctx, "history", &format!("{}{from}", ctx.req.path))
+    });
     let body = format!(
-        "<h1>{}</h1><div class='grid'><div class='card'><div class='markdown'>{}</div></div></div>",
+        "<div class='page-title run-file-title'><h1>{}</h1>{}</div><div class='markdown'>{}</div>",
         pyfmt::escape(&title),
+        delete_form(ctx, &title, &format!("{}/delete", ctx.req.path)),
         render_markdown(&content, &prefixes)
     );
     UiResponse::html(render_shell(
@@ -517,8 +554,19 @@ fn history_file_page(
         active_page,
         &default_badge(ctx),
         &body,
-        ShellOpts::default(),
+        ShellOpts { pane, ..Default::default() },
     ))
+}
+
+fn delete_form(ctx: &UiCtx, name: &str, action: &str) -> String {
+    format!(
+        "<form method='post' action='{}'>{}<button type='submit' class='btn btn-warning' data-confirm='{}'>{}{}</button></form>",
+        pyfmt::escape(action),
+        ctx.csrf_input(),
+        pyfmt::escape(&ctx.tf("Delete {name}? This can't be undone.", &[("name", name)])),
+        icons::icon("delete"),
+        esc_t(ctx, "Delete"),
+    )
 }
 
 fn history_page(ctx: &UiCtx) -> UiResponse {
@@ -526,7 +574,8 @@ fn history_page(ctx: &UiCtx) -> UiResponse {
 }
 
 fn topic_history_page(ctx: &UiCtx) -> UiResponse {
-    history_file_page(ctx, "/topic-monitor/history/", topic_history_dir(ctx), "loop:topic-loop")
+    let page = if ctx.query().first("from") == Some("runs") { "history" } else { "loop:topic-loop" };
+    history_file_page(ctx, "/topic-monitor/history/", topic_history_dir(ctx), page)
 }
 
 // ---- POST routes ----------------------------------------------------------
@@ -834,6 +883,26 @@ mod clear_history_tests {
         let html = st.registry.dispatch(&st, &UiRequest::get("/runs?view=history")).unwrap().body_text();
         assert!(html.contains("action='/history/clear'"), "{html}");
         assert!(!html.contains("action='/topic-monitor/history/clear'"), "{html}");
+    }
+
+    #[test]
+    fn a_report_opens_beside_the_list_it_was_opened_from() {
+        let (_d, st, _g, _t) = fixture();
+        let get = |path: &str| st.registry.dispatch(&st, &UiRequest::get(path)).unwrap().body_text();
+        let list = get("/runs?view=history");
+        let topic = "/topic-monitor/history/2026-12-01-ai.md";
+        assert!(list.contains("href='/history/2026-12-01_080000.md'") && list.contains(&format!("href='{topic}?from=runs'")), "{list}");
+        let open = |href: &str| format!("<a class='pane-row is-open' href='{href}' aria-current='true'>");
+        assert!(list.contains(&open("/runs?view=history")), "the summary: {list}");
+        let html = get("/history/2026-12-01_080000.md");
+        assert!(html.contains(&open("/history/2026-12-01_080000.md")), "{html}");
+        assert!(html.contains("action='/history/2026-12-01_080000.md/delete'"), "{html}");
+        let html = get(&format!("{topic}?from=runs"));
+        assert!(html.contains(&open(&format!("{topic}?from=runs"))), "{html}");
+        // From the automation's own pages it stays with the automations.
+        let html = get(topic);
+        assert!(!html.contains("class='pane-row") && html.contains("nav-list"), "{html}");
+        assert!(!get("/runs?view=logs").contains("id='panes'"));
     }
 
     #[test]

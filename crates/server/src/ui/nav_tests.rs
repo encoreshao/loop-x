@@ -228,15 +228,61 @@ fn the_bots_list_names_every_bot_and_marks_the_open_one() {
 }
 
 #[test]
-fn home_has_no_tabs_of_its_own() {
+fn a_hub_whose_views_the_sidebar_lists_has_no_tabs() {
     let (_d, state) = sandbox();
-    for path in ["/?view=overview", "/?view=activity"] {
+    for key in ["overview", "insights", "settings"] {
+        let hub = crate::ui::hub::hub_by_key(key).unwrap();
+        for view in &hub.views {
+            let html = get(&state, &format!("{}?view={}", hub.path, view.key));
+            assert!(
+                !html.contains("<nav class='hub-tabs'"),
+                "{key} {}",
+                view.key
+            );
+            let listed = format!("?view={}", view.key);
+            assert!(
+                hrefs(list(&html)).iter().any(|h| h.ends_with(&listed)),
+                "{key} {}",
+                view.key
+            );
+        }
+    }
+    assert!(get(&state, "/harness").contains("<nav class='hub-tabs'"));
+}
+
+#[test]
+fn a_view_with_items_lists_them_beside_the_page_and_not_in_the_sidebar() {
+    let (_d, state) = sandbox();
+    for path in [
+        "/projects",
+        "/bots",
+        "/bots/bot-mia",
+        "/loops",
+        "/loops/issue-loop",
+        "/projects?project=nope",
+    ] {
+        let html = get(&state, path);
+        let sidebar = between(&html, "<aside class=\"sidebar\">", "</aside>");
+        assert!(!sidebar.contains("nav-list"), "{path}");
+        let pane = between(&html, "<section class='pane-list'", "</section>");
+        assert!(pane.contains("<nav class='sidebar-nav nav-list'"), "{path}");
+        // An overview is open too, so a narrow window shows it with a way to the list.
         assert!(
-            !get(&state, path).contains("<nav class='hub-tabs'"),
+            html.contains("<div class='panes has-open' id='panes'>")
+                && html.contains("data-pane-list"),
             "{path}"
         );
+        assert_eq!(html.matches("id='panes'").count(), 1, "{path}");
     }
-    assert!(get(&state, "/insights").contains("<nav class='hub-tabs'"));
+    for path in [
+        "/?view=overview",
+        "/insights",
+        "/settings",
+        "/terminal",
+        "/runs?view=logs",
+    ] {
+        assert!(!get(&state, path).contains("class='panes-room'"), "{path}");
+    }
 }
 
 #[test]
@@ -272,7 +318,7 @@ fn the_automations_list_says_how_each_one_stands() {
     let html = get(&state, "/loops/rss-watch-loop");
     assert_eq!(
         hrefs(list(&html)),
-        ["/loops/issue-loop", "/loops/rss-watch-loop", "/loops"],
+        ["/loops", "/loops/issue-loop", "/loops/rss-watch-loop"],
         "a paused one is left out"
     );
     assert_eq!(current(list(&html)), ["/loops/rss-watch-loop"]);
@@ -434,7 +480,14 @@ fn the_open_automation_is_listed_even_when_it_would_not_be() {
     let html = get(&state, "/loops/topic-loop");
     assert_eq!(current(list(&html)), ["/loops/topic-loop"], "paused");
     assert!(list(&html).contains(">Paused<"), "{}", list(&html));
-    assert!(!list(&get(&state, "/loops")).contains("/loops/rss-watch-loop"));
+    let html = get(&state, "/loops");
+    assert!(
+        !list(&html).contains("/loops/topic-loop"),
+        "a paused one only while it is open"
+    );
+    // The enabled ones that are not pinned come after the pinned ones, under a heading.
+    let after = between(list(&html), "Other automations", "/loops/rss-watch-loop");
+    assert!(!after.contains("/loops/issue-loop"), "{after}");
 }
 
 #[test]

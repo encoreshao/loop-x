@@ -1853,7 +1853,7 @@ fn catalog_body(ctx: &UiCtx, flash: Option<&str>, ok: bool) -> String {
     let tiles: String = available.iter().map(|l| catalog_tile(ctx, l, &csrf, &notify, &accounts)).collect();
     let head = format!(
         "<div class='page-title auto-page-title'><h1>{}</h1>{}</div>{}",
-        h(&ctx.t("Automations")),
+        h(&ctx.t("All automations")),
         super::custom_loop::new_button(ctx),
         flash_html(flash, ok)
     );

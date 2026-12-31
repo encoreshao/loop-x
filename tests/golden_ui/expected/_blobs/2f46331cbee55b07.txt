@@ -21,7 +21,7 @@
   var files = window.loopxBotFiles(composer);
   var picked = model.value; // as the server has it
   var picking = false;
-  var scroller = document.querySelector('.main-scroll') || document.scrollingElement;
+  var scroller = root.closest('[data-pane-scroll]');
   var draftKey = 'loopx-bot-draft:' + url;
   var source = null; // the stream of the reply under way
   var sending = false;
@@ -156,7 +156,7 @@
     }).catch(function () { told = ''; }); // the next poll tries again
   }
   function clearDot(link) {
-    var dot = document.querySelector('.sidebar ' + link + ' .nav-dot');
+    var dot = document.querySelector(link + ' .nav-dot');
     if (dot) dot.remove();
   }
 
@@ -166,7 +166,7 @@
     busy = body.hasAttribute('data-busy');
     var key = body.getAttribute('data-reply-key');
     if (key && !source) attach(key);
-    var state = document.querySelector('.sidebar .nav-list a[href="' + url + '"] .nav-state');
+    var state = document.querySelector('.nav-list a[href="' + url + '"] .nav-state');
     if (state) {
       state.textContent = body.getAttribute('data-state');
       state.className = 'nav-state is-' + (busy ? 'active' : 'idle');

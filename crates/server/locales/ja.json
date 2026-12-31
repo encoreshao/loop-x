@@ -1251,7 +1251,6 @@
   "Sign-in needs attention: {label} - {message}": "サインインの確認が必要です: {label} - {message}",
   "{loop} failed its last run": "{loop} の前回の実行が失敗しました",
   "Open AI CLI settings": "AI CLI の設定を開く",
-  "See the log": "ログを見る",
   "What to change (for Request changes)": "変更してほしい点（変更依頼の場合）",
   "Allow": "許可",
   "Request changes": "変更を依頼",
@@ -2829,5 +2828,8 @@
   "Leave blank to keep the current one.": "空欄のままにすると現在の値を保持します。",
   "Slack webhook URL": "Slack Webhook URL",
   "Clear Slack webhook": "Slack Webhook を消去",
-  "Select a task": "タスクを選択"
+  "Select a task": "タスクを選択",
+  "Page": "ページ",
+  "Other automations": "その他のオートメーション",
+  "{count} report(s)": "レポート {count} 件"
 }
