@@ -52,6 +52,13 @@ public struct Meeting: Codable, Equatable, Sendable {
         try c.encode(location, forKey: .location); try c.encode(invited, forKey: .invited)
     }
 
+    /// "10:00–10:30", or with AM/PM where the Mac's clock says so.
+    public func timeRange(locale: Locale = .current, timeZone: TimeZone = .current) -> String {
+        let f = DateFormatter()
+        f.locale = locale; f.timeZone = timeZone; f.timeStyle = .short; f.dateStyle = .none
+        return "\(f.string(from: start))–\(f.string(from: end))"
+    }
+
     /// "Join Google Meet", "Join Zoom", "Join Teams", else "Join meeting".
     public var joinLabel: String {
         let host = joinURL?.host?.lowercased() ?? ""
@@ -159,7 +166,7 @@ public struct ReminderBoard: Sendable {
             .min { $0.start < $1.start }
         guard let m else { return nil }
         let mins = Int((m.start.timeIntervalSince(now) / 60).rounded(.up))
-        var parts = [mins <= 0 ? "Now" : "In \(mins) min"]
+        var parts = [mins <= 0 ? "Now" : "In \(mins) min", m.timeRange()]
         if !m.location.isEmpty && m.joinURL == nil { parts.append(m.location) }
         if m.invited > 0 { parts.append(m.invited == 1 ? "1 person invited" : "\(m.invited) people invited") }
         let primary: ReminderCard.Button? = m.joinURL.map { .init(label: m.joinLabel, symbol: "video.fill", action: .open($0)) }

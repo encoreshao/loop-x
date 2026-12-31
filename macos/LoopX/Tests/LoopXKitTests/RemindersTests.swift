@@ -19,22 +19,30 @@ import Testing
         return s
     }
 
+    /// What the 45 minute meetings starting at t0 say on this machine's clock.
+    var range: String { meeting("a", startIn: 0).timeRange() }
+
+    @Test func aMeetingsTimeFollowsTheClockOfTheMac() {
+        let utc = TimeZone(identifier: "UTC")!
+        #expect(meeting("a", startIn: 0).timeRange(locale: Locale(identifier: "en_GB"), timeZone: utc) == "08:00–08:45")
+    }
+
     @Test func aMeetingShowsFromOneMinuteBeforeUntilTenMinutesInWithAJoinButton() {
         var b = ReminderBoard()
         let s = snap(meetings: [meeting("a", startIn: 0)])
         #expect(b.current(s, now: t0.addingTimeInterval(-61)) == nil)
         let card = b.current(s, now: t0.addingTimeInterval(-60))
-        #expect(card?.subtitle == "In 1 min · 9 people invited")
+        #expect(card?.subtitle == "In 1 min · \(range) · 9 people invited")
         #expect(card?.primary?.label == "Join Google Meet")
         #expect(card?.primary?.action == .open(URL(string: "https://meet.google.com/abc")!))
-        #expect(b.current(s, now: t0.addingTimeInterval(599))?.subtitle == "Now · 9 people invited")
+        #expect(b.current(s, now: t0.addingTimeInterval(599))?.subtitle == "Now · \(range) · 9 people invited")
         #expect(b.current(s, now: t0.addingTimeInterval(600)) == nil)
     }
 
     @Test func aMeetingWithoutALinkShowsItsPlaceAndOpensTheEvent() {
         var b = ReminderBoard()
         let card = b.current(snap(meetings: [meeting("room", startIn: 0, join: nil, location: "Room 3")]), now: t0)
-        #expect(card?.subtitle == "Now · Room 3 · 9 people invited")
+        #expect(card?.subtitle == "Now · \(range) · Room 3 · 9 people invited")
         #expect(card?.primary?.label == "Open event")
     }
 

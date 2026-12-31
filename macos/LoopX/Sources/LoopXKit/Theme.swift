@@ -13,6 +13,15 @@ public enum Accent: String, CaseIterable, Sendable {
     public var navActiveSurface: UInt32? { tokens?.2 }
     public var navActiveOnSurface: UInt32? { tokens?.3 }
 
+    /// The floating reminder card: its background, its text and its main button (with white
+    /// text). `default` has none and keeps the system's own look.
+    public var reminder: (background: UInt32, text: UInt32, button: UInt32)? {
+        guard let t = tokens else { return nil }
+        // The dark accent's active color is white, which white text cannot sit on; a blue
+        // button needs its darker surface to stand out.
+        return self == .dark ? (t.0, t.1, 0x0071E3) : (t.2, t.1, t.3)
+    }
+
     private var tokens: (UInt32, UInt32, UInt32, UInt32)? {
         switch self {
         case .default: return nil

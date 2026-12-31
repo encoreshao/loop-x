@@ -5,6 +5,7 @@ import LoopXKit
 /// The dashboard's Material 3 tokens (`--md-*` in `crates/server/assets/blobs/dashboard_server/_STYLE.txt`),
 /// as colors that follow the system light/dark appearance, so native windows look like the web pages.
 enum MD {
+    static func color(_ v: UInt32) -> Color { Color(nsColor: hex(v)) }
     private static func hex(_ v: UInt32) -> NSColor {
         NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
     }
@@ -41,6 +42,17 @@ enum MD {
     /// Text on a card: the washes are light even in dark mode, so tinted cards use the dark nav text color.
     static func cardText(_ a: Accent) -> Color { wash(a.navOnSurface) ?? onSurface }
     static func cardTextVariant(_ a: Accent) -> Color { wash(a.navOnSurface)?.opacity(0.8) ?? onSurfaceVariant }
+}
+
+extension ColorMode {
+    /// What a window following the dashboard's choice uses; nil follows the system.
+    var appearance: NSAppearance? {
+        switch self {
+        case .auto: nil
+        case .light: NSAppearance(named: .aqua)
+        case .dark: NSAppearance(named: .darkAqua)
+        }
+    }
 }
 
 /// A dashboard `.card`: tinted surface, 14pt continuous corners with a hairline border, a semibold title.

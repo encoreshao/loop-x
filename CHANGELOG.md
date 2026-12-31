@@ -24,6 +24,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- The Mac app's reminder card follows the theme color you picked in the dashboard, and a meeting's card shows its start and end time.
 - Tasks also shows automations that are running, waiting or failed in the last day, with a filter for issues or automations. What needs you has its own section at the top.
 - Worktrees and Setup moved from Issues to Projects, next to Graph. Old links lead there.
 - GitLab instances and access bundles are managed under Connectors: add, edit, delete, and pick the default instance. Setup no longer lists GitLab and GitHub connections.

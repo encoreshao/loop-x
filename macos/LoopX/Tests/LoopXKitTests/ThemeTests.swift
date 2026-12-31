@@ -48,4 +48,29 @@ import Testing
         s.accent = .green; s.colorMode = .dark
         #expect(s.accent == .green && s.colorMode == .dark)
     }
+
+    /// WCAG contrast ratio of two sRGB colors.
+    private func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func light(_ v: UInt32) -> Double {
+            let c = [16, 8, 0].map { shift -> Double in
+                let x = Double((v >> UInt32(shift)) & 0xFF) / 255
+                return x <= 0.03928 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+        }
+        let (x, y) = (light(a), light(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    @Test func theReminderCardIsReadableInEveryAccent() throws {
+        #expect(Accent.default.reminder == nil)
+        for a in Accent.allCases where a != .default {
+            let c = try #require(a.reminder)
+            #expect(contrast(c.background, c.text) >= 7, "\(a) text")
+            #expect(contrast(c.button, 0xFFFFFF) >= 4.5, "\(a) button text")
+            #expect(contrast(c.background, c.button) >= 3, "\(a) button on the card")
+        }
+        #expect(Accent.indigo.reminder?.background == 0xE0D6FF)
+        #expect(Accent.indigo.reminder?.button == 0x4B3FA8)
+    }
 }

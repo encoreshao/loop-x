@@ -26,8 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island = IslandModel(app: model)
         notch = NotchController(model: model, island: island)
         status = StatusItemController(model: model)
-        reminderPanel = ReminderPanelController(model: model)
         settingsModel = SettingsModel(store: settings, login: LaunchAtLogin(service: SMAppServiceAdapter(.mainApp)))
+        reminderPanel = ReminderPanelController(model: model, settings: settingsModel)
         scheduler = SchedulerRunner(binary: model.backendConfig.loopxBinary, skipLowPower: {
             settings.pauseSchedulerOnLowPower
         })
@@ -290,11 +290,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Light/dark follows the dashboard's choice; "Auto" leaves the window on the system appearance.
     private func applySettingsAppearance() {
-        switch settingsModel.colorMode {
-        case .auto: settingsWindow?.appearance = nil
-        case .light: settingsWindow?.appearance = NSAppearance(named: .aqua)
-        case .dark: settingsWindow?.appearance = NSAppearance(named: .darkAqua)
-        }
+        settingsWindow?.appearance = settingsModel.colorMode.appearance
     }
 
     func showSettings() {
