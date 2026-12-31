@@ -280,6 +280,11 @@ pub fn group_alive(pgid: i64) -> bool {
     if pgid <= 1 {
         return false;
     }
+    // Our own group is alive, and its children are not ours to reap here: another thread is waiting
+    // for each of them, and would find it gone.
+    if pgid == unsafe { libc::getpgrp() } {
+        return true;
+    }
     // Our own exited children in the group (the dashboard launched it) are zombies until reaped.
     let mut status = 0;
     while unsafe { libc::waitpid(-pgid, &mut status, libc::WNOHANG) } > 0 {}
@@ -567,6 +572,14 @@ mod tests {
             1,
             "only the live integrating run"
         );
+    }
+
+    #[test]
+    fn asking_about_our_own_group_leaves_our_children_to_whoever_waits_for_them() {
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert!(group_alive(i64::from(unsafe { libc::getpgrp() })));
+        assert!(child.wait().expect("still ours to wait for").success());
     }
 
     #[test]

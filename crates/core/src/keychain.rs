@@ -165,7 +165,10 @@ impl SecretStore for FileStore {
         set_mode(&self.dir, 0o700);
         set_mode(&dir, 0o700);
         let path = dir.join(hex(account.as_bytes()));
-        let tmp = dir.join(format!(".tmp-{}", std::process::id()));
+        // One file per save: two at once must not write over each other.
+        static SAVES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SAVES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dir.join(format!(".tmp-{}-{n}", std::process::id()));
         std::fs::write(&tmp, secret).map_err(fail)?;
         set_mode(&tmp, 0o600);
         std::fs::rename(&tmp, &path).map_err(fail)
@@ -912,6 +915,26 @@ mod tests {
         store.delete("a/b").unwrap();
         store.delete("a/b").unwrap();
         assert_eq!(store.list().unwrap(), vec!["c"]);
+    }
+
+    #[test]
+    fn a_file_store_keeps_secrets_saved_at_the_same_moment_apart() {
+        let d = tempfile::tempdir().unwrap();
+        std::thread::scope(|t| {
+            for n in 0..8 {
+                let s = FileStore::new(d.path(), "svc");
+                t.spawn(move || {
+                    let name = format!("a{n}");
+                    for i in 0..60 {
+                        let secret = format!("{name}-{i}");
+                        s.set(&name, &secret).unwrap();
+                        assert_eq!(s.get(&name).unwrap(), Some(secret));
+                    }
+                });
+            }
+        });
+        let s = FileStore::new(d.path(), "svc");
+        assert_eq!(s.list().unwrap().len(), 8, "no temporary file is left");
     }
 
     #[test]

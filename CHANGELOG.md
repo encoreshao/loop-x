@@ -18,6 +18,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Fixed
 
 - The Office's big screen no longer flickers when you zoom out.
+- Two secrets saved at the same moment no longer clash in the file-based secret store.
 
 ## [0.27.0] - 2026-12-31
 
