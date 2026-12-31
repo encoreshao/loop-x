@@ -56,6 +56,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Settings › Skills says that a plugin was installed, removed or a marketplace added once, not on every visit.
 - Needs you and the Office name a failed automation by the name you gave it, not by its internal one.
 - The progress pill in the top bar no longer says "Last run failed" about an automation you deleted.
 - Office: an open card keeps the keyboard focus, and the place in the topic field, when live updates arrive.

@@ -139,7 +139,19 @@ fn encore_skills_row(ctx: &UiCtx, csrf: &str, installing: bool) -> String {
     )
 }
 
-/// The outcome of the last plugin job, while it is recent.
+/// Whether this finished job was announced before; remembers it for the next time. Kept
+/// apart from the status file, so it never overwrites a job that starts meanwhile.
+fn announced(ctx: &UiCtx, job: &serde_json::Value) -> bool {
+    let path = ctx.state.repo_root.join("outputs").join("plugin_install_seen.json");
+    let seen = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    if seen.as_ref() == Some(job) {
+        return true;
+    }
+    let _ = std::fs::write(&path, job.to_string());
+    false
+}
+
+/// The outcome of the last plugin job: a success once, a failure until the next job.
 fn last_job_note(ctx: &UiCtx) -> String {
     let status = loopx_core::status::read_status(&plugin_status_path(ctx));
     let text = |k: &str| status.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
@@ -157,6 +169,9 @@ fn last_job_note(ctx: &UiCtx) -> String {
         ),
         _ => return String::new(),
     };
+    if text("state") == "done" && announced(ctx, &status) {
+        return String::new();
+    }
     let class = if text("state") == "failed" { "flash-error" } else { "flash-success" };
     format!("<div class='flash {class}'><p>{}</p></div>", pyfmt::escape(&message))
 }
@@ -564,6 +579,26 @@ mod tests {
         let html = st.registry.dispatch(&st, &UiRequest::get("/settings?view=skills")).unwrap().body_text();
         assert!(html.contains("Could not change superpowers@superpowers-marketplace"), "{html}");
         assert!(!rec(&html).contains(" disabled>"), "{html}");
+    }
+
+    #[test]
+    fn a_success_is_announced_once_and_a_failure_until_the_next_job() {
+        let d = tempfile::tempdir().unwrap();
+        let st = UiState::explicit(d.path(), d.path(), d.path(), &d.path().join("update"), "tok", None);
+        let job = |state: &str, action: &str| {
+            let extra = [("action", serde_json::json!(action)), ("plugin", serde_json::json!("a@b"))];
+            loopx_core::status::write_status(&d.path().join("outputs/plugin_install_status.json"), state, &extra).unwrap();
+        };
+        let page = || st.registry.dispatch(&st, &UiRequest::get("/settings?view=skills")).unwrap().body_text();
+        job("done", "install");
+        assert!(page().contains("Installed a@b."));
+        assert!(!page().contains("Installed a@b."));
+        job("done", "uninstall");
+        assert!(page().contains("Uninstalled a@b."));
+        assert!(!page().contains("Uninstalled a@b."));
+        job("failed", "install");
+        assert!(page().contains("Could not change a@b"));
+        assert!(page().contains("Could not change a@b"));
     }
 
     #[test]
