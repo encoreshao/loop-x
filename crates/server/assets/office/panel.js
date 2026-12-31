@@ -61,6 +61,13 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     return li;
   }
 
+  /// The item the control bar stepped to, when it belongs to one of `who`'s loops: a card lists
+  /// only the first few of each loop, and this one must be on it.
+  function pinnedFor(who) {
+    const it = hooks.pinned && hooks.pinned();
+    return it && typeof it.title === "string" && (who.loops || []).some((l) => l.name === it.loop) ? it : null;
+  }
+
   /// "Needs you": each item a colleague's loops wait on, with a link to its row on the
   /// Needs you page (only a `/needs-you#` link is kept). Null when there is none.
   function needsSection(who) {
@@ -68,6 +75,8 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     for (const l of Array.isArray(who.loops) ? who.loops : []) {
       for (const it of Array.isArray(l.needs_you) ? l.needs_you : []) if (it && typeof it.title === "string") items.push(it);
     }
+    const pin = pinnedFor(who);
+    if (pin && !items.some((it) => it.href === pin.href)) items.push(pin);
     if (!items.length) return null;
     const sec = document.createElement("section");
     sec.className = "office-panel-needs";
@@ -302,7 +311,7 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     const loops = (Array.isArray(who.loops) ? who.loops : []).map((l) =>
       [l.name, l.title, l.href, l.state, l.enabled, l.run_now_url, l.toggle_url, l.needs_you]);
     const others = hooks.people ? hooks.people().map((p) => [p.name, p.first, p.canTalk]) : [];
-    return JSON.stringify([who.name, who.title, who.first, who.role, who.bio, who.state, who.note, who.away, who.free, who.canTalk, who.bot, loops, others]);
+    return JSON.stringify([who.name, who.title, who.first, who.role, who.bio, who.state, who.note, who.away, who.free, who.canTalk, who.bot, loops, others, pinnedFor(who)]);
   }
 
   function render(who) {
@@ -451,12 +460,13 @@ export function createPanel(root, i18n, csrfToken, hooks = {}) {
     close() {
       close(false);
     },
-    /// Scrolls the "Needs you" card into view and focuses its first link (keyboard path).
-    focusNeeds() {
+    /// Scrolls the "Needs you" card into view and focuses the link to `href`, else its first link
+    /// (keyboard path).
+    focusNeeds(href) {
       const sec = el && q(".office-panel-needs");
       if (!sec) return false;
       sec.scrollIntoView({ block: "nearest" });
-      const link = sec.querySelector("a");
+      const links = [...sec.querySelectorAll("a")], link = links.find((a) => a.getAttribute("href") === href) || links[0];
       if (link) link.focus({ preventScroll: true });
       return true;
     },

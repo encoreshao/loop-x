@@ -48,6 +48,8 @@ const ERRAND_GLYPH = { coffee: "☕", water: "💧", fridge: "🍎", print: "�
 /// A requested run (Run now) is shown as work this long while the loop's own state catches up.
 const PENDING_RUN_S = 25;
 /// A colleague who finished a chat answer keeps typing this long, so a quick one is still seen.
+/// After Reset: how long everyone stays at their desk before their own routines go on.
+const SETTLE_S = 45;
 const MIN_DESK_S = 3.5;
 /// A chat takes this long to start talking, how long one exchange lasts and how long each speaks.
 const FIRST_TALK_S = 6, TALK_S = 9, TURN_S = 3;
@@ -426,7 +428,7 @@ export function createAgents(ctx) {
     for (const a of people) {
       const e = a.errand;
       if (!e) {
-        if (ambient && free(a) && (a.nextErrand -= dt) < 0) pickErrand(a);
+        if (ambient && clock >= settledUntil && free(a) && (a.nextErrand -= dt) < 0) pickErrand(a);
         continue;
       }
       // Work (a loop, the chat) calls them back at once.
@@ -455,6 +457,7 @@ export function createAgents(ctx) {
   }
 
   // ---------- pairing on a review ----------
+  let settledUntil = 0;
   function stepPairs() {
     if (still) return;
     for (const h of people) {
@@ -464,6 +467,7 @@ export function createAgents(ctx) {
         if (p.state !== "working" || !p.stage || !PAIR_STAGES.has(p.stage.key)) backToDesk(h);
       }
     }
+    if (clock < settledUntil) return;
     for (const p of people.slice(0, ENGINEERS)) {
       if (p.state !== "working" || !p.stage || !PAIR_STAGES.has(p.stage.key)) continue;
       if (people.some((h) => h.errand && h.errand.kind === "pair" && h.errand.with === p)) continue;
@@ -511,7 +515,7 @@ export function createAgents(ctx) {
   function stepStandup(dt) {
     if (still) return;
     if (!standup) {
-      if (ambient && (nextStandup -= dt) < 0 && !startStandup()) nextStandup = 20 + R() * 20;
+      if (ambient && clock >= settledUntil && (nextStandup -= dt) < 0 && !startStandup()) nextStandup = 20 + R() * 20;
       return;
     }
     const s = standup;
@@ -1053,6 +1057,14 @@ export function createAgents(ctx) {
       talk = { a, b, t: 0, turn: 0, speaker: a, topic: text, line: 0 };
       say(a, b);
       return true;
+    },
+    /// Ends every conversation, stand-up and errand: everyone walks back to their desk, and nobody
+    /// sets off again for a while.
+    everyoneHome() {
+      endTalk();
+      endStandup();
+      settledUntil = clock + SETTLE_S;
+      for (const a of people) if (a.errand && a.errand.phase !== "back") backToDesk(a);
     },
     stageOf(name) {
       const a = byId(name);

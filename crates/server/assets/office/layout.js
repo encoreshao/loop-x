@@ -1,15 +1,16 @@
 // The desks: two pods of four (two rows facing each other across a low divider) and the
 // studio's edit desk. Five of them belong to the colleagues (floor.js `SEATS`); the rest are hot
 // desks whose screens show the time (`layout.ambient`). `buildLayout` is plain data; `furnish` draws the desks, chairs,
-// computers and the clutter of a desk in use, and gives each colleague's seat its
+// computers (equipment.js) and the clutter of a desk in use, and gives each colleague's seat its
 // `display` and, on the second monitor, its `side`.
 
 const V = new URL(import.meta.url).search;
-const [{ rng }, plan, { bake, createKit, timber }, { createDisplay }] = await Promise.all([
+const [{ rng }, plan, { bake, createKit, timber }, { createDisplay }, { createEquipment }] = await Promise.all([
   import("./world.js" + V),
   import("./floor.js" + V),
   import("./kit.js" + V),
   import("./screens.js" + V),
+  import("./equipment.js" + V),
 ]);
 const { SEATS, DESKS, PODS, STUDIO } = plan;
 
@@ -61,25 +62,8 @@ export function furnish(scene, THREE, layout, seed = 11) {
   desk(pods, 2.2, 0.9, ...STUDIO.desk);
   bake(THREE, pods);
 
-  /// A flat monitor on its stand; `picture` is the screen's material.
-  function monitor(parent, x, turn, picture) {
-    const { y, z, w, h } = MONITOR;
-    const g = kit.group(x, y, z, turn, parent);
-    // A thin dark bezel in a light, softly rounded shell.
-    box(w + 0.02, h + 0.02, 0.012, black, 0, 0, 0.002, g, 0.005);
-    box(w + 0.028, h + 0.028, 0.02, shell, 0, 0, -0.01, g, 0.01);
-    box(w * 0.3, h * 0.42, 0.03, alu, 0, -0.03, -0.024, g, 0.014);
-    plane(w, h, picture, 0, 0, 0.0095, 0, g).receiveShadow = false;
-    const foot = 0.773 - y;
-    box(0.055, 0.32, 0.014, alu, 0, foot + 0.16, -0.05, g, 0.006).rotation.x = -0.08;
-    box(0.24, 0.01, 0.17, alu, 0, foot + 0.005, -0.03, g, 0.005);
-  }
-  function keyboard(g) {
-    box(0.43, 0.012, 0.125, alu, 0, 0.779, -0.74, g, 0.005);
-    for (let r = 0; r < 4; r++) for (let c = 0; c < 14; c++) box(0.0235, 0.007, 0.018, keycap, -0.1885 + c * 0.029, 0.788, -0.788 + r * 0.024, g, 0);
-    for (const [x, w] of [[-0.165, 0.075], [0, 0.18], [0.165, 0.075]]) box(w, 0.007, 0.018, keycap, x, 0.788, -0.692, g, 0);
-  }
-  const mouse = (g) => shape([[0, 0.027, 0.05], [0.012, 0.029, 0.052], [0.024, 0.02, 0.038], [0.03, 0.008, 0.018]], white, 0.31, 0.774, -0.73, g, 18);
+  const gear = createEquipment(THREE, kit), DESK = 0.773;
+  const monitor = (parent, x, turn, picture) => gear.monitor(parent, { ...MONITOR, x, turn, desk: DESK }, picture);
   function mug(g, x, z, color) {
     const m = M(color, { roughness: 0.3 });
     cyl(0.038, 0.034, 0.092, m, x, 0.82, z, g);
@@ -138,24 +122,34 @@ export function furnish(scene, THREE, layout, seed = 11) {
     const i = layout.seats.findIndex((s) => near(s, spot)), seat = layout.seats[i];
     // Local frame: the person sits at the origin facing -z, the desk edge ~0.63 m ahead.
     const st = kit.group(spot.x, 0, spot.z, Math.atan2(-(spot.face[0] - spot.x), -(spot.face[1] - spot.z)));
-    keyboard(st);
-    mouse(st);
+    gear.keyboard(st, 0, DESK, -0.735);
+    if (i % 2 || !seat) gear.mouse(st, 0.31, DESK + 0.001, -0.73);
+    else gear.trackpad(st, 0.33, DESK + 0.001, -0.735);
+    // The computer between the screens, its lead over the back of the desk to the cable tray.
+    gear.computer(st, seat ? 0 : 0.26, DESK, -1.16);
+    gear.cable(st, [[seat ? 0.03 : 0.29, DESK + 0.02, -1.22], [0.1, DESK + 0.006, -1.3], [0.16, DESK + 0.004, -1.37], [0.17, 0.68, -1.4]]);
     if (seat) {
       seat.display = createDisplay(THREE, 720, 420);
       monitor(st, MONITOR.x, MONITOR.turn, seat.display.material);
       monitor(st, -MONITOR.x, -MONITOR.turn, (seat.side = createDisplay(THREE, 720, 420)).material);
       box(0.8, 0.003, 0.32, M(0x2b3038, { roughness: 1 }), 0.05, 0.7745, -0.77, st, 0);
       mug(st, -0.42, -0.74, pick([0xf4f4f2, 0xc8553d, 0x2f6fae, 0xe0a83c]));
-      box(0.15, 0.014, 0.21, M(pick([0x2b2f36, 0xc98a2b, 0x2f7d58]), { roughness: 0.8 }), 0.62, 0.781, -0.8, st, 0.004).rotation.y = (R() - 0.5) * 0.5;
-      cyl(0.004, 0.004, 0.14, black, 0.63, 0.792, -0.8, st, 8).rotation.set(Math.PI / 2, 0, 0.5);
+      box(0.15, 0.014, 0.21, M(pick([0x2b2f36, 0xc98a2b, 0x2f7d58]), { roughness: 0.8 }), -0.66, 0.781, -0.8, st, 0.004).rotation.y = (R() - 0.5) * 0.5;
+      // The laptop on its dock, and a phone within reach.
+      gear.laptop(st, 0.71, DESK, -0.83, -0.42);
+      gear.dock(st, 0.44, DESK, -1.0);
+      gear.cable(st, [[0.52, DESK + 0.013, -1.0], [0.56, DESK + 0.005, -0.96], [0.575, DESK + 0.008, -0.92]]);
+      gear.phone(st, 0.47, DESK, -0.72, -0.12);
+      if (i === 1 || i === 4) gear.headset(st, -0.82, DESK, -0.98, 0.5);
+      cyl(0.004, 0.004, 0.14, black, -0.65, 0.792, -0.8, st, 8).rotation.set(Math.PI / 2, 0, 0.5);
       if (i % 2) plant(st, -0.82, -1.1);
       else lamp(st, -0.84, -1.14);
       // A framed photo and a pad of sticky notes.
-      const photo = kit.group(0.84, 0.84, -1.08, -0.35, st);
+      const photo = kit.group(0.84, 0.857, -1.2, -0.35, st);
       photo.rotation.x = -0.18;
       box(0.13, 0.16, 0.012, oak, 0, 0, 0, photo, 0.004);
       plane(0.1, 0.13, M(pick([0x8fb7d9, 0xd9b48f, 0x9ccbb0])), 0, 0, 0.007, 0, photo);
-      box(0.075, 0.012, 0.075, M(0xf5d654), 0.5, 0.78, -1.0, st, 0.002).rotation.y = 0.2;
+      box(0.075, 0.012, 0.075, M(0xf5d654), -0.6, 0.78, -1.0, st, 0.002).rotation.y = 0.2;
     } else {
       monitor(st, 0, 0, layout.ambient.material);
       if (R() > 0.5) mug(st, -0.35, -0.85, 0xf4f4f2);

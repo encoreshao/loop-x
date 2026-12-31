@@ -2867,5 +2867,20 @@
   "Issues and code": "Issue とコード",
   "Other sources": "その他のソース",
   "1 account needs your attention.": "1 件のアカウントに対応が必要です。",
-  "{count} accounts need your attention.": "{count} 件のアカウントに対応が必要です。"
+  "{count} accounts need your attention.": "{count} 件のアカウントに対応が必要です。",
+  "Desks": "デスク",
+  "Lounge": "ラウンジ",
+  "Areas": "エリア",
+  "Reset the office": "オフィスを最初の状態に戻す",
+  "Next that needs you": "次の要対応項目",
+  "How to move around": "操作方法",
+  "Move around": "移動する",
+  "Drag": "ドラッグ",
+  "Turn the view": "視点を回す",
+  "Right-drag or two fingers": "右ドラッグまたは2本指",
+  "Scroll, or + and −": "スクロール、または + と −",
+  "Look closer": "近くで見る",
+  "Click a person or a screen": "人物または画面をクリック",
+  "Go to an area": "エリアへ移動",
+  "Next that needs you, {count} waiting": "次の要対応項目（{count}件）"
 }

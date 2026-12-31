@@ -2867,5 +2867,20 @@
   "Issues and code": "Issue 和代码",
   "Other sources": "其他来源",
   "1 account needs your attention.": "1 个账号需要您处理。",
-  "{count} accounts need your attention.": "{count} 个账号需要您处理。"
+  "{count} accounts need your attention.": "{count} 个账号需要您处理。",
+  "Desks": "办公桌",
+  "Lounge": "休息区",
+  "Areas": "区域",
+  "Reset the office": "将办公室恢复到初始状态",
+  "Next that needs you": "下一个待您处理的事项",
+  "How to move around": "如何浏览",
+  "Move around": "移动",
+  "Drag": "拖动",
+  "Turn the view": "旋转视角",
+  "Right-drag or two fingers": "右键拖动或双指",
+  "Scroll, or + and −": "滚动，或按 + 和 −",
+  "Look closer": "近看",
+  "Click a person or a screen": "点击人物或屏幕",
+  "Go to an area": "前往某个区域",
+  "Next that needs you, {count} waiting": "下一个待您处理的事项（共 {count} 项）"
 }

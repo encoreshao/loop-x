@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the Office view's bottom-left notifications: (a) a loop's status file going running
 # (with a step), moving to another step, then idle shows one card for that loop at a time,
-# in the bottom-left corner, ending as "finished"; (b) a card fades in; (c) at most ten are
+# at the bottom left, clear of the control bar, ending as "finished"; (b) a card fades in; (c) at most ten are
 # shown, the oldest leaving first; (d) the cards follow the theme: light and dark mode give
 # different surfaces, and the accent colours a run's card; (e) finished cards fade away after
 # their time, failures do not; (f) a click opens the loop's owner, the close button
@@ -89,7 +89,7 @@ with Chrome() as c:
         fails.append(f"(b) the card does not fade in: {first}")
     box = c.evaluate("(() => { const r = document.querySelector('.app-toast').getBoundingClientRect();"
                      " return {left: r.left, bottom: innerHeight - r.bottom} })()")
-    if not (0 <= box["left"] <= 24 and 0 <= box["bottom"] <= 24):
+    if not (56 <= box["left"] <= 72 and 0 <= box["bottom"] <= 24):
         fails.append(f"(a) the card is not in the bottom-left corner: {box}")
     write_status("quiet-loop", "running", "testing")
     wait_toast(c, "t.loop === 'quiet-loop' && t.text.includes('testing')", "(a) the step update never showed")

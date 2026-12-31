@@ -6,7 +6,7 @@
 // floor.js. Each zone is baked on its own, so a zone still hides people behind it from the pointer.
 
 const V = new URL(import.meta.url).search;
-const [art, plan, { bake, carpet, createKit, planks, timber }] = await Promise.all([import("./art.js" + V), import("./floor.js" + V), import("./kit.js" + V)]);
+const [art, plan, { bake, carpet, createKit, planks, timber }, { createEquipment }] = await Promise.all([import("./art.js" + V), import("./floor.js" + V), import("./kit.js" + V), import("./equipment.js" + V)]);
 const { ROOM, MEETING, KITCHEN, BOOTH, STUDIO, LOUNGE, LIBRARY, PRINTER, PLANTS, COLLAB, TV } = plan;
 
 export function rng(seed) {
@@ -169,16 +169,7 @@ export function buildWorld(scene, THREE, opts) {
     cyl(0.038, 0.034, 0.09, m, x, y + 0.045, z, g);
     add(new THREE.TorusGeometry(0.023, 0.006, 6, 12), m, x + 0.042, y + 0.045, z, g);
   };
-  const laptop = (g, x, y, z, turn) => {
-    const l = kit.group(x, y, z, turn, g);
-    box(0.34, 0.014, 0.24, steel, 0, 0.007, 0, l, 0.006);
-    box(0.28, 0.002, 0.1, black, 0, 0.0145, -0.03, l, 0);
-    box(0.1, 0.002, 0.06, M(0xaeb3ba), 0, 0.0145, 0.07, l, 0);
-    const lid = kit.group(0, 0.014, -0.115, 0, l);
-    lid.rotation.x = -0.3;
-    box(0.34, 0.225, 0.009, steel, 0, 0.112, 0, lid, 0.004);
-    plane(0.315, 0.2, M(0x9fc0ee, { emissive: 0x4d78b8, emissiveIntensity: 0.6 }), 0, 0.112, 0.0055, 0, lid);
-  };
+  const gear = createEquipment(THREE, kit);
 
   // ---------- the collaboration table at the front ----------
   zone((g) => {
@@ -191,8 +182,8 @@ export function buildWorld(scene, THREE, opts) {
       box(3.5, 0.045, 0.34, M(0x5b6474, { roughness: 1 }), cx, 0.475, cz + s * 0.95, g, 0.02);
       for (const dx of [-1.55, 1.55]) for (const dz of [-0.13, 0.13]) box(0.035, 0.42, 0.035, frame, cx + dx, 0.21, cz + s * 0.95 + dz, g, 0.006);
     }
-    laptop(g, cx - 1.2, 0.78, cz + 0.26, 0);
-    laptop(g, cx + 1.2, 0.78, cz - 0.26, Math.PI);
+    gear.laptop(g, cx - 1.2, 0.78, cz + 0.26, 0);
+    gear.laptop(g, cx + 1.2, 0.78, cz - 0.26, Math.PI);
     mug(g, cx + 0.3, 0.78, cz + 0.28, 0xe0a83c);
     mug(g, cx - 0.55, 0.78, cz - 0.2);
     for (let i = 0; i < 3; i++) box(0.21, 0.002, 0.297, paper, cx + 0.1 + i * 0.06, 0.782 + i * 0.002, cz - 0.08, g, 0).rotation.y = 0.2 + i * 0.25;
@@ -261,15 +252,24 @@ export function buildWorld(scene, THREE, opts) {
   // ---------- the big screen on its stand ----------
   zone((g) => {
     const y = 1.05 + TV.h / 2;
-    box(TV.w + 0.09, TV.h + 0.09, 0.05, black, TV.x, y, TV.z, g, 0.02);
-    box(TV.w * 0.5, TV.h * 0.5, 0.06, steel, TV.x, y, TV.z - 0.05, g, 0.02);
+    // Glass to a thin metal edge, the housing and the wall bracket behind, a camera bar on top.
+    box(TV.w + 0.03, TV.h + 0.03, 0.02, black, TV.x, y, TV.z + 0.015, g, 0.004);
+    box(TV.w + 0.04, TV.h + 0.04, 0.03, steel, TV.x, y, TV.z - 0.006, g, 0.008);
+    box(TV.w * 0.7, TV.h * 0.62, 0.05, black, TV.x, y - 0.1, TV.z - 0.045, g, 0.02);
+    box(1.5, 0.09, 0.03, steel, TV.x, y, TV.z - 0.075, g, 0.008);
+    box(0.62, 0.075, 0.07, black, TV.x, y + TV.h / 2 + 0.06, TV.z, g, 0.03);
+    cyl(0.022, 0.022, 0.01, M(0x26364d, { roughness: 0.1 }), TV.x, y + TV.h / 2 + 0.06, TV.z + 0.036, g, 20).rotation.x = Math.PI / 2;
+    tube([[TV.x + 0.5, y - 0.75, TV.z - 0.07], [TV.x + 0.62, 0.95, TV.z - 0.1], [TV.x + 0.5, 0.78, TV.z - 0.1], [TV.x + 0.36, 0.76, TV.z - 0.02]], 0.006, black, g);
+    tube([[TV.x - 0.5, y - 0.75, TV.z - 0.07], [TV.x - 0.64, 1.0, TV.z - 0.1], [TV.x - 0.65, 0.4, TV.z - 0.11], [TV.x - 0.67, 0.1, TV.z - 0.16], [TV.x - 0.8, 0.012, TV.z - 0.5]], 0.006, black, g);
     for (const s of [-1, 1]) {
       box(0.07, 1.5, 0.06, steel, TV.x + s * 0.7, 0.78, TV.z - 0.06, g, 0.01);
       box(0.09, 0.05, 0.95, steel, TV.x + s * 0.7, 0.07, TV.z, g, 0.015);
       for (const dz of [-0.42, 0.42]) ball(0.035, black, TV.x + s * 0.7, 0.035, TV.z + dz, g);
     }
     box(1.4, 0.03, 0.34, oak, TV.x, 0.72, TV.z + 0.02, g, 0.01);
-    box(0.5, 0.05, 0.16, black, TV.x, 0.76, TV.z + 0.06, g, 0.012);
+    // The soundbar and the computer that drives the screen.
+    box(0.86, 0.06, 0.09, black, TV.x - 0.12, 0.766, TV.z + 0.09, g, 0.022);
+    gear.computer(g, TV.x + 0.5, 0.735, TV.z + 0.05);
   });
   const tv = plane(TV.w, TV.h, opts.tv, TV.x, 1.05 + TV.h / 2, TV.z + 0.028);
   const scribbles = (() => {
@@ -492,10 +492,7 @@ export function buildWorld(scene, THREE, opts) {
     box(1.6, 0.03, depth, shell, BOOTH.x, 0.015, bz, g, 0.01);
     box(1.1, 0.035, 0.4, oak, BOOTH.x, 1.05, BOOTH.z0 + 0.28, g, 0.01);
     flat(box(0.7, 0.02, 0.1, warm, BOOTH.x, 2.28, bz, g, 0.005));
-    // The desk phone.
-    box(0.2, 0.04, 0.18, black, BOOTH.x + 0.3, 1.087, BOOTH.z0 + 0.28, g, 0.012);
-    box(0.045, 0.035, 0.2, black, BOOTH.x + 0.24, 1.125, BOOTH.z0 + 0.28, g, 0.015);
-    box(0.09, 0.004, 0.05, M(0x8fc0a9), BOOTH.x + 0.33, 1.109, BOOTH.z0 + 0.24, g, 0);
+    gear.telephone(g, BOOTH.x + 0.3, 1.0675, BOOTH.z0 + 0.28);
     // The glass front, its other half open.
     plane(0.76, 2.2, glass, BOOTH.x - 0.38, 1.15, BOOTH.z1, 0, g).renderOrder = 1;
     for (const x of [-0.76, 0]) box(0.035, 2.24, 0.04, frame, BOOTH.x + x, 1.16, BOOTH.z1, g, 0.006);

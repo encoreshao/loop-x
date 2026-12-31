@@ -105,7 +105,7 @@ async function main() {
     }
   })();
   const reducedMotion = systemStill && !forceMotion;
-  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }, { createDisplay }, { buildLandscape }] = await Promise.all([
+  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }, { createDisplay }, { buildLandscape }, { createBar }, { AREAS }] = await Promise.all([
     import("./world.js" + V),
     import("./agents.js" + V),
     import("./panel.js" + V),
@@ -114,6 +114,8 @@ async function main() {
     import("./toasts.js" + V),
     import("./screens.js" + V),
     import("./landscape.js" + V),
+    import("./bar.js" + V),
+    import("./floor.js" + V),
   ]);
 
   let renderer;
@@ -139,8 +141,9 @@ async function main() {
   const camera = new THREE.PerspectiveCamera(38, w0 / h0, 0.1, 1100);
   // Looking down into the cut-away office from in front, the whole floor in view.
   const VIEW = new THREE.Vector3(0, 0.66, 0.75).normalize(), LOOK = new THREE.Vector3(0, 0, -0.6);
-  /// How far back the whole floor's width is in view; a narrow window stands further off.
-  const standOff = (aspect) => Math.max(37, Math.min(70, 21 / (Math.tan((19 * Math.PI) / 180) * aspect) + 7));
+  /// How far back the whole floor's width is in view; a narrow window stands further off. The
+  /// floor's front edge is about 10 m nearer than what the camera looks at.
+  const standOff = (aspect) => Math.max(37, Math.min(70, 21 / (Math.tan((19 * Math.PI) / 180) * aspect) + 10));
   camera.position.copy(LOOK).addScaledVector(VIEW, standOff(w0 / h0));
   const controls = new OrbitControls(camera, canvas);
   controls.target.copy(LOOK);
@@ -188,6 +191,8 @@ async function main() {
   let latest = [], selected = null, hovered = null, focusAnim = null;
   const csrf = () => (document.getElementById("office-csrf") || {}).value || "";
   root.tabIndex = -1;
+  // Everything that waits for the user, and the one the control bar went to last.
+  let needs = [], lastNeed = null, needAt = 0, bar = null, zoomTo = null;
   const panel = createPanel(root, strings, csrf(), {
     refresh: () => refresh(),
     onRun: (name) => name && agents.runRequested(name),
@@ -195,6 +200,7 @@ async function main() {
     assign: (who, kind, arg) =>
       kind === "coffee" || kind === "read" ? agents.sendTo(who, kind) : kind === "back" ? agents.callBack(who) : agents.chatWith(who, arg.with, arg.topic),
     onClose: () => release(),
+    pinned: () => needs.find((n) => n.id === lastNeed) || null,
   });
   // Runs starting, moving on a step, finishing, failing or waiting: bottom left. A click
   // opens the colleague who owns the loop.
@@ -225,10 +231,10 @@ async function main() {
       signal: timeoutSignal(10000),
     });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const { loops, names, bots, work } = await r.json();
+    const { loops, names, bots, work, needs } = await r.json();
     // A 200 that is not a state feed counts as a failure: keep what is drawn.
     if (!Array.isArray(loops)) throw new Error("bad state feed");
-    return { loops, names, bots, work };
+    return { loops, names, bots, work, needs };
   }
   // Unchanged states are not redrawn: no panel flicker, nothing moves.
   let lastJson = null;
@@ -241,7 +247,12 @@ async function main() {
     agents.setBots(state.bots);
     agents.setWork(state.work);
     watchBots(Array.isArray(state.bots) && state.bots.length > 0);
+    setNeeds(state.needs);
     show(state.loops);
+  }
+  function setNeeds(next) {
+    needs = (Array.isArray(next) ? next : []).filter((n) => n && typeof n.id === "string");
+    if (bar) bar.setNeeds(needs.length);
   }
   // No snapshot event tells of a Bot's reply, so with a Bot in the office the state is read more
   // often while someone can see it. A tick during a slow fetch is skipped: it would only ask for
@@ -352,10 +363,14 @@ async function main() {
   // `home`: where the camera was before a close look, unless the viewer has moved it since.
   let home = null;
   const BOARD = "board", TVSET = "tv", BACK = "back", boardAt = handles.board.getWorldPosition(new THREE.Vector3()), tvAt = handles.tv.getWorldPosition(new THREE.Vector3());
+  // The place `travel` is heading for.
+  const PLACE = "place";
+  let place = null;
   /// Where the camera looks for `name`, `{at, from}`: over the shoulder at the monitor of someone
   /// at their desk, else at the person from the current side (no `from`).
   function viewOf(name) {
     if (name === BACK) return home && { at: home.at, from: home.from.clone() };
+    if (name === PLACE) return { at: place.at, from: place.from.clone() };
     if (name === BOARD) return { at: boardAt, from: boardAt.clone().add(new THREE.Vector3(0, -0.2, 4.9)) };
     if (name === TVSET) return { at: tvAt, from: tvAt.clone().add(new THREE.Vector3(0, 0.5, 4.6)) };
     const desk = agents.deskView(name);
@@ -366,7 +381,12 @@ async function main() {
   function startFocus(name) {
     const v = viewOf(name);
     if (!v) return;
-    if (v.from && !home) home = { at: controls.target.clone(), from: camera.position.clone() };
+    zoomTo = null;
+    if (v.from && !home && name !== PLACE) {
+      // On the way to a place, that place is what to come back to, not the point in between.
+      const heading = focusAnim && focusAnim.name === PLACE && !focusAnim.done;
+      home = heading ? { at: place.at, from: place.from.clone() } : { at: controls.target.clone(), from: camera.position.clone() };
+    }
     let dir;
     if (v.from) dir = v.from.sub(v.at);
     else {
@@ -402,6 +422,7 @@ async function main() {
     if (!!v.from !== f.close) return startFocus(f.name);
     const to = v.at;
     if (f.done && f.name === BACK) focusAnim = home = null;
+    else if (f.done && f.name === PLACE) focusAnim = null;
     else if (f.done) {
       const d = to.clone().sub(f.last);
       controls.target.add(d);
@@ -415,7 +436,76 @@ async function main() {
     }
     f.last.copy(to);
   }
+  /// Forgets what is left of a drag, which would push the camera past where it is sent.
+  function dropInertia() {
+    const damping = controls.enableDamping, at = controls.target.clone(), from = camera.position.clone();
+    controls.enableDamping = false;
+    controls.update();
+    controls.enableDamping = damping;
+    controls.target.copy(at);
+    camera.position.copy(from);
+  }
+  /// Leaves whatever is being looked at for `from`, looking at `at`: the new place to come back to.
+  function travel(from, at) {
+    release();
+    dropInertia();
+    home = null;
+    place = { from, at };
+    startFocus(PLACE);
+    requestRender();
+  }
+  /// The control bar's zoom: `factor` times the distance, eased. Several clicks add up.
+  function zoom(factor) {
+    const now = camera.position.distanceTo(controls.target);
+    const within = (d) => Math.max(controls.minDistance, Math.min(controls.maxDistance, d));
+    requestRender();
+    // On the way somewhere: still go there, only nearer or further.
+    if (focusAnim && !focusAnim.done) {
+      focusAnim.dir.setLength(within(focusAnim.dir.length() * factor));
+      return;
+    }
+    home = null;
+    zoomTo = within((zoomTo ?? now) * factor);
+    if (reducedMotion) stepZoom(1e9);
+    requestRender();
+  }
+  function stepZoom(dt) {
+    if (zoomTo === null) return;
+    const dir = camera.position.clone().sub(controls.target), d = dir.length();
+    const next = d + (zoomTo - d) * Math.min(1, dt * 11), there = Math.abs(zoomTo - next) < zoomTo * 0.002;
+    camera.position.copy(controls.target).add(dir.setLength(there ? zoomTo : next));
+    if (there) zoomTo = null;
+    boostUntil = performance.now() + 100;
+  }
+  /// Back to how the Office opens: the first view, no card, everyone at their desk. Failures and
+  /// approvals stay on screen, and nothing the user chose changes.
+  function reset() {
+    travel(LOOK.clone().addScaledVector(VIEW, standOff(camera.aspect)), LOOK.clone());
+    agents.everyoneHome();
+    toasts.dismissPassing();
+  }
+  /// Goes to the next item that waits for the user: its colleague's card opens on it. One that
+  /// belongs to nobody opens on the Needs you page.
+  function nextNeed() {
+    if (!needs.length) return;
+    // When the last one has been dealt with, the item now in its place is the next.
+    const was = needs.findIndex((x) => x.id === lastNeed);
+    needAt = (was < 0 ? needAt : was + 1) % needs.length;
+    const n = needs[needAt];
+    const who = n.loop && agents.employees().find((e) => e.loops.some((l) => l.name === n.loop));
+    lastNeed = n.id;
+    if (!who) {
+      if (typeof n.href === "string" && n.href.startsWith("/needs-you#")) location.href = n.href;
+      return;
+    }
+    select(who.name);
+    panel.focusNeeds(n.href);
+  }
+  const goArea = (i) => AREAS[i] && travel(new THREE.Vector3(...AREAS[i].from), new THREE.Vector3(...AREAS[i].at));
+  bar = createBar(root, { zoom, reset, area: goArea, next: nextNeed, autoHelp: !hooks.quiet });
+  if (bar) bar.setNeeds(needs.length);
   controls.addEventListener("start", () => {
+    zoomTo = null;
     // Grabbing the camera ends the ease; it still follows the person afterwards.
     if (focusAnim && !focusAnim.done) focusAnim.done = true;
   });
@@ -425,6 +515,7 @@ async function main() {
       release();
       return;
     }
+    if (bar) bar.close();
     selected = who.name;
     panel.open(who);
     // Someone waiting on you: their card opens on what they wait for.
@@ -448,7 +539,7 @@ async function main() {
     if (had) root.focus({ preventScroll: true });
   }
   let down = null, lastMove = 0;
-  canvas.addEventListener("wheel", () => (home = null), { passive: true });
+  canvas.addEventListener("wheel", () => (home = zoomTo = null), { passive: true });
   canvas.addEventListener("pointerdown", (e) => {
     down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
   });
@@ -504,12 +595,19 @@ async function main() {
     requestRender();
   };
   office.focusBoard = focusBoard;
+  office.reset = reset;
+  office.zoom = zoom;
+  office.area = (key) => goArea(AREAS.findIndex((a) => a.key === key));
+  office.nextNeed = nextNeed;
+  office.setNeeds = setNeeds;
   office.look = (from, at) => {
     camera.position.set(...from);
     controls.target.set(...at);
     requestRender();
   };
   office.camera = () => ({ position: camera.position.toArray(), target: controls.target.toArray(), distance: camera.position.distanceTo(controls.target) });
+  /// Test hook: what the last frame cost to draw, and what is held in graphics memory.
+  office.cost = () => ({ triangles: renderer.info.render.triangles, calls: renderer.info.render.calls, ...renderer.info.memory });
   office.focus = () => {
     const p = selected && chestOf(selected);
     return p ? { target: controls.target.toArray(), person: p.toArray() } : null;
@@ -608,6 +706,7 @@ async function main() {
     agents.tick(dt, clock.elapsedTime);
     if (!reducedMotion) landscape.tick(clock.elapsedTime);
     stepFocus(clock.elapsedTime);
+    stepZoom(dt);
     controls.update();
     keepInside();
     fitDepth();
@@ -639,6 +738,7 @@ async function main() {
     clearInterval(botPoll);
     live.stop();
     panel.close();
+    if (bar) bar.dispose();
     toasts.dispose();
     seen.disconnect();
     resizer.disconnect();

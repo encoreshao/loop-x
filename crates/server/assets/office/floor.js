@@ -21,6 +21,16 @@ export const COLLAB = [1.5, 8.6];
 export const TV = { x: -6.4, z: -3.3, w: 3.7, h: 2.07 };
 export const PLANTS = [[-19.2, 5.6], [-8, 7.5], [8.5, 7.5], [19.2, -3], [-7.7, -11.2], [-19.2, -2.6], [15, 11.2], [-5.5, 11.2]];
 
+/// The places the control bar flies to, in its order: where the camera stands and looks.
+export const AREAS = [
+  { key: "desks", from: [-7.5, 9.5, 15], at: [-7.5, 0.8, 1.2] },
+  { key: "meeting", from: [-14.3, 7.5, 2.5], at: [-14.5, 1, -8] },
+  { key: "kitchen", from: [-1.2, 6, 1.5], at: [-1.2, 1, -9.4] },
+  { key: "studio", from: [12.6, 6.5, 3.5], at: [13, 1, -7.4] },
+  { key: "lounge", from: [-9.5, 6, 17], at: [-17, 0.6, 8.8] },
+  { key: "library", from: [8.5, 5.5, 13.5], at: [17.6, 1, 7.6] },
+];
+
 /// Seat `i` of the pod desks: x offset from the pod centre and which row (north faces +z).
 const podSeat = (pod, dx, north) => {
   const z = north ? pod.z - 1.45 : pod.z + 1.45;

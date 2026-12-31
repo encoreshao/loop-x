@@ -92,6 +92,23 @@ fn needs_you_card(ctx: &UiCtx, item: &Value) -> Value {
     })
 }
 
+/// Every item that waits for the user, with the loop whose colleague has it, for the control
+/// bar's count and its next button. Those that belong to nobody in the office come last.
+fn all_needs(ctx: &UiCtx, items: &[Value], loops: &[Value]) -> Vec<Value> {
+    let mut all: Vec<Value> = items
+        .iter()
+        .map(|i| {
+            let mut card = needs_you_card(ctx, i);
+            card["loop"] = owner_of(i)
+                .filter(|o| loops.iter().any(|l| l["name"] == o.as_str()))
+                .into();
+            card
+        })
+        .collect();
+    all.sort_by_key(|c| c["loop"].is_null());
+    all
+}
+
 const MAX_NEEDS_YOU_CARDS: usize = 3;
 
 /// Approvals carry no loop name and only the GitLab issue loop creates them, so
@@ -322,6 +339,7 @@ pub fn build_office_state(ctx: &UiCtx) -> Value {
     }
     json!({
         "loops": entries,
+        "needs": all_needs(ctx, &waiting_items, &entries),
         "work": work_under_way(ctx, &waiting_items),
         "bots": seated.iter().map(|b| employee_bot(&bots, b)).collect::<Vec<_>>(),
         "names": loopx_core::chat_tools::office::names(&state.home_dir),

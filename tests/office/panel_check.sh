@@ -214,7 +214,7 @@ with Chrome() as c:
         # 4. A click on empty space closes it.
         js(c, "window.__office.select('E2')")
         wait_open(c, "empty click")
-        r = js(c, "(() => { const b = document.querySelector('#office canvas').getBoundingClientRect(); return {x: b.left + 12, y: b.top + 12}; })()")
+        r = js(c, "(() => { const b = document.querySelector('#office canvas').getBoundingClientRect(); return {x: b.left + 90, y: b.top + 12}; })()")
         click(c, r["x"], r["y"])
         c.pump(0.3)
         if panel_open(c):

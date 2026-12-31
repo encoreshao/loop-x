@@ -2867,5 +2867,20 @@
   "Issues and code": "Tickets et code",
   "Other sources": "Autres sources",
   "1 account needs your attention.": "1 compte demande votre attention.",
-  "{count} accounts need your attention.": "{count} comptes demandent votre attention."
+  "{count} accounts need your attention.": "{count} comptes demandent votre attention.",
+  "Desks": "Bureaux",
+  "Lounge": "Salon",
+  "Areas": "Zones",
+  "Reset the office": "Réinitialiser le bureau",
+  "Next that needs you": "Élément suivant qui vous attend",
+  "How to move around": "Comment se déplacer",
+  "Move around": "Se déplacer",
+  "Drag": "Glisser",
+  "Turn the view": "Tourner la vue",
+  "Right-drag or two fingers": "Glisser avec le bouton droit ou deux doigts",
+  "Scroll, or + and −": "Défiler, ou + et −",
+  "Look closer": "Regarder de plus près",
+  "Click a person or a screen": "Cliquer sur une personne ou un écran",
+  "Go to an area": "Aller à une zone",
+  "Next that needs you, {count} waiting": "Élément suivant qui vous attend, {count} en attente"
 }

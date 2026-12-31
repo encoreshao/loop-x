@@ -92,6 +92,10 @@ pub const NAMES: &[&str] = &[
     "widgets",
     "push_pin",
     "mic",
+    "remove",
+    "reset",
+    "place",
+    "help",
 ];
 
 pub fn is_known(name: &str) -> bool {

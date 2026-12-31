@@ -196,6 +196,7 @@ html.office-mode .status-bar{padding:0 12px}html.office-mode.ai-panel-open .stat
 .pill-btn.office-chat-toggle{display:none}\
 html.office-mode:not(.ai-panel-open) .pill-btn.office-chat-toggle{display:inline-flex}\
 html.office-mode .office-panel{top:56px;max-height:calc(100% - 116px)}\
+html.office-mode .app-toasts{left:60px;width:min(340px,calc(100vw - 72px))}\
 #office-list:not([hidden]){position:fixed;top:0;left:0;bottom:0;right:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1rem;padding:1.5rem;text-align:center}\
 html.office-mode.ai-panel-open #office-list:not([hidden]){right:var(--ai-panel-width)}\
 .office-fallback-link{padding:.6rem 1.2rem;border-radius:999px;background:var(--md-primary);color:var(--md-on-primary);text-decoration:none}\
@@ -415,6 +416,58 @@ fn base_strings(ctx: &UiCtx) -> Value {
 /// with the translated note, as `office.js` itself does when WebGL is missing.
 const LOAD_FAILED_JS: &str = "var r=document.getElementById('office'),l=document.getElementById('office-list'),p=document.createElement('p');p.className='office-note';p.setAttribute('role','status');try{p.textContent=JSON.parse(document.getElementById('office-i18n').textContent).load_failed||''}catch(e){}if(r)r.hidden=true;if(l){l.prepend(p);l.hidden=false}";
 
+/// The control bar `bar.js` puts at the left of the scene: zoom, reset, the areas (in the order
+/// of floor.js `AREAS`), what needs you, and help.
+fn control_bar(ctx: &UiCtx) -> String {
+    let icon = crate::ui::icons::icon;
+    let button = |act: &str, label: String, key: &str, inner: String, attrs: &str| {
+        format!(
+            "<button type='button' data-act='{act}' aria-label=\"{0}\" data-tip=\"{0} ({key})\" {attrs}>{inner}</button>",
+            h(&label)
+        )
+    };
+    let areas: String = [
+        ctx.t("Desks"),
+        ctx.t("Meeting room"),
+        ctx.t("Kitchen"),
+        ctx.t("Studio"),
+        ctx.t("Lounge"),
+        ctx.t("Library"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, a)| format!("<button type='button' aria-label=\"{0}\"><span>{0}</span><kbd>{1}</kbd></button>", h(a), i + 1))
+    .collect();
+    let tips: String = [
+        (ctx.t("Move around"), ctx.t("Drag")),
+        (ctx.t("Turn the view"), ctx.t("Right-drag or two fingers")),
+        (ctx.t("Zoom"), ctx.t("Scroll, or + and −")),
+        (ctx.t("Look closer"), ctx.t("Click a person or a screen")),
+        (ctx.t("Go to an area"), "1 – 6".to_string()),
+        (ctx.t("Next that needs you"), "N".to_string()),
+        (ctx.t("Reset the office"), "0".to_string()),
+    ]
+    .iter()
+    .map(|(what, how)| format!("<dt>{}</dt><dd>{}</dd>", h(what), h(how)))
+    .collect();
+    format!(
+        "<template id='office-bar'><div class='office-bar' role='toolbar' aria-orientation='vertical'>\
+<div class='office-bar-group'>{}{}{}</div><div class='office-bar-group'>{}{}</div>{}\
+<div class='office-pop office-areas' role='group' aria-label=\"{}\" hidden>{areas}</div>\
+<div class='office-pop office-help' role='group' aria-label=\"{}\" hidden><h3>{}</h3><dl>{tips}</dl></div>\
+</div></template>",
+        button("in", ctx.t("Zoom in"), "+", icon("add"), ""),
+        button("out", ctx.t("Zoom out"), "−", icon("remove"), ""),
+        button("reset", ctx.t("Reset the office"), "0", icon("reset"), ""),
+        button("areas", ctx.t("Areas"), "1–6", icon("place"), "aria-expanded='false'"),
+        button("help", ctx.t("How to move around"), "?", icon("help"), "aria-expanded='false'"),
+        button("next", ctx.t("Next that needs you"), "N", format!("{}<span class='office-bar-count'></span>", icon("bell")), &format!("data-counted=\"{}\" hidden", h(&ctx.t("Next that needs you, {count} waiting")))),
+        h(&ctx.t("Areas")),
+        h(&ctx.t("How to move around")),
+        h(&ctx.t("How to move around")),
+    )
+}
+
 /// The Office view: the import map, the entry module, the panel template and the
 /// translated strings the client script reads.
 pub fn office_view_html(ctx: &UiCtx) -> String {
@@ -481,6 +534,29 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 .office-panel[aria-busy='true']{{cursor:progress}}\
 .office-stale{{position:absolute;left:50%;top:12px;transform:translateX(-50%);margin:0;padding:.25rem .8rem;border-radius:999px;background:rgba(120,70,0,.88);color:#fff;font-size:.8rem}}\
 .office-stale[hidden]{{display:none}}\
+.office-bar{{position:absolute;top:12px;left:12px;z-index:5;display:flex;flex-direction:column;gap:8px}}\
+.office-bar-group{{display:flex;flex-direction:column;border-radius:18px;background:rgba(20,22,28,.78)}}\
+.office-bar button{{position:relative;box-sizing:border-box;font:inherit;border:0;color:#e6e8ee;cursor:pointer;transition:background .2s ease,color .2s ease}}\
+.office-bar button[data-act]{{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border-radius:18px;background:none}}\
+.office-bar button[data-act] .icon{{width:18px;height:18px}}\
+.office-bar button[data-act]:hover,.office-bar button[aria-expanded='true']{{background:rgba(255,255,255,.18);color:#fff}}\
+.office-bar button[data-act='next']{{background:rgba(20,22,28,.78)}}.office-bar button[data-act='next']:hover{{background:rgba(20,22,28,.92)}}\
+.office-bar button[hidden]{{display:none}}\
+.office-bar-count{{position:absolute;top:-5px;left:20px;box-sizing:border-box;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#ffb020;color:#231600;font-size:11px;font-weight:700;line-height:18px;text-align:center}}\
+.office-bar button[data-tip]::after{{content:attr(data-tip);position:absolute;left:44px;top:50%;transform:translateY(-50%);padding:.3rem .65rem;border-radius:8px;background:rgba(20,22,28,.94);color:#e6e8ee;font-size:.78rem;font-weight:400;line-height:1.3;white-space:nowrap;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s ease}}\
+.office-bar button[data-tip]:hover::after,.office-bar button[data-tip]:focus-visible::after{{opacity:1;visibility:visible}}\
+.office-bar button[aria-expanded='true']::after{{display:none}}\
+.office-bar button:focus-visible{{outline:2px solid #8ab4f8;outline-offset:2px}}\
+.office-pop{{position:absolute;left:46px;top:0;box-sizing:border-box;padding:6px;border-radius:14px;background:rgba(30,32,38,.94);color:#e6e8ee;font-size:.85rem;box-shadow:0 8px 28px rgba(0,0,0,.35),inset 0 0 0 .5px rgba(255,255,255,.14)}}\
+.office-pop[hidden]{{display:none}}\
+.office-areas{{width:200px}}\
+.office-areas button{{display:flex;align-items:center;justify-content:space-between;width:100%;height:32px;padding:0 10px;border-radius:8px;background:none;text-align:left}}\
+.office-areas button:hover,.office-areas button:focus-visible{{background:#0a84ff;color:#fff}}\
+.office-areas kbd{{font:inherit;font-size:.78rem;opacity:.6}}\
+.office-help{{width:max-content;max-width:min(330px,calc(100vw - 80px));padding:14px 16px}}\
+.office-help h3{{margin:0 0 .6rem;color:inherit;font-size:.9rem;font-weight:600}}\
+.office-help dl{{display:grid;grid-template-columns:auto 1fr;gap:.4rem 1.2rem;margin:0}}.office-help dt{{color:#aab0bb}}.office-help dd{{margin:0}}\
+@media(prefers-reduced-motion:reduce){{.office-bar button,.office-bar button::after{{transition:none!important}}}}\
 </style>\
 <noscript><style>#office{{display:none}}#office-list[hidden]{{display:block}}</style></noscript>\
 <section id='office' aria-label=\"{label}\">\
@@ -491,6 +567,7 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 <p class='office-panel-note' hidden></p>\
 <h3>{loops}</h3><ul class='office-panel-loops'></ul><p class='office-panel-empty' hidden>{no_loops}</p>\
 <p class='office-panel-error' role='alert' hidden>{action_failed}</p></aside></template>\
+{bar}\
 <script type='application/json' id='office-i18n'>{i18n}</script>\
 <input type='hidden' id='office-csrf' value=\"{token}\">\
 <script type='module' src='/office/assets/office.js?v={version}' onerror=\"{load_failed_js}\"></script>\
@@ -502,6 +579,7 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
         no_loops = h(&ctx.t("No automations yet")),
         action_failed = h(&ctx.t("Action failed")),
         load_failed_js = h(LOAD_FAILED_JS),
+        bar = control_bar(ctx),
         i18n = script_json(&client_strings(ctx)),
         token = h(&token),
         version = version,
@@ -797,6 +875,12 @@ mod tests {
         let issue = ids("issue-loop");
         assert_eq!(issue.len(), 3, "at most three: {issue:?}");
         assert!(issue.iter().all(|i| i.starts_with("spec:")), "{issue:?}");
+        // The control bar counts them all, also those a card has no room for; the ownerless last.
+        let needs = doc["needs"].as_array().unwrap();
+        assert_eq!(needs.len(), 8, "{needs:?}");
+        assert_eq!(needs.iter().filter(|n| n["loop"] == "issue-loop").count(), 5);
+        assert!(needs[7]["loop"].is_null() && needs[7]["id"].as_str().unwrap().starts_with("sign_in:"), "{needs:?}");
+        assert!(needs.iter().all(|n| n["href"].as_str().unwrap().starts_with("/needs-you#")));
         let all: Vec<String> = ["issue-loop", "rss-watch-loop", "mr-autofix-loop"].iter().flat_map(|n| ids(n)).collect();
         assert!(!all.iter().any(|i| i.starts_with("sign_in:")), "a sign-in belongs to no loop");
         assert_eq!(super::super::super::office::owner_of(&json!({"kind": "sign_in"})), None);
@@ -825,6 +909,25 @@ mod tests {
         assert_eq!(by(&doc, "a-loop")["state"], "idle");
         assert_eq!(by(&doc, "a-loop")["pending_approvals"], 0);
         assert_eq!(doc["pending_approvals"], 1);
+        assert_eq!(doc["needs"].as_array().unwrap().len(), 1);
+        assert!(doc["needs"][0]["loop"].is_null(), "its loop has no colleague here");
+    }
+
+    #[test]
+    fn office_control_bar_names_every_button_in_every_language() {
+        let f = fx(four());
+        for lang in [None, Some("ja"), Some("zh"), Some("fr")] {
+            let body = page(&f, "/office", None, lang).body_text();
+            let start = body.find("<template id='office-bar'>").expect("the bar");
+            let bar = &body[start..start + body[start..].find("</template>").unwrap()];
+            for act in ["in", "out", "reset", "areas", "next", "help"] {
+                assert!(bar.contains(&format!("data-act='{act}'")), "{act}");
+            }
+            assert_eq!(bar.matches("<button").count(), 12, "six controls and six areas");
+            assert_eq!(bar.matches("<button").count(), bar.matches("<button type='button'").count());
+            assert_eq!(bar.matches("aria-label=\"").count(), 14, "every button and both popovers");
+            assert_eq!(bar.contains("aria-label=\"Zoom in\""), lang.is_none(), "{lang:?}");
+        }
     }
 
     #[test]

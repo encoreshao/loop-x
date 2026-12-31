@@ -11,7 +11,13 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Added
+
+- Office: a bar of quick buttons. Zoom in and out, reset the office in one click, go to an area (desks, meeting room, kitchen, studio, lounge, library), step through what needs you, and see how to move around. Each has a key; press `?` for the list.
+
 ### Changed
+
+- The Office's desks have realistic computers: laptops, small desktops, docks, phones, headsets and cables, thinner monitors and a thinner big screen. The opening view now fits the whole floor beside the chat.
 
 - Chat on Codex shows the reply as it is written, and the tools it uses, like Claude. It no longer says that Codex replies in one piece.
 
