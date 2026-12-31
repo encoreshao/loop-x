@@ -15,6 +15,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 - Chat on Codex shows the reply as it is written, and the tools it uses, like Claude. It no longer says that Codex replies in one piece.
 
+### Fixed
+
+- The Office's big screen no longer flickers when you zoom out.
+
 ## [0.27.0] - 2026-12-31
 
 ### Added

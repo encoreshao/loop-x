@@ -572,6 +572,15 @@ async function main() {
     camera.position.z += z - t.z;
     t.set(x, y, z);
   }
+  /// Moves the near plane out with the camera. Depth is only as fine as the near plane is far, so
+  /// a fixed close one makes layers a few millimetres apart (a screen on its panel) flicker from
+  /// across the room.
+  function fitDepth() {
+    const near = Math.max(0.1, camera.position.distanceTo(controls.target) * 0.05);
+    if (Math.abs(near - camera.near) < camera.near * 0.02) return;
+    camera.near = near;
+    camera.updateProjectionMatrix();
+  }
   function canRun() {
     return !disposed && onScreen && !document.hidden;
   }
@@ -601,6 +610,7 @@ async function main() {
     stepFocus(clock.elapsedTime);
     controls.update();
     keepInside();
+    fitDepth();
     renderer.render(scene, camera);
     office.frames += 1;
     if (!office.ready) office.ready = true;
