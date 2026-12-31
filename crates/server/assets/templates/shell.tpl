@@ -277,6 +277,8 @@
     if (time) time.style.display = (freq === 'hourly') ? 'none' : '';
   });
 })();
+// What scrolls the page: its pane beside a list, else the main area.
+window.loopxScroller = function() { return document.querySelector('[data-pane-scroll="main"]') || document.getElementById('main-scroll'); };
 (function() {
   // Deferred to DOMContentLoaded because this whole <script> block is
   // emitted in <head> (see _render_shell), before #activity-composer-form
@@ -290,11 +292,10 @@
     var list = document.getElementById('activity-message-list');
     if (!form || !list) return;
 
-    // The Dashboard thread scrolls with the main card (#main-scroll, see
-    // .main-scroll), not inside its own panel, so "bottom" means the
-    // card's bottom.
+    // The thread scrolls with its page (window.loopxScroller), not inside its
+    // own panel, so "bottom" means the page's bottom.
     var chatPage = document.querySelector('.chat-page');
-    var scroller = document.getElementById('main-scroll');
+    var scroller = window.loopxScroller();
     function scrollToBottom() {
       scroller.scrollTo(0, scroller.scrollHeight);
     }
@@ -1279,7 +1280,7 @@
   var SCROLL_KEY_PREFIX = 'daemon-action-scroll:';
   document.addEventListener('submit', function(ev) {
     if (!ev.target.matches || !ev.target.matches('.daemon-action-form')) return;
-    var scroller = document.getElementById('main-scroll');
+    var scroller = window.loopxScroller();
     try {
       sessionStorage.setItem(SCROLL_KEY_PREFIX + location.pathname, String(scroller.scrollTop));
     } catch (e) {}
@@ -1290,7 +1291,7 @@
     try { saved = sessionStorage.getItem(key); } catch (e) { saved = null; }
     if (saved === null) return;
     try { sessionStorage.removeItem(key); } catch (e) {}
-    document.getElementById('main-scroll').scrollTo(0, parseInt(saved, 10) || 0);
+    window.loopxScroller().scrollTo(0, parseInt(saved, 10) || 0);
   });
 })();
 (function() {
@@ -1920,9 +1921,6 @@
     link.setAttribute('aria-expanded', 'true');
     title.textContent = link.dataset.name;
     box.hidden = false;
-    // The open view's list is on the page, unless the page shows it in a pane.
-    var own = link.classList.contains('active') && document.getElementById('nav-list');
-    if (own) { fill(own.innerHTML); return; }
     var href = link.getAttribute('href');
     fill(lists[href] || '');
     fetch('/nav/list?of=' + encodeURIComponent(href))

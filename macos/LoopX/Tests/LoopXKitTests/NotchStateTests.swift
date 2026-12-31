@@ -91,7 +91,7 @@ import Testing
         let a = NotchState.make(from: Snapshot(attention: attention(.failed, reason: "boom")), now: now)
         #expect(a.kind == .failed); #expect(a.subtitle == "boom"); #expect(a.style.accent == .red)
         let b = NotchState.make(from: Snapshot(appState: .failed, loops: ["topic-loop": LoopStatus(state: "failed")]), now: now)
-        #expect(b.kind == .failed); #expect(b.subtitle == "Topic Monitor")
+        #expect(b.kind == .failed); #expect(b.title == "Topic Monitor failed")
         #expect(!b.style.autoExpands)
         let c = NotchState.make(from: Snapshot(appState: .idle, loops: ["x": LoopStatus(state: "stale")]), now: now)
         #expect(c.kind == .failed)

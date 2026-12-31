@@ -376,6 +376,7 @@ fn body_html(ctx: &UiCtx) -> String {
         filter_html(ctx, &place)
     );
     let panes = panes::html(&panes::Panes {
+        slim: false,
         list_label: &ctx.t("Tasks"),
         main_label: &ctx.t("Task details"),
         list_head: &head,

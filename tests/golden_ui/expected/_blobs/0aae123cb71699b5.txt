@@ -504,6 +504,8 @@ if (!window.__loopPendingCardClicks) {
     if (time) time.style.display = (freq === 'hourly') ? 'none' : '';
   });
 })();
+// What scrolls the page: its pane beside a list, else the main area.
+window.loopxScroller = function() { return document.querySelector('[data-pane-scroll="main"]') || document.getElementById('main-scroll'); };
 (function() {
   // Deferred to DOMContentLoaded because this whole <script> block is
   // emitted in <head> (see _render_shell), before #activity-composer-form
@@ -517,11 +519,10 @@ if (!window.__loopPendingCardClicks) {
     var list = document.getElementById('activity-message-list');
     if (!form || !list) return;
 
-    // The Dashboard thread scrolls with the main card (#main-scroll, see
-    // .main-scroll), not inside its own panel, so "bottom" means the
-    // card's bottom.
+    // The thread scrolls with its page (window.loopxScroller), not inside its
+    // own panel, so "bottom" means the page's bottom.
     var chatPage = document.querySelector('.chat-page');
-    var scroller = document.getElementById('main-scroll');
+    var scroller = window.loopxScroller();
     function scrollToBottom() {
       scroller.scrollTo(0, scroller.scrollHeight);
     }
@@ -1506,7 +1507,7 @@ if (!window.__loopPendingCardClicks) {
   var SCROLL_KEY_PREFIX = 'daemon-action-scroll:';
   document.addEventListener('submit', function(ev) {
     if (!ev.target.matches || !ev.target.matches('.daemon-action-form')) return;
-    var scroller = document.getElementById('main-scroll');
+    var scroller = window.loopxScroller();
     try {
       sessionStorage.setItem(SCROLL_KEY_PREFIX + location.pathname, String(scroller.scrollTop));
     } catch (e) {}
@@ -1517,7 +1518,7 @@ if (!window.__loopPendingCardClicks) {
     try { saved = sessionStorage.getItem(key); } catch (e) { saved = null; }
     if (saved === null) return;
     try { sessionStorage.removeItem(key); } catch (e) {}
-    document.getElementById('main-scroll').scrollTo(0, parseInt(saved, 10) || 0);
+    window.loopxScroller().scrollTo(0, parseInt(saved, 10) || 0);
   });
 })();
 (function() {

@@ -19,6 +19,8 @@ pub struct ShellOpts {
     pub lazy_refresh: bool,
     /// The list beside the page; else its view's own (`nav::pane_list`), if it has one.
     pub pane: Option<super::panes::PaneList>,
+    /// The page covers the window, so it has no list beside it.
+    pub full: bool,
 }
 
 fn render(name: &str, scope: &Scope) -> String {
@@ -304,7 +306,9 @@ pub fn render_shell(
     };
     let title = format!("{}{sep}{product}", i18n::t(lang, page_title, &[]));
 
-    let list = opts.pane.or_else(|| nav::pane_list(ctx, active_page));
+    let list = opts
+        .pane
+        .or_else(|| nav::pane_list(ctx, active_page).filter(|_| !opts.full));
     let body_html = match &list {
         Some(list) => super::panes::beside(lang, list, body_html),
         None => body_html.to_string(),

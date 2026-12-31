@@ -68,7 +68,7 @@ public enum DashboardMenu {
         ]),
         Section(title: "Settings", entries: [
             Entry("Connectors", "/connectors", Shortcut("1", [.command, .control])),
-            Entry("General", "/settings", Shortcut("2", [.command, .control])),
+            Entry("Appearance", "/settings", Shortcut("2", [.command, .control])),
             Entry("Daemons", "/settings?view=daemons", Shortcut("3", [.command, .control])),
             Entry("Skills", "/settings?view=skills", Shortcut("4", [.command, .control])),
             Entry("Chat Tools", "/settings?view=chat", Shortcut("5", [.command, .control])),
@@ -90,6 +90,27 @@ public enum DashboardMenu {
         return sections.map { $0.title == "Automations" ? Section(title: "Automations", entries: entries) : $0 }
     }
 
+    public enum GoItem: Equatable, Sendable {
+        case page(Entry)
+        case submenu(String, [Entry])
+        case separator
+    }
+
+    /// The Go menu: every page but the automations, which have their own menu. Home's pages and the
+    /// one-page views are plain items; Insights and Settings are submenus.
+    public static let go: [GoItem] = {
+        func pages(_ title: String) -> [Entry] { sections.first { $0.title == title }?.entries ?? [] }
+        func named(_ title: String) -> [GoItem] { pages(title).map { .page(Entry(title, $0.path, $0.shortcut)) } }
+        return pages("Home").map { .page($0) } + [.separator]
+            + named("Tasks") + named("Projects") + named("Bots") + [.separator]
+            + [.submenu("Insights", pages("Insights")), .submenu("Dashboard Settings", pages("Settings"))]
+    }()
+
+    /// The main views for the menu bar icon's menu, one entry each. Settings is left out: that menu has "Settings…".
+    public static let views: [Entry] = sections.filter { $0.title != "Settings" }.compactMap { s in
+        s.entries.first.map { Entry(s.title, $0.path, $0.shortcut) }
+    }
+
     /// External links shown in the app's menus; they open in the default browser.
     public static let links: [(title: String, url: URL, shortcut: Shortcut)] = [
         ("GitHub Repository", URL(string: "https://github.com/encoreshao/loop-x")!, Shortcut("g", [.command, .option])),
@@ -97,7 +118,7 @@ public enum DashboardMenu {
         ("Report an Issue", URL(string: "https://github.com/encoreshao/loop-x/issues")!, Shortcut("i", [.command, .option])),
     ]
 
-    /// Shortcuts for the Developer menu's own actions (the page-navigation ones are ⌘[ ⌘] ⌘R).
+    /// Shortcuts for the app menus' own actions (the page-navigation ones are ⌘[ ⌘] ⌘R).
     public static let developer: [String: Shortcut] = [
         "Open in Browser": Shortcut("b", [.command, .shift]),
         "Copy Dashboard URL": Shortcut("c", [.command, .shift]),

@@ -723,6 +723,7 @@ fn page(ctx: &UiCtx) -> UiResponse {
     let pane = PaneList {
         title: ctx.t("Needs you"),
         rows: format!("<div class='pane-rows'>{rows}{}</div>", hidden_html(ctx)),
+        up: Some(("/?view=overview".into(), ctx.t("Home"))),
         first: asked.is_none(),
         ..Default::default()
     };

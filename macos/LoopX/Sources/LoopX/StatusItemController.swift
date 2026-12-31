@@ -62,7 +62,6 @@ final class StatusItemController: NSObject {
 
     @objc private func openDashboard() { onOpenDashboard() }
     @objc private func openSettings() { onOpenSettings() }
-    @objc private func openLink(_ s: NSMenuItem) { if let u = s.representedObject as? URL { NSWorkspace.shared.open(u) } }
     @objc private func openPage(_ s: NSMenuItem) { if let p = s.representedObject as? String { onOpenPage(p) } }
     @objc private func checkForUpdates() { onCheckForUpdates?() }
     @objc private func toggleHidden() { onToggleHidden() }
@@ -74,15 +73,34 @@ extension StatusItemController: NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let st = model.notch
-        let head = NSMenuItem(title: st.subtitle.map { "\(st.title) – \($0)" } ?? st.title, action: nil, keyEquivalent: "")
-        head.isEnabled = false; menu.addItem(head)
-        let conn = NSMenuItem(title: model.connection.text, action: nil, keyEquivalent: ""); conn.isEnabled = false
-        menu.addItem(conn)
-        for line in LastRuns.lines(in: model.snapshot, now: Date()) {
-            let i = NSMenuItem(title: line, action: nil, keyEquivalent: ""); i.isEnabled = false
-            menu.addItem(i)
+        if let notice = model.connection.notice {
+            let i = NSMenuItem(title: notice, action: nil, keyEquivalent: ""); i.isEnabled = false
+            i.image = Self.symbol("exclamationmark.circle", .systemOrange)
+            menu.addItem(i); menu.addItem(.separator())
         }
-        menu.addItem(.separator())
+        let waiting = StatusBadge.count(for: st)
+        if waiting > 0 {
+            page(StatusBadge.tooltip(count: waiting), "/needs-you", image: Self.symbol("bell.badge.fill", .systemOrange))
+            menu.addItem(.separator())
+        }
+        let running = st.tasks.filter { $0.state == .running || $0.state == .queued }
+        if !running.isEmpty {
+            menu.addItem(.sectionHeader(title: "Now"))
+            for t in running.prefix(5) {
+                let on = t.state == .running
+                page(t.title, "/tasks", detail: t.status(now: Date()),
+                     image: Self.symbol(on ? "arrow.triangle.2.circlepath" : "clock", on ? .systemBlue : .secondaryLabelColor))
+            }
+        }
+        let rows = LastRuns.rows(in: model.snapshot, now: Date())
+        if !rows.isEmpty {
+            menu.addItem(.sectionHeader(title: "Last Runs"))
+            for r in rows {
+                page(r.title, r.path, detail: r.when,
+                     image: r.failed ? Self.symbol("xmark.octagon.fill", .systemRed) : Self.symbol("checkmark.circle", .secondaryLabelColor))
+            }
+        }
+        if !running.isEmpty || !rows.isEmpty { menu.addItem(.separator()) }
         for a in st.approvals.prefix(3) {
             let t = a.title ?? a.id
             let allow = NSMenuItem(title: "Allow: \(t)", action: #selector(approve(_:)), keyEquivalent: "")
@@ -96,54 +114,64 @@ extension StatusItemController: NSMenuDelegate {
         }
         if !st.approvals.isEmpty { menu.addItem(.separator()) }
         add("Open Dashboard", #selector(openDashboard), "d")
+        let go = NSMenu()
+        for e in DashboardMenu.views {
+            let i = NSMenuItem(title: e.title, action: #selector(openPage(_:)), keyEquivalent: "")
+            i.setShortcut(e.shortcut)
+            i.representedObject = e.path; i.target = self; go.addItem(i)
+        }
+        let goHost = NSMenuItem(title: "Go to", action: nil, keyEquivalent: ""); goHost.submenu = go
+        menu.addItem(goHost)
         let starts = IslandStarts.available(tasks: st.tasks, disabled: st.disabledLoops)
         if !starts.isEmpty {
             let run = NSMenu()
             for (n, s) in starts.prefix(9).enumerated() {
-                let i = NSMenuItem(title: s.title, action: #selector(runLoop(_:)), keyEquivalent: "")
+                let i = NSMenuItem(title: LoopNames.display(s.loop), action: #selector(runLoop(_:)), keyEquivalent: "")
                 i.setShortcut(.init("\(n + 1)", [.control, .option]))
                 i.representedObject = s.loop; i.target = self
                 i.image = NSImage(systemSymbolName: s.symbol, accessibilityDescription: nil)
                 run.addItem(i)
             }
-            let host = NSMenuItem(title: "Run", action: nil, keyEquivalent: ""); host.submenu = run
+            let host = NSMenuItem(title: "Run Now", action: nil, keyEquivalent: ""); host.submenu = run
             menu.addItem(host)
         }
+        menu.addItem(.separator())
         let hide = add(isHidden() ? "Show Notch" : "Hide Notch", #selector(toggleHidden), "")
         hide.setShortcut(.init("h", [.command, .shift]))
         hide.isEnabled = model.settings.displayMode != .off
         let modes = NSMenu()
-        for (n, (m, t)) in [(DisplayMode.notch, "Notch"), (.hud, "Floating HUD"), (.off, "Menu Bar Only")].enumerated() {
+        for (n, (m, t)) in [(DisplayMode.notch, "Notch"), (.hud, "Floating Panel"), (.off, "Menu Bar Only")].enumerated() {
             let i = NSMenuItem(title: t, action: #selector(setMode(_:)), keyEquivalent: "")
             i.setShortcut(.init("\(n + 1)", [.control]))
             i.representedObject = m.rawValue; i.target = self
             i.state = model.settings.displayMode == m ? .on : .off
             modes.addItem(i)
         }
-        let modeItem = NSMenuItem(title: "Display Mode", action: nil, keyEquivalent: ""); modeItem.submenu = modes
+        let modeItem = NSMenuItem(title: "Show LoopX In", action: nil, keyEquivalent: ""); modeItem.submenu = modes
         menu.addItem(modeItem)
-        for section in DashboardMenu.sections {
-            let sub = NSMenu()
-            for e in section.entries {
-                let i = NSMenuItem(title: e.title, action: #selector(openPage(_:)), keyEquivalent: "")
-                i.setShortcut(e.shortcut)
-                i.representedObject = e.path; i.target = self; sub.addItem(i)
-            }
-            let host = NSMenuItem(title: section.title, action: nil, keyEquivalent: ""); host.submenu = sub
-            menu.addItem(host)
-        }
-        let links = NSMenu()
-        for l in DashboardMenu.links {
-            let i = NSMenuItem(title: l.title, action: #selector(openLink(_:)), keyEquivalent: "")
-            i.setShortcut(l.shortcut)
-            i.representedObject = l.url; i.target = self; links.addItem(i)
-        }
-        let linksHost = NSMenuItem(title: "GitHub", action: nil, keyEquivalent: ""); linksHost.submenu = links
-        menu.addItem(linksHost)
         menu.addItem(.separator())
         add("Settings…", #selector(openSettings), ",")
         if onCheckForUpdates != nil { add("Check for Updates…", #selector(checkForUpdates), "u") }
         add("Quit LoopX", #selector(quit), "q")
+    }
+
+    /// A row that opens a dashboard page: its name, and beside it in grey what there is to say about it.
+    private func page(_ title: String, _ path: String, detail: String? = nil, image: NSImage?) {
+        let i = NSMenuItem(title: title, action: #selector(openPage(_:)), keyEquivalent: "")
+        if let detail {
+            let short = detail.count > 40 ? detail.prefix(39) + "…" : detail[...]
+            let t = NSMutableAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 0)])
+            t.append(NSAttributedString(string: "  \(short)", attributes: [
+                .font: NSFont.menuFont(ofSize: NSFont.smallSystemFontSize), .foregroundColor: NSColor.secondaryLabelColor]))
+            i.attributedTitle = t
+        }
+        i.image = image; i.representedObject = path; i.target = self
+        menu.addItem(i)
+    }
+
+    private static func symbol(_ name: String, _ color: NSColor) -> NSImage? {
+        NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(paletteColors: [color]))
     }
 
     @discardableResult

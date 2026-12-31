@@ -108,14 +108,7 @@ pub fn card(ctx: &UiCtx) -> String {
       load();
     }});
   }});
-  // The AI CLI tab is one of several panels in the page: fetch only once it is shown.
-  var panel = card.closest('[data-tab-panel]');
-  if (!panel || !panel.hidden) {{ load(); return; }}
-  document.addEventListener('click', function opened(ev) {{
-    if (!ev.target.closest('[data-tab-target=\"ai-cli\"]')) return;
-    document.removeEventListener('click', opened);
-    load();
-  }});
+  load();
 }})();
 </script></section>",
         icon = consts::ds("_SECTION_ICON_AI_CLI"),

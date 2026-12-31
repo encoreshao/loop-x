@@ -61,26 +61,26 @@ import Testing
     @Test func failedAndIdleLoopsGetALine() {
         let s = Snapshot(loops: ["issue-loop": LoopStatus(state: "failed", updatedAt: ago(720)),
                                  "inbox": LoopStatus(state: "idle", updatedAt: ago(3 * 3600))])
-        #expect(LastRuns.lines(in: s, now: now) == ["issue-loop: failed 12m ago", "inbox: last ran 3h ago"])
+        #expect(LastRuns.rows(in: s, now: now).map(\.when) == ["Failed 12m ago", "Ran 3h ago"])
     }
 
     @Test func staleCountsAsFailed() {
         let s = Snapshot(loops: ["a": LoopStatus(state: "stale", updatedAt: ago(60))])
-        #expect(LastRuns.lines(in: s, now: now) == ["a: failed 1m ago"])
+        #expect(LastRuns.rows(in: s, now: now).map(\.when) == ["Failed 1m ago"])
     }
 
     @Test func runningLoopsAndLoopsWithoutATimeAreLeftOut() {
         let s = Snapshot(loops: ["a": LoopStatus(state: "running", updatedAt: ago(5)),
                                  "b": LoopStatus(state: "idle"),
                                  "c": LoopStatus(state: "idle", updatedAt: "not a date")])
-        #expect(LastRuns.lines(in: s, now: now).isEmpty)
+        #expect(LastRuns.rows(in: s, now: now).isEmpty)
     }
 
     @Test func mostRecentFirstAndAtMostFour() {
         var loops: [String: LoopStatus] = [:]
         for i in 0..<6 { loops["l\(i)"] = LoopStatus(state: "idle", updatedAt: ago(TimeInterval((6 - i) * 3600))) }
-        let lines = LastRuns.lines(in: Snapshot(loops: loops), now: now)
+        let lines = LastRuns.rows(in: Snapshot(loops: loops), now: now)
         #expect(lines.count == 4)
-        #expect(lines.first == "l5: last ran 1h ago")
+        #expect(lines.first?.title == "L5")
     }
 }

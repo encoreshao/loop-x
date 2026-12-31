@@ -291,7 +291,7 @@ pub fn render_hub_page(
     badge_html: &str,
 ) -> String {
     let current = resolve_view(hub, requested_view);
-    // The sidebar lists the views of these.
+    // The list beside the page has the views of these.
     let tabs = if matches!(hub.key.as_str(), "overview" | "insights" | "settings") {
         String::new()
     } else {
@@ -308,7 +308,7 @@ pub fn render_hub_page(
             refresh: current.refresh,
             refresh_note: current.refresh,
             lazy_refresh: current.lazy_refresh,
-            pane: None,
+            ..Default::default()
         },
     )
 }

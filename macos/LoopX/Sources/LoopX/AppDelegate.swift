@@ -52,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await self.model.ensureBackend() }
         }
         model.openDashboard = { [weak self] in self?.dashboard.show() }
+        model.openPage = { [weak self] p in self?.dashboard.open(path: p) }
         notifier.onActivate = { [weak self] in self?.dashboard.show() }
         model.onTaskNotifications = { [weak self] in self?.notifier.post($0) }
         let previous = model.onNotchChange
@@ -135,41 +136,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let main = NSMenu()
         let update = updater.isEnabled ? [item("Check for Updates…", #selector(checkForUpdatesFromMenu), "", target: self)] : []
+        func page(_ e: DashboardMenu.Entry) -> NSMenuItem {
+            let i = item(e.title, #selector(openPageFromMenu(_:)), "", target: self)
+            i.setShortcut(e.shortcut)
+            i.representedObject = e.path
+            return i
+        }
+        func own(_ title: String, _ action: Selector) -> NSMenuItem {
+            item(title, action, "", target: self).shortcut(DashboardMenu.developer[title])
+        }
+        // The Mac's usual order: the app, Edit, View, the app's own menus, Window, Help.
         main.addItem(submenu("LoopX", [
-            item("Open Dashboard", #selector(openDashboardFromMenu), "d", target: self),
-            item("Settings…", #selector(openSettingsFromMenu), ",", target: self),
+            item("About LoopX", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
         ] + update + [
+            .separator(),
+            item("Settings…", #selector(openSettingsFromMenu), ",", target: self),
+            own("Install Command Line Tool…", #selector(installCLIFromMenu)),
             .separator(),
             item("Hide LoopX", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
             .separator(),
             item("Quit LoopX", #selector(NSApplication.terminate(_:)), "q"),
         ]))
-        for section in DashboardMenu.sections(enabled: model.notch.enabledLoops, sidebar: model.notch.sidebarLoops) {
-            main.addItem(submenu(section.title, section.entries.map { e in
-                let i = item(e.title, #selector(openPageFromMenu(_:)), "", target: self)
-                i.setShortcut(e.shortcut)
-                i.representedObject = e.path
-                return i
-            }))
-        }
-        main.addItem(submenu("Developer", [
-            item("Reload Page", #selector(reloadPage), "r", target: self),
-            item("Back", #selector(pageBack), "[", target: self),
-            item("Forward", #selector(pageForward), "]", target: self),
-            .separator(),
-            item("Open in Browser", #selector(openInBrowser), "", target: self).shortcut(DashboardMenu.developer["Open in Browser"]),
-            item("Copy Dashboard URL", #selector(copyDashboardURL), "", target: self).shortcut(DashboardMenu.developer["Copy Dashboard URL"]),
-            item("Reveal ~/.loopx in Finder", #selector(revealHome), "", target: self).shortcut(DashboardMenu.developer["Reveal ~/.loopx in Finder"]),
-            .separator(),
-            item("Install Command Line Tool…", #selector(installCLIFromMenu), "", target: self).shortcut(DashboardMenu.developer["Install Command Line Tool…"]),
-            .separator(),
-        ] + DashboardMenu.links.map { l in
-            let i = item(l.title, #selector(openLink(_:)), "", target: self)
-            i.setShortcut(l.shortcut)
-            i.representedObject = l.url
-            return i
-        }))
         main.addItem(submenu("Edit", [
             item("Undo", Selector(("undo:")), "z"),
             item("Redo", Selector(("redo:")), "z", [.command, .shift]),
@@ -179,10 +168,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("Paste", #selector(NSText.paste(_:)), "v"),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
-        main.addItem(submenu("Window", [
-            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
-            item("Close", #selector(NSWindow.performClose(_:)), "w"),
+        main.addItem(submenu("View", [
+            item("Reload Page", #selector(reloadPage), "r", target: self),
+            .separator(),
+            own("Open in Browser", #selector(openInBrowser)),
+            own("Copy Dashboard URL", #selector(copyDashboardURL)),
         ]))
+        main.addItem(submenu("Go", [
+            item("Back", #selector(pageBack), "[", target: self),
+            item("Forward", #selector(pageForward), "]", target: self),
+            .separator(),
+        ] + DashboardMenu.go.map { g in
+            switch g {
+            case .page(let e): return page(e)
+            case .submenu(let title, let entries): return submenu(title, entries.map(page))
+            case .separator: return .separator()
+            }
+        }))
+        let sections = DashboardMenu.sections(enabled: model.notch.enabledLoops, sidebar: model.notch.sidebarLoops)
+        if let loops = sections.first(where: { $0.title == "Automations" })?.entries {
+            main.addItem(submenu("Automations", loops.prefix(1).map(page) + (loops.count > 1 ? [.separator()] : [])
+                + loops.dropFirst().map(page)))
+        }
+        let window = submenu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
+            item("Close", #selector(NSWindow.performClose(_:)), "w"),
+            .separator(),
+            item("Open Dashboard", #selector(openDashboardFromMenu), "d", target: self),
+        ])
+        main.addItem(window)
+        let help = submenu("Help", DashboardMenu.links.map { l in
+            let i = item(l.title, #selector(openLink(_:)), "", target: self)
+            i.setShortcut(l.shortcut)
+            i.representedObject = l.url
+            return i
+        } + [.separator(), own("Reveal ~/.loopx in Finder", #selector(revealHome))])
+        main.addItem(help)
+        NSApp.helpMenu = help.submenu
         return main
     }
 

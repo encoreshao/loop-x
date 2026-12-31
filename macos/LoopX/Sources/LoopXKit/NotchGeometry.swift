@@ -45,7 +45,7 @@ public enum Placement: Equatable, Sendable {
 public struct NotchLayout: Equatable, Sendable {
     /// Width added to each side of the notch while collapsed (room for the status glyph).
     public var wing: CGFloat = 36
-    /// Room for the hover island's two-column grid of loop tiles (up to five rows) and its pills.
+    /// The hover island's two-column grid; its height follows the tiles (`contentHeight`).
     public var expandedWidth: CGFloat = 460
     public var expandedContentHeight: CGFloat = 300
     /// Content height once the user pins the island open (task detail and the input bar).
@@ -57,6 +57,18 @@ public struct NotchLayout: Equatable, Sendable {
     public var snapThreshold: CGFloat = 28
     public var edgeMargin: CGFloat = 8
     public init() {}
+
+    public static let maxTiles = 10
+    public static let tileHeight: CGFloat = 46
+    public static let tileSpacing: CGFloat = 6
+
+    /// Height of the hover island below the notch: header, the rows of tiles, the buttons, and one more
+    /// line while there is a connection problem or an error to read.
+    public static func contentHeight(tiles: Int, notice: Bool) -> CGFloat {
+        let rows = CGFloat((min(max(tiles, 1), maxTiles) + 1) / 2)
+        let grid = tiles == 0 ? 20 : rows * tileHeight + (rows - 1) * tileSpacing
+        return 6 + 36 + 10 + grid + 12 + 26 + 22 + (notice ? 34 : 0)
+    }
 }
 
 public enum NotchGeometry {

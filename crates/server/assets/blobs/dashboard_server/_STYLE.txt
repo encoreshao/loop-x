@@ -273,10 +273,13 @@ body {
 .panes { height: 100%; display: grid; grid-template: minmax(0, 1fr) / 300px minmax(0, 1fr); }
 .pane-list, .pane-item { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .pane-list { background: color-mix(in srgb, var(--md-surface-container-low) 55%, var(--md-surface-dim)); border-right: 1px solid var(--md-outline-variant); }
+.panes.is-slim { grid-template-columns: 220px minmax(0, 1fr); }
 .pane-main { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--md-surface-dim); }
 .pane-main:has(> .pane-details) { grid-template-columns: minmax(0, 1fr) 280px; }
 .pane-head { flex: none; padding: 0.9rem 1rem; border-bottom: 1px solid var(--md-outline-variant); }
 .pane-head h1, .pane-title { margin: 0; font-weight: 700; letter-spacing: -0.018em; color: var(--md-on-surface); font-size: 1.25rem; line-height: 1.75rem; }
+.pane-up { display: inline-flex; align-items: center; gap: 0.1rem; margin: 0 0 0.15rem -0.25rem; font-size: 0.8rem; color: var(--md-primary); }
+.pane-up .icon { width: 14px; height: 14px; }
 .pane-page { padding: 1.25rem 1.5rem 3rem; }
 .pane-bar { display: none; flex: none; padding: 0.6rem 1rem; border-bottom: 1px solid var(--md-outline-variant); }
 .pane-list > .pane-scroll > .hub-tabs, .pane-head > .hub-tabs { margin: 0.6rem 0 0; }
@@ -972,7 +975,6 @@ html.ai-panel-resizing, html.ai-panel-resizing * { cursor: col-resize !important
 html.collapsed { --shell-left: 64px; }
 html.collapsed .sidebar { width: 64px; }
 html.collapsed .brand-name,
-html.collapsed .sidebar .nav-list { display: none; }
 html.collapsed .sidebar .nav-label,
 html.collapsed .sidebar .nav-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 html.collapsed .nav-foot { margin-top: auto; }
@@ -1027,7 +1029,7 @@ html.collapsed .sidebar-top {
 @media (max-width: 720px) {
   html:root { --shell-left: 64px; }
   .sidebar { width: 64px; }
-  .brand-name, .sidebar .nav-list { display: none; }
+  .brand-name { display: none; }
   .sidebar .nav-label, .sidebar .nav-count { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .nav-foot { margin-top: auto; }
   .nav-marks { display: contents; }
@@ -1145,7 +1147,9 @@ html.collapsed .sidebar-top {
 .chat-hero, .chat-hero-links { display: none; }
 
 /* With no messages the page is exactly as tall as the main card, so nothing scrolls. */
-.wrap:has(> .chat-page.is-empty) { min-height: 100%; display: flex; flex-direction: column; padding-bottom: 2rem; }
+.pane-page:has(> .chat-page.is-empty) { display: flex; flex-direction: column; padding-bottom: 2rem; }
+/* The pinned composer starts where the page does, after its list. */
+html:has(.panes.is-slim:not([data-fit="one"]) .chat-page) { --page-left: calc(var(--shell-left) + 220px); }
 .chat-page.is-empty { flex: 1 0 auto; justify-content: center; padding-bottom: 4vh; }
 .chat-page.is-empty .chat-hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 1.75rem; margin-bottom: 2.25rem; }
 .chat-page.is-empty .chat-thread { display: none; }
@@ -1198,7 +1202,7 @@ html.collapsed .sidebar-top {
 
 .activity-composer {
   position: fixed;
-  left: var(--shell-left);
+  left: var(--page-left, var(--shell-left));
   right: var(--shell-right);
   bottom: var(--shell-bottom);
   z-index: 80;
@@ -3713,12 +3717,12 @@ body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 5
 
 /* Terminal view (/terminal): one dark monospace log of every loop step, the same lines `loopx watch` prints. */
 .term-card{display:flex;flex-direction:column;gap:.75rem;height:calc(100dvh - var(--term-top,9rem));min-height:420px;box-sizing:border-box;padding:0}
-.wrap:has(>.term-card){height:100%;box-sizing:border-box;padding:0}
-.wrap>.term-card{height:100%;min-height:0;gap:0}
-.wrap>.term-card>:is(.term-head,.term-filters){padding:.6rem 1rem}
-.wrap>.term-card>.term-filters{padding-top:0}
-.wrap>.term-card>:is(.term-now,.term){border-width:1px 0 0;border-radius:0;box-shadow:none}
-.wrap>.term-card>.term-hint{padding:.5rem 1rem;border-top:1px solid var(--md-outline-variant)}
+.pane-page:has(>.term-card){padding:0}
+.pane-page>.term-card{height:100%;min-height:0;gap:0}
+.pane-page>.term-card>:is(.term-head,.term-filters){padding:.6rem 1rem}
+.pane-page>.term-card>.term-filters{padding-top:0}
+.pane-page>.term-card>:is(.term-now,.term){border-width:1px 0 0;border-radius:0;box-shadow:none}
+.pane-page>.term-card>.term-hint{padding:.5rem 1rem;border-top:1px solid var(--md-outline-variant)}
 .term-card>:not(.term){flex:none}
 .term-head{display:flex;align-items:center;gap:.75rem;min-height:32px}
 .term-title{font-size:1.05rem;font-weight:600;color:var(--md-on-surface)}
@@ -3942,3 +3946,22 @@ body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 5
 .calendars-card .btn { height: 2rem; box-sizing: border-box; }
 .connector-card-add { height: 2rem; margin-left: auto; box-sizing: border-box; }
 .gitlab-clear { margin-top: 1rem; }
+
+/* Form rows, as in System Settings: the label on the left, its control and hint on the right,
+   a hairline between rows. One column where the page has the pane to itself (data-fit="one")
+   and in a sheet. The layout only; each form keeps its own controls. */
+.panes:not([data-fit="one"]) .pane-page :is(.stack-form > label, .stack-form .stack-field, .stack-form .section-fields > label, .proj-field, .connector-field, .utility-model-form > label, .claude-acct-add > label, .concurrency-form > label):not(dialog *) {
+  display: grid; grid-template-columns: 13rem minmax(0, 1fr); align-items: center; gap: 0.3rem 1.25rem; padding: 0.65rem 0; border-bottom: 1px solid var(--md-outline-variant); font-size: 0.875rem; color: var(--md-on-surface); }
+.panes:not([data-fit="one"]) .pane-page :is(.stack-form > label, .stack-form .stack-field, .stack-form .section-fields > label, .proj-field, .connector-field):not(dialog *) > * { grid-column: 2; min-width: 0; }
+.panes:not([data-fit="one"]) .pane-page :is(.stack-form > label, .stack-form .stack-field, .stack-form .section-fields > label, .proj-field, .connector-field):not(dialog *) > :first-child { grid-column: 1; grid-row: 1; font-size: 0.875rem; font-weight: 500; color: var(--md-on-surface); }
+.panes:not([data-fit="one"]) .pane-page :is(.stack-form, .proj-form, .connector-form, .utility-model-form, .claude-acct-add, .concurrency-form):not(dialog *) { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; max-width: 46rem; }
+.panes:not([data-fit="one"]) .pane-page :is(.proj-fields, .connector-fields, .inbox-section .section-fields):not(dialog *) { display: block; }
+.panes:not([data-fit="one"]) .pane-page :is(.stack-form, .proj-form, .connector-form, .utility-model-form, .claude-acct-add, .concurrency-form):not(dialog *) > :is(.btn, div:last-child:not(.stack-field)) { align-self: flex-end; margin-top: 0.9rem; }
+.panes:not([data-fit="one"]) .pane-page .daemon-action-form.concurrency-form:not(dialog *) input[type='number'] { justify-self: end; }
+.panes:not([data-fit="one"]) .pane-page .proj-field.proj-field:not(dialog *) > .proj-field-hint:only-child { grid-column: 1 / -1; font-size: 0.8rem; font-weight: 400; color: var(--md-on-surface-variant); }
+/* The first section of a page follows its title without a line. */
+.pane-page > .page-title + .card { border-top: 0; padding-top: 0; }
+/* One long text and its Save: the button goes under it. */
+.pane-page .daemon-action-form:has(> textarea):not(:has(input:not([type='hidden']), select)) { flex-direction: column; align-items: flex-start; gap: 0.75rem; }
+.pane-page .daemon-action-form:has(> textarea):not(:has(input:not([type='hidden']), select)) > textarea { flex: none; width: 100%; }
+.panes:not([data-fit="one"]) .pane-page .connector-section + .connector-section { margin-top: 1.4rem; }

@@ -2,22 +2,6 @@ import AppKit
 import Foundation
 import LoopXKit
 
-enum Connection: Equatable {
-    case starting
-    case connected
-    case reconnecting(String)
-    case failed(String)
-
-    var text: String {
-        switch self {
-        case .starting: return "Starting backend…"
-        case .connected: return "Connected"
-        case .reconnecting(let r): return "Reconnecting (\(r))"
-        case .failed(let m): return m
-        }
-    }
-}
-
 struct TakeoverOffer: Equatable {
     var running: LockFile
     var runningVersion: String
@@ -53,6 +37,7 @@ final class AppModel: ObservableObject {
     var onTaskNotifications: ([TaskNotification]) -> Void = { _ in }
     var onSnapshot: (Snapshot) -> Void = { _ in }
     var openDashboard: () -> Void = {}
+    var openPage: (String) -> Void = { _ in }
     var onNotchChange: (NotchState, NotchState) -> Void = { _, _ in }
 
     init(settings: SettingsStore = SettingsStore(), backendConfig: BackendConfig = .detect()) {
@@ -109,7 +94,7 @@ final class AppModel: ObservableObject {
 
     private func apply(_ result: SupervisorResult) {
         switch result {
-        case .ready(let l, _): lock = l; connection = .starting
+        case .ready(let l, _): lock = l; connection.backendReady()
         case .takeoverOffered(let running, let rv, let bv):
             takeoverOffer = TakeoverOffer(running: running, runningVersion: rv, bundledVersion: bv)
             lock = running      // keep working against it until the user decides
@@ -125,9 +110,9 @@ final class AppModel: ObservableObject {
             if Task.isCancelled { break }
             switch event {
             case .connected:
-                connection = .connected
+                connection.streamConnected()
                 lock = LockFile.readLive(at: discovery.lockURL) ?? lock
-            case .snapshot(let s): update(s)
+            case .snapshot(let s): connection.streamConnected(); update(s)
             case .disconnected(let reason):
                 connection = .reconnecting(reason)
                 scheduleRecovery()
@@ -188,6 +173,7 @@ final class AppModel: ObservableObject {
         case .requestChanges(let id): requestChanges(id)
         case .openMergeRequest(let url): NSWorkspace.shared.open(url)
         case .openDashboard: openDashboard()
+        case .seeFailure(let loop): openPage(LastRuns.failurePath(loop))
         case .dismiss(let key): dismissed.insert(key); recompute()
         case .continueInTerminal(let id): continueInTerminal(id)
         }

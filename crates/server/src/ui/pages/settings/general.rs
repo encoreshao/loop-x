@@ -833,47 +833,29 @@ fn learned_preferences_card(ctx: &UiCtx, csrf: &str) -> String {
     )
 }
 
-const VOICE_ICON: &str = "<svg class='icon' aria-hidden='true'><use href='#i-mic'/></svg>";
+/// The parts of the General view, each a page of its own in the Settings list.
+const TABS: [&str; 5] = ["appearance", "notifications", "ai-cli", "instructions", "voice"];
+
+/// The part `?tab=` asks for, or the first.
+pub fn open_tab(asked: &str) -> &'static str {
+    TABS.into_iter().find(|t| *t == asked).unwrap_or(TABS[0])
+}
 
 pub fn body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool, tab: &str) -> String {
     let csrf = ctx.csrf_input();
-    let current_cli = loopx_core::ai_cli_config::get_selected_cli(&ctx.state.ai_cli_config_path());
-    let icon = |name: &str| consts::ds(name);
-    let tabs: Vec<(&str, String, &str, String)> = vec![
-        ("appearance", ctx.t("Appearance"), icon("_SECTION_ICON_PREFERENCES"), appearance_panel(ctx)),
-        ("notifications", ctx.t("Notifications"), icon("_SECTION_ICON_SLACK"), notifications_panel(ctx, &csrf)),
-        ("ai-cli", "AI CLI".to_string(), icon("_SECTION_ICON_AI_CLI"), ai_cli_panel(ctx, &csrf, &current_cli)),
-        ("instructions", ctx.t("Instructions"), icon("_SECTION_ICON_INSTRUCTIONS"), instructions_panel(ctx, &csrf, &current_cli)),
-        ("voice", ctx.t("Voice"), VOICE_ICON, super::voice::panel(ctx, &csrf)),
-    ];
-    let active = if tabs.iter().any(|t| t.0 == tab) { tab } else { "notifications" };
-    let buttons: String = tabs
-        .iter()
-        .map(|(key, label, icon, _)| {
-            let on = *key == active;
-            format!(
-                "<button type='button' class='tab-button{}' data-tab-target='{key}' role='tab' aria-selected='{}'>{icon}{}</button>",
-                if on { " is-active" } else { "" },
-                if on { "true" } else { "false" },
-                pyfmt::escape(label)
-            )
-        })
-        .collect();
-    let panels: String = tabs
-        .iter()
-        .map(|(key, _, _, panel)| {
-            format!(
-                "<div data-tab-panel='{key}'{}>{panel}</div>",
-                if *key == active { "" } else { " hidden" }
-            )
-        })
-        .collect();
-    let mut scope = Scope::new(ctx.lang);
-    scope
-        .var("flash_html", flash_html(flash, flash_ok))
-        .var("tab_buttons", buttons)
-        .var("tab_panels", panels);
-    render("settings_general_body", &scope)
+    let cli = loopx_core::ai_cli_config::get_selected_cli(&ctx.state.ai_cli_config_path());
+    let (title, panel) = match open_tab(tab) {
+        "notifications" => (ctx.t("Notifications"), notifications_panel(ctx, &csrf)),
+        "ai-cli" => ("AI CLI".to_string(), ai_cli_panel(ctx, &csrf, &cli)),
+        "instructions" => (ctx.t("Instructions"), instructions_panel(ctx, &csrf, &cli)),
+        "voice" => (ctx.t("Voice"), super::voice::panel(ctx, &csrf)),
+        _ => (ctx.t("Appearance"), appearance_panel(ctx)),
+    };
+    format!(
+        "<div class='page-title'><h1>{}</h1></div>{}{panel}",
+        pyfmt::escape(&title),
+        flash_html(flash, flash_ok)
+    )
 }
 
 #[cfg(test)]

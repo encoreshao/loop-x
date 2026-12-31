@@ -1,5 +1,5 @@
-//! The persistent left sidebar: the main views, always in reach, and under them the
-//! list of the view the page belongs to. Also the AI panel's page-to-hub mapping.
+//! The persistent left sidebar: the main views, always in reach. The list of the view a
+//! page belongs to is in a pane beside the page, never here. Also the AI panel's page-to-hub mapping.
 
 use super::bots_chat::{self, Glance};
 use super::i18n::{self, Lang};
@@ -149,7 +149,7 @@ fn count(n: usize) -> String {
 }
 
 /// `(key, label, address, icon)` of the pages listed under Home, Insights and Settings.
-/// A key is a page key, or `hub:view` for one view of a hub.
+/// A key is a page key, or `hub:view` for one view of a hub (in Settings also `hub:tab`).
 type Item = (&'static str, &'static str, &'static str, &'static str);
 const HOME: &[Item] = &[
     (
@@ -182,11 +182,30 @@ const INSIGHTS: &[Item] = &[
 ];
 const SETTINGS: &[Item] = &[
     (
-        "settings:general",
-        "General",
-        "/settings?view=general",
-        "tune",
+        "settings:appearance",
+        "Appearance",
+        "/settings?tab=appearance",
+        "palette",
     ),
+    (
+        "settings:notifications",
+        "Notifications",
+        "/settings?tab=notifications",
+        "bell",
+    ),
+    (
+        "settings:ai-cli",
+        "AI CLI",
+        "/settings?tab=ai-cli",
+        "auto_awesome",
+    ),
+    (
+        "settings:instructions",
+        "Instructions",
+        "/settings?tab=instructions",
+        "edit",
+    ),
+    ("settings:voice", "Voice", "/settings?tab=voice", "mic"),
     ("connectors", "Connectors", "/connectors", "hub"),
     (
         "settings:daemons",
@@ -219,6 +238,10 @@ fn open_item(ctx: &UiCtx, page: &str) -> String {
     let view = hub::resolve_view(&hub, ctx.query().first("view"))
         .key
         .clone();
+    if view == "general" {
+        let tab = pages::settings::general::open_tab(ctx.query().first("tab").unwrap_or_default());
+        return format!("{key}:{tab}");
+    }
     format!("{key}:{view}")
 }
 
@@ -510,7 +533,7 @@ fn automations_html(ctx: &UiCtx, page: &str, loops: &[sidebar_loops::SidebarLoop
     out + &rest
 }
 
-/// The list beside every page of the Projects, Bots and Automations views.
+/// The list beside a page: what its view has. Tasks, Runs and Needs you bring their own.
 pub fn pane_list(ctx: &UiCtx, page: &str) -> Option<super::panes::PaneList> {
     let view = View::of(page)?;
     let rows = match view {
@@ -524,7 +547,10 @@ pub fn pane_list(ctx: &UiCtx, page: &str) -> Option<super::panes::PaneList> {
             let needs = pages::needs_you::items(ctx.state);
             automations_html(ctx, page, &sidebar_loops::for_state(ctx.state, &needs))
         }
-        _ => return None,
+        View::Tasks => return None,
+        View::Home => items_html(ctx, page, HOME, pages::needs_you::items(ctx.state).len()),
+        View::Insights => items_html(ctx, page, INSIGHTS, 0),
+        View::Settings => items_html(ctx, page, SETTINGS, 0),
     };
     let title = t(ctx.lang, view.parts().1);
     Some(super::panes::PaneList {
@@ -533,6 +559,7 @@ pub fn pane_list(ctx: &UiCtx, page: &str) -> Option<super::panes::PaneList> {
             pyfmt::escape(&title)
         ),
         title,
+        slim: matches!(view, View::Home | View::Insights | View::Settings),
         ..Default::default()
     })
 }
@@ -671,17 +698,9 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
         View::Insights,
     ];
     let views: String = main.into_iter().map(link).collect();
-    let shown = view.unwrap_or(View::Home);
-    let list = match shown {
-        View::Home => items_html(ctx, page, HOME, needs.len()),
-        // The page has the list beside it.
-        View::Tasks | View::Projects | View::Bots | View::Automations => String::new(),
-        View::Insights => items_html(ctx, page, INSIGHTS, 0),
-        View::Settings => items_html(ctx, page, SETTINGS, 0),
-    };
-    let nav = |class: &str, id: &str, label: &str, html: &str| {
+    let nav = |class: &str, label: &str, html: &str| {
         format!(
-            "<nav class='sidebar-nav {class}'{id} aria-label='{}'>{html}</nav>",
+            "<nav class='sidebar-nav {class}' aria-label='{}'>{html}</nav>",
             pyfmt::escape(&t(lang, label))
         )
     };
@@ -689,14 +708,9 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
     scope.var(
         "nav_html",
         format!(
-            "{}{}{}",
-            nav("nav-views", "", "Pages", &views),
-            if list.is_empty() {
-                String::new()
-            } else {
-                nav("nav-list", " id='nav-list'", shown.parts().1, &list)
-            },
-            nav("nav-foot", "", "Settings", &link(View::Settings)),
+            "{}{}",
+            nav("nav-views", "Pages", &views),
+            nav("nav-foot", "Settings", &link(View::Settings)),
         ),
     );
     Template::named("sidebar")
@@ -747,7 +761,11 @@ mod tests {
             );
         }
         for (_, label, _, icon) in HOME.iter().chain(INSIGHTS).chain(SETTINGS) {
-            assert!(i18n::has_translation(Lang::Fr, label), "{label}");
+            // "AI CLI" is the same in every language.
+            assert!(
+                *label == "AI CLI" || i18n::has_translation(Lang::Fr, label),
+                "{label}"
+            );
             assert!(icons::is_known(icon), "{label}: {icon}");
         }
         for label in [

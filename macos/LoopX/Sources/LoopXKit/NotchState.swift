@@ -29,6 +29,8 @@ public enum NotchAction: Equatable, Sendable {
     case requestChanges(id: String)
     case openMergeRequest(URL)
     case openDashboard
+    /// Opens the failed automation in Needs you, with its log.
+    case seeFailure(loop: String)
     case dismiss(alertKey: String)
     /// Resumes the escalated issue's agent conversation in Terminal (a Needs you item id).
     case continueInTerminal(id: String)
@@ -113,11 +115,23 @@ public struct NotchState: Equatable, Sendable {
         }
 
         if s.appState == .failed || s.loops.values.contains(where: \.isFailure) {
-            let name = s.loops.filter { $0.value.isFailure }.keys.sorted().first
-            return NotchState(kind: .failed, title: "Automation failed", subtitle: name.map(LoopNames.display),
+            let failed = s.loops.filter { $0.value.isFailure }.sorted { $0.key < $1.key }
+            let title: String, sub: String?
+            if failed.count > 1 {
+                title = "\(failed.count) automations failed"
+                sub = failed.map { LoopNames.display($0.key) }.joined(separator: ", ")
+            } else if let one = failed.first {
+                title = "\(LoopNames.display(one.key)) failed"
+                sub = one.value.updatedAt.flatMap(Timestamps.parse).map { LastRuns.relative(from: $0, to: now) }
+            } else {
+                title = "An automation failed"
+                sub = nil
+            }
+            let see = failed.first { !LoopNames.isJob($0.key) }.map { [NotchAction.seeFailure(loop: $0.key)] } ?? []
+            return NotchState(kind: .failed, title: title, subtitle: sub,
                               style: NotchStyle(accent: .red, symbol: "xmark.octagon.fill", pulses: false,
                                                 autoExpands: false, autoCollapseAfter: nil),
-                              actions: [.openDashboard], approvals: [], alertKey: nil)
+                              actions: see + [.openDashboard], approvals: [], alertKey: nil)
         }
 
         let all = TaskNotifications.tasks(in: s)
@@ -147,7 +161,9 @@ public struct NotchState: Equatable, Sendable {
                               actions: [.openDashboard], approvals: [], alertKey: nil)
         }
 
-        return NotchState(kind: .idle, title: "Idle", subtitle: nil,
+        let last = all.filter { $0.updatedAt != nil }.max { $0.updatedAt! < $1.updatedAt! }
+        let ran = last.map { "\($0.title) ran \(LastRuns.relative(from: $0.updatedAt!, to: now))" }
+        return NotchState(kind: .idle, title: "Nothing running", subtitle: ran,
                           style: NotchStyle(accent: .neutral, symbol: "circle.dotted", pulses: false,
                                             autoExpands: false, autoCollapseAfter: nil),
                           actions: [.openDashboard], approvals: [], alertKey: nil)

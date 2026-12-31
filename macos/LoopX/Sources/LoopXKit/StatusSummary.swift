@@ -14,17 +14,38 @@ public enum StatusBadge {
     public static func tooltip(count: Int) -> String { count == 1 ? "1 thing needs you" : "\(count) things need you" }
 }
 
-/// One line per loop that is not running, saying how it last ended, for the menu bar menu.
+/// One row per automation that is not running, saying how it last ended, for the menu bar icon's menu.
 public enum LastRuns {
     public static let maxLines = 4
 
-    public static func lines(in s: Snapshot, now: Date) -> [String] {
-        let rows: [(Date, String)] = s.loops.compactMap { name, l in
+    public struct Row: Equatable, Sendable {
+        public var title: String
+        /// "Failed 16m ago", "Ran 2h ago".
+        public var when: String
+        public var failed: Bool
+        /// The dashboard page the row opens: the failure in Needs you, else the automation.
+        public var path: String
+    }
+
+    /// Failures first, so newer runs never push one out; then the most recent.
+    public static func rows(in s: Snapshot, now: Date) -> [Row] {
+        let rows: [(at: Date, name: String, row: Row)] = s.loops.compactMap { name, l in
             guard l.state != "running", let at = l.updatedAt.flatMap(Timestamps.parse) else { return nil }
-            let how = l.isFailure ? "failed" : "last ran"
-            return (at, "\(name): \(how) \(relative(from: at, to: now))")
+            let path = LoopNames.isJob(name) ? "/runs" : l.isFailure ? failurePath(name) : "/loops/\(name)"
+            return (at, name, Row(title: LoopNames.display(name), when: when(failed: l.isFailure, at: at, now: now),
+                                  failed: l.isFailure, path: path))
         }
-        return rows.sorted { ($1.0, $0.1) < ($0.0, $1.1) }.prefix(maxLines).map(\.1)
+        return rows.sorted {
+            if $0.row.failed != $1.row.failed { return $0.row.failed }
+            return ($1.at, $0.name) < ($0.at, $1.name)
+        }.prefix(maxLines).map(\.row)
+    }
+
+    /// Where a failed automation's log and its answers are.
+    public static func failurePath(_ loop: String) -> String { "/needs-you?log=\(loop)" }
+
+    static func when(failed: Bool, at: Date, now: Date) -> String {
+        (failed ? "Failed " : "Ran ") + relative(from: at, to: now)
     }
 
     public static func relative(from date: Date, to now: Date) -> String {

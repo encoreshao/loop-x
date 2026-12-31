@@ -148,28 +148,28 @@ struct ExpandedContent: View {
     @ObservedObject var ui: NotchUI
     var body: some View {
         let n = model.notch
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                StatusGlyph(style: n.style, size: 16)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                StatusGlyph(style: n.style, size: 18)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(n.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
+                    Text(n.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
                     if let s = n.subtitle, !s.isEmpty {
-                        Text(s).font(.system(size: 11)).foregroundStyle(.white.opacity(0.65)).lineLimit(2)
+                        Text(s).font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
+                            .lineLimit(n.kind == .awaitingApproval ? 2 : 1)
                     }
                 }
                 Spacer(minLength: 0)
-                connectionDot
             }
+            .frame(minHeight: 36)
             if n.kind == .awaitingApproval, let a = n.approvals.first {
                 ApprovalCard(model: model, approval: a)
             } else {
-                if case .reconnecting = model.connection { Text(model.connection.text).font(.system(size: 10)).foregroundStyle(.orange) }
-                if case .failed(let m) = model.connection { Text(m).font(.system(size: 10)).foregroundStyle(.red).lineLimit(3) }
+                if let notice = model.connection.notice { ConnectionNotice(text: notice, detail: model.connection.text) }
                 LoopGrid(model: model, island: island, tasks: n.tasks)
                 Spacer(minLength: 0)
                 HStack(spacing: 8) {
                     let hidden = max(0, n.tasks.count - LoopGrid.maxTiles)
-                    pill(hidden > 0 ? "Tasks +\(hidden)" : "Tasks", "list.bullet") { island.pin() }
+                    pill(hidden > 0 ? "Show All \(n.tasks.count)" : "Ask LoopX", hidden > 0 ? "list.bullet" : "bubble.left") { island.pin() }
                     ForEach(Array(n.actions.enumerated()), id: \.offset) { _, action in
                         actionButton(action)
                     }
@@ -184,14 +184,10 @@ struct ExpandedContent: View {
         .frame(width: ui.expandedSize.width, height: max(ui.expandedSize.height - ui.notchHeight, 0), alignment: .topLeading)
     }
 
-    var connectionDot: some View {
-        Circle().fill(model.connection == .connected ? Color.green : Color.orange).frame(width: 6, height: 6)
-            .help(model.connection.text)
-    }
-
     @ViewBuilder func actionButton(_ a: NotchAction) -> some View {
         switch a {
-        case .openDashboard: pill("Dashboard", "macwindow") { model.perform(a) }
+        case .openDashboard: pill("Open Dashboard", "macwindow") { model.perform(a) }
+        case .seeFailure: pill("See Why", "text.magnifyingglass") { model.perform(a) }
         case .openMergeRequest: pill("Open MR", "arrow.up.right.square") { model.perform(a) }
         case .dismiss: pill("Dismiss", "xmark") { model.perform(a) }
         case .continueInTerminal: pill("Terminal", "terminal") { model.perform(a) }
@@ -201,10 +197,20 @@ struct ExpandedContent: View {
 
     func pill(_ title: String, _ symbol: String, _ run: @escaping () -> Void) -> some View {
         Button(action: run) {
-            Label(title, systemImage: symbol).font(.system(size: 11, weight: .medium))
-                .padding(.horizontal, 9).padding(.vertical, 4)
-                .background(Capsule().fill(Color.white.opacity(0.14)))
+            Label(title, systemImage: symbol).font(.system(size: 12, weight: .medium))
+                .padding(.horizontal, 11).frame(height: 26)
+                .background(Capsule().fill(Color.white.opacity(0.16)))
         }.buttonStyle(.plain).foregroundStyle(.white)
+    }
+}
+
+/// The one line about the backend, shown only while something is wrong with the connection.
+struct ConnectionNotice: View {
+    let text: String
+    let detail: String
+    var body: some View {
+        Label(text, systemImage: "exclamationmark.circle").font(.system(size: 11, weight: .medium))
+            .foregroundStyle(.orange).lineLimit(2).help(detail)
     }
 }
 
@@ -215,14 +221,14 @@ struct LoopGrid: View {
     @ObservedObject var model: AppModel
     @ObservedObject var island: IslandModel
     let tasks: [NotchTask]
-    static let maxTiles = 10
-    private let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+    static let maxTiles = NotchLayout.maxTiles
+    private let columns = [GridItem(.flexible(), spacing: NotchLayout.tileSpacing), GridItem(.flexible(), spacing: NotchLayout.tileSpacing)]
 
     var body: some View {
         if tasks.isEmpty {
-            Text("No automations or topics yet.").font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+            Text("No automations have run yet.").font(.system(size: 12)).foregroundStyle(.white.opacity(0.75))
         } else {
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 6) {
+            LazyVGrid(columns: columns, alignment: .leading, spacing: NotchLayout.tileSpacing) {
                 ForEach(tasks.prefix(Self.maxTiles)) { t in
                     LoopTile(task: t, starting: IslandStarts.runnableLoop(for: t).map { model.startingLoops.contains($0) } ?? false,
                              run: IslandStarts.runnableLoop(for: t).map { loop in { model.runLoop(loop) } },
@@ -253,45 +259,41 @@ struct LoopTile: View {
         task.id.hasPrefix("topic:") ? "text.magnifyingglass" : LoopNames.symbol(task.name)
     }
 
-    private var status: String {
-        if starting { return "Starting…" }
-        if let d = task.detail, !d.isEmpty { return d }
-        return TaskList.label(task.state).capitalized
-    }
+    private var status: String { starting ? "Starting…" : task.status(now: Date()) }
 
     var body: some View {
         let live = task.state != .idle || starting
         HStack(spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(tint.opacity(task.state == .idle ? 0.08 : 0.2))
+                    .fill(tint.opacity(task.state == .idle ? 0.12 : 0.22))
                 Image(systemName: symbol).font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint.opacity(task.state == .idle ? 0.75 : 1))
+                    .foregroundStyle(tint.opacity(task.state == .idle ? 0.9 : 1))
             }
-            .frame(width: 26, height: 26)
+            .frame(width: 28, height: 28)
             .overlay(alignment: .topTrailing) {
                 if task.state == .running { PulseDot(color: tint).offset(x: 2, y: -2) }
             }
             VStack(alignment: .leading, spacing: 1) {
-                Text(task.title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
-                Text(status).font(.system(size: 9.5, weight: live ? .medium : .regular))
-                    .foregroundStyle(live ? tint.opacity(task.state == .idle ? 0.6 : 0.9) : .white.opacity(0.42))
+                Text(task.title).font(.system(size: 12.5, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(status).font(.system(size: 11, weight: live ? .medium : .regular))
+                    .foregroundStyle(live && task.state != .idle ? tint : .white.opacity(0.7))
                     .lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)
             trailing
         }
-        .padding(.leading, 6).padding(.trailing, 5).padding(.vertical, 5)
+        .padding(.leading, 8).padding(.trailing, 7).frame(height: NotchLayout.tileHeight)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color.white.opacity(hover.on ? 0.11 : 0.06))
+                .fill(Color.white.opacity(hover.on ? 0.15 : 0.09))
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(tint.opacity(task.state == .idle ? 0 : 0.45), lineWidth: 1))
         )
         .contentShape(RoundedRectangle(cornerRadius: 11))
         .onTapGesture(perform: open)
         .onHover { hover.on = $0 }
-        .help(task.detail ?? "\(task.title) · \(TaskList.label(task.state))")
+        .help("\(task.title): \(status)")
         .animation(.easeOut(duration: 0.15), value: hover.on)
     }
 

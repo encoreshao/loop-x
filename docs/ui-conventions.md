@@ -67,7 +67,7 @@ before touching `display` again.
 
 ## Panes: a list beside the open item
 
-A page about a collection uses `ui/panes.rs`: a 300px list, the open item, and optionally 280px
+Every page but the Office uses `ui/panes.rs`: a 300px list (220px when it is only links), the open item, and optionally 280px
 of details. The page meets the window edge: no outer gap, no centred column, hairlines between
 panes, and each pane scrolls on its own. Inside a pane, content is headed sections with
 hairlines, not cards.
@@ -75,12 +75,15 @@ hairlines, not cards.
 What fits is the room between the sidebar and the chat panel, never the window: three panes
 from 1100px, details slid in from 700px, one pane below that. The panes script measures it and
 sets `data-fit` on `#panes`. Do not use a CSS container there: older WebKit places the fixed
-sheets of a page inside it. A list lives in the sidebar or in a list pane, never both.
+sheets of a page inside it. The sidebar has the main views only.
 
-- Projects, Bots and Automations: `render_shell` adds the view's list (`nav::pane_list`) by
+- Home, Projects, Bots, Automations, Insights and Settings: `render_shell` adds the view's list (`nav::pane_list`) by
   itself. A page only writes its own content.
 - A page with a list of its own (Runs, Needs you) passes `ShellOpts::pane`, with rows from
-  `panes::row`.
+  `panes::row` and a link back to its view (`up`). A page that covers the window sets `full`.
+- A form is rows: label left, control and hint right ("Form rows" in `_STYLE`). Use
+  `.stack-form`, `.proj-field` or `.connector-field` markup and the rows come by themselves;
+  they stack in a narrow pane and in a sheet.
 - Tasks builds `panes::html` itself, for its details pane. A page that swaps its open item
   calls `loopxPanes.details()` afterwards and keeps the scroll position of each
   `[data-pane-scroll]`.

@@ -182,7 +182,7 @@ pub fn chooser_response(ctx: &UiCtx) -> UiResponse {
         ),
         h(&ctx.t("You can switch any time.")),
     );
-    let html = render_shell(ctx, "LoopX · LoopX Engineering", "overview", "", &body, ShellOpts::default());
+    let html = render_shell(ctx, "LoopX · LoopX Engineering", "overview", "", &body, ShellOpts { full: true, ..Default::default() });
     UiResponse::html(with_html_class(html, "chooser-mode"))
 }
 
@@ -230,7 +230,7 @@ fn office_page(ctx: &UiCtx) -> UiResponse {
         h(&ctx.t("Switch to Dashboard"))
     );
     let body = format!("{OFFICE_MODE_CSS}{OFFICE_CHAT_OPEN_JS}{view}{fallback}");
-    let html = render_shell(ctx, "Office · LoopX Engineering", "office", "", &body, ShellOpts::default());
+    let html = render_shell(ctx, "Office · LoopX Engineering", "office", "", &body, ShellOpts { full: true, ..Default::default() });
     let mut resp = UiResponse::html(with_html_class(html, "office-mode"));
     resp.headers.push(mode_cookie("office"));
     resp

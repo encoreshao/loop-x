@@ -176,13 +176,7 @@ pub fn card(ctx: &UiCtx) -> String {
       .then(function() {{ busy = false; button.disabled = false; }});
   }}
   button.addEventListener('click', load);
-  var panel = card.closest('[data-tab-panel]');
-  if (!panel || !panel.hidden) {{ load(); return; }}
-  document.addEventListener('click', function opened(ev) {{
-    if (!ev.target.closest('[data-tab-target=\"ai-cli\"]')) return;
-    document.removeEventListener('click', opened);
-    load();
-  }});
+  load();
 }})();
 </script></section>",
         icon = crate::ui::consts::ds("_SECTION_ICON_AI_CLI"),

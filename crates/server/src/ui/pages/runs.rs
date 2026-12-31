@@ -266,7 +266,8 @@ fn runs_list(ctx: &UiCtx, view: &str, open: &str) -> PaneList {
         title: ctx.t(&hub.label),
         head: hub::tab_strip_html(ctx.lang, &hub.path, &hub.views, view, ""),
         rows: format!("<div class='pane-rows'>{summary}{rows}</div>"),
-        first: false,
+        up: Some(("/insights".into(), ctx.t("Insights"))),
+        ..Default::default()
     }
 }
 
@@ -902,7 +903,10 @@ mod clear_history_tests {
         // From the automation's own pages it stays with the automations.
         let html = get(topic);
         assert!(!html.contains("class='pane-row") && html.contains("nav-list"), "{html}");
-        assert!(!get("/runs?view=logs").contains("id='panes'"));
+        // A list of its own links back to its view; Logs has no list and shows the view's.
+        assert!(list.contains("<a class='pane-up' href='/insights'>"), "{list}");
+        let logs = get("/runs?view=logs");
+        assert!(!logs.contains("class='pane-row") && logs.contains("href='/insights?view=cost'"), "{logs}");
     }
 
     #[test]

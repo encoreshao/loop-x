@@ -194,12 +194,16 @@ fn the_list_follows_the_view_and_marks_the_open_item() {
         current(list(&get(&state, "/insights?view=nope"))),
         ["/insights?view=analytics"]
     );
-    assert_eq!(current(list(&get(&state, "/runs?view=history"))), ["/runs"]);
+    assert_eq!(current(list(&get(&state, "/runs?view=logs"))), ["/runs"]);
     let settings = get(&state, "/settings?view=skills");
     assert_eq!(
         hrefs(list(&settings)),
         [
-            "/settings?view=general",
+            "/settings?tab=appearance",
+            "/settings?tab=notifications",
+            "/settings?tab=ai-cli",
+            "/settings?tab=instructions",
+            "/settings?tab=voice",
             "/connectors",
             "/settings?view=daemons",
             "/settings?view=skills",
@@ -208,6 +212,26 @@ fn the_list_follows_the_view_and_marks_the_open_item() {
         ]
     );
     assert_eq!(current(list(&settings)), ["/settings?view=skills"]);
+    for (path, open, title) in [
+        ("/settings", "/settings?tab=appearance", "Appearance"),
+        (
+            "/settings?view=general",
+            "/settings?tab=appearance",
+            "Appearance",
+        ),
+        (
+            "/settings?tab=nope",
+            "/settings?tab=appearance",
+            "Appearance",
+        ),
+        ("/settings?tab=voice", "/settings?tab=voice", "Voice"),
+        ("/settings?tab=ai-cli", "/settings?tab=ai-cli", "AI CLI"),
+    ] {
+        let html = get(&state, path);
+        assert_eq!(current(list(&html)), [open], "{path}");
+        assert!(html.contains(&format!("<h1>{title}</h1>")), "{path}");
+        assert!(!html.contains("data-tab-target='"), "{path}");
+    }
 }
 
 #[test]
@@ -228,7 +252,7 @@ fn the_bots_list_names_every_bot_and_marks_the_open_one() {
 }
 
 #[test]
-fn a_hub_whose_views_the_sidebar_lists_has_no_tabs() {
+fn a_hub_whose_views_are_in_the_list_has_no_tabs() {
     let (_d, state) = sandbox();
     for key in ["overview", "insights", "settings"] {
         let hub = crate::ui::hub::hub_by_key(key).unwrap();
@@ -239,7 +263,11 @@ fn a_hub_whose_views_the_sidebar_lists_has_no_tabs() {
                 "{key} {}",
                 view.key
             );
-            let listed = format!("?view={}", view.key);
+            // General is five pages of its own.
+            let listed = match view.key.as_str() {
+                "general" => "?tab=appearance".to_string(),
+                key => format!("?view={key}"),
+            };
             assert!(
                 hrefs(list(&html)).iter().any(|h| h.ends_with(&listed)),
                 "{key} {}",
@@ -251,7 +279,7 @@ fn a_hub_whose_views_the_sidebar_lists_has_no_tabs() {
 }
 
 #[test]
-fn a_view_with_items_lists_them_beside_the_page_and_not_in_the_sidebar() {
+fn every_view_has_its_list_beside_the_page_and_not_in_the_sidebar() {
     let (_d, state) = sandbox();
     for path in [
         "/projects",
@@ -260,6 +288,15 @@ fn a_view_with_items_lists_them_beside_the_page_and_not_in_the_sidebar() {
         "/loops",
         "/loops/issue-loop",
         "/projects?project=nope",
+        "/?view=overview",
+        "/?view=activity",
+        "/insights",
+        "/runs?view=logs",
+        "/harness",
+        "/terminal",
+        "/settings",
+        "/connectors",
+        "/update",
     ] {
         let html = get(&state, path);
         let sidebar = between(&html, "<aside class=\"sidebar\">", "</aside>");
@@ -268,21 +305,14 @@ fn a_view_with_items_lists_them_beside_the_page_and_not_in_the_sidebar() {
         assert!(pane.contains("<nav class='sidebar-nav nav-list'"), "{path}");
         // An overview is open too, so a narrow window shows it with a way to the list.
         assert!(
-            html.contains("<div class='panes has-open' id='panes'>")
-                && html.contains("data-pane-list"),
+            html.contains(" has-open' id='panes'>") && html.contains("data-pane-list"),
             "{path}"
         );
         assert_eq!(html.matches("id='panes'").count(), 1, "{path}");
     }
-    for path in [
-        "/?view=overview",
-        "/insights",
-        "/settings",
-        "/terminal",
-        "/runs?view=logs",
-    ] {
-        assert!(!get(&state, path).contains("class='panes-room'"), "{path}");
-    }
+    // The Office covers the window.
+    assert!(!get(&state, "/office").contains("class='panes-room'"));
+    assert!(get(&state, "/needs-you").contains("<a class='pane-up' href='/?view=overview'>"));
 }
 
 #[test]

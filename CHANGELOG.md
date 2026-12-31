@@ -24,7 +24,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
-- Pages now fill the window like a Mac app: no gaps, no grid background and no boxes, only thin lines between the sidebar, the page and its sections. Tasks, Projects, Bots, Automations, Runs and Needs you show their list beside the open item, each scrolling on its own; the sidebar no longer repeats those lists. In a smaller window you see one of them at a time, with a button back to the list, and a task's details slide in.
+- Mac menus: the menu bar now has Edit, View, Go, Automations, Window and Help instead of a menu per page; every page keeps its shortcut. The menu bar icon's menu shows what is running and the last runs by name, and a click opens them; its page submenus are one "Go to" menu.
+- Notch panel: larger, brighter text, and each automation says when it last ran instead of "Idle". A failure names the automation and has a "See Why" button that opens its log. The panel is only as tall as its content.
+- Pages now fill the window like a Mac app: no gaps, no grid background and no boxes, only thin lines between the sidebar, the page and its sections. Tasks, Projects, Bots, Automations, Runs and Needs you show their list beside the open item, each scrolling on its own. Home, Insights and Settings list their pages in the same place, so the sidebar has only the main views. In a smaller window you see one of them at a time, with a button back to the list, and a task's details slide in.
+- Settings opens like System Settings: Appearance, Notifications, AI CLI, Instructions and Voice are pages in its list instead of tabs under General, and forms there, in Projects and in Connectors have the label on the left and the control on the right.
 - Every page follows the theme color you picked: background, buttons, links and selected rows. In dark mode the sidebar and top bar are dark in every theme.
 - Needs you opens one item at a time and moves on to the next when you answer. A failed automation shows its log right there. If an answer is refused, you stay on that item.
 - Runs has a Summary with the totals and Clear history, and a report can be deleted while it is open. The Memory sections of a project are tabs, and its guide pages are in a menu.
@@ -62,6 +65,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- The Mac app no longer says "Starting backend…" after it has reconnected.
 - Tasks: a long title no longer pushes the list underneath the open task.
 - Settings › Skills says that a plugin was installed, removed or a marketplace added once, not on every visit.
 - Needs you and the Office name a failed automation by the name you gave it, not by its internal one.

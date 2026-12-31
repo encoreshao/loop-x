@@ -25,7 +25,7 @@ import Testing
         #expect(tasks.map(\.name) == ["issue-loop", "ai-agents"])
         #expect(NotchState.make(from: s, now: Date()).title == "Issues running")
         let failed = Snapshot(appState: .failed, loops: ["inbox-triage-loop": LoopStatus(state: "failed")])
-        #expect(NotchState.make(from: failed, now: Date()).subtitle == "Inbox Triage")
+        #expect(NotchState.make(from: failed, now: Date()).title == "Inbox Triage failed")
     }
 
     @Test func topicsTitleCaseOnlyWhenTheyLookLikeSlugs() {

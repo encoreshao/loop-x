@@ -8,6 +8,19 @@ public struct NotchTask: Equatable, Sendable, Identifiable {
     public var state: State
     /// The message that says what the task is doing (issue, step), nil when it has none.
     public var detail: String?
+    /// When its state last changed: for an idle or failed one, when it last ran.
+    public var updatedAt: Date?
+
+    /// The line under its name: what it is doing, or when it last ran.
+    public func status(now: Date) -> String {
+        switch state {
+        case .running: return detail ?? "Running"
+        case .queued: return detail ?? "Queued"
+        case .failed, .idle:
+            if let updatedAt { return LastRuns.when(failed: state == .failed, at: updatedAt, now: now) }
+            return detail ?? (state == .failed ? "Failed" : "Not run yet")
+        }
+    }
 
     /// What to show: a loop's name ("GitLab", not `issue-loop`); a topic slug reads title-cased.
     public var title: String { id.hasPrefix("topic:") ? LoopNames.topic(name) : LoopNames.display(name) }
@@ -33,11 +46,12 @@ public enum TaskNotifications {
             let detail = l.stepProgress
                 ?? [l.currentIssue, l.currentStep].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
             out.append(NotchTask(id: "loop:\(name)", name: name, state: state(l.state),
-                                 detail: detail.isEmpty ? nil : detail))
+                                 detail: detail.isEmpty ? nil : detail, updatedAt: l.updatedAt.flatMap(Timestamps.parse)))
         }
         for (name, t) in s.topics {
             out.append(NotchTask(id: "topic:\(name)", name: name, state: state(t.state),
-                                 detail: t.currentStep.flatMap { $0.isEmpty ? nil : $0 }))
+                                 detail: t.currentStep.flatMap { $0.isEmpty ? nil : $0 },
+                                 updatedAt: t.updatedAt.flatMap(Timestamps.parse)))
         }
         let line = s.queue.queued.enumerated().map { i, e in
             NotchTask(id: "queue:\(e.id)", name: e.loop, state: .queued, detail: "#\(i + 1) in line · \(e.reason)")

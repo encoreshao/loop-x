@@ -57,7 +57,7 @@ pub fn render_loop_page(
             refresh: current.refresh,
             refresh_note: current.refresh,
             lazy_refresh: current.lazy_refresh,
-            pane: None,
+            ..Default::default()
         },
     )
 }

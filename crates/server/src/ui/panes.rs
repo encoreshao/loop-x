@@ -21,6 +21,10 @@ pub struct PaneList {
     /// Markup under the title, which does not scroll with the rows.
     pub head: String,
     pub rows: String,
+    /// The view this list belongs to, `(address, name)`: a link back to its pages.
+    pub up: Option<(String, String)>,
+    /// Short links only, so the column is slim.
+    pub slim: bool,
     /// Nothing was asked for, so where only one pane fits it is the list.
     pub first: bool,
 }
@@ -67,10 +71,19 @@ pub fn beside(lang: Lang, list: &PaneList, body: &str) -> String {
          <div class='pane-scroll pane-page' data-pane-scroll='main'>{body}</div></div>",
         icons::icon("arrow_back"),
     );
+    let up = list.up.as_ref().map_or_else(String::new, |(href, name)| {
+        format!(
+            "<a class='pane-up' href='{}'>{}{}</a>",
+            escape(href),
+            icons::icon("chevron_left"),
+            escape(name)
+        )
+    });
     html(&Panes {
+        slim: list.slim,
         list_label: &list.title,
         main_label: &i18n::t(lang, "Page", &[]),
-        list_head: &format!("<p class='pane-title'>{title}</p>{}", list.head),
+        list_head: &format!("{up}<p class='pane-title'>{title}</p>{}", list.head),
         list_id: "pane-rows",
         list: &list.rows,
         main_id: "pane-main",
@@ -89,16 +102,18 @@ pub struct Panes<'a> {
     pub list: &'a str,
     pub main_id: &'a str,
     pub main: &'a str,
+    pub slim: bool,
     /// Something is open: where only one pane fits, it is the item.
     pub open: bool,
 }
 
 pub fn html(p: &Panes) -> String {
     format!(
-        "<div class='panes-room'><div class='panes{open}' id='panes'>\
+        "<div class='panes-room'><div class='panes{slim}{open}' id='panes'>\
          <section class='pane-list' aria-label='{list_label}'><div class='pane-head'>{head}</div>\
          <div class='pane-scroll' id='{list_id}' data-pane-scroll='list'>{list}</div></section>\
          <section class='pane-main' id='{main_id}' aria-label='{main_label}'>{main}</section></div></div>{SCRIPT}",
+        slim = if p.slim { " is-slim" } else { "" },
         open = if p.open { " has-open" } else { "" },
         list_label = escape(p.list_label),
         main_label = escape(p.main_label),
@@ -122,11 +137,15 @@ mod tests {
             title: "A<b>".into(),
             head: "<i>tabs</i>".into(),
             rows: "<a>row</a>".into(),
-            first: false,
+            up: Some(("/x?a=1&b".into(), "Up<".into())),
+            ..Default::default()
         };
         let page = beside(Lang::En, &list, "<h1>Body</h1>");
         assert!(page.contains("has-open") && page.contains("data-pane-list"));
         assert!(page.contains("<p class='pane-title'>A&lt;b&gt;</p><i>tabs</i>"));
+        assert!(
+            page.contains("<a class='pane-up' href='/x?a=1&amp;b'>") && page.contains("Up&lt;</a>")
+        );
         assert!(page.contains("data-pane-scroll='main'><h1>Body</h1></div>"));
         // A fixed sheet in the page must be placed on the window, not on the pane.
         let css = crate::ui::consts::ds("_STYLE");
@@ -144,6 +163,7 @@ mod tests {
                 list: "<i>row</i>",
                 main_id: "b",
                 main: "<p>item</p>",
+                slim: false,
                 open,
             })
         };

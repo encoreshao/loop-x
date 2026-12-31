@@ -58,8 +58,7 @@ struct IslandRoot: View {
             }
             Text(model.notch.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
             Spacer(minLength: 0)
-            Circle().fill(model.connection == .connected ? Color.green : Color.orange).frame(width: 6, height: 6)
-                .help(model.connection.text)
+            if let notice = model.connection.notice { ConnectionNotice(text: notice, detail: model.connection.text) }
             Button { island.unpin() } label: {
                 Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
                     .frame(width: 26, height: 26).background(Circle().fill(Color.white.opacity(0.12)))
@@ -108,8 +107,8 @@ struct HomeView: View {
             StatusGlyph(style: TaskList.style(t.state), size: 13).frame(width: 18)
             VStack(alignment: .leading, spacing: 1) {
                 Text(t.title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
-                Text(t.detail ?? TaskList.label(t.state)).font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.55)).lineLimit(1)
+                Text(t.status(now: Date())).font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.7)).lineLimit(1)
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right").font(.system(size: 10)).foregroundStyle(.white.opacity(0.35))
@@ -129,7 +128,7 @@ struct DetailView: View {
                     StatusGlyph(style: TaskList.style(task.state), size: 14).frame(width: 18)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(task.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
-                        Text(task.detail ?? TaskList.label(task.state)).font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                        Text(task.status(now: Date())).font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
                     }
                 }
                 ForEach(detail.rows) { row in

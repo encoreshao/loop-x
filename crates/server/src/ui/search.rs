@@ -30,7 +30,7 @@ const PAGES: &[(&str, &str, &str)] = &[
     ("/update", "Update", "system_update"),
 ];
 
-/// `/settings?tab=`: the tabs inside Settings → General.
+/// `/settings?tab=`: the pages of the General view, which has none of its own.
 const SETTINGS_TABS: &[(&str, &str)] = &[
     ("appearance", "Appearance"),
     ("notifications", "Notifications"),
@@ -57,13 +57,18 @@ fn push_hub(out: &mut Vec<Entry>, page: &Hub, parent: Option<&str>) {
         icon: page.icon.clone(),
         top: true,
     });
-    out.extend(page.views.iter().map(|view| Entry {
-        href: format!("{}?view={}", page.path, view.key),
-        label: view.label.clone(),
-        parent: Some(page.label.clone()),
-        icon: page.icon.clone(),
-        top: false,
-    }));
+    out.extend(
+        page.views
+            .iter()
+            .filter(|v| v.key != "general")
+            .map(|view| Entry {
+                href: format!("{}?view={}", page.path, view.key),
+                label: view.label.clone(),
+                parent: Some(page.label.clone()),
+                icon: page.icon.clone(),
+                top: false,
+            }),
+    );
 }
 
 fn entries(state: &UiState) -> Vec<Entry> {

@@ -59,7 +59,7 @@ final class NotchController: NSObject {
     private var currentScreenID: Int?
     private var lastAlertKey: String?
     private var lastKind: NotchKind = .idle
-    private let layout = NotchLayout()
+    private var layout = NotchLayout()
     /// Test hook: pretend these are the screens.
     var screensProvider: () -> [ScreenInfo] = { ScreenInfo.current() }
     var pointerProvider: () -> CGPoint = { NSEvent.mouseLocation }
@@ -82,6 +82,10 @@ final class NotchController: NSObject {
         panel.contentView = host
         host.sizingOptions = []   // the controller sets the frame; the view must not resize the panel
         model.onNotchChange = { [weak self] old, new in self?.notchChanged(old, new) }
+        // A problem line makes the panel taller. Published fires before the value is set, so look on the next turn.
+        model.$connection.map { $0.notice != nil }.combineLatest(model.$actionError.map { $0 != nil })
+            .removeDuplicates { $0 == $1 }.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.refresh() }.store(in: &cancellables)
         NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(panelMoved),
@@ -109,6 +113,12 @@ final class NotchController: NSObject {
         if case .hud = placement { isHUD = true } else { isHUD = false }
         currentScreenID = screen.id
         ui.isHUD = isHUD
+        if model.notch.kind == .awaitingApproval { layout = NotchLayout() } else {
+            let h = NotchLayout.contentHeight(tiles: model.notch.tasks.count,
+                                              notice: model.connection.notice != nil || model.actionError != nil)
+            layout.expandedContentHeight = h
+            layout.hudExpanded.height = h
+        }
         panel.isMovableByWindowBackground = isHUD
         ui.notchHeight = isHUD ? 0 : (screen.notchRect?.height ?? 0)
         ui.collapsedSize = frame(for: screen, expanded: false, hud: isHUD).size
