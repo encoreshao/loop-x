@@ -3893,3 +3893,5 @@ body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 5
 .loop-setting-foot .btn { height: 2.25rem; min-width: 6rem; justify-content: center; box-sizing: border-box; }
 .calendars-card .section-header { justify-content: space-between; }
 .calendars-card .btn { height: 2rem; box-sizing: border-box; }
+.connector-card-add { height: 2rem; margin-left: auto; box-sizing: border-box; }
+.gitlab-clear { margin-top: 1rem; }

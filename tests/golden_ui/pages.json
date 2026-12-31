@@ -106,6 +106,11 @@
     {"id": "bots-automations", "path": "/loops", "overlay": "bots", "langs": ["en"]},
     {"id": "bots-routine-settings", "path": "/loops/custom-morning-issues?view=settings", "overlay": "bots"},
     {"id": "meeting-prep-settings", "path": "/loops/meeting-prep-loop?view=settings", "overlay": "meeting-prep"},
+    {"id": "projects-worktrees", "path": "/projects?view=worktrees"},
+    {"id": "projects-setup", "path": "/projects?view=setup", "overlay": "gitlab-accounts"},
+    {"id": "connectors-gitlab", "path": "/connectors", "overlay": "gitlab-accounts"},
+    {"id": "connectors-gitlab-instance", "path": "/connectors?view=add&gitlab=instance&name=work", "overlay": "gitlab-accounts"},
+    {"id": "connectors-gitlab-bundle", "path": "/connectors?view=add&gitlab=bundle&name=web-team", "overlay": "gitlab-accounts"},
     {"id": "bots-missing", "path": "/bots/bot-gone", "langs": ["en"]}
   ]
 }

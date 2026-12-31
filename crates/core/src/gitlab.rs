@@ -31,7 +31,7 @@ pub enum GitlabError {
     BundleNoToken(String),
     #[error(
         "GitLab configuration not found.\n\nAdd your GitLab instance and its token in LoopX: \
-         Loops > GitLab Issues > Projects. The token is kept in the Keychain."
+         Connectors > GitLab. The token is kept in the Keychain."
     )]
     NotConfigured,
     #[error("HTTP Error: {status} for url ({url})\nResponse: {body}")]

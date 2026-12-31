@@ -24,6 +24,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Worktrees and Setup moved from Issues to Projects, next to Graph. Old links lead there.
+- GitLab instances and access bundles are managed under Connectors: add, edit, delete, and pick the default instance. Setup no longer lists GitLab and GitHub connections.
 - Meeting Prep's Settings show your calendars with their sign-in state, and you can test, reconnect, edit or add one there. The settings are grouped, and you pick the calendar from a list, set numbers with their unit and use a switch for solo events.
 - Project memory is built from the latest target branch: LoopX fetches it before every refresh, without touching your checkout. The memory sync now runs every day by default; a day or hour you picked yourself is kept.
 - The encore-skills that use GitLab need their latest version, and LoopX installed, once your token is in the Keychain. Update encore-skills before LoopX.
@@ -44,7 +46,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - Turning a project's Tracked switch off keeps its settings, so turning it on again restores them. Before, they were erased.
 - Deleting a project removes it from LoopX completely, whatever its source. The repository, the folder and its saved memory stay.
 - Memory asks the AI once, not at every sync, about a section it already found up to date.
-- The Issues automation's Projects tab is now Setup: the connections, tokens and worktree folder that projects share. Each project's own settings are on its page under Projects.
+- The Issues automation's Projects tab is gone. Each project's own settings are on its page under Projects, and what they share is under Projects › Setup.
 - Mac app: the Projects menu replaces Memory under Insights and keeps its ⌥⌘7 shortcut.
 - Mac app: "Check for Updates…" now comes after "Settings…" in the LoopX menu.
 - LoopX lets the Mac sleep when macOS reports serious heat, even with "Always stay awake on power" on or a run in progress, and keeps it awake again after 5 cooler minutes. This covers the app, automation runs and the Slack listener.

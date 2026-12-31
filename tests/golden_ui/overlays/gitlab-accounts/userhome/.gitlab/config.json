@@ -1,0 +1,17 @@
+{
+  "default": "work",
+  "instances": {
+    "work": {
+      "url": "https://gitlab.example.com"
+    },
+    "oss": {
+      "url": "https://gitlab.example.org"
+    }
+  },
+  "bundles": {
+    "web-team": {
+      "instance": "work"
+    }
+  },
+  "projects": {}
+}

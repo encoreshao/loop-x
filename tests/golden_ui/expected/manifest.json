@@ -2984,6 +2984,161 @@
      "file": "en/bots-missing.html"
     }
    }
+  },
+  {
+   "id": "projects-worktrees",
+   "path": "/projects?view=worktrees",
+   "overlay": null,
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/projects-worktrees.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/projects-worktrees.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/projects-worktrees.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/projects-worktrees.html"
+    }
+   }
+  },
+  {
+   "id": "projects-setup",
+   "path": "/projects?view=setup",
+   "overlay": "gitlab-accounts",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/projects-setup.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/projects-setup.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/projects-setup.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/projects-setup.html"
+    }
+   }
+  },
+  {
+   "id": "connectors-gitlab",
+   "path": "/connectors",
+   "overlay": "gitlab-accounts",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/connectors-gitlab.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/connectors-gitlab.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/connectors-gitlab.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/connectors-gitlab.html"
+    }
+   }
+  },
+  {
+   "id": "connectors-gitlab-instance",
+   "path": "/connectors?view=add&gitlab=instance&name=work",
+   "overlay": "gitlab-accounts",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/connectors-gitlab-instance.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/connectors-gitlab-instance.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/connectors-gitlab-instance.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/connectors-gitlab-instance.html"
+    }
+   }
+  },
+  {
+   "id": "connectors-gitlab-bundle",
+   "path": "/connectors?view=add&gitlab=bundle&name=web-team",
+   "overlay": "gitlab-accounts",
+   "results": {
+    "en": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "en/connectors-gitlab-bundle.html"
+    },
+    "ja": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "ja/connectors-gitlab-bundle.html"
+    },
+    "zh": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "zh/connectors-gitlab-bundle.html"
+    },
+    "fr": {
+     "status": 200,
+     "content_type": "text/html; charset=utf-8",
+     "location": null,
+     "file": "fr/connectors-gitlab-bundle.html"
+    }
+   }
   }
  ]
 }

@@ -180,8 +180,10 @@ fn file_of(f: &Fx, account: &str) -> PathBuf {
 }
 
 const PAGES: &[&str] = &[
-    "/loops/issue-loop?view=setup",
-    "/settings/fragment",
+    "/projects?view=setup",
+    "/connectors",
+    "/connectors?view=add&gitlab=instance&name=work",
+    "/connectors?view=add&gitlab=bundle&name=b",
     "/settings?tab=notifications",
     "/loops/inbox-triage-loop?view=setup&tab=gmail",
 ];
@@ -293,7 +295,9 @@ fn pages_never_contain_a_secret_or_its_last_four() {
     assert!(f
         .page("/settings?tab=notifications")
         .contains("In Keychain"));
-    assert!(f.page("/settings/fragment").contains("In Keychain"));
+    assert!(f
+        .page("/connectors?view=add&gitlab=instance&name=work")
+        .contains("In Keychain"));
 }
 
 #[test]
@@ -303,7 +307,8 @@ fn a_missing_keychain_item_asks_for_the_secret_again() {
     for (_, _, _, account, _) in FORMS {
         f.store.delete(account).unwrap();
     }
-    for page in &PAGES[1..] {
+    // The first two show no secret of their own.
+    for page in &PAGES[2..] {
         assert!(f.page(page).contains("Enter it again"), "{page}");
     }
 }

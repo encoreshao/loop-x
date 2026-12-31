@@ -1,12 +1,13 @@
 //! Projects: one home for each project. `/projects` lists them all, `?view=graph` draws
-//! how they are linked and `?view=add` adds one. `?project=<alias>` opens one, with the
+//! how they are linked, `?view=worktrees` and `?view=setup` show what `issue_loop.rs` has
+//! on every project's worktrees and shared settings, and `?view=add` adds one. `?project=<alias>` opens one, with the
 //! tabs Overview, Memory (`memory.rs`) and Settings (`issue_loop/project_forms.rs`).
 //!
 //! A project is one the issue automation is configured for, tracked or not, or one that
 //! only has saved memory left. The query is untrusted: `project` must be one of them,
 //! and nothing from it is echoed.
 
-use super::issue_loop::project_forms::{self, ProjectInfo, Tracking};
+use super::issue_loop::{self, project_forms::{self, ProjectInfo, Tracking}};
 use super::loops_common::flash_html;
 use super::{memory, needs_you, tasks};
 use crate::ui::badge::default_badge;
@@ -60,6 +61,8 @@ fn page(ctx: &UiCtx) -> UiResponse {
             }
         }
         None if view == "add" => add_page(ctx),
+        None if view == "worktrees" => format!("{}{}", list_head(ctx, view), issue_loop::worktrees_html(ctx)),
+        None if view == "setup" => format!("{}{}", list_head(ctx, view), issue_loop::setup_html(ctx)),
         None => all_html(ctx, &configured, &rest, view == "graph"),
     };
     let (flash, ok) = ctx.flash();
@@ -159,24 +162,37 @@ fn row_html(ctx: &UiCtx, alias: &str, about: &str, state: &str, active: usize, g
     )
 }
 
+/// The title, Add project and the tabs of what covers every project.
+fn list_head(ctx: &UiCtx, view: &str) -> String {
+    let tabs = [
+        ("/projects", ctx.t("Projects"), view.is_empty()),
+        ("/projects?view=graph", ctx.t("Graph"), view == "graph"),
+        ("/projects?view=worktrees", ctx.t("Worktrees"), view == "worktrees"),
+        ("/projects?view=setup", ctx.t("Setup"), view == "setup"),
+    ];
+    format!(
+        "<div class='prj-head'><h1>{}</h1><a class='btn btn-primary prj-add' href='/projects?view=add'>{}{}</a></div>{}",
+        escape(&ctx.t("Projects")),
+        icon("add"),
+        escape(&ctx.t("Add project")),
+        tabs_html(ctx, &tabs)
+    )
+}
+
 fn all_html(ctx: &UiCtx, configured: &[ProjectInfo], rest: &[String], graph: bool) -> String {
-    let add = format!("<a class='btn btn-primary prj-add' href='/projects?view=add'>{}{}</a>", icon("add"), escape(&ctx.t("Add project")));
-    let head = |tabs: &str| {
-        format!("<div class='prj-head'><h1>{}</h1>{add}</div>{tabs}", escape(&ctx.t("Projects")))
-    };
+    let head = list_head(ctx, if graph { "graph" } else { "" });
     if configured.is_empty() && rest.is_empty() {
         return format!(
             "{}{}<section class='card prj-empty'><h2>{}</h2><p>{}</p></section>",
-            head(""),
+            head,
             memory::news_html(ctx, None),
             escape(&ctx.t("No projects yet")),
             escape(&ctx.t("Add a project so the automations can work on its issues and LoopX can learn how it is built."))
         );
     }
-    let tabs = tabs_html(ctx, &[("/projects", ctx.t("Projects"), !graph), ("/projects?view=graph", ctx.t("Graph"), graph)]);
     let news = memory::news_html(ctx, None);
     if graph {
-        return format!("{}{news}{}", head(&tabs), memory::graph_html(ctx));
+        return format!("{head}{news}{}", memory::graph_html(ctx));
     }
     let glances = memory::glances(ctx, false);
     let active = crate::ui::tasks::active(ctx.state, &needs_you::items(ctx.state));
@@ -206,8 +222,7 @@ fn all_html(ctx: &UiCtx, configured: &[ProjectInfo], rest: &[String], graph: boo
         .collect();
     let title = format!("<h2 class='prj-list-title'>{}</h2>", escape(&ctx.t("Not configured")));
     format!(
-        "{}{news}{}{}{}",
-        head(&tabs),
+        "{head}{news}{}{}{}",
         section("", rows),
         section(&title, others),
         memory::list_controls(ctx)

@@ -20,6 +20,9 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[path = "connectors/gitlab.rs"]
+pub(super) mod gitlab;
+
 /// The Pending `kind` of a sign-in started from the Connectors page (the legacy
 /// `kind: connector`): the callback stores the refresh token as the connector's secret
 /// (`set_oauth_secret`) and redirects back to `/connectors` with a flash.
@@ -148,7 +151,6 @@ fn owner_href(managed_by: &str) -> Option<&'static str> {
 
 fn owner_badge_text(ctx: &UiCtx, managed_by: &str) -> String {
     match managed_by {
-        "gitlab-config" => ctx.t("Managed on GitLab page"),
         "slack-config" => ctx.t("Managed on Notification settings"),
         "inboxes" => ctx.t("Managed on Inbox Triage"),
         _ => ctx.t("Native"),
@@ -215,6 +217,7 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
     let caps = cls.map(|c| chips(ctx, c.capabilities)).unwrap_or_default();
     let managed_by = account.managed_by.as_str();
     let badge = match owner_href(managed_by) {
+        _ if managed_by == gitlab::OWNER => gitlab::instance_badge(ctx, &account.id),
         Some(href) => format!(
             "<a class='pill pill-link' href=\"{}\">{}</a>",
             h(href),
@@ -314,6 +317,9 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
             h(&ctx.t("Edit")),
             h(&ctx.t("Delete"))
         ));
+    }
+    if managed_by == gitlab::OWNER {
+        buttons.push_str(&gitlab::instance_actions(ctx, &account.id));
     }
     let disabled = if account.enabled {
         String::new()
@@ -495,9 +501,11 @@ fn accounts_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
         cards.push(format!(
             "<div class='card'><div class='section-header'>\
 {}\
-<h2>{}</h2></div>{rows}</div>",
+<h2>{}</h2>{}</div>{rows}</div>{}",
             icons::icon(icon),
-            h(&label)
+            h(&label),
+            if type_name == "gitlab" { gitlab::add_instance_link(ctx) } else { String::new() },
+            if type_name == "gitlab" { gitlab::bundles_card(ctx) } else { String::new() }
         ));
     }
     if cards.is_empty() && error_html.is_empty() {
@@ -1108,6 +1116,13 @@ fn add_body(ctx: &UiCtx, p: &AddParams) -> String {
             _ => format!("{flash}{}", type_picker_html(ctx)),
         };
     }
+    let q = ctx.query();
+    let name = q.first("name").unwrap_or_default();
+    match q.first("gitlab") {
+        Some("instance") => return format!("{flash}{}", gitlab::instance_form(ctx, name)),
+        Some("bundle") => return format!("{flash}{}", gitlab::bundle_form(ctx, name)),
+        _ => {}
+    }
     let mut type_name = p.type_name.filter(|t| !t.is_empty()).map(str::to_string);
     let mut account: Option<Account> = None;
     if let Some(id) = p.account_id.filter(|i| !i.is_empty()) {
@@ -1122,6 +1137,9 @@ fn add_body(ctx: &UiCtx, p: &AddParams) -> String {
                 type_picker_html(ctx)
             );
         };
+        if found.managed_by == gitlab::OWNER {
+            return format!("{flash}{}", gitlab::instance_form(ctx, id));
+        }
         if found.managed_by != "native" {
             let href = owner_href(&found.managed_by).unwrap_or("/connectors");
             return format!(
@@ -1143,6 +1161,11 @@ fn add_body(ctx: &UiCtx, p: &AddParams) -> String {
             "{flash}{}{}",
             form_body(ctx, c.name, account.as_ref(), p.preset, None, false),
             slack_agent::extra_cards(ctx, account.as_ref())
+        ),
+        Some(c) if c.name == "gitlab" && account.is_none() => format!(
+            "{flash}{}{}",
+            form_body(ctx, c.name, None, p.preset, None, false),
+            gitlab::instance_hint(ctx)
         ),
         Some(c) if !c.external => form_body(ctx, c.name, account.as_ref(), p.preset, None, false),
         _ => format!(

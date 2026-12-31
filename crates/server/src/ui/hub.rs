@@ -149,8 +149,6 @@ pub fn builtin_loop_page(name: &str) -> Option<Hub> {
                 v("live", "Live").refreshing(),
                 v("tasks", "Assigned").refreshing().lazy(),
                 v("todos", "Todos"),
-                v("worktrees", "Worktrees"),
-                v("setup", "Setup"),
             ],
         ),
         "topic-loop" => hub(

@@ -21,7 +21,7 @@ A UI change is not done until you have looked at it rendered, in every state it 
 `cargo test` and the golden snapshots only prove the markup did not change unexpectedly; they
 cannot see a 270px-tall text box. Render it for real: build, run the sandbox from
 "Development mode" with seeded config, fetch the page or its lazy fragment
-(`/settings/fragment`, `/gitlab/live`), open the `<details>` you changed, and take a headless
+(`/gitlab/live`), open the `<details>` you changed, and take a headless
 Chrome screenshot (`--headless=new --screenshot=...`). Read the screenshot before saying done.
 
 Layout-coupled classes must not be reused in a different layout. `.daemon-action-form` sizes

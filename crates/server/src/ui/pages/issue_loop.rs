@@ -1,6 +1,6 @@
-//! The GitLab loop's page `/loops/issue-loop` (views Live, Tasks, Worktrees,
-//! Setup), its lazily loaded fragments `GET /gitlab/live` and
-//! `GET /settings/fragment`, the issue tracking switch
+//! The GitLab loop's page `/loops/issue-loop` (views Live, Tasks, Todos), its lazily
+//! loaded fragment `GET /gitlab/live`, what Projects shows under Worktrees and Setup,
+//! the issue tracking switch
 //! (`POST /gitlab/issues/<alias>/<iid>/enable|disable`), removing an issue's
 //! branch and worktree (`POST /gitlab/worktrees/<alias>/<iid>/remove`, or
 //! `.../<alias>/mr/<iid>/remove` for a merge request's) and
@@ -46,13 +46,12 @@ pub(super) mod project_forms;
 mod project_forms_tests;
 
 /// The view with what the automation and every project share.
-const SETUP_URL: &str = "/loops/issue-loop?view=setup";
+const SETUP_URL: &str = "/projects?view=setup";
 const ADD_PROJECT_URL: &str = "/projects?view=add";
 
 pub fn register(r: &mut Registry) {
     r.get("/loops/issue-loop", page);
     r.get("/gitlab/live", live_fragment);
-    r.get("/settings/fragment", settings_fragment);
     r.post("/gitlab/issues/*rest", issue_tracking_toggle);
     r.post("/gitlab/worktrees/:alias/:iid/remove", remove_worktree);
     r.post("/gitlab/worktrees/:alias/mr/:iid/remove", remove_mr_worktree);
@@ -167,12 +166,12 @@ fn projects_path(ctx: &UiCtx) -> PathBuf {
 }
 
 /// The GitLab config with token references, `{}` when missing or malformed.
-fn read_gitlab_config(ctx: &UiCtx) -> Value {
+pub(super) fn read_gitlab_config(ctx: &UiCtx) -> Value {
     crate::ui::gitlab::config(ctx.state).unwrap_or_else(|| json!({}))
 }
 
 /// The Slack config with webhook references, `{}` when missing or malformed.
-fn read_slack_config(ctx: &UiCtx) -> Value {
+pub(super) fn read_slack_config(ctx: &UiCtx) -> Value {
     loopx_core::secrets::load(loopx_core::secrets::Kind::Slack, &slack_config_path(ctx)).unwrap_or_else(|| json!({}))
 }
 
@@ -227,16 +226,16 @@ fn page(ctx: &UiCtx) -> UiResponse {
     let hub = builtin_loop_page("issue-loop").expect("gitlab hub");
     let q = ctx.query();
     let view = q.first("view");
-    if view == Some("projects") {
+    if matches!(view, Some("projects" | "setup")) {
         return UiResponse::redirect(301, SETUP_URL);
+    }
+    if view == Some("worktrees") {
+        return UiResponse::redirect(301, &moved_worktrees_url(ctx));
     }
     let body = match resolve_view(&hub, view).key.as_str() {
         "live" => live_body(ctx, flash.as_deref(), flash_ok),
         "tasks" => tasks_body(ctx),
-        "todos" => super::todos::body(ctx, flash.as_deref(), flash_ok),
-        "worktrees" if q.first("iid").is_some() => changes_body(ctx),
-        "worktrees" => worktrees_body(ctx, flash.as_deref(), flash_ok),
-        _ => projects_body(ctx, flash.as_deref(), flash_ok),
+        _ => super::todos::body(ctx, flash.as_deref(), flash_ok),
     };
     UiResponse::html(render_loop_page(ctx, &hub, "issue-loop", view, &body, None))
 }
@@ -261,12 +260,6 @@ fn tasks_body(ctx: &UiCtx) -> String {
         crate::ui::live_cache::placeholder(ctx, cached, &ctx.t("Loading live issues and merge requests")),
     );
     render("issue_tasks_body", &scope)
-}
-
-fn projects_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
-    let mut scope = Scope::new(ctx.lang);
-    scope.var("flash_html", flash_html(flash, flash_ok));
-    render("issue_projects_body", &scope)
 }
 
 // ---------------------------------------------------------------------------
@@ -753,9 +746,29 @@ fn live_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Worktrees view: every local issue branch of the tracked checkouts
+// Projects › Worktrees: every local issue branch of the tracked checkouts
 
-const WORKTREES_URL: &str = "/loops/issue-loop?view=worktrees";
+const WORKTREES_URL: &str = "/projects?view=worktrees";
+
+/// Where an old `/loops/issue-loop?view=worktrees` link leads now. Only the parts of the
+/// query it knows are carried over.
+fn moved_worktrees_url(ctx: &UiCtx) -> String {
+    let q = ctx.query();
+    let number = |key: &str| q.first(key).and_then(|v| v.parse::<u32>().ok());
+    match (q.first("alias"), number("iid")) {
+        (Some(alias), Some(iid)) => changes_url(alias, &iid.to_string(), number("seq")),
+        _ => WORKTREES_URL.to_string(),
+    }
+}
+
+/// Projects › Worktrees: the lists, or one issue's changes when the address names one.
+pub(super) fn worktrees_html(ctx: &UiCtx) -> String {
+    if ctx.query().first("iid").is_some() {
+        changes_body(ctx)
+    } else {
+        worktrees_body(ctx)
+    }
+}
 
 /// `(alias, local_path)` of every tracked project that has a checkout.
 fn tracked_checkouts(ctx: &UiCtx) -> Vec<(String, String)> {
@@ -932,7 +945,7 @@ fn wt_snippet_card(ctx: &UiCtx) -> String {
     )
 }
 
-fn worktrees_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
+fn worktrees_body(ctx: &UiCtx) -> String {
     let cached = crate::ui::live_cache::read(ctx.state, TASKS_CACHE)
         .and_then(|(data, _)| tasks_cache_from(&data))
         .unwrap_or_default();
@@ -961,8 +974,7 @@ fn worktrees_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     let issues = branch_table(ctx, BranchKind::Issue, &issue_rows);
     let mrs = branch_table(ctx, BranchKind::MergeRequest, &mr_rows);
     format!(
-        "{}{}<section class='card'><div class='section-header'><h2>{}</h2></div><p class='section-subtitle'>{}</p>{errors}{issues}</section><section class='card'><div class='section-header'><h2>{}</h2></div><p class='section-subtitle'>{}</p>{mrs}</section>",
-        flash_html(flash, flash_ok),
+        "{}<section class='card'><div class='section-header'><h2>{}</h2></div><p class='section-subtitle'>{}</p>{errors}{issues}</section><section class='card'><div class='section-header'><h2>{}</h2></div><p class='section-subtitle'>{}</p>{mrs}</section>",
         wt_snippet_card(ctx),
         esc_t(ctx, "Worktrees"),
         esc_t(ctx, "The branches the automation started for issues, with their worktrees. Each automation run removes the clean ones whose issue is closed or merged. Removing one deletes the worktree folder and the local branch."),
@@ -1823,11 +1835,7 @@ fn py_int(s: &str) -> Option<i64> {
 }
 
 // ---------------------------------------------------------------------------
-// the GitLab configuration forms (GET /settings/fragment)
-
-fn settings_fragment(ctx: &UiCtx) -> UiResponse {
-    UiResponse::html(settings_fragment_html(ctx))
-}
+// Projects › Setup, and the configuration forms
 
 fn input_text(name: &str, value: &str, placeholder: &str, extra: &str) -> String {
     format!(
@@ -1836,7 +1844,7 @@ fn input_text(name: &str, value: &str, placeholder: &str, extra: &str) -> String
     )
 }
 
-fn delete_form(ctx: &UiCtx, action: &str, confirm: &str, csrf: &str) -> String {
+pub(super) fn delete_form(ctx: &UiCtx, action: &str, confirm: &str, csrf: &str) -> String {
     format!(
         "<form method='post' action='{action}' class='daemon-action-form'>{csrf}<button type='submit' class='btn btn-warning' data-confirm=\"{}\"><svg class='icon' aria-hidden='true'><use href='#i-delete'/></svg> {}</button></form>",
         pyfmt::escape(confirm),
@@ -1930,60 +1938,13 @@ fn legacy_add_project_form(ctx: &UiCtx, csrf: &str, instance_names: &[String], b
     )
 }
 
-fn settings_fragment_html(ctx: &UiCtx) -> String {
-    let gitlab_config = read_gitlab_config(ctx);
-    let slack_config = read_slack_config(ctx);
+/// Projects › Setup: what the automation and every project share.
+pub(super) fn setup_html(ctx: &UiCtx) -> String {
     let loop_config = read_json_or_empty(&projects_path(ctx));
+    let instance_names = keys_of(&read_gitlab_config(ctx), "instances");
     let csrf = ctx.csrf_input();
-    let empty = json!({});
-    let instances = gitlab_config.get("instances").unwrap_or(&empty);
-    let bundles = gitlab_config.get("bundles").unwrap_or(&empty);
-    let bundle_webhooks = slack_config.get("bundle_webhooks").unwrap_or(&empty);
-    let default_instance = text(&gitlab_config, "default");
-    let instance_names = keys_of(&gitlab_config, "instances");
     let t = |s: &str| ctx.t(s);
     let et = |s: &str| esc_t(ctx, s);
-
-    let default_form = format!(
-        "\n<form method='post' action='/settings/gitlab/default' class='daemon-action-form single-field'>\n{csrf}\n{}\n<button type='submit' class='btn btn-neutral'>{}</button>\n</form>\n",
-        custom_select_plain("instance", &instance_names, Some(&default_instance), None),
-        et("Set default")
-    );
-
-    let mut rows = Vec::new();
-    for (name, inst) in instances.as_object().into_iter().flatten() {
-        let safe = pyfmt::escape(name);
-        let url_safe = pyfmt::quote(name, "");
-        let badge = if *name == default_instance {
-            format!(" <span class='pill pill-blue'>{}</span>", et("default"))
-        } else {
-            String::new()
-        };
-        let confirm = ctx.tf(
-            "Delete GitLab instance {name}? Any project alias using it will need to be reassigned first.",
-            &[("name", name)],
-        );
-        rows.push(format!(
-            "<tr><td>{safe}{badge}</td><td>{}</td><td><form method='post' action='/settings/gitlab/instances' class='daemon-action-form'>{csrf}<input type='hidden' name='alias' value='{safe}'><input type='text' name='url' value='{}' placeholder='https://gitlab.example.com'><input type='password' name='token' placeholder='{}'><button type='submit' class='btn btn-neutral'>{}</button></form></td><td>{}</td></tr>",
-            crate::ui::voice::secret_status(ctx, &text(inst, "token")),
-            pyfmt::escape(&text(inst, "url")),
-            et("leave blank to keep current"),
-            et("Save"),
-            delete_form(ctx, &format!("/settings/gitlab/instances/{url_safe}/delete"), &confirm, &csrf)
-        ));
-    }
-    let instances_html = if rows.is_empty() {
-        format!("<p>{}</p>", et("(no GitLab instances configured)"))
-    } else {
-        table(&[et("Instance"), et("Token"), et("Edit"), et("Delete")], &rows)
-    };
-    let add_instance_form = format!(
-        "\n<form method='post' action='/settings/gitlab/instances' class='daemon-action-form add-row-form'>\n{csrf}\n<input type='text' name='alias' placeholder='{}' required>\n<input type='text' name='url' placeholder='https://gitlab.example.com' required>\n<input type='password' name='token' placeholder='{}'>\n<button type='submit' class='btn btn-neutral'><svg class='icon' aria-hidden='true'><use href='#i-add'/></svg> {}</button>\n</form>\n",
-        et("instance name"),
-        et("required"),
-        et("Add instance")
-    );
-
     let field = |label: &str, hint: &str, input: String| {
         format!(
             "<label class='stack-field'><span class='field-label'>{}</span>{input}<span class='field-hint'>{}</span></label>",
@@ -2022,83 +1983,13 @@ fn settings_fragment_html(ctx: &UiCtx) -> String {
         ),
         et("Save")
     );
-
-    let mut rows = Vec::new();
-    for (name, bundle) in bundles.as_object().into_iter().flatten() {
-        let safe = pyfmt::escape(name);
-        let url_safe = pyfmt::quote(name, "");
-        let webhook = bundle_webhooks.get(name.as_str()).map(pydumps::py_str).unwrap_or_default();
-        let webhook_cell = crate::ui::voice::secret_status(ctx, &webhook);
-        let clear_form = if webhook.is_empty() {
-            String::new()
-        } else {
-            let confirm = pyfmt::escape(&ctx.tf("Clear the Slack webhook override for bundle {name}?", &[("name", name)]));
-            format!(
-                " <form method='post' action='/settings/access-bundles/{url_safe}/clear-webhook' class='daemon-action-form' style='display:inline'>{csrf}<button type='submit' class='btn btn-neutral' data-confirm=\"{confirm}\">{}</button></form>",
-                et("Clear")
-            )
-        };
-        let confirm = ctx.tf(
-            "Delete access bundle {name}? Any project alias using it will need to be reassigned first.",
-            &[("name", name)],
-        );
-        rows.push(format!(
-            "<tr><td>{safe}</td><td>{}</td><td>{}</td><td>{webhook_cell}{clear_form}</td><td><form method='post' action='/settings/access-bundles' class='daemon-action-form'>{csrf}<input type='hidden' name='name' value='{safe}'>{}<input type='password' name='token' placeholder='{}'><input type='password' name='webhook_url' placeholder='{}'><button type='submit' class='btn btn-neutral'>{}</button></form></td><td>{}</td></tr>",
-            pyfmt::escape(&text(bundle, "instance")),
-            crate::ui::voice::secret_status(ctx, &text(bundle, "token")),
-            custom_select_plain("instance", &instance_names, Some(&text(bundle, "instance")), None),
-            et("leave blank to keep current token"),
-            et("leave blank to keep current webhook"),
-            et("Save"),
-            delete_form(ctx, &format!("/settings/access-bundles/{url_safe}/delete"), &confirm, &csrf)
-        ));
-    }
-    let bundles_html = if rows.is_empty() {
-        format!("<p>{}</p>", et("(no access bundles configured)"))
-    } else {
-        table(
-            &[et("Bundle"), et("Instance"), et("Token"), et("Slack webhook"), et("Edit"), et("Delete")],
-            &rows,
-        )
-    };
-    let add_bundle_form = format!(
-        "\n<form method='post' action='/settings/access-bundles' class='daemon-action-form add-row-form'>\n{csrf}\n<input type='text' name='name' placeholder='{}' required>\n{}\n<input type='password' name='token' placeholder='{}'>\n<input type='password' name='webhook_url' placeholder='{}'>\n<button type='submit' class='btn btn-neutral'><svg class='icon' aria-hidden='true'><use href='#i-add'/></svg> {}</button>\n</form>\n",
-        et("bundle name"),
-        custom_select_plain("instance", &instance_names, None, None),
-        et("GitLab access token"),
-        et("Slack webhook URL (optional)"),
-        et("Add bundle")
-    );
-
-    let card = |title: &str, body: String| {
-        format!(
-            "<section class='card'><div class='section-header'>{}<h2>{}</h2></div>{body}</section>",
-            consts::ds("_SECTION_ICON_SETTINGS"),
-            pyfmt::escape(title)
-        )
-    };
-    let mut cards = vec![
-        card(&t("Automation settings"), loop_settings_form),
-        card(
-            &ctx.tf("{provider} connections", &[("provider", Provider::Gitlab.label())]),
-            format!(
-                "{}<details class='loop-settings source-connections'><summary>{}</summary><div class='loop-settings-body'><h3>{}</h3>{default_form}<h3>{}</h3>{instances_html}{add_instance_form}<h3>{}</h3><p class='subtitle'>{}</p>{bundles_html}{add_bundle_form}</div></details>",
-                connections_list(ctx, Provider::Gitlab),
-                et("Advanced: instances, default instance and access bundles"),
-                et("Default instance"),
-                et("Instances"),
-                et("Access bundles"),
-                pyfmt::escape_text(&t("A project-specific GitLab token (and optional Slack webhook) for projects whose default instance token doesn't have full access."))
-            ),
-        ),
-    ];
-    cards.extend(Provider::ALL.iter().copied().filter(|p| p.connected()).map(|provider| {
-        card(
-            &ctx.tf("{provider} connections", &[("provider", provider.label())]),
-            connections_list(ctx, provider),
-        )
-    }));
-    format!("<div class='grid'>{}</div>", cards.concat())
+    format!(
+        "<section class='card'><div class='section-header'>{}<h2>{}</h2></div><p class='section-subtitle'>{} <a href='/connectors'>{}</a></p>{loop_settings_form}</section>",
+        consts::ds("_SECTION_ICON_SETTINGS"),
+        et("Automation settings"),
+        et("Shared by the automation and every project. GitLab and GitHub accounts are under Connectors."),
+        et("Open Connectors"),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -2213,7 +2104,8 @@ fn flash_post(ctx: &UiCtx, f: impl Fn(&UiCtx, &Form) -> (bool, String)) -> UiRes
 }
 
 /// Where a configuration form leads: a project's Settings, the list once it is deleted,
-/// the Add project form when it was refused, or Setup for what every project shares.
+/// the Add project form when it was refused, Connectors for a GitLab instance or access bundle,
+/// or Setup for what every project shares.
 fn after(ctx: &UiCtx, ok: bool) -> String {
     let path = ctx.req.path.as_str();
     let settings = |alias: &str| super::projects::href(alias, "settings");
@@ -2228,7 +2120,18 @@ fn after(ctx: &UiCtx, ok: bool) -> String {
     }
     let of_project = path.starts_with("/settings/gitlab/projects/") || path.starts_with("/settings/loop-projects/");
     if !of_project {
-        return SETUP_URL.into();
+        let (kind, field) = match path {
+            "/settings/loop-config" => return SETUP_URL.into(),
+            "/settings/gitlab/instances" => ("instance", "alias"),
+            "/settings/access-bundles" => ("bundle", "name"),
+            _ => return "/connectors".into(),
+        };
+        // A refused form opens again, on the entry it was about.
+        return if ok {
+            "/connectors".into()
+        } else {
+            super::connectors::gitlab::form_href(kind, ctx.form().first(field).unwrap_or("").trim())
+        };
     }
     let deletes = path.starts_with("/settings/gitlab/projects/") || path.ends_with("/remove");
     if ok && deletes {
@@ -2703,51 +2606,6 @@ fn connected_accounts(ctx: &UiCtx) -> Vec<ConnectedAccount> {
             })
         })
         .collect()
-}
-
-/// The read-only "Connections" list of a provider: the connector accounts its projects can
-/// use, with where each was added. Accounts are added and signed in under Connectors, never here,
-/// so no token or form is rendered.
-fn connections_list(ctx: &UiCtx, provider: Provider) -> String {
-    let paths = super::connectors::paths(ctx.state);
-    let accounts: Vec<loopx_core::connectors::Account> = loopx_core::connectors_config::list_accounts(&paths)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|a| a.kind == provider.kind())
-        .collect();
-    let manage = format!(
-        "<a href='/connectors'>{}</a>",
-        pyfmt::escape(&ctx.tf("Manage {provider} accounts under Connectors", &[("provider", provider.label())]))
-    );
-    let intro = format!(
-        "<p class='subtitle'>{} {manage}</p>",
-        esc_t(ctx, "Accounts are added and signed in under Connectors. This list shows the ones available here.")
-    );
-    if accounts.is_empty() {
-        return format!(
-            "{intro}<p>{}</p>",
-            pyfmt::escape(&ctx.tf("No {provider} account yet.", &[("provider", provider.label())]))
-        );
-    }
-    let rows: Vec<String> = accounts
-        .iter()
-        .map(|a| {
-            let name = if a.label.is_empty() || a.label == a.id { a.id.clone() } else { format!("{} ({})", a.label, a.id) };
-            let url = ["api_url", "url"].iter().map(|k| a.setting(k)).find(|v| !v.is_empty()).unwrap_or_default();
-            let source = if a.managed_by == "gitlab-config" { esc_t(ctx, "GitLab config file") } else { esc_t(ctx, "Connectors") };
-            let off = if a.enabled { String::new() } else { format!(" <span class='pill'>{}</span>", esc_t(ctx, "Disabled")) };
-            format!(
-                "<tr><td>{}{off}</td><td>{}</td><td>{}</td></tr>",
-                pyfmt::escape(&name),
-                pyfmt::escape(url),
-                source
-            )
-        })
-        .collect();
-    format!(
-        "{intro}{}",
-        table(&[esc_t(ctx, "Account"), esc_t(ctx, "URL"), esc_t(ctx, "Source")], &rows)
-    )
 }
 
 /// The "Add project" form's fields (connected trackers card).
@@ -3525,13 +3383,6 @@ mod tests {
         assert_eq!(sb.saved()["projects"]["app"]["project_id"], "g/app");
     }
 
-    /// One provider's connections card on Setup.
-    fn connections(sb: &Sandbox, provider: &str) -> String {
-        let html = settings_fragment_html(&sb.ctx());
-        let start = html.find(&format!("<h2>{provider} connections</h2>")).unwrap_or_else(|| panic!("no {provider} in {html}"));
-        html[start..].split("</section>").next().unwrap().to_string()
-    }
-
     /// The Add project form of a source.
     fn add_form(sb: &Sandbox, source: Provider) -> String {
         project_forms::add_html(&sb.ctx(), source, "")
@@ -3542,58 +3393,6 @@ mod tests {
         sb.seed_projects(json!({"assignee_username": "dev", "projects": {
             "app": {"project_id": "g/app", "local_path": "/a", "target_branch": "main"},
             "hub": {"code_host": {"account": "gh-work", "repo": "octo/web"}, "local_path": "/h", "target_branch": "main"}}}));
-    }
-
-    #[test]
-    fn the_github_card_lists_the_connector_accounts() {
-        let sb = Sandbox::new();
-        two_sources(&sb);
-        let connections = connections(&sb, "GitHub");
-        assert!(connections.contains("Work GitHub (gh-work)"), "{connections}");
-        assert!(connections.contains("https://ghe.example/api/v3"), "{connections}");
-        assert!(connections.contains("href='/connectors'"), "{connections}");
-        // Display only: nothing here writes a token or an account.
-        assert!(!connections.contains("<form"), "{connections}");
-        assert!(!connections.contains("type='password'"), "{connections}");
-    }
-
-    #[test]
-    fn the_github_connections_card_points_to_connectors_when_there_is_no_account() {
-        let sb = Sandbox::new();
-        sb.seed_projects(json!({"projects": {}}));
-        let connections = connections(&sb, "GitHub");
-        assert!(connections.contains("No GitHub account yet."), "{connections}");
-        assert!(connections.contains("href='/connectors'"), "{connections}");
-    }
-
-    #[test]
-    fn the_gitlab_connections_card_lists_its_instances_above_the_advanced_editor() {
-        let sb = Sandbox::new();
-        two_sources(&sb);
-        let dir = sb.state.user_home.join(".gitlab");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("config.json"),
-            r#"{"instances": {"work": {"url": "https://gl.example", "token": "glpat-secret"}}}"#,
-        )
-        .unwrap();
-        let connections = connections(&sb, "GitLab");
-        let list = connections.find("https://gl.example").expect("the instance is listed");
-        let editor = connections.find("<details class='loop-settings source-connections'>").expect("editor kept");
-        assert!(list < editor, "{connections}");
-        assert!(connections.contains("href='/connectors'"), "{connections}");
-        assert!(!connections[..editor].contains("glpat-secret"), "{connections}");
-    }
-
-    #[test]
-    fn gitlab_connection_settings_are_folded() {
-        let sb = Sandbox::new();
-        two_sources(&sb);
-        let gl = connections(&sb, "GitLab");
-        let folded = &gl[gl.find("<details class='loop-settings source-connections'>").expect("folded connections")..];
-        for part in ["/settings/gitlab/instances", "/settings/gitlab/default", "/settings/access-bundles"] {
-            assert!(folded.contains(part), "{part}");
-        }
     }
 
     fn gitlab_account(sb: &Sandbox) {
@@ -3893,7 +3692,7 @@ mod tests {
         let (sb, wt7) = sandbox_with_worktrees();
         let issue = json!({"iid": 7, "title": "Fix the <login>", "web_url": "https://g.example/g/app/-/issues/7"});
         crate::ui::live_cache::write(&sb.state, TASKS_CACHE, tasks_cache_json(&[("app".into(), state(vec![issue], None))]));
-        let body = worktrees_body(&sb.ctx(), None, true);
+        let body = worktrees_body(&sb.ctx());
         assert!(body.contains("Fix the &lt;login&gt;"), "{body}");
         assert!(body.contains("href='https://g.example/g/app/-/issues/7'"), "{body}");
         // Not in the cached Tasks list: linked from the instance URL instead.
@@ -3913,12 +3712,12 @@ mod tests {
         std::fs::write(wt.join("wip.txt"), "x\n<second>\n").unwrap();
         loopx_core::checkpoints::capture(wt, "7", "run-a", 2).unwrap().unwrap();
 
-        let list = worktrees_body(&sb.ctx(), None, true);
-        assert!(list.contains("href='/loops/issue-loop?view=worktrees&amp;alias=app&amp;iid=7'"), "{list}");
+        let list = worktrees_body(&sb.ctx());
+        assert!(list.contains("href='/projects?view=worktrees&amp;alias=app&amp;iid=7'"), "{list}");
         assert!(!list.contains("iid=8'"), "{list}");
 
         let at = |q: &str| {
-            let req = UiRequest::get(&format!("/loops/issue-loop?view=worktrees&alias=app&iid=7{q}"));
+            let req = UiRequest::get(&format!("/projects?view=worktrees&alias=app&iid=7{q}"));
             changes_body(&UiCtx::new(&sb.state, &req))
         };
         let newest = at("");
@@ -3935,7 +3734,7 @@ mod tests {
     #[test]
     fn the_changes_view_without_snapshots_or_with_an_unknown_project_says_so() {
         let (sb, _) = sandbox_with_worktrees();
-        let at = |q: &str| changes_body(&UiCtx::new(&sb.state, &UiRequest::get(&format!("/loops/issue-loop?view=worktrees{q}"))));
+        let at = |q: &str| changes_body(&UiCtx::new(&sb.state, &UiRequest::get(&format!("/projects?view=worktrees{q}"))));
         assert!(at("&alias=app&iid=8").contains("No snapshots yet"));
         assert!(at("&alias=nope&iid=7").contains("nope is not a tracked project with a checkout"));
         assert!(at("&alias=app&iid=x").contains("not an issue number"));
@@ -3944,7 +3743,7 @@ mod tests {
     #[test]
     fn the_worktrees_view_opens_with_the_wt_shell_snippet() {
         let sb = Sandbox::new();
-        let body = worktrees_body(&sb.ctx(), None, true);
+        let body = worktrees_body(&sb.ctx());
         let snippet = body.find("<span class='sh-fn'>wt</span>() {").expect(&body);
         assert!(snippet < body.find("No issue branches in progress.").unwrap(), "{body}");
         assert!(body.contains("$0==&quot;branch &quot;b"), "{body}");
@@ -3980,9 +3779,8 @@ mod tests {
     #[test]
     fn the_worktrees_view_says_when_there_is_nothing_in_progress() {
         let sb = Sandbox::new();
-        let body = worktrees_body(&sb.ctx(), None, true);
+        let body = worktrees_body(&sb.ctx());
         assert!(body.contains("No issue branches in progress."), "{body}");
-        assert_eq!(builtin_loop_page("issue-loop").unwrap().views[3].key, "worktrees");
     }
 
     #[test]
@@ -3998,10 +3796,10 @@ mod tests {
         let resp = post(state, "/gitlab/worktrees/app/7/remove");
         assert_eq!(resp.status, 303);
         let location = resp.header("Location").unwrap();
-        assert!(location.starts_with("/loops/issue-loop?view=worktrees&flash="), "{location}");
+        assert!(location.starts_with("/projects?view=worktrees&flash="), "{location}");
         assert!(location.ends_with("&ok=1"), "{location}");
         assert!(!Path::new(&wt7).exists());
-        let body = worktrees_body(&sb.ctx(), None, true);
+        let body = worktrees_body(&sb.ctx());
         assert!(!body.contains("<code>feature#7</code>") && body.contains("<code>feature#8</code>"), "{body}");
 
         assert!(post(state, "/gitlab/worktrees/nope/8/remove").header("Location").unwrap().ends_with("&ok=0"));
@@ -4027,7 +3825,7 @@ mod tests {
         let mut cached = state(vec![], None);
         cached.mrs = vec![mr];
         crate::ui::live_cache::write(&sb.state, TASKS_CACHE, tasks_cache_json(&[("app".into(), cached)]));
-        let body = worktrees_body(&sb.ctx(), None, true);
+        let body = worktrees_body(&sb.ctx());
         let mr_section = body.find("Merge request worktrees").expect(&body);
         let row = body.find("<code>loop/mr-12</code>").expect(&body);
         assert!(row > mr_section && body.find("<code>feature#7</code>").unwrap() < mr_section, "{body}");
@@ -4040,7 +3838,7 @@ mod tests {
     #[test]
     fn the_worktrees_view_says_when_there_are_no_merge_request_worktrees() {
         let sb = Sandbox::new();
-        let body = worktrees_body(&sb.ctx(), None, true);
+        let body = worktrees_body(&sb.ctx());
         assert!(body.contains("No merge request worktrees."), "{body}");
     }
 
@@ -4057,10 +3855,10 @@ mod tests {
         loopx_core::mr_fix::jobs::finish(&dir, &job.id, "done", "").unwrap();
         let resp = post(state, "/gitlab/worktrees/app/mr/12/remove");
         let location = resp.header("Location").unwrap();
-        assert!(location.starts_with("/loops/issue-loop?view=worktrees&flash="), "{location}");
+        assert!(location.starts_with("/projects?view=worktrees&flash="), "{location}");
         assert!(location.ends_with("&ok=1"), "{location}");
         assert!(!Path::new(&wt).exists());
-        let body = worktrees_body(&sb.ctx(), None, true);
+        let body = worktrees_body(&sb.ctx());
         assert!(!body.contains("loop/mr-12") && body.contains("<code>feature#7</code>"), "{body}");
 
         assert!(post(state, "/gitlab/worktrees/app/mr/12/remove").header("Location").unwrap().ends_with("&ok=0"));

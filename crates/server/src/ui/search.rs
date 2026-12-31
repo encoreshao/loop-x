@@ -84,6 +84,8 @@ fn entries(state: &UiState) -> Vec<Entry> {
     for (view, label) in [
         ("", "Memory"),
         ("?view=graph", "Graph"),
+        ("?view=worktrees", "Worktrees"),
+        ("?view=setup", "Setup"),
         ("?view=add", "Add project"),
     ] {
         out.push(Entry {
@@ -201,7 +203,8 @@ mod tests {
             "/settings?tab=ai-cli",
             "/tasks",
             "/loops",
-            "/loops/issue-loop?view=worktrees",
+            "/projects?view=worktrees",
+            "/projects?view=setup",
             "/loops/rss-watch-loop",
         ] {
             assert!(html.contains(&format!("href='{href}'")), "{href}");

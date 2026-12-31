@@ -53,7 +53,7 @@ Query params (all optional) on every hub path (`/`, `/runs`, `/insights`, `/harn
 | `/connectors` | `accounts`, `add` |
 | `/settings` | `general`, `daemons`, `skills`, `chat` (Chat tools). Inner `?tab=`: `notifications`, `ai-cli`, `instructions` and others in General |
 
-Per-loop pages `/loops/<name>`: `issue-loop` (views `live`, `tasks`, `projects`), `topic-loop` (`live`, `topics`), `inbox-triage-loop` (`live`, `drafts`, `setup`; setup inner `?tab=` such as `inboxes`, `add`), and every other registered loop via the generic page (`live`, `content`, `history`, optionally `people` and `settings`).
+Per-loop pages `/loops/<name>`: `issue-loop` (views `live`, `tasks`, `todos`), `topic-loop` (`live`, `topics`), `inbox-triage-loop` (`live`, `drafts`, `setup`; setup inner `?tab=` such as `inboxes`, `add`), and every other registered loop via the generic page (`live`, `content`, `history`, optionally `people` and `settings`).
 
 Views with `refresh=True` embed a `<meta http-equiv="refresh">` 30s auto-reload (and some use `lazy_refresh`). That is behavior of the HTML, not an API.
 
@@ -81,7 +81,8 @@ Views with `refresh=True` embed a `<meta http-equiv="refresh">` 30s auto-reload 
 | `/skills` | `/settings?view=skills` |
 | `/learnings` | `/projects` (fixed target, query dropped) |
 | `/memory`, `/insights?view=memory` | `/projects`; with a known `project`, `/projects?project=<alias>&view=memory[&page=<page>]`; with `graph=1`, `/projects?view=graph`. Anything else in the query is dropped |
-| `/loops/issue-loop?view=projects` | `/loops/issue-loop?view=setup` |
+| `/loops/issue-loop?view=projects`, `?view=setup` | `/projects?view=setup` |
+| `/loops/issue-loop?view=worktrees` | `/projects?view=worktrees` (keeps `alias`, `iid`, `seq`) |
 
 If the original request has a query, it is appended with `?` or `&` depending on whether the target already has one. The legacy table is checked first, so e.g. `/loop-runs` (exact) redirects while `/loop-runs/<id>` is a real page.
 
@@ -108,7 +109,6 @@ If the original request has a query, it is appended with `?` or `&` depending on
 | `/activity/messages/fragment` | `session` | chat message list markup for a session |
 | `/activity/sessions/fragment` | `session` (active) | chat history drawer markup |
 | `/gitlab/live` | none | live GitLab issues/MRs fragment |
-| `/settings/fragment` | none | settings fragment |
 | `/chat-docs/<name>?fragment=1` | `fragment=1` | sanitized markdown HTML for the chat side panel; 404 if invalid name/missing |
 
 ### 5.4 Data, stream and download
@@ -210,15 +210,15 @@ All require `csrf_token` in the form body (section 2); missing/invalid returns 4
 | Route | Form | Redirect |
 |---|---|---|
 | `POST /settings/chat-tools` | `auto_approve` (repeatable tool names) | `/settings?view=chat`; `chat_tools.settings.save` |
-| `POST /settings/gitlab/default` | `instance` | `/loops/issue-loop?view=setup` |
+| `POST /settings/gitlab/default` | `instance` | `/connectors` |
 | `POST /settings/gitlab/instances` | `alias`, `url`, `token` | same (writes `~/.gitlab/config.json`) |
 | `POST /settings/gitlab/instances/<alias>/delete` | none | same |
 | `POST /settings/gitlab/projects` | `alias`, `project_id`, `instance`, `bundle` | `/projects?project=<alias>&view=settings`; refused: `/projects?view=add&source=gitlab` |
 | `POST /settings/gitlab/projects/<alias>/delete` | none | `/projects` (removes the alias, its settings and its tracking) |
-| `POST /settings/access-bundles` | `name`, `instance`, `token`, `webhook_url` | `/loops/issue-loop?view=setup` (writes GitLab config and Slack config) |
+| `POST /settings/access-bundles` | `name`, `instance`, `token`, `webhook_url` | `/connectors`; the form again when refused (writes GitLab config and Slack config) |
 | `POST /settings/access-bundles/<name>/delete` | none | same |
 | `POST /settings/access-bundles/<name>/clear-webhook` | none | same |
-| `POST /settings/loop-config` | `assignee_username`, `worktree_root`, `gitlab_instance` | same |
+| `POST /settings/loop-config` | `assignee_username`, `worktree_root`, `gitlab_instance` | `/projects?view=setup` |
 | `POST /settings/loop-projects/<alias>/track` | none | `/projects?project=<alias>&view=settings` (back from `untracked` with its settings; a GitLab alias that never was tracked starts as issues only; already tracked: no change) |
 | `POST /settings/loop-projects/<alias>/worktree/<on\|off>` | none | same (sets `use_worktree`) |
 | `POST /settings/loop-projects/<alias>/delete` | none | same (stop tracking; the settings are kept under `untracked` in `projects.json`) |
@@ -293,7 +293,7 @@ Other CLI subcommands of the same file (not HTTP, used by shell scripts and the 
 ### Scripts and other callers
 - `run-loop*.sh` and runners write status and messages via the CLI subcommands above, not over HTTP.
 - Google (the browser) calls `GET /oauth/google/callback`.
-- Pages call their own fragment/JSON endpoints: `/gitlab/live`, `/settings/fragment`, `/inbox/connect/status`, `/update/progress`, `/gitlab/issues/<alias>/<iid>/enable|disable`.
+- Pages call their own fragment/JSON endpoints: `/gitlab/live`, `/inbox/connect/status`, `/update/progress`, `/gitlab/issues/<alias>/<iid>/enable|disable`.
 
 ## 8. Notable quirks to preserve
 

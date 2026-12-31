@@ -88,7 +88,7 @@ echo 'export PATH="$HOME/.loopx/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
 loopx doctor
 ```
 
-**3. Tell it what to watch.** Open the dashboard and go to **Automations → GitLab Issues → Projects**. Add your GitLab token and the projects to track.
+**3. Tell it what to watch.** Open the dashboard and add your GitLab or GitHub account under **Settings → Connectors**, then the projects to track under **Projects**. The worktree folder and your GitLab username are in **Projects → Setup**.
 
 **4. Try one run** before trusting it with a schedule:
 

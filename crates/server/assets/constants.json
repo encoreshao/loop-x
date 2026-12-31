@@ -759,7 +759,6 @@
    "CRITICAL"
   ],
   "_CONNECTOR_OWNER_PAGES": {
-   "gitlab-config": "/loops/issue-loop?view=setup",
    "slack-config": "/settings?tab=notifications",
    "inboxes": "/loops/inbox-triage-loop?view=setup"
   },

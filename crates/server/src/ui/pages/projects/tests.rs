@@ -172,21 +172,52 @@ fn every_form_returns_to_the_project_it_is_about() {
     assert_eq!(f.post("/settings/gitlab/projects", "alias=new&project_id=g%2Fn&instance=g"), "/projects project=new view=settings");
     assert_eq!(f.post("/settings/gitlab/projects", "alias=new&project_id=&instance=g"), "/projects view=add source=gitlab");
     assert_eq!(f.post("/settings/gitlab/projects/web/delete", ""), "/projects");
-    assert_eq!(f.post("/settings/gitlab/default", "instance=g"), "/loops/issue-loop view=setup");
-    assert_eq!(f.post("/settings/loop-config", "assignee_username=x"), "/loops/issue-loop view=setup");
+    assert_eq!(f.post("/settings/gitlab/default", "instance=g"), "/connectors");
+    assert_eq!(f.post("/settings/loop-config", "assignee_username=x"), "/projects view=setup");
 }
 
 #[test]
-fn issues_keeps_what_projects_share_under_setup() {
+fn worktrees_and_setup_are_tabs_of_projects() {
     let f = fx();
-    assert_eq!(f.to("/loops/issue-loop?view=projects"), "/loops/issue-loop?view=setup");
-    let page = f.send(UiRequest::get("/loops/issue-loop?view=setup")).body_text();
-    assert!(page.contains("data-lazy-load='/settings/fragment'") && page.contains("href=\"/projects\""), "{page}");
-    let html = f.send(UiRequest::get("/settings/fragment")).body_text();
-    for part in ["/settings/loop-config", "/settings/gitlab/instances", "/settings/access-bundles", "GitLab connections", "GitHub connections"] {
-        assert!(html.contains(part), "{part}");
+    for (old, new) in [
+        ("view=projects", "/projects?view=setup"),
+        ("view=setup", "/projects?view=setup"),
+        ("view=worktrees", "/projects?view=worktrees"),
+        ("view=worktrees&alias=web&iid=7&seq=2", "/projects?view=worktrees&alias=web&iid=7&seq=2"),
+        ("view=worktrees&alias=web&iid=x%0d%0ay", "/projects?view=worktrees"),
+    ] {
+        assert_eq!(f.to(&format!("/loops/issue-loop?{old}")), new);
     }
-    assert!(!html.contains("group/web") && !html.contains("/settings/loop-projects/"), "{html}");
+    let html = f.get("/projects?view=setup");
+    for part in ["action='/settings/loop-config'", "name='worktree_root'", "name='assignee_username'", "name='gitlab_instance'", "href='/connectors'"] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    assert!(!html.contains("/settings/gitlab/") && !html.contains("type='password'"), "{html}");
+    let html = f.get("/projects?view=worktrees");
+    assert!(html.contains("id='wt-snippet'") && html.contains("Merge request worktrees"), "{html}");
+    assert!(html.contains("class='hub-tab active' href='/projects?view=worktrees'"), "{html}");
+    let issues = f.send(UiRequest::get("/loops/issue-loop")).body_text();
+    assert!(!issues.contains("issue-loop?view=setup") && !issues.contains("issue-loop?view=worktrees"));
+}
+
+#[test]
+fn connectors_edits_gitlab_instances_and_access_bundles() {
+    let f = fx();
+    let page = |path: &str| f.send(UiRequest::get(path)).body_text();
+    let html = page("/connectors");
+    for part in ["/connectors?view=add&amp;gitlab=instance&amp;name=g", "/settings/gitlab/instances/g/delete", "GitLab access bundles", "/connectors?view=add&amp;gitlab=bundle'"] {
+        assert!(html.contains(part), "{part}: {html}");
+    }
+    let form = page("/connectors?view=add&gitlab=instance&name=g");
+    assert!(form.contains("action='/settings/gitlab/instances'") && form.contains("value=\"g\"") && form.contains(" readonly>"), "{form}");
+    assert!(!form.contains("keychain:loop"), "{form}");
+    assert!(page("/connectors?view=add&type=gitlab&id=g").contains("action='/settings/gitlab/instances'"));
+    let odd = page("/connectors?view=add&gitlab=bundle&name=%3Cb%3E");
+    assert!(odd.contains("action='/settings/access-bundles'") && !odd.contains("value=\"<b>"), "{odd}");
+    assert!(page("/connectors?view=add&type=gitlab").contains("gitlab=instance"));
+    assert_eq!(f.post("/settings/gitlab/instances", "alias=new&url="), "/connectors view=add gitlab=instance name=new");
+    assert_eq!(f.post("/settings/gitlab/instances", "alias=g&url=https%3A%2F%2Fn.example"), "/connectors");
+    assert_eq!(f.post("/settings/access-bundles", "name=b&instance=g"), "/connectors view=add gitlab=bundle name=b");
 }
 
 #[test]
