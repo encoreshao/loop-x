@@ -2,14 +2,14 @@
 // with a note), mounts the renderer in #office, builds the office floor, runs the render loop
 // and seats the colleagues, dealing them the loops of `/office/state`. Test
 // hooks in the URL hash: `h=<hour>` overrides the viewer's clock (lunch is 12:00-13:30), `sel=E1`
-// opens a colleague, `left`/`right`/`in` pick a camera (e.g. `#left&h=12.5`), `quiet` stops the
+// opens a colleague, `style=<id>` picks a style for this page only, `left`/`right`/`in` pick a camera (e.g. `#left&h=12.5`), `quiet` stops the
 // colleagues' own routines (errands, stand-ups, chats) so a check sees only what it drives. Hovering a person highlights their name tag; clicking
 // one (or `select(name)`) opens the details panel and eases the camera to them,
 // clicking empty space or pressing Escape releases it. `window.__office` exposes
 // `debug()` (where everyone is), `setLoops(loops)` and `setBots(bots)` (draw these states instead),
 // `overflow`, `syncs`, and the test hooks `select(name|null)`, `selected()`,
 // `hover()`, `panelOpen()`, `stageOf(name)`, `screenOf(name)`, `focus()`, `camera()`, `screens()`
-// `board()` and `tv()` (what the displays show), `setWork(work)`, `focusBoard("board"|"tv")`, `look([x,y,z], [x,y,z])` and `dispose()`. The state
+// `board()` and `tv()` (what the displays show), `setWork(work)`, `focusBoard("board"|"tv")`, `look([x,y,z], [x,y,z])`, `style()`, `setStyle(id)`, `plan()` and `dispose()`. The state
 // stays live (live.js); `#stale=<ms>` and `#poll=<ms>` in the hash shorten its timers
 // for tests.
 import * as THREE from "three";
@@ -67,7 +67,8 @@ function hashHooks() {
   // Floors keep a stray hash from hammering the server.
   const floor = (v, min) => (v === null ? null : Math.max(min, v));
   const sel = parts.map((p) => p.match(/^sel=(E[1-5])$/)).find(Boolean);
-  return { camera, quiet: parts.includes("quiet"), select: sel ? sel[1] : null, hour: h ? Number(h[1]) : null, staleMs: floor(num("stale"), 1000), pollMs: floor(num("poll"), 250), toastMs: floor(num("toast"), 500) };
+  const style = parts.map((p) => p.match(/^style=([a-z]+)$/)).find(Boolean);
+  return { camera, style: style ? style[1] : null, quiet: parts.includes("quiet"), select: sel ? sel[1] : null, hour: h ? Number(h[1]) : null, staleMs: floor(num("stale"), 1000), pollMs: floor(num("poll"), 250), toastMs: floor(num("toast"), 500) };
 }
 
 /// An AbortSignal that fires after `ms` (older browsers lack `AbortSignal.timeout`).
@@ -78,9 +79,12 @@ function timeoutSignal(ms) {
   return c.signal;
 }
 
-function disposeScene(scene) {
-  scene.traverse((o) => {
+/// Frees everything under `root`: shapes, materials, textures, shadow maps.
+function disposeTree(root) {
+  root.traverse((o) => {
     if (o.geometry) o.geometry.dispose();
+    // Lights and instanced plants hold memory of their own.
+    if (o.isLight || o.isInstancedMesh) o.dispose();
     const mats = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
     for (const m of mats) {
       for (const v of Object.values(m)) if (v && v.isTexture) v.dispose();
@@ -105,7 +109,7 @@ async function main() {
     }
   })();
   const reducedMotion = systemStill && !forceMotion;
-  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }, { createDisplay }, { buildLandscape }, { createBar }, { AREAS }] = await Promise.all([
+  const [{ buildWorld, buildLights, freezeStatic }, { createAgents }, { createPanel }, { startLive }, { diffLoops }, { createToasts }, { createDisplay }, { buildLandscape }, { createBar }, { STYLES, savedStyle, keepStyle, loadStyle }, { planOf, boundsOf }] = await Promise.all([
     import("./world.js" + V),
     import("./agents.js" + V),
     import("./panel.js" + V),
@@ -115,8 +119,20 @@ async function main() {
     import("./screens.js" + V),
     import("./landscape.js" + V),
     import("./bar.js" + V),
+    import("./styles.js" + V),
     import("./floor.js" + V),
   ]);
+  const hooks = hashHooks();
+  // Riverside stands in for a saved style that cannot be loaded or built.
+  const wantedStyle = STYLES.includes(hooks.style) ? hooks.style : savedStyle();
+  let styleFailed = false;
+  const elseRiverside = (e) => {
+    if (styleFailed || wantedStyle === STYLES[0]) throw e;
+    console.error(e);
+    styleFailed = true;
+    return loadStyle(STYLES[0]);
+  };
+  const firstStyle = await loadStyle(wantedStyle).catch(elseRiverside);
 
   let renderer;
   try {
@@ -139,14 +155,16 @@ async function main() {
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, w0 / h0, 0.1, 1100);
-  // Looking down into the cut-away office from in front, the whole floor in view.
-  const VIEW = new THREE.Vector3(0, 0.66, 0.75).normalize(), LOOK = new THREE.Vector3(0, 0, -0.6);
-  /// How far back the whole floor's width is in view; a narrow window stands further off. The
-  /// floor's front edge is about 10 m nearer than what the camera looks at.
-  const standOff = (aspect) => Math.max(37, Math.min(70, 21 / (Math.tan((19 * Math.PI) / 180) * aspect) + 10));
-  camera.position.copy(LOOK).addScaledVector(VIEW, standOff(w0 / h0));
+  let stage = null;
+  /// The style's opening view, `{from, at}`: the whole floor's width is in view, so a narrow window
+  /// stands further off.
+  function openingView(aspect) {
+    const { at, dir, half, near } = stage.style.opening;
+    const back = Math.max(37, Math.min(70, half / (Math.tan((19 * Math.PI) / 180) * aspect) + near));
+    const look = new THREE.Vector3(...at);
+    return { at: look, from: look.clone().addScaledVector(new THREE.Vector3(...dir).normalize(), back) };
+  }
   const controls = new OrbitControls(camera, canvas);
-  controls.target.copy(LOOK);
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI / 2.05;
   // Dragging the view slides it across the office (right-drag or two fingers turns it).
@@ -155,29 +173,65 @@ async function main() {
   controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
   controls.minDistance = 1.5;
   controls.maxDistance = 72;
-  const PAN_LIMIT = { x: 18, zMin: -12, zMax: 10, yMin: 0, yMax: 4 };
-  const hooks = hashHooks();
-  // `left`: the meeting room and the lounge; `right`: the kitchen and the studio; `in`: the engineering pod.
-  if (hooks.camera === "left") {
-    camera.position.set(-8, 12, 12);
-    controls.target.set(-15, 0.5, -2);
-  } else if (hooks.camera === "right") {
-    camera.position.set(9, 11, 8);
-    controls.target.set(7, 0.5, -7);
-  } else if (hooks.camera === "in") {
-    camera.position.set(-7.5, 9, 13.5);
-    controls.target.set(-8.5, 1, 1.5);
-  }
-  controls.update();
 
-  buildLights(scene, THREE, renderer);
-  const board = createDisplay(THREE, 1280, 716), tv = createDisplay(THREE, 1280, 716);
-  const { handles } = buildWorld(scene, THREE, { strings, board: board.material, tv: tv.material });
-  const landscape = buildLandscape(scene, THREE);
-  // Nothing in the room moves but the clock's hands.
-  freezeStatic(scene, handles.hands);
-  const worldObjects = new Set(scene.children);
-  const agents = createAgents({ THREE, scene, strings, board, tv, reducedMotion, ambient: !hooks.quiet });
+  /// Builds a style: its building, scenery, light and people in one group, with nothing of it on
+  /// screen yet. Throws, having freed what was built, when any of it fails.
+  function buildStage(style) {
+    const root = new THREE.Group(), board = createDisplay(THREE, 1280, 716), tv = createDisplay(THREE, 1280, 716);
+    let environment = null;
+    try {
+      const plan = planOf(style);
+      environment = buildLights(root, THREE, renderer, style.lights);
+      const handles = buildWorld(root, THREE, style, { strings, board: board.material, tv: tv.material });
+      const landscape = buildLandscape(root, THREE, style);
+      // Nothing in the room moves but the clock's hands.
+      freezeStatic(root, handles.hands);
+      const world = [...root.children];
+      const agents = createAgents({ THREE, scene: root, style, plan, strings, board, tv, reducedMotion, ambient: !hooks.quiet });
+      return { style, plan, root, environment, handles, landscape, world, agents };
+    } catch (e) {
+      disposeTree(root);
+      if (environment) environment.dispose();
+      for (const { material } of [board, tv]) {
+        material.map.dispose();
+        material.dispose();
+      }
+      throw e;
+    }
+  }
+  function showStage(next) {
+    stage = next;
+    ({ agents, handles, landscape } = next);
+    scene.add(next.root);
+    scene.environment = next.environment.texture;
+    scene.background = next.landscape.background;
+    scene.fog = next.landscape.fog;
+    boardAt = handles.board.getWorldPosition(new THREE.Vector3());
+    tvAt = handles.tv.getWorldPosition(new THREE.Vector3());
+    indoor = null;
+    office.overflow = agents.overflow;
+  }
+  function freeStage(old) {
+    scene.remove(old.root);
+    disposeTree(old.root);
+    old.environment.dispose();
+  }
+  let agents, handles, landscape, boardAt, tvAt, indoor = null;
+  const office = (window.__office = Object.assign(window.__office || {}, { overflow: 0, syncs: 0 }));
+  try {
+    showStage(buildStage(firstStyle));
+  } catch (e) {
+    showStage(buildStage(await elseRiverside(e)));
+  }
+  {
+    // `left`: the meeting room and the lounge; `right`: the kitchen and the studio; `in`: the desks.
+    const corners = stage.style.corners || {}, { areas } = stage.style;
+    const close = { left: corners.left || areas.meeting, right: corners.right || areas.kitchen, in: corners.in || areas.desks }[hooks.camera];
+    const first = close ? { from: new THREE.Vector3(...close.from), at: new THREE.Vector3(...close.at) } : openingView(camera.aspect);
+    camera.position.copy(first.from);
+    controls.target.copy(first.at);
+    controls.update();
+  }
   // Shown while the server cannot be reached: what is drawn is the last state we got.
   const staleNote = document.createElement("p");
   staleNote.className = "office-stale";
@@ -185,7 +239,6 @@ async function main() {
   staleNote.textContent = strings.stale || "";
   staleNote.hidden = true;
   root.append(staleNote);
-  const office = (window.__office = Object.assign(window.__office || {}, { overflow: 0, syncs: 0 }));
   let frame = 0, onScreen = true, disposed = false, lastFrame = 0, boostUntil = 0, wanted = 2;
   const clock = new THREE.Clock();
   let latest = [], selected = null, hovered = null, focusAnim = null;
@@ -211,6 +264,8 @@ async function main() {
       if (who) select(who.name);
     },
   });
+  const styleNotice = () => toasts.push({ loop: "office-style", kind: "failed", text: strings.style_failed || "" });
+  if (styleFailed) styleNotice();
   let baseline = null;
   function show(loops) {
     latest = Array.isArray(loops) ? loops : [];
@@ -237,15 +292,20 @@ async function main() {
     return { loops, names, bots, work, needs };
   }
   // Unchanged states are not redrawn: no panel flicker, nothing moves.
-  let lastJson = null;
+  let lastJson = null, last = {};
+  /// Tells the colleagues what the server last said, apart from the automations (`show`).
+  function brief(state) {
+    agents.rename(state.names);
+    agents.setBots(state.bots);
+    agents.setWork(state.work);
+  }
   function onState(state) {
     if (disposed) return;
     const json = JSON.stringify(state);
     if (json === lastJson) return;
     lastJson = json;
-    agents.rename(state.names);
-    agents.setBots(state.bots);
-    agents.setWork(state.work);
+    last = state;
+    brief(state);
     watchBots(Array.isArray(state.bots) && state.bots.length > 0);
     setNeeds(state.needs);
     show(state.loops);
@@ -279,22 +339,29 @@ async function main() {
   // A test override sticks until the server's own state next changes.
   office.setLoops = show;
   office.setBots = (bots) => {
+    last = { ...last, bots };
     agents.setBots(bots);
     panel.update(agents.employees());
     requestRender();
   };
+  let chatting = null;
   office.runRequested = (name) => agents.runRequested(name);
   office.toasts = () => toasts.items();
   // A question in the chat puts a random colleague to work until the answer is done; a tool
   // call during it keeps someone on it.
   const onChat = (ev) => {
-    agents.chatBusy(!!(ev.detail && ev.detail.busy));
+    chatting = ev.detail && ev.detail.busy ? {} : null;
+    agents.chatBusy(!!chatting);
     panel.update(agents.employees());
   };
-  const onTool = () => agents.toolRequested();
+  const onTool = () => {
+    chatting ||= {};
+    agents.toolRequested();
+  };
   document.addEventListener("loopx:chat", onChat);
   document.addEventListener("loopx:tool", onTool);
   office.chatBusy = (busy, name) => {
+    chatting = busy ? { name } : null;
     agents.chatBusy(busy, name);
     panel.update(agents.employees());
   };
@@ -337,24 +404,19 @@ async function main() {
     requestRender();
   }
   // What can hide a person from the pointer: the room's furniture, not the floor or the walls.
-  const ROOM_BOX = new THREE.Box3(new THREE.Vector3(-19.8, 0.05, -11.8), new THREE.Vector3(19.8, 3.4, 12));
-  let indoor = null, indoorList = [], indoorFurniture = null;
   function occluders() {
     if (!indoor) {
-      const box = new THREE.Box3(), size = new THREE.Vector3();
-      indoor = [...worldObjects].filter((o) => {
+      const { x0, x1, z0, z1 } = boundsOf(stage.plan.outline), box = new THREE.Box3(), size = new THREE.Vector3();
+      const room = new THREE.Box3(new THREE.Vector3(x0 - 0.2, 0.05, z0 - 0.2), new THREE.Vector3(x1 + 0.2, stage.style.height, z1 + 0.4));
+      indoor = stage.world.filter((o) => {
         if (o.isLight || o.isSprite || o.isPoints || o.isLine) return false;
         box.setFromObject(o);
         box.getSize(size);
-        return box.intersectsBox(ROOM_BOX) && Math.max(size.x, size.y, size.z) < 12;
+        return box.intersectsBox(room) && Math.max(size.x, size.y, size.z) < 12;
       });
+      indoor.push(agents.furnitureGroup());
     }
-    const f = agents.furnitureGroup();
-    if (f !== indoorFurniture) {
-      indoorFurniture = f;
-      indoorList = f ? [...indoor, f] : indoor;
-    }
-    return indoorList;
+    return indoor;
   }
   const chestOf = (name) => {
     const p = agents.positionOf(name);
@@ -362,17 +424,19 @@ async function main() {
   };
   // `home`: where the camera was before a close look, unless the viewer has moved it since.
   let home = null;
-  const BOARD = "board", TVSET = "tv", BACK = "back", boardAt = handles.board.getWorldPosition(new THREE.Vector3()), tvAt = handles.tv.getWorldPosition(new THREE.Vector3());
+  const BOARD = "board", TVSET = "tv", BACK = "back";
   // The place `travel` is heading for.
   const PLACE = "place";
   let place = null;
+  /// The point `offset` from the middle of a screen, in the screen's own frame.
+  const facing = (screen, offset) => screen.localToWorld(new THREE.Vector3(...offset));
   /// Where the camera looks for `name`, `{at, from}`: over the shoulder at the monitor of someone
   /// at their desk, else at the person from the current side (no `from`).
   function viewOf(name) {
     if (name === BACK) return home && { at: home.at, from: home.from.clone() };
     if (name === PLACE) return { at: place.at, from: place.from.clone() };
-    if (name === BOARD) return { at: boardAt, from: boardAt.clone().add(new THREE.Vector3(0, -0.2, 4.9)) };
-    if (name === TVSET) return { at: tvAt, from: tvAt.clone().add(new THREE.Vector3(0, 0.5, 4.6)) };
+    if (name === BOARD) return { at: boardAt, from: facing(handles.board, [0, -0.2, 4.9]) };
+    if (name === TVSET) return { at: tvAt, from: facing(handles.tv, [0, 0.5, 4.6]) };
     const desk = agents.deskView(name);
     if (desk) return { at: new THREE.Vector3(...desk.at), from: new THREE.Vector3(...desk.from) };
     const at = chestOf(name);
@@ -480,7 +544,8 @@ async function main() {
   /// Back to how the Office opens: the first view, no card, everyone at their desk. Failures and
   /// approvals stay on screen, and nothing the user chose changes.
   function reset() {
-    travel(LOOK.clone().addScaledVector(VIEW, standOff(camera.aspect)), LOOK.clone());
+    const { from, at } = openingView(camera.aspect);
+    travel(from, at);
     agents.everyoneHome();
     toasts.dismissPassing();
   }
@@ -501,9 +566,85 @@ async function main() {
     select(who.name);
     panel.focusNeeds(n.href);
   }
-  const goArea = (i) => AREAS[i] && travel(new THREE.Vector3(...AREAS[i].from), new THREE.Vector3(...AREAS[i].at));
-  bar = createBar(root, { zoom, reset, area: goArea, next: nextNeed, autoHelp: !hooks.quiet });
-  if (bar) bar.setNeeds(needs.length);
+  const AREAS = ["desks", "meeting", "kitchen", "studio", "lounge", "library"];
+  function goArea(i) {
+    const area = stage.style.areas[AREAS[i]];
+    if (area) travel(new THREE.Vector3(...area.from), new THREE.Vector3(...area.at));
+  }
+
+  // ---------- switching the style ----------
+  const FADE_MS = 200, LOAD_MS = 20000;
+  const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+  let switching = false, styleWanted = null;
+  /// Shows the office `id`: fades out, builds it, swaps it in and fades back. Everyone is at their
+  /// desk with their current state. When it cannot be built the office on screen stays, with a
+  /// notice. A choice made during a switch is taken up after it.
+  async function setStyle(id, keep = true) {
+    if (!STYLES.includes(id) || disposed) return;
+    styleWanted = { id, keep };
+    if (switching) return;
+    switching = true;
+    root.setAttribute("aria-busy", "true");
+    while (styleWanted && !disposed) {
+      const { id, keep } = styleWanted;
+      styleWanted = null;
+      if (id !== stage.style.id) {
+        try {
+          const style = await Promise.race([loadStyle(id), wait(LOAD_MS).then(() => Promise.reject(new Error(`office style ${id}: timed out`)))]);
+          if (disposed) break;
+          if (!reducedMotion) {
+            canvas.style.transition = `opacity ${FADE_MS}ms ease`;
+            canvas.style.opacity = "0";
+            await wait(FADE_MS + 20);
+          }
+          if (disposed) break;
+          swap(buildStage(style));
+        } catch (e) {
+          console.error(e);
+          if (disposed) break;
+          styleNotice();
+          if (bar) bar.setStyle(stage.style.id);
+          canvas.style.opacity = "";
+          continue;
+        }
+      }
+      toasts.clear("office-style");
+      if (keep) keepStyle(id);
+      if (bar) bar.setStyle(id);
+      canvas.style.opacity = "";
+    }
+    switching = false;
+    root.removeAttribute("aria-busy");
+  }
+  function swap(next) {
+    // Whoever types in the chat keeps the focus; from the card that closes it goes to the office.
+    const held = document.activeElement;
+    release(!held || held === document.body || !!held.closest(".office-panel"));
+    dropInertia();
+    const old = stage;
+    hovered = focusAnim = home = place = zoomTo = null;
+    const news = old.agents.handOver();
+    showStage(next);
+    freeStage(old);
+    brief(last);
+    agents.sync(latest);
+    if (chatting) agents.chatBusy(true, chatting.name);
+    agents.takeOver(news);
+    apply();
+    const { from, at } = openingView(camera.aspect);
+    camera.position.copy(from);
+    controls.target.copy(at);
+    panel.update(agents.employees());
+    requestRender();
+  }
+  office.style = () => stage.style.id;
+  office.setStyle = setStyle;
+  office.plan = () => stage.plan;
+  bar = createBar(root, { zoom, reset, area: goArea, next: nextNeed, style: (id) => setStyle(id), autoHelp: !hooks.quiet });
+  if (bar) {
+    bar.setNeeds(needs.length);
+    bar.setStyle(stage.style.id);
+  }
   controls.addEventListener("start", () => {
     zoomTo = null;
     // Grabbing the camera ends the ease; it still follows the person afterwards.
@@ -526,9 +667,9 @@ async function main() {
   // The chat changed something (a loop ran, was switched, an approval went through).
   document.addEventListener("loopx:changed", refresh);
   document.querySelector("[data-office-chat-toggle]")?.addEventListener("click", () => document.getElementById("ai-panel-trigger")?.click());
-  /// Drops the selection: closes the panel, stops following, leaves a close look and returns focus
-  /// to the canvas container.
-  function release() {
+  /// Drops the selection: closes the panel, stops following, leaves a close look and, if `refocus`,
+  /// returns focus to the canvas container.
+  function release(refocus = true) {
     const had = selected !== null;
     selected = null;
     focusAnim = null;
@@ -536,7 +677,7 @@ async function main() {
     requestRender();
     panel.close();
     highlight();
-    if (had) root.focus({ preventScroll: true });
+    if (had && refocus) root.focus({ preventScroll: true });
   }
   let down = null, lastMove = 0;
   canvas.addEventListener("wheel", () => (home = zoomTo = null), { passive: true });
@@ -597,7 +738,7 @@ async function main() {
   office.focusBoard = focusBoard;
   office.reset = reset;
   office.zoom = zoom;
-  office.area = (key) => goArea(AREAS.findIndex((a) => a.key === key));
+  office.area = (key) => goArea(AREAS.indexOf(key));
   office.nextNeed = nextNeed;
   office.setNeeds = setNeeds;
   office.look = (from, at) => {
@@ -662,8 +803,9 @@ async function main() {
   if (reducedMotion) controls.enableDamping = false;
   /// Keeps the view's centre inside the office (the camera moves with it).
   function keepInside() {
+    const PAN_LIMIT = { yMin: 0, yMax: 4, ...stage.style.pan };
     const t = controls.target, clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    const x = clamp(t.x, -PAN_LIMIT.x, PAN_LIMIT.x), y = clamp(t.y, PAN_LIMIT.yMin, PAN_LIMIT.yMax), z = clamp(t.z, PAN_LIMIT.zMin, PAN_LIMIT.zMax);
+    const x = clamp(t.x, PAN_LIMIT.x0, PAN_LIMIT.x1), y = clamp(t.y, PAN_LIMIT.yMin, PAN_LIMIT.yMax), z = clamp(t.z, PAN_LIMIT.z0, PAN_LIMIT.z1);
     if (x === t.x && y === t.y && z === t.z) return;
     camera.position.x += x - t.x;
     camera.position.y += y - t.y;
@@ -747,8 +889,7 @@ async function main() {
     document.removeEventListener("loopx:chat", onChat);
     document.removeEventListener("loopx:tool", onTool);
     controls.dispose();
-    disposeScene(scene);
-    scene.environment.dispose();
+    freeStage(stage);
     renderer.dispose();
   }
   canvas.addEventListener("webglcontextlost", (e) => {

@@ -1,14 +1,13 @@
-// What lies outside the office: a meadow with a river curving behind the building and down its
-// right side, woods, reeds and wildflowers, and hills fading into the haze under a daytime sky.
-// Everything is drawn in code. Plants are instanced and nothing out here casts a real shadow:
+// What lies outside an office: ground, water, plants, hills fading into the haze and a daytime sky.
+// A style's `landscape` says which: its colours, its land, its water (a `river` along a course or
+// round `ponds`), and what grows where (`plant`). Everything is drawn in code. Plants are instanced and nothing out here casts a real shadow:
 // the ground is darkened under each tree instead, so the office keeps the whole shadow map.
 
 const V = new URL(import.meta.url).search;
-const [{ rng }, { ROOM }, { mergeParts }] = await Promise.all([import("./world.js" + V), import("./floor.js" + V), import("./kit.js" + V)]);
+const [{ rng }, { outside }, { mergeParts, slab }] = await Promise.all([import("./world.js" + V), import("./floor.js" + V), import("./kit.js" + V)]);
 
-const HAZE = 0xe2ecf2, WATER_Y = -1.15, GROUND_Y = -0.27;
-/// The river's centre line `[x, z]`, upstream first.
-const RIVER = [[-330, -150], [-190, -92], [-105, -58], [-55, -33], [-18, -26], [14, -29], [33, -23], [39, -6], [33, 11], [21, 25], [6, 38], [-6, 62], [-4, 110], [30, 200], [60, 330]];
+const WATER_Y = -1.15, GROUND_Y = -0.27;
+/// The plants: `blobs` of leaves on a trunk, `cards` leaves in all.
 const LEAF_SHAPES = {
   oak: { blobs: [[0, 4.6, 0, 1.9], [1.4, 4, 0.5, 1.4], [-1.3, 4.1, -0.4, 1.5], [0.2, 3.7, 1.4, 1.3], [-0.2, 3.9, -1.4, 1.3], [0.3, 6, 0.1, 1.3]], trunk: [0.24, 3.6], cards: 330, size: 1.3, hue: [0x55795a, 0xa3bf8c] },
   birch: { blobs: [[0, 4, 0, 1.15], [0.35, 5.3, 0.2, 1.1], [-0.25, 6.5, -0.1, 0.9], [0.05, 7.4, 0, 0.6]], trunk: [0.13, 4.2], cards: 210, size: 0.95, hue: [0x6d9270, 0xb8cf9f], bark: 0xd9d4c8 },
@@ -16,14 +15,14 @@ const LEAF_SHAPES = {
   shrub: { blobs: [[0, 0.45, 0, 0.6], [0.5, 0.35, 0.2, 0.45], [-0.45, 0.35, -0.1, 0.45]], cards: 90, size: 0.55, hue: [0x5f8560, 0xa6c08c] },
 };
 
-const smooth = (a, b, v) => {
+export const smooth = (a, b, v) => {
   const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
 const mix = (a, b, t) => a + (b - a) * t;
 
 /// Smooth noise in 0..1 over the plane.
-function noise(x, z) {
+export function noise(x, z) {
   const xi = Math.floor(x), zi = Math.floor(z);
   const at = (i, j) => {
     const s = Math.sin(i * 127.1 + j * 311.7) * 43758.5453;
@@ -43,36 +42,42 @@ function canvasTexture(THREE, size, draw) {
   return t;
 }
 
-/// Builds the landscape into `scene` and returns `{tick(seconds)}`, which moves the water.
-export function buildLandscape(scene, THREE) {
-  const R = rng(23), root = new THREE.Group();
-  scene.add(root);
-  scene.background = new THREE.Color(HAZE);
-  scene.fog = new THREE.Fog(HAZE, 95, 400);
+const SKY = ["#5f9fdc", "#9fc9ec"];
+/// The land round Riverside: gentle rolls, and hills from 85 m on.
+const rolling = (x, z, far, away, water) => (noise(x / 17 + 9, z / 17) - 0.45) * 1.7 * smooth(3, 22, away) + smooth(85, 270, far) * (10 + 46 * noise(x / 95 + 4, z / 95 + 2) + 8 * noise(x / 30, z / 30)) * smooth(8, 70, water);
 
-  const curve = new THREE.CatmullRomCurve3(RIVER.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, "centripetal");
-  const course = curve.getSpacedPoints(420);
+/// Builds the landscape of `style` into `root` and returns `{tick(seconds), background, fog}`; the
+/// tick moves the water. `style.footprint` is the building's outline, `style.terrace` the stone it
+/// stands on. `style.landscape`: `haze`, `sky` (top and middle), `ground` (lush, meadow, dry, sand),
+/// `land(x, z, far, away, water)` (height), `river` (course) or `ponds` (`[x, z, radius]`),
+/// `plant({put, tree, scatter, banks, toWater, R, noise, smooth})`, `shapes` (more kinds of plant) and `extras({root, heightAt, R})`.
+export function buildLandscape(root0, THREE, style) {
+  const spec = style.landscape, HAZE = spec.haze ?? 0xe2ecf2, land0 = spec.land || rolling;
+  const R = rng(23), root = new THREE.Group();
+  root0.add(root);
+
+  const course = spec.river ? new THREE.CatmullRomCurve3(spec.river.map(([x, z]) => new THREE.Vector3(x, 0, z)), false, "centripetal").getSpacedPoints(420) : [];
+  const ponds = spec.ponds || [];
   const halfWidth = (i) => 4.6 + Math.sin(i * 0.11) * 0.7;
-  /// Metres from the water's edge: negative in the river.
+  /// Metres from the water's edge: negative in it.
   const toWater = (x, z) => {
-    let best = Infinity;
+    let best = 1e4;
     for (let i = 0; i < course.length; i++) best = Math.min(best, Math.hypot(course[i].x - x, course[i].z - z) - halfWidth(i));
+    for (const [px, pz, r] of ponds) best = Math.min(best, Math.hypot(px - x, pz - z) - r);
     return best;
   };
   /// Metres outside the building's footprint.
-  const toOffice = (x, z) => Math.hypot(Math.max(0, Math.abs(x) - ROOM.x1), Math.max(0, Math.abs(z) - ROOM.z1));
+  const toOffice = (x, z) => outside(style.footprint, x, z);
   const heightAt = (x, z, water = toWater(x, z)) => {
-    const far = Math.hypot(x, z), away = toOffice(x, z);
-    const roll = (noise(x / 17 + 9, z / 17) - 0.45) * 1.7 * smooth(3, 22, away);
-    const hills = smooth(85, 270, far) * (10 + 46 * noise(x / 95 + 4, z / 95 + 2) + 8 * noise(x / 30, z / 30));
-    const land = GROUND_Y + roll + hills * smooth(8, 70, water);
-    return mix(-2.5, land, smooth(-2.6, 2.6 + Math.min(6, far / 40), water));
+    const far = Math.hypot(x, z);
+    return mix(-2.5, GROUND_Y + land0(x, z, far, toOffice(x, z), water), smooth(-2.6, 2.6 + Math.min(6, far / 40), water));
   };
 
   // ---------- where things grow ----------
   const matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), tint = new THREE.Color();
-  const spots = { oak: [], birch: [], pine: [], shrub: [], tuft: [], reed: [], flower: [], rock: [], farOak: [], farPine: [] };
-  const put = (kind, x, z, s, water) => spots[kind].push({ x, z, s, tall: s * (0.9 + R() * 0.25), spin: R() * Math.PI * 2, y: heightAt(x, z, water) - 0.04 });
+  const shapes = { ...LEAF_SHAPES, ...spec.shapes };
+  const spots = { shrub: [], tuft: [], reed: [], flower: [], rock: [] };
+  const put = (kind, x, z, s, water) => (spots[kind] ||= []).push({ x, z, s, tall: s * (0.9 + R() * 0.25), spin: R() * Math.PI * 2, y: heightAt(x, z, water) - 0.04 });
   /// Tries `n` random places within `reach`; `place(x, z, water, away)` decides what grows there.
   const scatter = (n, reach, place) => {
     for (let i = 0; i < n; i++) {
@@ -81,37 +86,24 @@ export function buildLandscape(scene, THREE) {
       if (away > 1.8) place(x, z, toWater(x, z), away);
     }
   };
-  // Nothing tall stands between the default camera and the open front.
-  const inFront = (x, z) => z > ROOM.z1 - 2 && Math.abs(x) < 25 && z < 60;
   const taken = [];
-  scatter(1500, 82, (x, z, water, away) => {
-    if (water < 2.2 || away < 4.5 || inFront(x, z) || noise(x / 13, z / 13 + 40) < 0.5) return;
-    if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < 3.4)) return;
+  /// A tree, unless one stands within `gap` metres; `pick()` gives its `[kind, size]`.
+  const tree = (x, z, water, pick, gap = 3.4) => {
+    if (taken.some((t) => Math.hypot(t.x - x, t.z - z) < gap)) return;
     taken.push({ x, z });
-    const wood = noise(x / 26 + 70, z / 26);
-    put(wood > 0.62 ? "pine" : R() < 0.35 ? "birch" : "oak", x, z, 0.75 + R() * 0.5, water);
-  });
-  scatter(900, 62, (x, z, water, away) => {
-    if (water > 0.9 && noise(x / 7 + 20, z / 7) > 0.6) put("shrub", x, z, inFront(x, z) || away < 4 ? 0.55 + R() * 0.4 : 0.8 + R() * 0.9, water);
-  });
-  scatter(5200, 52, (x, z, water) => {
-    if (water > 0.8 && noise(x / 5, z / 5 + 11) > 0.42) put("tuft", x, z, 0.35 + R() * 0.4, water);
-    if (water > 1.2 && noise(x / 6 + 50, z / 6) > 0.7) put("flower", x + R(), z + R(), 0.3 + R() * 0.25, water);
-  });
-  for (let i = 0; i < course.length; i++) {
-    const p = course[i], n = course[Math.min(i + 1, course.length - 1)], b = course[Math.max(0, i - 1)];
-    if (Math.hypot(p.x, p.z) > 85) continue;
-    const len = Math.hypot(n.x - b.x, n.z - b.z), nx = -(n.z - b.z) / len, nz = (n.x - b.x) / len;
-    for (const side of [-1, 1]) {
-      const at = (off) => [p.x + nx * side * (halfWidth(i) + off), p.z + nz * side * (halfWidth(i) + off)];
-      if (noise(i / 3, side * 9) > 0.58) for (let k = 0; k < 4; k++) put("reed", ...at(R() * 1.5 - 0.5).map((v) => v + (R() - 0.5) * 1.6), 0.5 + R() * 0.7);
-      if (R() < 0.45) put("rock", ...at(R() * 1.4 - 0.5), 0.2 + R() * R() * 0.8);
+    const [kind, s] = pick();
+    put(kind, x, z, s, water);
+  };
+  /// Calls `place(x, z, side)` along both banks of the river, every step within 85 m.
+  const banks = (place) => {
+    for (let i = 0; i < course.length; i++) {
+      const p = course[i], n = course[Math.min(i + 1, course.length - 1)], b = course[Math.max(0, i - 1)];
+      if (Math.hypot(p.x, p.z) > 85) continue;
+      const len = Math.hypot(n.x - b.x, n.z - b.z), nx = -(n.z - b.z) / len, nz = (n.x - b.x) / len;
+      for (const side of [-1, 1]) place((off) => [p.x + nx * side * (halfWidth(i) + off), p.z + nz * side * (halfWidth(i) + off)], i, side);
     }
-  }
-  scatter(2000, 270, (x, z, water) => {
-    const far = Math.hypot(x, z);
-    if (far > 84 && water > 5 && noise(x / 40, z / 40 + 8) > 0.42) put(noise(x / 60 + 30, z / 60) > 0.5 ? "farPine" : "farOak", x, z, 1 + R() * 0.8, water);
-  });
+  };
+  spec.plant({ put, tree, scatter, banks, toWater, R, noise, smooth });
 
   // ---------- the ground ----------
   {
@@ -120,7 +112,7 @@ export function buildLandscape(scene, THREE) {
       return 62 * u + 318 * u ** 5;
     };
     const pos = [], col = [], uv = [], idx = [];
-    const lush = new THREE.Color(0x86a67c), meadow = new THREE.Color(0xa6bd97), dry = new THREE.Color(0xc2c9ab), sand = new THREE.Color(0xd2c29c), bed = new THREE.Color(0x6d7a5e);
+    const [lush, meadow, dry, sand] = (spec.ground || [0x86a67c, 0xa6bd97, 0xc2c9ab, 0xd2c29c]).map((c) => new THREE.Color(c)), bed = new THREE.Color(0x6d7a5e);
     const shade = [...taken.map((t) => ({ ...t, r: 2.6 })), ...spots.shrub.map((s) => ({ x: s.x, z: s.z, r: s.s * 0.9 }))];
     for (let j = 0; j <= N; j++) {
       for (let i = 0; i <= N; i++) {
@@ -165,17 +157,28 @@ export function buildLandscape(scene, THREE) {
     const ground = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map, vertexColors: true }));
     ground.receiveShadow = true;
     root.add(ground);
-    // A stone terrace the building stands on.
-    const terrace = new THREE.Mesh(new THREE.BoxGeometry(ROOM.x1 * 2 + 2.6, 0.5, ROOM.z1 * 2 + 2.6), new THREE.MeshLambertMaterial({ color: 0xd8d2c6 }));
-    terrace.position.y = -0.47;
+    // The stone the building stands on.
+    const terrace = new THREE.Mesh(slab(THREE, style.terrace, -0.22, 0.5), new THREE.MeshLambertMaterial({ color: spec.stone ?? 0xd8d2c6 }));
     terrace.receiveShadow = true;
     root.add(terrace);
   }
 
-  // ---------- the river: a ribbon along its course, `uv` = metres downstream and -1..1 across ----------
+  // ---------- the water: a ribbon along the river's course, `uv` = metres downstream and -1..1
+  // across; a pond is a disc whose rim is an edge too ----------
   const time = { value: 0 };
   {
     const pos = [], uv = [], idx = [];
+    for (const [px, pz, r] of ponds) {
+      const base = pos.length / 3, rings = 10, spokes = 48;
+      for (let i = 0; i <= rings; i++) {
+        for (let j = 0; j <= spokes; j++) {
+          const a = (j / spokes) * Math.PI * 2, d = ((r + 1.2) * i) / rings;
+          pos.push(px + Math.cos(a) * d, WATER_Y, pz + Math.sin(a) * d);
+          uv.push(Math.cos(a) * d + Math.sin(a) * d * 0.4, i / rings);
+          if (i && j) idx.push(base + (i - 1) * (spokes + 1) + j - 1, base + (i - 1) * (spokes + 1) + j, base + i * (spokes + 1) + j - 1, base + (i - 1) * (spokes + 1) + j, base + i * (spokes + 1) + j, base + i * (spokes + 1) + j - 1);
+        }
+      }
+    }
     let along = 0;
     course.forEach((p, i) => {
       const n = course[Math.min(i + 1, course.length - 1)], b = course[Math.max(0, i - 1)];
@@ -206,7 +209,7 @@ export function buildLandscape(scene, THREE) {
         }
         float swell(vec2 p) { return noise(p * vec2(.55, 1.5) - vec2(time * .5, 0.)) + .5 * noise(p * vec2(1.5, 3.4) - vec2(time * .8, time * .12)); }
         void main() {
-          vec2 p = vec2(vUv.x, vUv.y * 6.);
+          ${ponds.length ? "vec2 p = vPos.xz * vec2(.8, .5);" : "vec2 p = vec2(vUv.x, vUv.y * 6.);"}
           float h = swell(p), e = .12, dist = length(cameraPosition - vPos);
           float calm = 1. / (1. + dist * .018);
           vec3 n = normalize(vec3((h - swell(p + vec2(e, 0.))) * 1.1 * calm, 1., (h - swell(p + vec2(0., e))) * 1.1 * calm));
@@ -280,6 +283,7 @@ export function buildLandscape(scene, THREE) {
   };
   const leafMat = foliage(leafMap, true), solidMat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const plant = (geometry, material, list, colour) => {
+    if (!list.length) return;
     const m = new THREE.InstancedMesh(geometry, material, list.length);
     list.forEach(({ x, y, z, s, tall, spin }, i) => {
       turn.setFromAxisAngle(up, spin);
@@ -337,12 +341,14 @@ export function buildLandscape(scene, THREE) {
     leaves.setIndex(idx);
     return { solid: body(0.66, 0.3), far: body(1.2, 0.8), leaves };
   }
-  for (const kind of ["oak", "birch", "pine", "shrub"]) {
-    const { solid, far, leaves } = species(LEAF_SHAPES[kind]);
+  for (const [kind, form] of Object.entries(shapes)) {
+    const distant = { oak: "farOak", pine: "farPine" }[kind];
+    if (!spots[kind] && !spots[distant]) continue;
+    const { solid, far, leaves } = species(form);
+    spots[kind] ||= [];
     plant(solid, solidMat, spots[kind], () => tint.set(0xffffff));
     plant(leaves, leafMat, spots[kind], varied);
-    const distant = { oak: "farOak", pine: "farPine" }[kind];
-    if (distant) plant(far, solidMat, spots[distant], varied);
+    if (spots[distant]) plant(far, solidMat, spots[distant], varied);
     else far.dispose();
   }
 
@@ -356,16 +362,19 @@ export function buildLandscape(scene, THREE) {
   const bladeMat = foliage(bladeMap, false), flowerMat = foliage(flowerMap, false);
   plant(cross(), bladeMat, spots.tuft.filter((_, i) => i % 3 === 0), () => tint.set(0xa9c096).multiplyScalar(0.85 + R() * 0.3));
   plant(cross(), bladeMat, spots.reed, () => tint.set(0x8fa868).multiplyScalar(0.75 + R() * 0.4));
-  plant(cross(), flowerMat, spots.flower.filter((_, i) => i % 2 === 0), () => tint.set([0xffffff, 0xf6dd7c, 0xd9b8e8, 0xf3b9b0][Math.floor(R() * 4)]));
+  plant(cross(), flowerMat, spots.flower.filter((_, i) => i % 2 === 0), () => tint.set((spec.flowers || [0xffffff, 0xf6dd7c, 0xd9b8e8, 0xf3b9b0])[Math.floor(R() * 4)]));
   const stone = new THREE.IcosahedronGeometry(1, 1);
   stone.scale(1.2, 0.65, 0.9);
   plant(stone, new THREE.MeshLambertMaterial({ color: 0xb9b5ab, flatShading: true }), spots.rock, varied);
 
+  spec.extras?.({ THREE, root, heightAt, R, GROUND_Y });
+
   // ---------- the sky ----------
   const sky = canvasTexture(THREE, 1024, (x, w) => {
     const g = x.createLinearGradient(0, 0, 0, w / 2), haze = "#" + HAZE.toString(16);
-    g.addColorStop(0.3, "#5f9fdc");
-    g.addColorStop(0.78, "#9fc9ec");
+    const [top, middle] = spec.sky || SKY;
+    g.addColorStop(0.3, top);
+    g.addColorStop(0.78, middle);
     g.addColorStop(0.97, haze);
     x.fillStyle = haze;
     x.fillRect(0, 0, w, w);
@@ -387,5 +396,5 @@ export function buildLandscape(scene, THREE) {
   });
   root.add(new THREE.Mesh(new THREE.SphereGeometry(520, 32, 20), new THREE.MeshBasicMaterial({ map: sky, side: THREE.BackSide, fog: false, toneMapped: false, depthWrite: false })));
 
-  return { tick: (seconds) => (time.value = seconds) };
+  return { tick: (seconds) => (time.value = seconds), background: new THREE.Color(HAZE), fog: new THREE.Fog(HAZE, 95, 400) };
 }

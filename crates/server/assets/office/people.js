@@ -1,7 +1,8 @@
 // The office people: an adult figure with a shaped torso, bending elbows and knees, hands with
 // fingers and a face, in separate groups so the agents can pose them. The look comes from the
 // persona (persona.js): skin, hair and its style (`short`, `bob`, `long`, `bun`), shirt, `top`
-// (`polo`, `tee`, else a buttoned shirt), `slim` shoulders, trousers, shoes, a watch, glasses and a
+// (`polo`, `tee`, `print` (a tee with a picture), `crew` (a plain jumper), `hoodie`, else a buttoned
+// shirt), `slim` shoulders, trousers, shoes, a watch, glasses and a
 // headset. Props held in the hands (a mug, a book, a phone, a sheet of paper) start hidden.
 
 const V = new URL(import.meta.url).search;
@@ -38,6 +39,8 @@ function hairShape(THREE, style) {
   }, !full);
 }
 
+const SHORT_SLEEVES = new Set(["polo", "tee", "print"]);
+
 /// A person facing -z, feet at the origin.
 export function buildPerson(THREE, look) {
   const group = new THREE.Group(), body = new THREE.Group();
@@ -61,8 +64,21 @@ export function buildPerson(THREE, look) {
     [1.36, 0.184 * s, 0.108], [1.415, 0.172 * s, 0.092], [1.45, 0.118 * s, 0.075], [1.478, 0.066, 0.062],
   ], cloth, 0, 0, 0, trunk, 28, 2.3);
   shape([[1.44, 0.056, 0.055], [1.5, 0.05, 0.052], [1.58, 0.052, 0.056]], skin, 0, 0, 0, trunk);
-  if (look.top === "tee") shape([[1.462, 0.074, 0.07], [1.482, 0.06, 0.059]], trim, 0, 0, 0, trunk);
-  else {
+  if (look.top === "hoodie") {
+    // The hood lying on the shoulders, its cords and the front pocket.
+    shape([[1.4, 0.09, 0.05, 0, 0.075], [1.44, 0.118, 0.075, 0, 0.055], [1.485, 0.105, 0.075, 0, 0.042], [1.52, 0.075, 0.05, 0, 0.055]], cloth, 0, 0, 0, trunk);
+    shape([[1.45, 0.084, 0.078], [1.482, 0.066, 0.066]], trim, 0, 0, 0, trunk);
+    for (const side of [-1, 1]) tube([[side * 0.03, 1.455, -0.075], [side * 0.034, 1.4, -0.103], [side * 0.032, 1.33, -0.117]], 0.004, white, trunk);
+    box(0.17, 0.09, 0.02, trim, 0, 1.06, -0.1, trunk, 0.01);
+  } else if (look.top === "tee" || look.top === "print" || look.top === "crew") {
+    if (look.top === "print") {
+      // A round sun over a wave.
+      const ink = M(look.print ?? 0xffffff, { roughness: 0.9 });
+      cyl(0.04, 0.04, 0.006, ink, 0, 1.31, -0.119, trunk, 24).rotation.x = Math.PI / 2;
+      for (const y of [1.25, 1.232]) box(0.11, 0.008, 0.006, ink, 0, y, -0.121, trunk, 0.003);
+    }
+    shape([[1.462, 0.074, 0.07], [1.482, 0.06, 0.059]], trim, 0, 0, 0, trunk);
+  } else {
     for (const side of [-1, 1]) box(0.058, 0.012, 0.05, trim, side * 0.035, 1.468, -0.066, trunk, 0.005).rotation.set(0.75, side * 0.5, side * -0.25);
     for (let y = 1.4; y > (look.top === "polo" ? 1.32 : 1); y -= 0.075) ball(0.0055, white, 0, y, y > 1.38 ? -0.098 : y > 1.2 ? -0.121 : -0.108, trunk);
   }
@@ -136,7 +152,7 @@ export function buildPerson(THREE, look) {
     const upper = at(body, side * 0.192 * s, 1.382, 0);
     shape([[-0.29, 0.038, 0.04], [-0.27, 0.043, 0.045], [-0.12, 0.05, 0.053], [-0.03, 0.056, 0.059], [0.01, 0.049, 0.054], [0.034, 0.034, 0.04], [0.046, 0.014, 0.018]], cloth, 0, 0, 0, upper);
     const fore = at(upper, 0, -0.275, 0);
-    if (look.top) {
+    if (SHORT_SLEEVES.has(look.top)) {
       shape([[-0.25, 0.023, 0.024], [-0.16, 0.03, 0.031], [-0.05, 0.037, 0.038], [0.02, 0.034, 0.036]], skin, 0, 0, 0, fore);
       shape([[-0.02, 0.044, 0.046], [0.02, 0.04, 0.042]], cloth, 0, 0, 0, fore);
     } else {

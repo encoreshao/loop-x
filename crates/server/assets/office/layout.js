@@ -1,20 +1,17 @@
-// The desks: two pods of four (two rows facing each other across a low divider) and the
-// studio's edit desk. Five of them belong to the colleagues (floor.js `SEATS`); the rest are hot
-// desks whose screens show the time (`layout.ambient`). `buildLayout` is plain data; `furnish` draws the desks, chairs,
-// computers (equipment.js) and the clutter of a desk in use, and gives each colleague's seat its
-// `display` and, on the second monitor, its `side`.
+// What stands on and at the desks of a style: chairs, computers (equipment.js) and the clutter of a
+// desk in use. The desks themselves are furniture (pieces.js); where people sit is the plan's
+// (floor.js). Five of the places belong to the colleagues; the rest are hot desks whose screens show
+// the time (`layout.ambient`). `furnish` gives each colleague's seat its `display` and, on the
+// second monitor, its `side`.
 
 const V = new URL(import.meta.url).search;
-const [{ rng }, plan, { bake, createKit, timber }, { createDisplay }, { createEquipment }] = await Promise.all([
+const [{ rng }, { LOOK }, { bake, createKit, timber }, { createDisplay }, { createEquipment }] = await Promise.all([
   import("./world.js" + V),
-  import("./floor.js" + V),
+  import("./pieces.js" + V),
   import("./kit.js" + V),
   import("./screens.js" + V),
   import("./equipment.js" + V),
 ]);
-const { SEATS, DESKS, PODS, STUDIO } = plan;
-
-export const SEAT_COUNT = SEATS.length;
 
 /// How far a seated colleague (and their chair) sits in towards the desk from their seat's spot.
 export const TUCK = 0.16;
@@ -22,45 +19,22 @@ export const TUCK = 0.16;
 export const MONITOR = { x: -0.36, y: 1.17, z: -1.1, w: 0.7, h: 0.41, turn: 0.2 };
 
 /// Seat `i` for colleague `i`: at (x, 0, z), facing `face`.
-export function buildLayout() {
-  return { ambient: null, seats: SEATS.map((s) => ({ ...s, y: 0, display: null })) };
+export function buildLayout(plan) {
+  return { ambient: null, desks: plan.desks, seats: plan.seats.map((s) => ({ ...s, display: null })) };
 }
 
-export function furnish(scene, THREE, layout, seed = 11) {
-  const R = rng(seed);
+export function furnish(scene, THREE, layout, own = {}, seed = 11) {
+  const R = rng(seed), look = { ...LOOK, ...own };
   const root = new THREE.Group();
   scene.add(root);
   const kit = createKit(THREE, root);
   const { M, box, cyl, ball, shape, tube, plane, add } = kit;
-  const oak = M(0xffffff, { map: timber(THREE, R, [31, 42, 70]), roughness: 0.5 });
-  const steel = M(0x3a3f48, { roughness: 0.4, metalness: 0.5 }), alu = M(0xc3c7cd, { roughness: 0.3, metalness: 0.7, envMapIntensity: 0.9 });
+  const oak = M(0xffffff, { map: timber(THREE, R, look.desk), roughness: 0.5 });
+  const alu = M(0xc3c7cd, { roughness: 0.3, metalness: 0.7, envMapIntensity: 0.9 });
   const black = M(0x17191d, { roughness: 0.4 }), white = M(0xf3f3f1, { roughness: 0.45 }), keycap = M(0xfafafa, { roughness: 0.5 });
-  const felt = M(0x74849b, { roughness: 1 }), seatCloth = M(0x343a45, { roughness: 0.95 }), mesh = M(0x4b5260, { roughness: 0.9 });
+  const seatCloth = M(look.chair[0], { roughness: 0.95 }), mesh = M(look.chair[1], { roughness: 0.9 });
   const shell = M(0xe6e8ec, { roughness: 0.35, metalness: 0.15 });
   const pick = (list) => list[Math.floor(R() * list.length)];
-
-  /// A steel-framed desk with a wooden top, `w` x `d`, centred on (x, z).
-  function desk(g, w, d, x, z) {
-    box(w, 0.032, d, oak, x, 0.757, z, g, 0.008);
-    for (const s of [-1, 1]) {
-      const lx = x + s * (w / 2 - 0.05);
-      for (const dz of [-1, 1]) box(0.05, 0.74, 0.05, steel, lx, 0.37, z + dz * (d / 2 - 0.06), g, 0.006);
-      box(0.05, 0.05, d - 0.12, steel, lx, 0.715, z, g, 0.006);
-    }
-    box(w - 0.15, 0.05, 0.04, steel, x, 0.715, z, g, 0.006);
-  }
-
-  const pods = kit.group();
-  for (const p of PODS) {
-    for (const s of [-1, 1]) desk(pods, 3.8, 0.78, p.x, p.z + s * 0.41);
-    // The fabric divider in its frame, and the cable tray beneath.
-    box(3.7, 0.36, 0.035, felt, p.x, 0.96, p.z, pods);
-    box(3.76, 0.018, 0.05, alu, p.x, 1.145, p.z, pods, 0.005);
-    box(3.2, 0.05, 0.2, steel, p.x, 0.64, p.z, pods);
-    for (const dx of [-1.2, 1.2]) box(0.05, 0.2, 0.05, alu, p.x + dx, 0.84, p.z, pods);
-  }
-  desk(pods, 2.2, 0.9, ...STUDIO.desk);
-  bake(THREE, pods);
 
   const gear = createEquipment(THREE, kit), DESK = 0.773;
   const monitor = (parent, x, turn, picture) => gear.monitor(parent, { ...MONITOR, x, turn, desk: DESK }, picture);
@@ -117,11 +91,11 @@ export function furnish(scene, THREE, layout, seed = 11) {
   }
 
   layout.ambient = createDisplay(THREE, 720, 420);
-  const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.01;
-  for (const spot of [...DESKS, ...SEATS.filter((s) => s.studio)]) {
-    const i = layout.seats.findIndex((s) => near(s, spot)), seat = layout.seats[i];
-    // Local frame: the person sits at the origin facing -z, the desk edge ~0.63 m ahead.
-    const st = kit.group(spot.x, 0, spot.z, Math.atan2(-(spot.face[0] - spot.x), -(spot.face[1] - spot.z)));
+  for (const spot of layout.desks) {
+    const i = spot.who ?? -1, seat = layout.seats[i];
+    // Local frame: the person sits at the origin facing -z, the desk edge ~0.63 m ahead. A
+    // standing desk (`raise`: how much higher it is) has no chair or drawers.
+    const st = kit.group(spot.x, spot.raise || 0, spot.z, spot.turn);
     gear.keyboard(st, 0, DESK, -0.735);
     if (i % 2 || !seat) gear.mouse(st, 0.31, DESK + 0.001, -0.73);
     else gear.trackpad(st, 0.33, DESK + 0.001, -0.735);
@@ -154,9 +128,11 @@ export function furnish(scene, THREE, layout, seed = 11) {
       monitor(st, 0, 0, layout.ambient.material);
       if (R() > 0.5) mug(st, -0.35, -0.85, 0xf4f4f2);
     }
-    drawers(st, 0.68, -1.0);
-    // A hot desk's chair is pushed in.
-    chair(st, seat ? -TUCK - 0.02 : -0.45, seat ? 0 : (R() - 0.5) * 0.4);
+    if (!spot.raise) {
+      if (!spot.bare) drawers(st, 0.68, -1.0);
+      // A hot desk's chair is pushed in.
+      chair(st, seat ? -TUCK - 0.02 : -0.45, seat ? 0 : (R() - 0.5) * 0.4);
+    }
     bake(THREE, st);
   }
   return root;

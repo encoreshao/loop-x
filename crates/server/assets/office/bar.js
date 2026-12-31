@@ -1,4 +1,4 @@
-// The control bar at the left of the Office: zoom, reset, the areas, what needs you, and help.
+// The control bar at the left of the Office: zoom, reset, the areas, the styles, what needs you, and help.
 // The page renders its markup (`<template id="office-bar">`); this clones it and wires the
 // buttons and their keys. The camera moves themselves belong to office.js.
 
@@ -17,14 +17,14 @@ function firstVisit() {
 /// Whether a key pressed on `el` is text for a field, or belongs to the chat or a dialog.
 const typing = (el) => !!(el && el.closest && el.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), #ai-panel, dialog"));
 
-/// `createBar(root, {zoom(factor), reset(), area(index), next(), autoHelp})` returns
-/// `{setNeeds(count), close(), dispose()}`; null when the page has no bar.
-export function createBar(root, { zoom, reset, area, next, autoHelp }) {
+/// `createBar(root, {zoom(factor), reset(), area(index), next(), style(id), autoHelp})` returns
+/// `{setNeeds(count), setStyle(id), close(), dispose()}`; null when the page has no bar.
+export function createBar(root, { zoom, reset, area, next, style, autoHelp }) {
   const template = document.getElementById("office-bar");
   if (!template) return null;
   const el = template.content.firstElementChild.cloneNode(true);
   const button = (act) => el.querySelector(`[data-act='${act}']`);
-  const popovers = { areas: el.querySelector(".office-areas"), help: el.querySelector(".office-help") };
+  const popovers = { areas: el.querySelector(".office-areas"), styles: el.querySelector(".office-styles"), help: el.querySelector(".office-help") };
   const areas = [...popovers.areas.querySelectorAll("button")];
 
   /// Opens the popover `name` and closes the other; null closes both. True when one was open.
@@ -56,6 +56,7 @@ export function createBar(root, { zoom, reset, area, next, autoHelp }) {
     areas: () => {
       toggle("areas");
     },
+    styles: () => toggle("styles"),
     help: () => toggle("help"),
   };
   for (const [act, run] of Object.entries(acts)) button(act).addEventListener("click", run);
@@ -66,7 +67,15 @@ export function createBar(root, { zoom, reset, area, next, autoHelp }) {
     }),
   );
 
-  const KEYS = { "+": "in", "=": "in", "-": "out", 0: "reset", n: "next", N: "next", "?": "help" };
+  for (const b of popovers.styles.querySelectorAll("button")) {
+    b.addEventListener("click", () => {
+      show(null);
+      button("styles").focus({ preventScroll: true });
+      style(b.dataset.style);
+    });
+  }
+
+  const KEYS = { "+": "in", "=": "in", "-": "out", 0: "reset", n: "next", N: "next", s: "styles", S: "styles", "?": "help" };
   function onKey(e) {
     if (e.key === "Escape") {
       // A dialog or the chat closes itself.
@@ -83,7 +92,11 @@ export function createBar(root, { zoom, reset, area, next, autoHelp }) {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || typing(e.target)) return;
     const n = Number(e.key);
     if (n >= 1 && n <= areas.length) go(n - 1);
-    else if (Object.hasOwn(KEYS, e.key)) acts[KEYS[e.key]]();
+    else if (Object.hasOwn(KEYS, e.key)) {
+      acts[KEYS[e.key]]();
+      // Opened by its key, the menu is worked by keys too.
+      if (!popovers.styles.hidden && KEYS[e.key] === "styles") popovers.styles.querySelector("[aria-pressed='true']")?.focus({ preventScroll: true });
+    }
     else return;
     e.preventDefault();
   }
@@ -100,6 +113,10 @@ export function createBar(root, { zoom, reset, area, next, autoHelp }) {
       b.hidden = !count;
       b.setAttribute("aria-label", (b.dataset.counted || "").replace("{count}", count));
       b.querySelector(".office-bar-count").textContent = count > 99 ? "99+" : String(count);
+    },
+    /// Marks the style on screen.
+    setStyle(id) {
+      for (const b of el.querySelectorAll("[data-style]")) b.setAttribute("aria-pressed", String(b.dataset.style === id));
     },
     close: () => show(null),
     dispose() {

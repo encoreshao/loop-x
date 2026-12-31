@@ -95,6 +95,7 @@ pub const NAMES: &[&str] = &[
     "remove",
     "reset",
     "place",
+    "palette",
     "help",
 ];
 

@@ -14,6 +14,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Added
 
 - Office: a bar of quick buttons. Zoom in and out, reset the office in one click, go to an area (desks, meeting room, kitchen, studio, lounge, library), step through what needs you, and see how to move around. Each has a key; press `?` for the list.
+- Office styles: switch the whole office in one click. **Riverside** is the office you know; **Orchard** is a calm, curved glass building among fruit trees; **Campus** is a bright, playful one with palms and lawns. Each has its own building, layout, furniture, clothes and view, and LoopX remembers your choice in this browser.
 
 ### Changed
 

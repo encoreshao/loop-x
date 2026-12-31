@@ -79,7 +79,7 @@ def check(c, label, still):
     c.goto(f"{url}/office#h=10&quiet")
     c.wait_for("window.__office && window.__office.ready && window.__office.syncs >= 1", timeout=60)
     ok(f"{label}: help stays closed on the next visit", not shown(HELP))
-    names = ev("[...document.querySelectorAll('#office .office-bar button')].filter((b) => !b.getAttribute('aria-label')).length")
+    names = ev("[...document.querySelectorAll('#office .office-bar button')].filter((b) => !(b.getAttribute('aria-label') || b.textContent.trim())).length")
     ok(f"{label}: every button has a name", names == 0, names)
 
     home = cam()

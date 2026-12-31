@@ -22,15 +22,13 @@
 // always text, never markup.
 
 const V = new URL(import.meta.url).search;
-const [{ rng, freezeStatic }, { buildLayout, furnish, MONITOR, TUCK }, { buildPerson }, plan, { PERSONAS }, { drawBoard, drawIdle, drawMine, drawTask, drawWork }] = await Promise.all([
+const [{ rng, freezeStatic }, { buildLayout, furnish, MONITOR, TUCK }, { buildPerson }, { PERSONAS }, { drawBoard, drawIdle, drawMine, drawTask, drawWork }] = await Promise.all([
   import("./world.js" + V),
   import("./layout.js" + V),
   import("./people.js" + V),
-  import("./floor.js" + V),
   import("./persona.js" + V),
   import("./screens.js" + V),
 ]);
-const { STOPS, OBSTACLES, planPath, pairSpot } = plan;
 
 export const NAMES = PERSONAS.map((p) => p.id);
 // The first LOOP_STAFF share the loops that name no `employee`; the first ENGINEERS sit at the desk
@@ -96,10 +94,10 @@ function phaseOf(name) {
   for (const ch of name) h = (Math.imul(h, 31) + ch.codePointAt(0)) | 0;
   return ((h >>> 0) % 1000) / 100;
 }
-const stopOf = ([x, z, fx, fz, pose, back = 0], kind) => ({ x, z, fx, fz, pose, back, kind });
+const stopOf = ([x, z, fx, fz, pose, back = 0, on], kind) => ({ x, z, fx, fz, pose, back, on, kind });
 const text = (v) => (typeof v === "string" ? v : "");
 
-/// `ctx`: {THREE, scene, strings (`#office-i18n`), board and tv (the meeting room's display and the big screen),
+/// `ctx`: {THREE, scene (what to build into), style and plan (floor.js `planOf`), strings (`#office-i18n`), board and tv (the meeting room's display and the big screen),
 /// reducedMotion, ambient}. Under reduced motion
 /// nobody leaves their desk or talks, and poses hold still. `ambient: false` (a test hook) keeps
 /// the colleagues from starting errands, stand-ups and chats of their own.
@@ -109,8 +107,9 @@ export function createAgents(ctx) {
   const still = !!ctx.reducedMotion;
   const ambient = ctx.ambient !== false;
   const R = rng(5);
-  const layout = buildLayout();
-  const furniture = furnish(scene, THREE, layout);
+  const { stops: STOPS, pairSpot, meet, route } = ctx.plan, clothes = ctx.style.clothes || {};
+  const layout = buildLayout(ctx.plan);
+  const furniture = furnish(scene, THREE, layout, ctx.style.look);
   freezeStatic(furniture);
   const people = [];
   let clock = 0, loops = [], work = [], chatter = null, talk = null, nextTalk = FIRST_TALK_S, hour = 10, standup = null;
@@ -275,7 +274,7 @@ export function createAgents(ctx) {
 
   // ---------- people ----------
   function create(persona, i) {
-    const p = buildPerson(THREE, persona.look);
+    const p = buildPerson(THREE, { ...persona.look, ...clothes[persona.id] });
     p.group.userData.agent = persona.id;
     scene.add(p.group);
     const label = sprite(...LABEL, 512, 200);
@@ -360,7 +359,6 @@ export function createAgents(ctx) {
     const s = a.seat, dx = s.x - s.face[0], dz = s.z - s.face[1], d = Math.hypot(dx, dz);
     return [s.x + (dx / d) * 1.0, s.z + (dz / d) * 1.0];
   }
-  const route = (from, to) => planPath(from, to, OBSTACLES);
   /// The next walking pace: a hurry when work calls, else drawn from a range.
   function repace(a) {
     a.goal = busy(a) ? HURRY_SPEED : between(WALK_RANGE);
@@ -368,20 +366,34 @@ export function createAgents(ctx) {
   /// Sends `a` to `stop` for an errand of `kind`, from their desk or from wherever they are.
   function startErrand(a, kind, stop, opts = {}) {
     const p = a.group.position, from = atSeat(a) ? leaveSeat(a) : [p.x, p.z];
+    const way = route(from, [stop.x, stop.z], stop.on);
+    // Nowhere to walk: they stay where they are.
+    if (!way) {
+      a.nextErrand = between(ERRAND_GAP_S);
+      return false;
+    }
     a.errand = { kind, stop, phase: "out", stay: opts.stay ?? between(STAY_S[kind] || [10, 16]), user: !!opts.user, with: opts.with || null, look: 0 };
-    a.path = [...(atSeat(a) ? [from] : []), ...route(from, [stop.x, stop.z])];
+    a.path = [...(atSeat(a) ? [from] : []), ...way];
     a.wantSit = false;
     a.sitH = 0;
     a.hold = 0;
     repace(a);
     setState(a, a.state);
+    return true;
   }
   /// Home by the shortest way round the furniture, in the way they got up.
   function backToDesk(a) {
     const e = a.errand, p = a.group.position, exit = leaveSeat(a);
     if (!e) return;
     e.phase = "back";
-    a.path = [...route([p.x, p.z], exit), [a.seat.x, a.seat.z]];
+    const way = route([p.x, p.z], exit);
+    // With no way home they are simply there again a moment later.
+    if (!way) {
+      p.set(a.seat.x, 0, a.seat.z);
+      a.group.visible = false;
+      a.gone = 0.25;
+    }
+    a.path = way ? [...way, [a.seat.x, a.seat.z]] : [];
     a.wantSit = false;
     repace(a);
     drawLabel(a);
@@ -492,7 +504,7 @@ export function createAgents(ctx) {
     if (members.length < 3 || inLunch()) return false;
     const spots = STOPS.standup.map((s) => stopOf(s, "standup"));
     standup = { phase: "gather", members, t: 0, turn: 0, current: null, queue: [] };
-    members.forEach((a, i) => startErrand(a, "standup", spots[i % spots.length], { stay: Infinity }));
+    standup.members = members.filter((a, i) => startErrand(a, "standup", spots[i % spots.length], { stay: Infinity }));
     return true;
   }
   function leaveStandup(a) {
@@ -575,7 +587,9 @@ export function createAgents(ctx) {
     if (!talk) return;
     setSpeech(talk.a, null);
     setSpeech(talk.b, null);
-    for (const x of [talk.a, talk.b]) if (x.errand && x.errand.kind === "visit" && x.errand.phase !== "back") backToDesk(x);
+    // Whoever came over goes home, and so does whoever was called out of a stand-up for it.
+    const over = (x) => x.errand && x.errand.phase !== "back" && (x.errand.kind === "visit" || (x.errand.kind === "standup" && !standup?.members.includes(x)));
+    for (const x of [talk.a, talk.b]) if (over(x)) backToDesk(x);
     talk = null;
     nextTalk = 8 + R() * 10;
   }
@@ -617,6 +631,7 @@ export function createAgents(ctx) {
     const s = standup && standup.phase === "talk" && standup.members.includes(a) ? standup : null;
     let walking = false;
     const p = a.group.position;
+    if (a.gone > 0 && (a.gone -= dt) <= 0) a.group.visible = true;
     a.sit = still ? (a.wantSit ? 1 : 0) : lerp(a.sit, a.wantSit ? 1 : 0, Math.min(1, dt * 6));
     const moving = a.path.length > 0 && a.sit < 0.15;
     if (!moving) a.speed = 0;
@@ -1000,6 +1015,16 @@ export function createAgents(ctx) {
       a.pendingUntil = clock + PENDING_RUN_S;
       a.pendingLoop = loopName;
     },
+    /// What a new set of colleagues must know that the state feed does not say: runs just asked
+    /// for, and how long everyone stays at their desk after a reset.
+    handOver() {
+      return { settle: settledUntil - clock, runs: people.filter((a) => a.pendingUntil > clock).map((a) => ({ name: a.name, left: a.pendingUntil - clock, loop: a.pendingLoop })) };
+    },
+    takeOver({ settle, runs }) {
+      settledUntil = clock + settle;
+      for (const { name, left, loop } of runs) Object.assign(byId(name), { pendingUntil: clock + left, pendingLoop: loop });
+      refreshStates();
+    },
     /// The chat started (`busy`) or finished answering. Priya takes it, wherever she is; `name`
     /// (tests) picks someone else.
     chatBusy(isBusy, name) {
@@ -1027,8 +1052,7 @@ export function createAgents(ctx) {
       const s = freeStops(kind, a);
       if (!s.length) return false;
       if (talking(a)) endTalk();
-      startErrand(a, kind, s[0], { user: true });
-      return true;
+      return startErrand(a, kind, s[0], { user: true });
     },
     /// The user calls `name` back to their desk.
     callBack(name) {
@@ -1044,15 +1068,17 @@ export function createAgents(ctx) {
       const a = byId(name), b = byId(otherName);
       const ok = (x) => x && !busy(x) && (!x.errand || x.errand.phase === "in");
       if (still || !ok(a) || !ok(b) || a === b) return false;
+      const pa = a.group.position, pb = b.group.position, apart = dist(a, b) > 3.2;
+      const spot = apart ? meet(atSeat(b) ? leaveSeat(b) : [pb.x, pb.z], [pa.x, pa.z]) : null;
+      // Nothing changes when there is nowhere to meet.
+      if (apart && !spot) return false;
       endTalk();
       leaveStandup(a);
       leaveStandup(b);
       const text = String(topic || "").trim().slice(0, 60) || strings[HUMAN_TOPICS[Math.floor(R() * HUMAN_TOPICS.length)]] || "";
-      if (dist(a, b) > 3.2) {
-        const p = a.group.position, toB = Math.atan2(b.group.position.z - p.z, b.group.position.x - p.x);
-        const near = route([p.x, p.z], [p.x + Math.cos(toB) * 1.3, p.z + Math.sin(toB) * 1.3]).pop();
+      if (apart) {
         if (b.errand) b.errand = null;
-        startErrand(b, "visit", { x: near[0], z: near[1], fx: p.x, fz: p.z, pose: "stand", kind: "visit" }, { stay: Infinity, with: a, user: true });
+        startErrand(b, "visit", { x: spot.at[0], z: spot.at[1], fx: pa.x, fz: pa.z, pose: "stand", kind: "visit" }, { stay: Infinity, with: a, user: true });
       }
       talk = { a, b, t: 0, turn: 0, speaker: a, topic: text, line: 0 };
       say(a, b);
@@ -1100,8 +1126,7 @@ export function createAgents(ctx) {
       if (still || !STOPS[kind]) return false;
       const a = people.find((x) => free(x) && freeStops(kind, x).length);
       if (!a) return false;
-      startErrand(a, kind, freeStops(kind, a)[0]);
-      return true;
+      return startErrand(a, kind, freeStops(kind, a)[0]);
     },
     /// Test hook: start a conversation between two free colleagues close to each other now.
     talkNow() {

@@ -113,6 +113,15 @@ export function bake(THREE, group, keep = []) {
   return group;
 }
 
+/// A flat plate: the polygon `poly` (`[x, z]` points) from height `y` down by `thick`. Its texture
+/// coordinates are metres.
+export function slab(THREE, poly, y, thick) {
+  const g = new THREE.ExtrudeGeometry(new THREE.Shape(poly.map(([x, z]) => new THREE.Vector2(x, -z))), { depth: thick, bevelEnabled: false });
+  g.rotateX(-Math.PI / 2);
+  g.translate(0, y - thick, 0);
+  return g;
+}
+
 /// Builders that add to `root` unless given a parent: `M` (one material per look), `box`, `cyl`,
 /// `ball`, `shape` (a loft), `tube` (through points), `plane` and `group`.
 export function createKit(THREE, root) {
@@ -160,7 +169,8 @@ export function createKit(THREE, root) {
   };
 }
 
-function drawn(THREE, w, h, draw, repeat) {
+/// A texture painted by `draw(context, w, h)`; `repeat` tiles it.
+export function drawn(THREE, w, h, draw, repeat) {
   const c = document.createElement("canvas");
   c.width = w;
   c.height = h;
@@ -217,6 +227,24 @@ export const timber = (THREE, R, [h, s, l]) =>
     x.fillRect(0, 0, w, hh);
     grain(x, 0, 0, w, hh, R, 70);
   });
+
+/// Terrazzo or polished concrete: chips of the `chips` colours in a `base` ground. `size` is a
+/// chip's largest radius in pixels of 1024.
+export const terrazzo = (THREE, R, base, chips, size, count, repeat) =>
+  drawn(THREE, 1024, 1024, (x, w) => {
+    x.fillStyle = base;
+    x.fillRect(0, 0, w, w);
+    for (let i = 0; i < count; i++) {
+      const r = size * (0.25 + R() * 0.75), cx = R() * w, cy = R() * w, a = R() * 7;
+      x.fillStyle = chips[Math.floor(R() * chips.length)];
+      for (const dx of [-w, 0, w]) for (const dy of [-w, 0, w]) {
+        if (cx + dx < -size || cx + dx > w + size || cy + dy < -size || cy + dy > w + size) continue;
+        x.beginPath();
+        for (let k = 0; k < 5; k++) x.lineTo(cx + dx + Math.cos(a + k * 1.26) * r * (k % 2 ? 0.7 : 1), cy + dy + Math.sin(a + k * 1.26) * r);
+        x.fill();
+      }
+    }
+  }, repeat);
 
 /// Woven carpet: a fine speckle over `color`.
 export const carpet = (THREE, R, color, repeat) =>

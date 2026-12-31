@@ -408,6 +408,7 @@ fn base_strings(ctx: &UiCtx) -> Value {
         "close": ctx.t("Close"),
         "reload": ctx.t("Reload the page and try again"),
         "context_lost": ctx.t("The 3D view stopped (graphics were reset). Reload the page."),
+        "style_failed": ctx.t("This office style could not be shown. The one you had is still here."),
         "load_failed": ctx.t("The office view could not load. Use the Dashboard instead."),
     })
 }
@@ -416,8 +417,13 @@ fn base_strings(ctx: &UiCtx) -> Value {
 /// with the translated note, as `office.js` itself does when WebGL is missing.
 const LOAD_FAILED_JS: &str = "var r=document.getElementById('office'),l=document.getElementById('office-list'),p=document.createElement('p');p.className='office-note';p.setAttribute('role','status');try{p.textContent=JSON.parse(document.getElementById('office-i18n').textContent).load_failed||''}catch(e){}if(r)r.hidden=true;if(l){l.prepend(p);l.hidden=false}";
 
+// A small drawing of each style's floor and what lies round it, for its card.
+const RIVERSIDE_PLAN: &str = "<rect width='96' height='60' fill='#a9c39a'/><path d='M0 11C24 1 52 15 72 9s18 14 24 34' fill='none' stroke='#8fc0dc' stroke-width='8'/><rect x='14' y='17' width='62' height='33' rx='1' fill='#e9dcc8'/><rect x='14' y='17' width='17' height='13' fill='#b3bbc4'/><rect x='20' y='34' width='26' height='11' rx='1' fill='#a9b6c2'/><g fill='#b98f5e'><rect x='23' y='38' width='8' height='3'/><rect x='35' y='38' width='8' height='3'/><rect x='50' y='41' width='10' height='4'/></g><rect x='36' y='18' width='18' height='2.5' fill='#66745f'/>";
+const ORCHARD_PLAN: &str = "<rect width='96' height='60' fill='#9cc083'/><g fill='#5f8f50'><circle cx='10' cy='12' r='4'/><circle cx='24' cy='7' r='4'/><circle cx='39' cy='4' r='4'/><circle cx='54' cy='4' r='4'/></g><g fill='#f0cfd2'><circle cx='5' cy='25' r='4'/><circle cx='91' cy='27' r='4'/></g><circle cx='77' cy='8' r='8' fill='#8fc0dc'/><path d='M8 28Q48 4 88 28L72 55Q48 42 24 55Z' fill='#f4f3ef'/><path d='M8 28Q48 4 88 28' fill='none' stroke='#c3ccd3' stroke-width='1.6'/><g fill='none' stroke='#d8b98c' stroke-width='3.4'><path d='M27 32Q35 28 44 27'/><path d='M52 27Q61 28 69 32'/></g><circle cx='41' cy='38' r='3' fill='#7f9b72'/>";
+const CAMPUS_PLAN: &str = "<rect width='96' height='60' fill='#a5cc7c'/><path d='M40 60C58 46 78 50 96 34' fill='none' stroke='#e3d9c6' stroke-width='5'/><path d='M20 8H88V29H38V53H10V18Z' fill='#e6e3dc'/><circle cx='23' cy='22' r='7.5' fill='#4aa96c'/><rect x='41' y='16' width='16' height='11' fill='#3f7de0'/><rect x='62' y='9' width='12' height='12' fill='#2aa5a0'/><rect x='12' y='37' width='9' height='14' fill='#f6bd3b'/><circle cx='29' cy='37' r='5.5' fill='#f0705a'/>";
+
 /// The control bar `bar.js` puts at the left of the scene: zoom, reset, the areas (in the order
-/// of floor.js `AREAS`), what needs you, and help.
+/// of office.js `AREAS`), the office styles, what needs you, and help.
 fn control_bar(ctx: &UiCtx) -> String {
     let icon = crate::ui::icons::icon;
     let button = |act: &str, label: String, key: &str, inner: String, attrs: &str| {
@@ -438,6 +444,20 @@ fn control_bar(ctx: &UiCtx) -> String {
     .enumerate()
     .map(|(i, a)| format!("<button type='button' aria-label=\"{0}\"><span>{0}</span><kbd>{1}</kbd></button>", h(a), i + 1))
     .collect();
+    let styles: String = [
+        ("riverside", ctx.t("Riverside"), ctx.t("Oak and glass by a river"), RIVERSIDE_PLAN),
+        ("orchard", ctx.t("Orchard"), ctx.t("Calm, pale and curved, among fruit trees"), ORCHARD_PLAN),
+        ("campus", ctx.t("Campus"), ctx.t("Bright and playful, on sunny lawns"), CAMPUS_PLAN),
+    ]
+    .iter()
+    .map(|(id, name, about, plan)| {
+        format!(
+            "<button type='button' data-style='{id}' aria-pressed='false'><svg viewBox='0 0 96 60' aria-hidden='true'>{plan}</svg><span><b>{}</b><small>{}</small></span></button>",
+            h(name),
+            h(about)
+        )
+    })
+    .collect();
     let tips: String = [
         (ctx.t("Move around"), ctx.t("Drag")),
         (ctx.t("Turn the view"), ctx.t("Right-drag or two fingers")),
@@ -445,6 +465,7 @@ fn control_bar(ctx: &UiCtx) -> String {
         (ctx.t("Look closer"), ctx.t("Click a person or a screen")),
         (ctx.t("Go to an area"), "1 – 6".to_string()),
         (ctx.t("Next that needs you"), "N".to_string()),
+        (ctx.t("Change the office style"), "S".to_string()),
         (ctx.t("Reset the office"), "0".to_string()),
     ]
     .iter()
@@ -452,7 +473,8 @@ fn control_bar(ctx: &UiCtx) -> String {
     .collect();
     format!(
         "<template id='office-bar'><div class='office-bar' role='toolbar' aria-orientation='vertical'>\
-<div class='office-bar-group'>{}{}{}</div><div class='office-bar-group'>{}{}</div>{}\
+<div class='office-bar-group'>{}{}{}</div><div class='office-bar-group'>{}{}{}</div>{}\
+<div class='office-pop office-styles' role='group' aria-label=\"{}\" hidden>{styles}</div>\
 <div class='office-pop office-areas' role='group' aria-label=\"{}\" hidden>{areas}</div>\
 <div class='office-pop office-help' role='group' aria-label=\"{}\" hidden><h3>{}</h3><dl>{tips}</dl></div>\
 </div></template>",
@@ -460,8 +482,10 @@ fn control_bar(ctx: &UiCtx) -> String {
         button("out", ctx.t("Zoom out"), "−", icon("remove"), ""),
         button("reset", ctx.t("Reset the office"), "0", icon("reset"), ""),
         button("areas", ctx.t("Areas"), "1–6", icon("place"), "aria-expanded='false'"),
+        button("styles", ctx.t("Office style"), "S", icon("palette"), "aria-expanded='false'"),
         button("help", ctx.t("How to move around"), "?", icon("help"), "aria-expanded='false'"),
         button("next", ctx.t("Next that needs you"), "N", format!("{}<span class='office-bar-count'></span>", icon("bell")), &format!("data-counted=\"{}\" hidden", h(&ctx.t("Next that needs you, {count} waiting")))),
+        h(&ctx.t("Office style")),
         h(&ctx.t("Areas")),
         h(&ctx.t("How to move around")),
         h(&ctx.t("How to move around")),
@@ -553,6 +577,14 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 .office-areas button{{display:flex;align-items:center;justify-content:space-between;width:100%;height:32px;padding:0 10px;border-radius:8px;background:none;text-align:left}}\
 .office-areas button:hover,.office-areas button:focus-visible{{background:#0a84ff;color:#fff}}\
 .office-areas kbd{{font:inherit;font-size:.78rem;opacity:.6}}\
+.office-styles{{width:min(300px,calc(100vw - 80px))}}\
+.office-styles button{{display:flex;align-items:center;gap:12px;width:100%;height:72px;padding:6px 10px 6px 6px;border-radius:10px;background:none;text-align:left}}\
+.office-styles button:hover{{background:rgba(255,255,255,.12)}}\
+.office-styles svg{{flex:none;width:96px;height:60px;border-radius:7px}}\
+.office-styles button[aria-pressed='true'] svg{{box-shadow:0 0 0 2px #20232a,0 0 0 4px #0a84ff}}\
+.office-styles span{{display:flex;flex-direction:column;gap:2px;min-width:0}}\
+.office-styles b{{font-size:.9rem;font-weight:600}}.office-styles small{{color:#aab0bb;font-size:.78rem;line-height:1.3}}\
+#office[aria-busy='true'] .office-styles button{{cursor:progress}}\
 .office-help{{width:max-content;max-width:min(330px,calc(100vw - 80px));padding:14px 16px}}\
 .office-help h3{{margin:0 0 .6rem;color:inherit;font-size:.9rem;font-weight:600}}\
 .office-help dl{{display:grid;grid-template-columns:auto 1fr;gap:.4rem 1.2rem;margin:0}}.office-help dt{{color:#aab0bb}}.office-help dd{{margin:0}}\
@@ -920,12 +952,17 @@ mod tests {
             let body = page(&f, "/office", None, lang).body_text();
             let start = body.find("<template id='office-bar'>").expect("the bar");
             let bar = &body[start..start + body[start..].find("</template>").unwrap()];
-            for act in ["in", "out", "reset", "areas", "next", "help"] {
+            for act in ["in", "out", "reset", "areas", "styles", "next", "help"] {
                 assert!(bar.contains(&format!("data-act='{act}'")), "{act}");
             }
-            assert_eq!(bar.matches("<button").count(), 12, "six controls and six areas");
+            assert_eq!(bar.matches("<button").count(), 16, "seven controls, six areas and three styles");
             assert_eq!(bar.matches("<button").count(), bar.matches("<button type='button'").count());
-            assert_eq!(bar.matches("aria-label=\"").count(), 14, "every button and both popovers");
+            assert_eq!(bar.matches("aria-label=\"").count(), 16, "every control and area, and the three popovers");
+            // A style's card is named by its text.
+            for card in bar.split("data-style='").skip(1) {
+                let name = card.split("<b>").nth(1).and_then(|t| t.split("</b>").next()).unwrap_or("");
+                assert!(!name.trim().is_empty(), "a style card has no name ({lang:?})");
+            }
             assert_eq!(bar.contains("aria-label=\"Zoom in\""), lang.is_none(), "{lang:?}");
         }
     }
@@ -1221,6 +1258,20 @@ mod tests {
         assert!(body.contains(&format!("/office/assets/OrbitControls.js?v={v}")), "{body}");
         assert!(body.contains("onerror=") && body.contains("office-list"), "module load failure falls back to the Dashboard link");
         assert!(body.contains("<div id='office-list' hidden>") && body.contains("href='/?mode=dashboard'"));
+    }
+
+    #[test]
+    fn every_office_style_has_a_card_and_a_building() {
+        let list = String::from_utf8(assets::get("office/styles.js").unwrap().to_vec()).unwrap();
+        let start = list.find("STYLES = [").unwrap() + "STYLES = [".len();
+        let ids: Vec<&str> = list[start..start + list[start..].find(']').unwrap()].split(',').map(|s| s.trim().trim_matches('"')).collect();
+        let body = page(&fx(four()), "/office", None, None).body_text();
+        assert_eq!(ids, ["riverside", "orchard", "campus"]);
+        assert_eq!(body.matches("data-style='").count(), ids.len());
+        for id in ids {
+            assert!(body.contains(&format!("data-style='{id}'")), "{id} has no card");
+            assert_eq!(get_asset(&format!("/office/assets/styles/{id}.js?v=1")).status, 200, "{id} has no building");
+        }
     }
 
     #[test]
