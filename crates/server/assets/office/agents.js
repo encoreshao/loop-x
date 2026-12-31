@@ -22,7 +22,7 @@
 // always text, never markup.
 
 const V = new URL(import.meta.url).search;
-const [{ rng, freezeStatic }, { buildLayout, furnish, MONITOR, TUCK }, { buildPerson }, plan, { PERSONAS }, { drawBoard, drawIdle, drawTask }] = await Promise.all([
+const [{ rng, freezeStatic }, { buildLayout, furnish, MONITOR, TUCK }, { buildPerson }, plan, { PERSONAS }, { drawBoard, drawIdle, drawMine, drawTask, drawWork }] = await Promise.all([
   import("./world.js" + V),
   import("./layout.js" + V),
   import("./people.js" + V),
@@ -38,6 +38,8 @@ export const NAMES = PERSONAS.map((p) => p.id);
 const LOOP_STAFF = 4, ENGINEERS = 3, STUDIO = 3, CHAT = 4;
 
 const COLORS = { working: 0x3ddc84, waiting: 0xffb020, idle: 0x7d8590, failed: 0xff5252 };
+/// The same colours, dark enough for words on a light screen or tag.
+const INKS = { working: "#17803d", waiting: "#9a5b00", idle: "#66738a", failed: "#c62f34" };
 const css = (state) => "#" + COLORS[state].toString(16).padStart(6, "0");
 /// How far an elbow bends with its hand raised `t` (0 hanging, 1.57 straight ahead).
 const bend = (t) => (t < 0.2 ? 0.25 : t < 1.1 ? 0.25 + ((t - 0.2) / 0.9) * 1.05 : Math.min(1.9, 1.3 + (t - 1.1) * 0.67));
@@ -49,10 +51,12 @@ const PENDING_RUN_S = 25;
 const MIN_DESK_S = 3.5;
 /// A chat takes this long to start talking, how long one exchange lasts and how long each speaks.
 const FIRST_TALK_S = 6, TALK_S = 9, TURN_S = 3;
-/// The glyph bubble's height, just above a standing head.
-const BUBBLE_Y = 2.28;
+/// The glyph bubble's height, beside a standing head.
+const BUBBLE_Y = 1.9;
 /// How fast arms, legs and head ease into the next pose (per second).
 const POSE_EASE = 9;
+/// The name tag's size: narrower than the two metres between neighbouring desks.
+const LABEL = [1.95, 0.762], PILL = [2.5, 0.486];
 const WALK_SPEED = 2.4, WALK_RANGE = [1.5, 2.9], HURRY_SPEED = 3.6;
 /// How long each errand lasts, the gap before a colleague's first and later errands.
 const STAY_S = {
@@ -93,7 +97,7 @@ function phaseOf(name) {
 const stopOf = ([x, z, fx, fz, pose, back = 0], kind) => ({ x, z, fx, fz, pose, back, kind });
 const text = (v) => (typeof v === "string" ? v : "");
 
-/// `ctx`: {THREE, scene, strings (`#office-i18n`), board (the meeting room's display),
+/// `ctx`: {THREE, scene, strings (`#office-i18n`), board and tv (the meeting room's display and the big screen),
 /// reducedMotion, ambient}. Under reduced motion
 /// nobody leaves their desk or talks, and poses hold still. `ambient: false` (a test hook) keeps
 /// the colleagues from starting errands, stand-ups and chats of their own.
@@ -107,7 +111,9 @@ export function createAgents(ctx) {
   const furniture = furnish(scene, THREE, layout);
   freezeStatic(furniture);
   const people = [];
-  let clock = 0, loops = [], chatter = null, talk = null, nextTalk = FIRST_TALK_S, hour = 10, standup = null;
+  let clock = 0, loops = [], work = [], chatter = null, talk = null, nextTalk = FIRST_TALK_S, hour = 10, standup = null;
+  // How much larger the tags are drawn for a camera that is far away.
+  let far = 1;
   const between = ([lo, hi]) => lo + R() * (hi - lo);
   let nextStandup = between(FIRST_STANDUP_S);
 
@@ -127,9 +133,11 @@ export function createAgents(ctx) {
   }
   /// The name tag grows a little (and turns fully opaque) while hovered or selected.
   function scaleLabel(a) {
-    const k = a.hi ? 1.18 : 1;
-    a.label.scale.set(2.8 * k, 0.875 * k, 1);
-    a.label.material.opacity = a.hi ? 1 : 0.92;
+    const k = far * (a.hi ? 1.18 : 1), p = far * PILL[1];
+    a.label.scale.set(LABEL[0] * k, LABEL[1] * k, 1);
+    a.label.position.y = 2.24 + (LABEL[1] * k) / 2;
+    a.pill.scale.set(PILL[0] * far, p, 1);
+    a.pill.position.y = 2.3 + LABEL[1] * k + p / 2;
   }
   const t = (key, vars = {}) => Object.entries(vars).reduce((s, [k, v]) => s.replaceAll(`{${k}}`, v), strings[key] || "");
   /// What the tag's second line and the card's note say `a` is doing.
@@ -145,28 +153,43 @@ export function createAgents(ctx) {
   }
   function drawLabel(a) {
     const { c, tex } = a.label.userData, x = c.getContext("2d");
+    x.textBaseline = "alphabetic";
     x.clearRect(0, 0, c.width, c.height);
-    x.fillStyle = "rgba(18,20,26,.88)";
+    // At rest just the first name and a dot; what they are doing joins it when there is something to say.
+    const more = doing(a) || (a.state === "idle" ? "" : t("state_" + a.state));
+    const FONT = "-apple-system,system-ui,sans-serif", max = c.width - 24, h = more ? 176 : 112, top = c.height - 12 - h;
+    x.font = `600 74px ${FONT}`;
+    const nw = Math.min(x.measureText(a.first).width, max - 120);
+    x.font = `500 50px ${FONT}`;
+    const mw = more ? Math.min(x.measureText(more).width, max - 60) : 0;
+    const w = Math.min(max, Math.max(nw + 106, mw + 64));
+    x.shadowColor = "rgba(20,30,50,.28)";
+    x.shadowBlur = 12;
+    x.shadowOffsetY = 3;
+    x.fillStyle = a.hi ? "#ffffff" : "rgba(255,255,255,.95)";
     x.beginPath();
-    x.roundRect(4, 4, c.width - 8, c.height - 8, 28);
+    x.roundRect((c.width - w) / 2, top, w, h, 52);
     x.fill();
-    x.fillStyle = "#fff";
-    x.textAlign = "center";
-    x.font = "600 50px -apple-system,system-ui,sans-serif";
-    x.fillText(a.title, c.width / 2, 68, c.width - 40);
-    const max = c.width - 40;
-    const text = doing(a) || strings["state_" + a.state] || "";
-    x.font = "500 38px -apple-system,system-ui,sans-serif";
-    const tw = Math.min(x.measureText(text).width, max - 40);
-    x.fillStyle = "#" + COLORS[a.state].toString(16).padStart(6, "0");
+    x.shadowColor = "transparent";
+    x.textAlign = "left";
+    const left = c.width / 2 - (nw + 38) / 2;
+    x.fillStyle = css(a.state);
     x.beginPath();
-    x.arc(c.width / 2 - tw / 2 - 26, 116, 12, 0, 7);
+    x.arc(left + 13, top + 57, 13, 0, 7);
     x.fill();
-    x.fillText(text, c.width / 2 + 8, 130, max - 40);
+    x.fillStyle = "#1b2330";
+    x.font = `600 74px ${FONT}`;
+    x.fillText(a.first, left + 38, top + 83, nw + 2);
+    if (more) {
+      x.textAlign = "center";
+      x.fillStyle = INKS[a.state];
+      x.font = `500 50px ${FONT}`;
+      x.fillText(more, c.width / 2, top + 146, mw + 2);
+    }
     tex.needsUpdate = true;
     a.labelKey = labelKey(a);
   }
-  const labelKey = (a) => `${a.state}|${doing(a)}|${a.title}`;
+  const labelKey = (a) => `${a.state}|${doing(a)}|${a.title}|${!!a.hi}`;
   function setGlyph(a, glyph) {
     if (a.glyph === glyph) return;
     a.glyph = glyph;
@@ -253,16 +276,15 @@ export function createAgents(ctx) {
     const p = buildPerson(THREE, persona.look);
     p.group.userData.agent = persona.id;
     scene.add(p.group);
-    const label = sprite(2.8, 0.875, 512, 160);
-    label.position.set(0, 2.8, 0);
-    label.material.opacity = 0.92;
+    const label = sprite(...LABEL, 512, 200);
+    label.position.set(0, 2.62, 0);
     p.group.add(label);
     const bubble = sprite(0.6, 0.6, 128, 128);
-    bubble.position.set(0, BUBBLE_Y, 0);
+    bubble.position.set(0.5, BUBBLE_Y, 0);
     p.group.add(bubble);
     // Above the name tag (which grows to 1.18x when highlighted), never bobbing.
-    const pill = sprite(3.2, 0.62, 720, 140);
-    pill.position.set(0, 3.7, 0);
+    const pill = sprite(...PILL, 720, 140);
+    pill.position.set(0, 3.28, 0);
     pill.visible = false;
     p.group.add(pill);
     const speech = sprite(3.6, 1.7, 640, 300);
@@ -290,7 +312,8 @@ export function createAgents(ctx) {
   }
   function showGlyph(a) {
     const e = a.errand;
-    setGlyph(a, a.state !== "idle" ? GLYPHS[a.state] || null : e && e.phase === "in" ? ERRAND_GLYPH[e.kind] || null : null);
+    // The tag says the state in words; the bubble is for what they do between tasks.
+    setGlyph(a, a.state === "idle" && e && e.phase === "in" ? ERRAND_GLYPH[e.kind] || null : null);
   }
   const replying = (a) => !!a.bot && a.bot.replying === true;
   /// The pill is about an automation, so not while the Bot replies.
@@ -660,12 +683,12 @@ export function createAgents(ctx) {
       rx = 1.08 + Math.cos(k * 11) * 0.04;
       hx = 0.08 + Math.sin(k * 0.7) * 0.04;
     } else if (a.state === "failed" && atDesk) {
-      lx = 2.6;
-      rx = 2.6;
-      lz = -0.3;
-      rz = 0.3;
-      hx = 0.35;
-      bx = still ? 0 : Math.sin(k * 30) * 0.015;
+      // A hand to the chin, reading what went wrong.
+      lx = 1.05;
+      rx = 2.05;
+      rb = 2.15;
+      rz = -0.12;
+      hx = 0.16 + Math.sin(k * 0.8) * 0.04;
     } else if (a.state === "waiting") {
       lx = 0.9;
       rz = 2.85 + Math.sin(k * 6) * 0.18;
@@ -738,9 +761,9 @@ export function createAgents(ctx) {
     } else if (atDesk) {
       // Idle at the desk: reading the screen, a hand on the mouse, the odd stretch.
       const stretch = Math.sin(k * 0.21) > 0.93 ? 1 : 0;
-      lx = lerp(1.02, 2.9, stretch);
-      rx = lerp(1.08, 2.9, stretch);
-      lb = rb = lerp(1.25, 0.4, stretch);
+      lx = lerp(1.02, 2.95, stretch);
+      rx = lerp(1.08, 2.95, stretch);
+      lb = rb = lerp(1.25, 0.45, stretch);
       hx = lerp(0.05 + Math.sin(k * 0.5) * 0.05, -0.2, stretch);
     }
     // Ease into each pose so changing activity never snaps a limb.
@@ -772,15 +795,33 @@ export function createAgents(ctx) {
 
   // ---------- the displays ----------
   const showing = (l) => l.state in GLYPHS;
+  /// How long ago `iso` was, e.g. `12m`; empty when it is not a time.
+  const since = (iso) => {
+    const m = Math.floor((Date.now() - Date.parse(iso)) / 60000);
+    return !(m >= 0) ? "" : m < 60 ? `${m}m` : m < 1440 ? `${Math.floor(m / 60)}h` : `${Math.floor(m / 1440)}d`;
+  };
   const taskFrom = (l) => ({
-    state: l.state, title: text(l.title) || l.name, status: t("state_" + l.state), stage: text(l.stage_label), scope: text(l.stage_scope), step: text(l.step), color: css(l.state),
+    state: l.state, title: text(l.title) || l.name, status: t("state_" + l.state), stage: text(l.stage_label), scope: text(l.stage_scope), step: text(l.step), color: css(l.state), ink: INKS[l.state],
+    elapsed: "",
   });
-  /// What `a`'s monitor shows: the loop behind their state, the question they are answering, the
-  /// reply they write as a Bot, or null when idle.
+  /// A task of `/office/state`'s `work`, as the screens draw it.
+  function workFrom(w) {
+    const steps = (Array.isArray(w.steps) ? w.steps : []).map((s) => text(s && s.state));
+    const at = steps.findIndex((s) => s === "current" || s === "stopped"), state = w.state === "waiting" ? "waiting" : "working";
+    return {
+      title: text(w.title), scope: text(w.scope), elapsed: since(w.started_at), steps, now: at < 0 ? "" : text(w.steps[at].name),
+      part: at < 0 ? "" : `${at + 1}/${steps.length}`, state, color: css(state), ink: INKS[state],
+    };
+  }
+  /// What `a`'s monitor shows: the loop behind their state (with the task it is on, and how far
+  /// that is), the question they are answering, the reply they write as a Bot, or null when idle.
   function taskOf(a) {
     if (a.state === "idle") return null;
     const l = a.chat || replying(a) ? null : a.loops.find((x) => x.state === a.state) || a.loops.find((x) => x.name === a.pendingLoop);
-    const task = taskFrom(l ? { ...l, state: a.state } : { state: a.state, title: t(replying(a) && !a.chat ? "replying" : "answering") });
+    let task = taskFrom(l ? { ...l, state: a.state } : { state: a.state, title: t(replying(a) && !a.chat ? "replying" : "answering") });
+    const on = l && l.name === "issue-loop" && work.map(workFrom).find((w) => w.title && (task.scope === w.scope || task.scope.startsWith(w.scope + " +")));
+    // `web #12 +3`: its other issues are counted there too.
+    if (on) task = { ...task, title: on.title, elapsed: on.elapsed, steps: on.steps, now: on.now, part: on.part };
     return { ...task, more: a.loops.filter((x) => x !== l && showing(x)).length };
   }
   /// The board's rows: every running, waiting and failed loop, running ones first.
@@ -790,14 +831,49 @@ export function createAgents(ctx) {
       .sort((x, y) => RANK[x.state] - RANK[y.state])
       .map((r) => ({ ...r, detail: [r.stage, r.scope, r.step].filter(Boolean).join(" · ") }));
   }
+  /// The loops with nothing to report, the last to run first: when each ran and when it runs next.
+  const quietRow = (l, who) => {
+    const ago = since(l.last_run);
+    return { title: text(l.title) || l.name, status: ago ? t("last_ran", { ago: t("ago_" + ago.slice(-1), { n: ago.slice(0, -1) }) }) : t("not_run"), detail: text(l.next_run), who, color: css("idle"), ink: INKS.idle, at: Date.parse(l.last_run) || 0 };
+  };
+  const quietRows = (of) => of.flatMap((a) => a.loops.filter((l) => l.state === "idle").map((l) => quietRow(l, a.first))).sort((x, y) => y.at - x.at);
+  /// What the big screen lists: the tasks under way, and the running loops that are on none of them.
+  function underWay() {
+    const issues = people.find((a) => a.loops.some((l) => l.name === "issue-loop"));
+    const tasks = work.map((w) => ({ ...workFrom(w), who: w.kind === "issue" && issues ? issues.first : "" }));
+    const others = people.flatMap((a) =>
+      a.loops.filter((l) => l.state === "working" && !(l.name === "issue-loop" && tasks.length)).map((l) => {
+        const r = taskFrom(l);
+        return { ...r, who: a.first, steps: [], now: [r.stage, r.scope, r.step].filter(Boolean).join(" · "), scope: "", part: "" };
+      }),
+    );
+    return [...tasks, ...others].sort((x, y) => RANK[x.state] - RANK[y.state]);
+  }
   function paintScreens(tt) {
     const time = `${Math.floor(hour) % 24}:${String(Math.floor((hour % 1) * 60 + 0.01)).padStart(2, "0")}`;
+    const pulse = still ? null : (Math.floor(tt * 8) / 20) % 1;
+    layout.ambient.paint(time, (x, w, h) => drawIdle(x, w, h, time));
     for (const a of people) {
-      const task = taskOf(a), beat = task && task.state === "working" && !still ? (Math.floor(tt * 8) / 20) % 1 : null;
-      a.seat.display.paint(JSON.stringify([task, a.title, beat, task ? "" : time]), (x, w, h) => (task ? drawTask(x, w, h, task, a.title, beat) : drawIdle(x, w, h, time)));
+      const task = taskOf(a), beat = task && task.state === "working" ? pulse : null;
+      const soon = a.loops.find((l) => l.state === "idle" && text(l.next_run)), next = soon ? `${text(soon.title) || soon.name} · ${soon.next_run}` : "";
+      a.seat.display.paint(JSON.stringify([task, a.title, beat, task ? "" : [time, next]]), (x, w, h) => (task ? drawTask(x, w, h, task, a.title, beat) : drawIdle(x, w, h, time, next)));
+      const mine = [...a.loops.filter(showing).map(taskFrom).map((r) => ({ ...r, detail: r.step || r.stage })), ...quietRows([a])];
+      a.seat.side.paint(JSON.stringify(mine), (x, w, h) => drawMine(x, w, h, mine, t("loops"), t("board_empty")));
     }
-    const rows = boardRows();
+    const quiet = quietRows(people), rows = [...boardRows(), ...quiet];
     ctx.board.paint(JSON.stringify([rows, time]), (x, w, h) => drawBoard(x, w, h, rows, { heading: t("loops"), empty: t("board_empty"), time }));
+    const all = people.flatMap((a) => a.loops), now = underWay(), count = (state) => all.filter((l) => l.state === state).length;
+    const view = {
+      now,
+      counts: [
+        { label: t("state_working"), n: Math.max(count("working"), now.filter((w) => w.state === "working").length), ink: INKS.working },
+        { label: t("state_waiting"), n: Math.max(count("waiting"), now.filter((w) => w.state === "waiting").length), ink: INKS.waiting },
+        { label: t("state_failed"), n: count("failed"), ink: INKS.failed },
+      ],
+      recent: [...boardRows(), ...quiet].map((r) => ({ ...r, detail: r.status })),
+    };
+    const beat = now.some((w) => w.state === "working") ? pulse : null;
+    ctx.tv.paint(JSON.stringify([view, time, beat]), (x, w, h) => drawWork(x, w, h, view, { heading: t("under_way"), quiet: t("quiet"), time, beat }));
   }
 
   function refreshStates() {
@@ -828,6 +904,10 @@ export function createAgents(ctx) {
       refreshStates();
       for (const a of people) showStage(a);
     },
+    /// Takes `/office/state`'s `work`: the tasks under way and how far each is.
+    setWork(next) {
+      work = Array.isArray(next) ? next : [];
+    },
     /// Takes `/office/state`'s `bots`: who of the colleagues is a Bot, and what it is doing.
     setBots(bots) {
       const seated = Array.isArray(bots) ? bots : [];
@@ -841,6 +921,13 @@ export function createAgents(ctx) {
         a.title = n || a.persona.name;
         a.first = n ? n.split(/\s+/)[0] : a.persona.first;
       }
+    },
+    /// Keeps the tags readable from `distance` metres away.
+    seenFrom(distance) {
+      const k = Math.max(1, Math.min(1.5, distance / 24));
+      if (Math.abs(k - far) < 0.02) return;
+      far = k;
+      people.forEach(scaleLabel);
     },
     tick(dt, tt) {
       clock += dt;
@@ -866,6 +953,7 @@ export function createAgents(ctx) {
       return people.map((a) => ({ name: a.name, ...(taskOf(a) || { state: "idle", title: "" }) }));
     },
     board: boardRows,
+    tv: underWay,
     /// The group holding the desks and chairs (hit-testing hides people behind it).
     furnitureGroup() {
       return furniture;

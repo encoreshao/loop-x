@@ -5,6 +5,7 @@ use super::super::loops_common::{custom_select, flash_html, relative_time};
 use crate::ui::consts;
 use crate::ui::pyfmt;
 use crate::ui::routes::UiCtx;
+use crate::ui::rows;
 use crate::ui::template::{Scope, Template};
 use loopx_core::custom_loops::is_custom_entry;
 use loopx_core::launchd::{self, Daemon};
@@ -161,8 +162,9 @@ fn loop_schedule_form(ctx: &UiCtx, entry: &Value, csrf: &str) -> String {
         .map(|p| {
             let (value, label) = (p[0].as_str().unwrap_or(""), p[1].as_str().unwrap_or(""));
             format!(
-                "<label class='md-checkbox weekday-check'><input type='checkbox' name='weekday' value='{value}'{}> {label}</label>",
-                if selected.contains(value) { " checked" } else { "" }
+                "<label class='md-checkbox weekday-check'><input type='checkbox' name='weekday' value='{value}'{}> {}</label>",
+                if selected.contains(value) { " checked" } else { "" },
+                pyfmt::escape(&ctx.t(label))
             )
         })
         .collect();
@@ -190,43 +192,44 @@ fn loop_schedule_form(ctx: &UiCtx, entry: &Value, csrf: &str) -> String {
         interval_options.push((h.to_string(), ctx.tf("{n} hour(s)", &[("n", h)])));
     }
     let interval_select = custom_select("interval_hours", &interval_options, Some(&interval_value), None);
-    let freqs: Vec<String> = ["Daily", "Weekly", "Monthly", "Hourly"].iter().map(|s| s.to_string()).collect();
-    let freq_select = super::super::loops_common::custom_select_plain("frequency", &freqs, Some(&frequency), None);
+    let freqs: Vec<(String, String)> =
+        ["Daily", "Weekly", "Monthly", "Hourly"].iter().map(|f| (f.to_string(), ctx.t(f))).collect();
+    let freq_select = custom_select("frequency", &freqs, Some(&frequency), None);
     let hide = |show: bool| if show { "" } else { " style='display:none'" };
     let name = pyfmt::escape(&entry.get("name").map_or("?".to_string(), loops_config::py_str));
     let (missed, precheck) = super::super::loops_common::schedule_extras(ctx, schedule);
+    let field = |class: &str, show: bool, label: String, control: String| {
+        format!(
+            "<div class='set-field {class}'{}><span>{}</span><div>{control}</div></div>",
+            hide(show),
+            pyfmt::escape(&label)
+        )
+    };
     format!(
-        "<form method='post' action='/daemons/loops/{name}/schedule' class='daemon-action-form schedule-form'>\
-{csrf}{}\
-<span class='time-control'{}><input type='time' name='time' value='{time_value}'> {missed}</span>\
-{freq_select}\
-<span class='weekday-checks weekly-controls'{}>{checkboxes}</span>\
-<span class='monthly-controls'{}>on day {day_select}</span>\
-<span class='hourly-controls'{}>{} {interval_select}</span>\
-{precheck}\
-<button type='submit' class='btn btn-neutral'>Save schedule</button>\
-</form>",
+        "<form method='post' action='/daemons/loops/{name}/schedule' class='set-form schedule-form'>{csrf}{}{}{}{}{}{}{}\
+<button type='submit' class='btn btn-neutral'>{}</button></form>",
         return_to_input(None),
-        hide(frequency != "Hourly"),
-        hide(frequency == "Weekly"),
-        hide(frequency == "Monthly"),
-        hide(frequency == "Hourly"),
-        pyfmt::escape(&ctx.t("every")),
+        field("", true, ctx.t("Repeats"), freq_select),
+        field("weekly-controls", frequency == "Weekly", ctx.t("On these days"), format!("<span class='weekday-checks'>{checkboxes}</span>")),
+        field("monthly-controls", frequency == "Monthly", ctx.t("Day of the month"), day_select),
+        field("hourly-controls", frequency == "Hourly", ctx.t("Every"), interval_select),
+        field("time-control", frequency != "Hourly", ctx.t("Time"), format!("<input type='time' name='time' value='{time_value}'>{missed}")),
+        field("", true, ctx.t("Check first"), precheck),
+        pyfmt::escape(&ctx.t("Save schedule")),
     )
 }
 
-/// `_loop_action_html`.
 /// The loop's own AI CLI account folder (`ai_config_dir`); blank is the default account.
 fn loop_account_form(ctx: &UiCtx, entry: &Value, csrf: &str) -> String {
     let name = pyfmt::escape(&entry.get("name").map_or("?".to_string(), loops_config::py_str));
     let dir = entry.get("ai_config_dir").and_then(Value::as_str).unwrap_or("");
     format!(
-        "<form method='post' action='/daemons/loops/{name}/account' class='daemon-action-form schedule-form'>\
-{csrf}{}\
-<input type='text' name='ai_config_dir' class='precheck-input' value='{}' maxlength='{}' placeholder='{}' title='{}'>\
-<button type='submit' class='btn btn-neutral'>{}</button>\
-</form>",
+        "<form method='post' action='/daemons/loops/{name}/account' class='set-form'>{csrf}{}\
+<div class='set-field'><span>{}</span><div>\
+<input type='text' name='ai_config_dir' class='precheck-input' value='{}' maxlength='{}' placeholder='{}'><small>{}</small></div></div>\
+<button type='submit' class='btn btn-neutral'>{}</button></form>",
         return_to_input(None),
+        pyfmt::escape(&ctx.t("AI account")),
         pyfmt::escape(dir),
         loops_config::MAX_AI_CONFIG_DIR_CHARS,
         pyfmt::escape(&ctx.t("AI account folder (optional)")),
@@ -235,81 +238,88 @@ fn loop_account_form(ctx: &UiCtx, entry: &Value, csrf: &str) -> String {
     )
 }
 
-fn loop_action(entry: &Value, csrf: &str) -> String {
+fn loop_action(ctx: &UiCtx, entry: &Value, label: &str, csrf: &str) -> String {
     let name = pyfmt::escape(&entry.get("name").map_or("?".to_string(), loops_config::py_str));
     let enabled = entry.get("enabled").is_none_or(py_truthy);
-    if enabled {
-        format!(
-            "<form method='post' action='/daemons/loops/{name}/disable' class='daemon-action-form'>\
-{csrf}{}\
-<button type='submit' class='switch is-on' role='switch' aria-checked='true' \
-aria-label='Disable {name}' title='Disable {name}'>\
-<span class='switch-thumb'></span></button>\
-</form>",
-            return_to_input(None)
-        )
+    let (action, class, says) = if enabled {
+        ("disable", "is-on", ctx.tf("Disable {name}", &[("name", label)]))
     } else {
-        format!(
-            "<form method='post' action='/daemons/loops/{name}/enable' class='daemon-action-form'>\
-{csrf}{}\
-<button type='submit' class='switch is-off' role='switch' aria-checked='false' \
-aria-label='Enable {name}' title='Enable {name}'>\
-<span class='switch-thumb'></span></button>\
-</form>",
-            return_to_input(None)
-        )
-    }
+        ("enable", "is-off", ctx.tf("Enable {name}", &[("name", label)]))
+    };
+    let says = pyfmt::escape(&says);
+    format!(
+        "<form method='post' action='/daemons/loops/{name}/{action}'>{csrf}{}\
+<button type='submit' class='switch {class}' role='switch' aria-checked='{enabled}' aria-label='{says}' title='{says}'>\
+<span class='switch-thumb'></span></button></form>",
+        return_to_input(None)
+    )
 }
 
-/// `_render_registered_loops_section`.
-fn registered_loops(ctx: &UiCtx) -> String {
-    let empty = "<p>No automations registered yet - see <code>config/loops.json.template</code>.</p>".to_string();
-    let Ok(loops) = loops_config::list_loops(
-        &ctx.state.loops_config_path(),
-        Some(&ctx.state.loops_template_path()),
-    ) else {
-        return empty;
+/// One automation: when it runs and how its last run went, in words. Its forms open under it.
+fn loop_row(ctx: &UiCtx, entry: &Value, csrf: &str) -> String {
+    let name = entry.get("name").map_or("?".to_string(), loops_config::py_str);
+    let label = loops_config::display_name(&name);
+    let status = loopx_core::status::read_status(&ctx.state.status_path_for_loop(&name));
+    let updated = status.get("updated_at").and_then(Value::as_str).unwrap_or("");
+    let last = if updated.is_empty() {
+        ctx.t("Not run yet")
+    } else {
+        ctx.tf("Last run {ago}", &[("ago", &relative_time(ctx.state.now(), updated))])
     };
+    let effective = crate::snapshot::effective_state(&status);
+    let when = pyfmt::escape(&schedule_summary(ctx, entry));
+    // A run that is going on says so itself.
+    let about = if effective == "running" { when } else { format!("{when} · {}", pyfmt::escape(&last)) };
+    let state = match effective.as_str() {
+        "running" => rows::status("busy", &ctx.t("Running"), ""),
+        "failed" | "stale" => rows::status("bad", &ctx.t("Last run failed"), ""),
+        _ => String::new(),
+    };
+    let page = format!("/loops/{}?view=settings", pyfmt::quote(&name, ""));
+    let id = format!("edit-{}", pyfmt::escape(&name));
+    let edit = pyfmt::escape(&ctx.t("Edit"));
+    let named = pyfmt::escape(&ctx.tf("Edit {name}", &[("name", &label)]));
+    // One made by the user has its own form, which has no shell command in it.
+    let (button, below) = if is_custom_entry(entry) {
+        (format!("<a class='btn btn-neutral' href='{}' aria-label='{named}'>{edit}</a>", pyfmt::escape(&page)), String::new())
+    } else {
+        (
+            format!("<button type='button' class='btn btn-neutral' data-set-open aria-controls='{id}' aria-expanded='false' aria-label='{named}'>{edit}</button>"),
+            format!(
+                "<div class='set-edit' id='{id}' hidden>{}{}</div>",
+                loop_schedule_form(ctx, entry, csrf),
+                loop_account_form(ctx, entry, csrf)
+            ),
+        )
+    };
+    rows::row(&rows::Row {
+        title: &label,
+        about: &format!("<p>{about}</p>"),
+        status: &state,
+        actions: &format!("{button}{}", loop_action(ctx, entry, &label, csrf)),
+        below: &below,
+        ..Default::default()
+    })
+}
+
+/// The automations that are on, then the ones that are off.
+fn registered_loops(ctx: &UiCtx) -> String {
+    let loops =
+        loops_config::list_loops(&ctx.state.loops_config_path(), Some(&ctx.state.loops_template_path())).unwrap_or_default();
     if loops.is_empty() {
-        return empty;
+        return format!("<p>{}</p>", pyfmt::escape(&ctx.t("No automations registered yet.")));
     }
     let csrf = ctx.csrf_input();
-    let mut rows = String::new();
-    for entry in &loops {
-        let name = entry.get("name").map_or("?".to_string(), loops_config::py_str);
-        let status = loopx_core::status::read_status(&ctx.state.status_path_for_loop(&name));
-        let badge = crate::ui::badge::status_badge_markup(ctx.lang, &status);
-        let updated = status.get("updated_at").and_then(Value::as_str).unwrap_or("");
-        let last_run = if updated.is_empty() {
-            "never".to_string()
-        } else {
-            pyfmt::escape(&relative_time(ctx.state.now(), updated))
-        };
-        // One made by the user has its own form, which has no shell command in it.
-        let (schedule, account) = if is_custom_entry(entry) {
-            let edit = format!(
-                "{} <a class='auto-link' href='/loops/{}?view=settings'>{}</a>",
-                pyfmt::escape(&schedule_summary(ctx, entry)),
-                pyfmt::quote(&name, ""),
-                pyfmt::escape(&ctx.t("Edit"))
-            );
-            (edit, String::new())
-        } else {
-            (loop_schedule_form(ctx, entry, &csrf), loop_account_form(ctx, entry, &csrf))
-        };
-        rows.push_str(&format!(
-            "<tr><td><code>{}</code></td><td>{}{}</td><td>{badge}</td><td>{last_run}</td><td>{}</td></tr>",
-            pyfmt::escape(&name),
-            schedule,
-            account,
-            loop_action(entry, &csrf)
-        ));
-    }
-    format!(
-        "<div class='table-wrap'><table class='daemons'>\
-<thead><tr><th>Automation</th><th>Schedule</th><th>Status</th><th>Last run</th><th>Action</th></tr></thead>\
-<tbody>{rows}</tbody></table></div>"
-    )
+    let (on, off): (Vec<&Value>, Vec<&Value>) =
+        loops.iter().partition(|l| l.get("enabled").is_none_or(py_truthy));
+    let group = |heading: String, some: &[&Value]| {
+        if some.is_empty() {
+            return String::new();
+        }
+        let list: String = some.iter().map(|l| loop_row(ctx, l, &csrf)).collect();
+        rows::group(&heading, some.len(), "", &list)
+    };
+    [group(ctx.t("Turned on"), &on), group(ctx.t("Turned off"), &off), rows::SCRIPT.into()].concat()
 }
 
 fn daemon_row(ctx: &UiCtx, d: &Daemon, csrf: &str) -> String {
@@ -403,10 +413,8 @@ pub fn body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
             pyfmt::escape(&ctx.t("Action"))
         )
     };
-    let subtitle = ctx.tf(
-        "Every automation the com.hermes.loop-engineering scheduler above runs, one entry per {path} registration - enabling or disabling that one daemon enables or disables all of these together.",
-        &[("path", "<code>~/.loopx/loops.json</code>")],
-    );
+    let subtitle =
+        pyfmt::escape(&ctx.t("When each automation runs and how its last run went. Edit one to change its schedule."));
     let mut scope = Scope::new(ctx.lang);
     scope
         .var("flash_html", flash_html(flash, flash_ok))

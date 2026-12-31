@@ -365,6 +365,13 @@ fn routine_strings(ctx: &UiCtx) -> Value {
         "kitchen": ctx.t("Kitchen"),
         "studio": ctx.t("Studio"),
         "library": ctx.t("Library"),
+        "under_way": ctx.t("In progress"),
+        "quiet": ctx.t("Nothing in progress"),
+        "last_ran": ctx.t("Last run {ago}"),
+        "ago_m": ctx.t("{n}m ago"),
+        "ago_h": ctx.t("{n}h ago"),
+        "ago_d": ctx.t("{n}d ago"),
+        "not_run": ctx.t("Not run yet"),
     })
 }
 
@@ -711,6 +718,21 @@ mod tests {
         f.event("issue.completed", "R_web_12", Some(("web", 12)), json!({"action": "fix"}));
         let doc = f.get(None);
         assert!(by(&doc, "issue-loop")["stage"].is_null(), "a finished run is not still reviewing");
+    }
+
+    #[test]
+    fn state_json_says_how_far_each_task_is() {
+        let f = fx(four());
+        assert_eq!(f.get(None)["work"], json!([]));
+        f.status("issue-loop", &running_now());
+        f.reviewing();
+        let doc = f.get(None);
+        let task = &doc["work"][0];
+        assert_eq!(task["scope"], by(&doc, "issue-loop")["stage_scope"], "{doc}");
+        assert_eq!(task["state"], "working");
+        let steps: Vec<&str> = task["steps"].as_array().unwrap().iter().map(|s| s["state"].as_str().unwrap()).collect();
+        assert_eq!(steps, ["done", "done", "done", "current", "todo"], "{doc}");
+        assert_eq!(task["steps"][3]["name"], "Review");
     }
 
     #[test]

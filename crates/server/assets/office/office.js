@@ -9,7 +9,7 @@
 // `debug()` (where everyone is), `setLoops(loops)` and `setBots(bots)` (draw these states instead),
 // `overflow`, `syncs`, and the test hooks `select(name|null)`, `selected()`,
 // `hover()`, `panelOpen()`, `stageOf(name)`, `screenOf(name)`, `focus()`, `camera()`, `screens()`
-// and `board()` (what the displays show), `focusBoard()` and `dispose()`. The state
+// `board()` and `tv()` (what the displays show), `setWork(work)`, `focusBoard("board"|"tv")`, `look([x,y,z], [x,y,z])` and `dispose()`. The state
 // stays live (live.js); `#stale=<ms>` and `#poll=<ms>` in the hash shorten its timers
 // for tests.
 import * as THREE from "three";
@@ -138,9 +138,12 @@ async function main() {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(38, w0 / h0, 0.1, 1100);
   // Looking down into the cut-away office from in front, the whole floor in view.
-  camera.position.set(0, 37, 43);
+  const VIEW = new THREE.Vector3(0, 0.66, 0.75).normalize(), LOOK = new THREE.Vector3(0, 0, -0.6);
+  /// How far back the whole floor's width is in view; a narrow window stands further off.
+  const standOff = (aspect) => Math.max(37, Math.min(70, 21 / (Math.tan((19 * Math.PI) / 180) * aspect) + 7));
+  camera.position.copy(LOOK).addScaledVector(VIEW, standOff(w0 / h0));
   const controls = new OrbitControls(camera, canvas);
-  controls.target.set(0, 0, 0.5);
+  controls.target.copy(LOOK);
   controls.enableDamping = true;
   controls.maxPolarAngle = Math.PI / 2.05;
   // Dragging the view slides it across the office (right-drag or two fingers turns it).
@@ -148,7 +151,7 @@ async function main() {
   controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
   controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
   controls.minDistance = 1.5;
-  controls.maxDistance = 60;
+  controls.maxDistance = 72;
   const PAN_LIMIT = { x: 18, zMin: -12, zMax: 10, yMin: 0, yMax: 4 };
   const hooks = hashHooks();
   // `left`: the meeting room and the lounge; `right`: the kitchen and the studio; `in`: the engineering pod.
@@ -165,13 +168,13 @@ async function main() {
   controls.update();
 
   buildLights(scene, THREE, renderer);
-  const board = createDisplay(THREE, 1280, 716);
-  const { handles } = buildWorld(scene, THREE, { strings, board: board.material });
+  const board = createDisplay(THREE, 1280, 716), tv = createDisplay(THREE, 1280, 716);
+  const { handles } = buildWorld(scene, THREE, { strings, board: board.material, tv: tv.material });
   const landscape = buildLandscape(scene, THREE);
   // Nothing in the room moves but the clock's hands.
   freezeStatic(scene, handles.hands);
   const worldObjects = new Set(scene.children);
-  const agents = createAgents({ THREE, scene, strings, board, reducedMotion, ambient: !hooks.quiet });
+  const agents = createAgents({ THREE, scene, strings, board, tv, reducedMotion, ambient: !hooks.quiet });
   // Shown while the server cannot be reached: what is drawn is the last state we got.
   const staleNote = document.createElement("p");
   staleNote.className = "office-stale";
@@ -222,10 +225,10 @@ async function main() {
       signal: timeoutSignal(10000),
     });
     if (!r.ok) throw new Error("HTTP " + r.status);
-    const { loops, names, bots } = await r.json();
+    const { loops, names, bots, work } = await r.json();
     // A 200 that is not a state feed counts as a failure: keep what is drawn.
     if (!Array.isArray(loops)) throw new Error("bad state feed");
-    return { loops, names, bots };
+    return { loops, names, bots, work };
   }
   // Unchanged states are not redrawn: no panel flicker, nothing moves.
   let lastJson = null;
@@ -236,6 +239,7 @@ async function main() {
     lastJson = json;
     agents.rename(state.names);
     agents.setBots(state.bots);
+    agents.setWork(state.work);
     watchBots(Array.isArray(state.bots) && state.bots.length > 0);
     show(state.loops);
   }
@@ -315,8 +319,8 @@ async function main() {
     }
     return a ? a.name : null;
   }
-  /// Whether the ray of the last `pick` meets the meeting room's board.
-  const onBoard = () => ray.intersectObject(handles.board).length > 0;
+  /// The screen the ray of the last `pick` meets: the big one, the meeting room's board, or null.
+  const onBoard = () => (ray.intersectObject(handles.tv).length ? TVSET : ray.intersectObject(handles.board).length ? BOARD : null);
   function highlight() {
     agents.setHighlight([hovered, selected].filter(Boolean));
     requestRender();
@@ -347,12 +351,13 @@ async function main() {
   };
   // `home`: where the camera was before a close look, unless the viewer has moved it since.
   let home = null;
-  const BOARD = "board", BACK = "back", boardAt = handles.board.getWorldPosition(new THREE.Vector3());
+  const BOARD = "board", TVSET = "tv", BACK = "back", boardAt = handles.board.getWorldPosition(new THREE.Vector3()), tvAt = handles.tv.getWorldPosition(new THREE.Vector3());
   /// Where the camera looks for `name`, `{at, from}`: over the shoulder at the monitor of someone
   /// at their desk, else at the person from the current side (no `from`).
   function viewOf(name) {
     if (name === BACK) return home && { at: home.at, from: home.from.clone() };
     if (name === BOARD) return { at: boardAt, from: boardAt.clone().add(new THREE.Vector3(0, -0.2, 4.9)) };
+    if (name === TVSET) return { at: tvAt, from: tvAt.clone().add(new THREE.Vector3(0, 0.5, 4.6)) };
     const desk = agents.deskView(name);
     if (desk) return { at: new THREE.Vector3(...desk.at), from: new THREE.Vector3(...desk.from) };
     const at = chestOf(name);
@@ -375,13 +380,13 @@ async function main() {
     };
     if (reducedMotion) stepFocus(1e9);
   }
-  function focusBoard() {
+  function focusBoard(which = BOARD) {
     release();
-    startFocus(BOARD);
+    startFocus(which);
     requestRender();
   }
   const onEscape = (e) => {
-    if (e.key === "Escape" && focusAnim && focusAnim.name === BOARD) release();
+    if (e.key === "Escape" && focusAnim && (focusAnim.name === BOARD || focusAnim.name === TVSET)) release();
   };
   document.addEventListener("keydown", onEscape);
   /// One frame of the ease; afterwards the camera just keeps pace with a walking person.
@@ -457,7 +462,7 @@ async function main() {
     }
     const name = pick(e);
     if (name) select(name);
-    else if (onBoard()) focusBoard();
+    else if (onBoard()) focusBoard(onBoard());
     else release();
   });
   canvas.addEventListener("pointermove", (e) => {
@@ -493,7 +498,17 @@ async function main() {
   };
   office.screens = () => agents.screens();
   office.board = () => agents.board();
+  office.tv = () => agents.tv();
+  office.setWork = (work) => {
+    agents.setWork(work);
+    requestRender();
+  };
   office.focusBoard = focusBoard;
+  office.look = (from, at) => {
+    camera.position.set(...from);
+    controls.target.set(...at);
+    requestRender();
+  };
   office.camera = () => ({ position: camera.position.toArray(), target: controls.target.toArray(), distance: camera.position.distanceTo(controls.target) });
   office.focus = () => {
     const p = selected && chestOf(selected);
@@ -580,6 +595,7 @@ async function main() {
     }
     lastFrame = now;
     const dt = Math.min(clock.getDelta(), 0.1);
+    agents.seenFrom(camera.position.distanceTo(controls.target));
     agents.tick(dt, clock.elapsedTime);
     if (!reducedMotion) landscape.tick(clock.elapsedTime);
     stepFocus(clock.elapsedTime);

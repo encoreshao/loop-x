@@ -1,10 +1,11 @@
 // The desks: two pods of four (two rows facing each other across a low divider) and the
 // studio's edit desk. Five of them belong to the colleagues (floor.js `SEATS`); the rest are hot
-// desks with their screens off. `buildLayout` is plain data; `furnish` draws the desks, chairs,
-// computers and the clutter of a desk in use, and gives each colleague's seat its `display`.
+// desks whose screens show the time (`layout.ambient`). `buildLayout` is plain data; `furnish` draws the desks, chairs,
+// computers and the clutter of a desk in use, and gives each colleague's seat its
+// `display` and, on the second monitor, its `side`.
 
 const V = new URL(import.meta.url).search;
-const [{ rng }, plan, { bake, createKit, timber }, { createDisplay, drawCode }] = await Promise.all([
+const [{ rng }, plan, { bake, createKit, timber }, { createDisplay }] = await Promise.all([
   import("./world.js" + V),
   import("./floor.js" + V),
   import("./kit.js" + V),
@@ -21,7 +22,7 @@ export const MONITOR = { x: -0.36, y: 1.17, z: -1.1, w: 0.7, h: 0.41, turn: 0.2 
 
 /// Seat `i` for colleague `i`: at (x, 0, z), facing `face`.
 export function buildLayout() {
-  return { seats: SEATS.map((s) => ({ ...s, y: 0, display: null })) };
+  return { ambient: null, seats: SEATS.map((s) => ({ ...s, y: 0, display: null })) };
 }
 
 export function furnish(scene, THREE, layout, seed = 11) {
@@ -34,6 +35,7 @@ export function furnish(scene, THREE, layout, seed = 11) {
   const steel = M(0x3a3f48, { roughness: 0.4, metalness: 0.5 }), alu = M(0xc3c7cd, { roughness: 0.3, metalness: 0.7, envMapIntensity: 0.9 });
   const black = M(0x17191d, { roughness: 0.4 }), white = M(0xf3f3f1, { roughness: 0.45 }), keycap = M(0xfafafa, { roughness: 0.5 });
   const felt = M(0x74849b, { roughness: 1 }), seatCloth = M(0x343a45, { roughness: 0.95 }), mesh = M(0x4b5260, { roughness: 0.9 });
+  const shell = M(0xe6e8ec, { roughness: 0.35, metalness: 0.15 });
   const pick = (list) => list[Math.floor(R() * list.length)];
 
   /// A steel-framed desk with a wooden top, `w` x `d`, centred on (x, z).
@@ -63,9 +65,10 @@ export function furnish(scene, THREE, layout, seed = 11) {
   function monitor(parent, x, turn, picture) {
     const { y, z, w, h } = MONITOR;
     const g = kit.group(x, y, z, turn, parent);
-    box(w + 0.024, h + 0.024, 0.018, black, 0, 0, 0, g, 0.007);
-    box(w * 0.62, h * 0.6, 0.03, alu, 0, -0.01, -0.02, g, 0.014);
-    ball(0.02, white, 0, 0.03, -0.034, g).scale.z = 0.12;
+    // A thin dark bezel in a light, softly rounded shell.
+    box(w + 0.02, h + 0.02, 0.012, black, 0, 0, 0.002, g, 0.005);
+    box(w + 0.028, h + 0.028, 0.02, shell, 0, 0, -0.01, g, 0.01);
+    box(w * 0.3, h * 0.42, 0.03, alu, 0, -0.03, -0.024, g, 0.014);
     plane(w, h, picture, 0, 0, 0.0095, 0, g).receiveShadow = false;
     const foot = 0.773 - y;
     box(0.055, 0.32, 0.014, alu, 0, foot + 0.16, -0.05, g, 0.006).rotation.x = -0.08;
@@ -129,12 +132,7 @@ export function furnish(scene, THREE, layout, seed = 11) {
     }
   }
 
-  const code = [0, 1].map(() => {
-    const d = createDisplay(THREE, 720, 420);
-    d.paint("code", (x, w, h) => drawCode(x, w, h, R));
-    return d.material;
-  });
-  const off = M(0x0c0e12, { roughness: 0.15, envMapIntensity: 0.9 });
+  layout.ambient = createDisplay(THREE, 720, 420);
   const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) < 0.01;
   for (const spot of [...DESKS, ...SEATS.filter((s) => s.studio)]) {
     const i = layout.seats.findIndex((s) => near(s, spot)), seat = layout.seats[i];
@@ -145,7 +143,7 @@ export function furnish(scene, THREE, layout, seed = 11) {
     if (seat) {
       seat.display = createDisplay(THREE, 720, 420);
       monitor(st, MONITOR.x, MONITOR.turn, seat.display.material);
-      monitor(st, -MONITOR.x, -MONITOR.turn, code[i % code.length]);
+      monitor(st, -MONITOR.x, -MONITOR.turn, (seat.side = createDisplay(THREE, 720, 420)).material);
       box(0.8, 0.003, 0.32, M(0x2b3038, { roughness: 1 }), 0.05, 0.7745, -0.77, st, 0);
       mug(st, -0.42, -0.74, pick([0xf4f4f2, 0xc8553d, 0x2f6fae, 0xe0a83c]));
       box(0.15, 0.014, 0.21, M(pick([0x2b2f36, 0xc98a2b, 0x2f7d58]), { roughness: 0.8 }), 0.62, 0.781, -0.8, st, 0.004).rotation.y = (R() - 0.5) * 0.5;
@@ -159,7 +157,7 @@ export function furnish(scene, THREE, layout, seed = 11) {
       plane(0.1, 0.13, M(pick([0x8fb7d9, 0xd9b48f, 0x9ccbb0])), 0, 0, 0.007, 0, photo);
       box(0.075, 0.012, 0.075, M(0xf5d654), 0.5, 0.78, -1.0, st, 0.002).rotation.y = 0.2;
     } else {
-      monitor(st, 0, 0, off);
+      monitor(st, 0, 0, layout.ambient.material);
       if (R() > 0.5) mug(st, -0.35, -0.85, 0xf4f4f2);
     }
     drawers(st, 0.68, -1.0);

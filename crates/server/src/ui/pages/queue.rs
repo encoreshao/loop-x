@@ -284,6 +284,8 @@ pub(super) struct Activity {
     pub text: String,
     /// When it started, joined the queue or failed.
     pub at: Option<DateTime<Utc>>,
+    /// Its entry in the run queue, by which it is stopped or removed.
+    pub entry: Option<String>,
 }
 
 /// How long a failure stays listed when the automation does not run again.
@@ -307,6 +309,7 @@ pub(super) fn activities(ctx: &UiCtx) -> Vec<Activity> {
         state,
         text,
         at,
+        entry: None,
     };
     let updated = |status: &serde_json::Value| {
         status["updated_at"].as_str().and_then(loopx_core::needs_you::parse_time)
@@ -320,7 +323,7 @@ pub(super) fn activities(ctx: &UiCtx) -> Vec<Activity> {
         .collect();
     out.extend(snap.running.iter().map(|e| {
         let text = entry_progress(ctx, e).unwrap_or_else(|| ctx.t("Running"));
-        of(&e.loop_name, Running, text, stamp(&e.started_at))
+        Activity { entry: Some(e.id.clone()), ..of(&e.loop_name, Running, text, stamp(&e.started_at)) }
     }));
     out.extend(profile_jobs::running(ctx).iter().map(|j| Activity {
         loop_name: String::new(),
@@ -329,10 +332,12 @@ pub(super) fn activities(ctx: &UiCtx) -> Vec<Activity> {
         state: Running,
         text: profile_jobs::step_detail(ctx, j),
         at: loopx_core::needs_you::parse_time(&j.started_at),
+        entry: None,
     }));
-    out.extend(
-        snap.queued.iter().map(|e| of(&e.loop_name, Waiting, ctx.t("Waiting"), stamp_utc(&e.enqueued_at))),
-    );
+    out.extend(snap.queued.iter().map(|e| Activity {
+        entry: Some(e.id.clone()),
+        ..of(&e.loop_name, Waiting, ctx.t("Waiting"), stamp_utc(&e.enqueued_at))
+    }));
     let since = ctx.state.now() - Duration::hours(FAILED_HOURS);
     let mut seen: Vec<&str> = snap.running.iter().map(|e| e.loop_name.as_str()).collect();
     // One removed while it waited, or a missed slot, never ran: the failure before it stands.
@@ -655,9 +660,14 @@ fn form_id(ctx: &UiCtx) -> String {
         .to_string()
 }
 
+/// Stops a running entry or removes a waiting one; false when it is already gone.
+pub(super) fn stop_entry(ctx: &UiCtx, id: &str) -> bool {
+    let outcome = run_queue::stop_entry(&queue_for(ctx.state), id, &now_iso());
+    !matches!(outcome, Ok(run_queue::CancelOutcome::NotFound) | Err(_))
+}
+
 fn post_stop(ctx: &UiCtx) -> UiResponse {
-    let outcome = run_queue::stop_entry(&queue_for(ctx.state), &form_id(ctx), &now_iso());
-    let ok = !matches!(outcome, Ok(run_queue::CancelOutcome::NotFound) | Err(_));
+    let ok = stop_entry(ctx, &form_id(ctx));
     UiResponse::json(200, &json!({"ok": ok}))
 }
 

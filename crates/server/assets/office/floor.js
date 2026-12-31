@@ -17,6 +17,8 @@ export const LOUNGE = { sofaX: -19.1, z: 9, table: [-17, 9], armchair: [-15.2, 1
 export const LIBRARY = { shelfX: 19.4, z0: 4, z1: 11, armchairs: [[16.8, 6.8], [16.8, 9.6]] };
 export const PRINTER = [19.3, 0];
 export const COLLAB = [1.5, 8.6];
+/// The big screen on its stand, behind the desk pods and facing the open front.
+export const TV = { x: -6.4, z: -3.3, w: 3.7, h: 2.07 };
 export const PLANTS = [[-19.2, 5.6], [-8, 7.5], [8.5, 7.5], [19.2, -3], [-7.7, -11.2], [-19.2, -2.6], [15, 11.2], [-5.5, 11.2]];
 
 /// Seat `i` of the pod desks: x offset from the pod centre and which row (north faces +z).
@@ -54,6 +56,8 @@ export const OBSTACLES = [
   // the studio: camera, softboxes, backdrop roll, the edit desk
   [...STUDIO.camera, 0.5], ...STUDIO.softboxes.map(([x, z]) => [x, z, 0.5]), [12.5, -11.3, 0.5], [14, -11.3, 0.5], [15.5, -11.3, 0.5],
   [STUDIO.desk[0] - 0.7, STUDIO.desk[1], 0.6], [STUDIO.desk[0] + 0.7, STUDIO.desk[1], 0.6],
+  // the big screen's stand
+  ...line(TV.x - 1.6, TV.z, TV.x + 1.6, TV.z, 0.8, 0.35),
   // the two desk pods
   ...PODS.flatMap((p) => [[p.x - 1.3, p.z, 0.95], [p.x, p.z, 0.95], [p.x + 1.3, p.z, 0.95]]),
   // the lounge: sofa, coffee table, armchair

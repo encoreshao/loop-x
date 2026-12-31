@@ -1,7 +1,7 @@
 //! Tasks: `/tasks` lists every task (`loopx_core::work`) and every automation that runs,
 //! waits or just failed (`automations`): what needs you, then what is being worked on,
 //! with the planned and closed ones folded below. `?project=` shows one project's tasks;
-//! `?show=issues` or `?show=automations` one kind; `?task=` opens a task beside the list
+//! `?show=issues` or `?show=automations` one kind; `?task=` opens a task or an automation beside the list
 //! (`detail`), in the panes of `ui/panes.rs`. The page asks `/tasks/fragment` again every 3 seconds.
 
 #[path = "tasks/automations.rs"]
@@ -26,6 +26,7 @@ pub fn register(r: &mut Registry) {
     r.get("/tasks/fragment", fragment);
     r.get("/work", moved);
     r.post("/tasks/stop-run", post_stop_run);
+    r.post("/tasks/stop-automation", post_stop_automation);
     r.post("/tasks/orchestration/:action", post_orchestration);
 }
 
@@ -223,7 +224,7 @@ fn fold(ctx: &UiCtx, key: &str, label: &str, rows: &[String], open: bool) -> Str
     }
     let open = if open { " open" } else { "" };
     format!(
-        "<details class='work-fold' data-work-fold='{key}'{open}><summary>{}{} <span>{}</span></summary>{}</details>",
+        "<details class='work-fold' data-work-fold='{key}'{open}><summary>{}{} <span>{}</span></summary><div class='work-fold-rows'>{}</div></details>",
         icons::icon("expand_more"),
         h(&ctx.t(label)),
         rows.len(),
@@ -255,7 +256,19 @@ fn group(title: &str, rows: &[String]) -> String {
     )
 }
 
-fn list_html(ctx: &UiCtx, all: &[Task], place: &Place, open: &str) -> String {
+/// Nothing runs and nothing waits for the user: a calm sign of it, and what comes next.
+fn idle_html(ctx: &UiCtx) -> String {
+    let next = next_run(ctx)
+        .map(|n| format!("<p>{}</p>", h(&ctx.tf("Next: {run}", &[("run", &n)]))))
+        .unwrap_or_default();
+    format!(
+        "<div class='work-idle'><span class='work-idle-mark' aria-hidden='true'>{}</span><strong>{}</strong>{next}</div>",
+        icons::icon("check"),
+        h(&ctx.t("Nothing in progress"))
+    )
+}
+
+fn list_html(ctx: &UiCtx, all: &[Task], activities: Vec<queue::Activity>, place: &Place, open: &str) -> String {
     let project = place.project.as_str();
     let tasks = |g: Group| -> Vec<String> {
         all.iter()
@@ -265,12 +278,12 @@ fn list_html(ctx: &UiCtx, all: &[Task], place: &Place, open: &str) -> String {
             .collect()
     };
     let activities = if project.is_empty() {
-        automations::shown(queue::activities(ctx), all, place.show)
+        automations::shown(activities, all, place.show)
     } else {
         Vec::new()
     };
     let autos = |s: ActivityState| -> Vec<String> {
-        activities.iter().filter(|a| a.state == s).map(|a| automations::row(ctx, a)).collect()
+        activities.iter().filter(|a| a.state == s).map(|a| automations::row(ctx, a, place, open)).collect()
     };
     let needs = tasks(Group::NeedsYou);
     let now = [tasks(Group::InProgress), autos(ActivityState::Running)].concat();
@@ -278,7 +291,7 @@ fn list_html(ctx: &UiCtx, all: &[Task], place: &Place, open: &str) -> String {
     let closed = [autos(ActivityState::Failed), tasks(Group::Closed)].concat();
     let idle = needs.is_empty() && now.is_empty();
     let top = if idle {
-        format!("<p class='work-idle'>{}</p>", h(&ctx.t("Nothing in progress")))
+        idle_html(ctx)
     } else {
         group(&ctx.t("Needs you"), &needs) + &group(&ctx.t("In progress"), &now)
     };
@@ -337,10 +350,8 @@ fn project_menu(ctx: &UiCtx, all: &[Task], place: &Place) -> String {
 /// What the main pane says when no task is open.
 fn nothing_open(ctx: &UiCtx, any: bool) -> String {
     let title = if any { ctx.t("Select a task") } else { ctx.t("Nothing in progress") };
-    let next = next_run(ctx)
-        .map(|n| format!("<p>{}</p>", h(&ctx.tf("Next: {run}", &[("run", &n)]))))
-        .unwrap_or_default();
-    format!("<div class='pane-none'><h2>{}</h2>{next}</div>", h(&title))
+    let about = if any { ctx.t("Its progress and details open here.") } else { ctx.t("Work shows up here as soon as it starts.") };
+    format!("<div class='pane-none'><h2>{}</h2><p>{}</p></div>", h(&title), h(&about))
 }
 
 struct View {
@@ -356,10 +367,12 @@ fn view(ctx: &UiCtx) -> View {
     let open = ctx.query().first("task").unwrap_or_default().to_string();
     tasks::with_sources(ctx.state, &super::needs_you::items(ctx.state), |src| {
         let all = work::tasks(src);
-        let list = list_html(ctx, &all, &place, &open);
+        let detail_of = |id: &str| automations::detail(ctx, &queue::activities(ctx), id, &place);
+        let list = list_html(ctx, &all, queue::activities(ctx), &place, &open);
         let detail = match (open.as_str(), all.iter().find(|t| t.id == open)) {
             ("", _) => nothing_open(ctx, list.contains("data-work-task")),
             (_, Some(t)) => detail::html(ctx, src, t, &all, &place),
+            (id, None) if automations::is_id(id) => detail_of(id).unwrap_or_else(|| detail::gone(ctx, &place)),
             (_, None) => detail::gone(ctx, &place),
         };
         View { menu: project_menu(ctx, &all, &place), list, open: !open.is_empty(), detail, active: tasks::group(&all) }
@@ -429,6 +442,15 @@ fn post_stop_run(ctx: &UiCtx) -> UiResponse {
     let outcome = loopx_core::run_control::stop_gitlab_loop(&ctx.state.status_path());
     let (ok, message) = stop_message(ctx, outcome);
     back(ctx, ok, &message)
+}
+
+fn post_stop_automation(ctx: &UiCtx) -> UiResponse {
+    let id = ctx.form().first("id").unwrap_or_default().to_string();
+    if queue::stop_entry(ctx, &id) {
+        back(ctx, true, &ctx.t("Stopped"))
+    } else {
+        back(ctx, false, &ctx.t("It is no longer running"))
+    }
 }
 
 fn post_orchestration(ctx: &UiCtx) -> UiResponse {

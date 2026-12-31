@@ -6,7 +6,7 @@
 
 ⟦flash_html⟧
 
-<div class="grid">
+<div class="grid set-page">
 <section class="card">
 <div class="section-header">⟦_SECTION_ICON_DAEMONS⟧<h2>⟦html.escape(_t('Launchd Daemons'))⟧</h2></div>
 ⟦daemons_html⟧

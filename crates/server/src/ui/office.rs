@@ -1,6 +1,7 @@
 //! Maps each loop to one of the office view's five states, and says which
 //! employees are Bots.
 
+use crate::ui::pages::tasks::step_name;
 use crate::ui::pages::{bots as bots_page, loops, needs_you};
 use crate::ui::routes::UiCtx;
 use crate::ui::{bots_chat, markdown, pyfmt};
@@ -11,6 +12,7 @@ use loopx_core::inbox_triage::unescape;
 use loopx_core::loops_config::py_truthy;
 use loopx_core::office_stage::{self, Stage};
 use loopx_core::pydumps::py_str;
+use loopx_core::work::{self, Group, Kind, StepState};
 use serde_json::{json, Value};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -174,6 +176,51 @@ fn employee_bot(bots: &Bots, bot: &Bot) -> Value {
     })
 }
 
+/// The most tasks the office's screens are told about.
+const MAX_WORK: usize = 8;
+
+/// The tasks under way and how far each is, for the big screen and the desk monitors.
+fn work_under_way(ctx: &UiCtx, needs: &[Value]) -> Vec<Value> {
+    let mut all = crate::ui::tasks::with_sources(ctx.state, needs, work::active);
+    // What needs the user first, then the newest: always in the same order, as a state that
+    // did not change is not drawn again.
+    all.sort_by_key(|t| {
+        (
+            t.group,
+            std::cmp::Reverse(t.started_at.clone()),
+            t.id.clone(),
+        )
+    });
+    all.iter()
+        .take(MAX_WORK)
+        .map(|t| {
+            let steps: Vec<Value> = t
+                .steps
+                .iter()
+                .map(|s| {
+                    let state = match s.state {
+                        StepState::Done => "done",
+                        StepState::Current => "current",
+                        StepState::Stopped => "stopped",
+                        StepState::Todo => "todo",
+                    };
+                    json!({"name": step_name(ctx, s.name), "state": state})
+                })
+                .collect();
+            let project = t.project.as_deref().unwrap_or_default();
+            json!({
+                "title": t.title,
+                // As a loop's `stage_scope` says it.
+                "scope": t.iid.as_ref().map_or_else(|| project.to_string(), |iid| format!("{project} #{iid}")),
+                "kind": if t.kind == Kind::Issue { "issue" } else { "task" },
+                "state": if t.group == Group::NeedsYou { "waiting" } else { "working" },
+                "steps": steps,
+                "started_at": t.started_at,
+            })
+        })
+        .collect()
+}
+
 /// The `/office/state` document: one entry per registered loop, and the Bots who
 /// have a seat. A loop's `employee` is the one its Bot is.
 pub fn build_office_state(ctx: &UiCtx) -> Value {
@@ -275,6 +322,7 @@ pub fn build_office_state(ctx: &UiCtx) -> Value {
     }
     json!({
         "loops": entries,
+        "work": work_under_way(ctx, &waiting_items),
         "bots": seated.iter().map(|b| employee_bot(&bots, b)).collect::<Vec<_>>(),
         "names": loopx_core::chat_tools::office::names(&state.home_dir),
         "pending_approvals": pending_total,

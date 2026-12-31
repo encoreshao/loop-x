@@ -533,7 +533,7 @@ fn automations_html(ctx: &UiCtx, page: &str, loops: &[sidebar_loops::SidebarLoop
     out + &rest
 }
 
-/// The list beside a page: what its view has. Tasks, Runs and Needs you bring their own.
+/// The list beside a page: what its view has. Tasks and Runs bring their own.
 pub fn pane_list(ctx: &UiCtx, page: &str) -> Option<super::panes::PaneList> {
     let view = View::of(page)?;
     let rows = match view {

@@ -15,12 +15,12 @@ export const PERSONAS = [
   },
   {
     id: "E3", name: "Sofia Martins", first: "Sofia",
-    look: { skin: 0xe0b48f, hair: 0x6b4a2b, shirt: 0x3fa877, pants: 0x23324a, style: "long", slim: true },
+    look: { skin: 0xe0b48f, hair: 0x7a4f2c, shirt: 0x3fa877, pants: 0x23324a, style: "long", slim: true },
     likes: { coffee: 2, print: 3, water: 1, read: 1, phone: 1 },
   },
   {
     id: "E4", name: "Kenji Watanabe", first: "Kenji",
-    look: { skin: 0xe8bf9a, hair: 0x2b1d14, shirt: 0x3a3f4b, top: "tee", pants: 0x6a5a48, shoes: 0xb9b4aa, style: "short", glasses: true },
+    look: { skin: 0xe8bf9a, hair: 0x2b1d14, shirt: 0x55708f, top: "tee", strap: 0xe0704a, pants: 0x6a5a48, shoes: 0xb9b4aa, style: "short", glasses: true },
     likes: { studio: 4, coffee: 2, sofa: 1, fridge: 1 },
   },
   {

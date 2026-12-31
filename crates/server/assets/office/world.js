@@ -7,7 +7,7 @@
 
 const V = new URL(import.meta.url).search;
 const [art, plan, { bake, carpet, createKit, planks, timber }] = await Promise.all([import("./art.js" + V), import("./floor.js" + V), import("./kit.js" + V)]);
-const { ROOM, MEETING, KITCHEN, BOOTH, STUDIO, LOUNGE, LIBRARY, PRINTER, PLANTS, COLLAB } = plan;
+const { ROOM, MEETING, KITCHEN, BOOTH, STUDIO, LOUNGE, LIBRARY, PRINTER, PLANTS, COLLAB, TV } = plan;
 
 export function rng(seed) {
   return () => {
@@ -220,6 +220,7 @@ export function buildWorld(scene, THREE, opts) {
     const wide = d1 - d0 - 0.2, door = kit.group(d0 + 0.05, 0, MEETING.z1, -Math.PI / 2, g);
     plane(wide, H - 0.4, glass, wide / 2, (H - 0.4) / 2, 0, 0, door).renderOrder = 1;
     for (const x of [0, wide]) box(0.045, H - 0.4, 0.04, frame, x, (H - 0.4) / 2, 0, door, 0.006);
+    for (const y of [0.05, H - 0.42]) box(wide, 0.06, 0.04, frame, wide / 2, y, 0, door, 0.006);
     for (const s of [-1, 1]) cyl(0.012, 0.012, 0.6, steel, wide - 0.16, 1.1, s * 0.05, door, 10);
 
     const [tx, tz] = MEETING.table;
@@ -257,6 +258,20 @@ export function buildWorld(scene, THREE, opts) {
     lamp(g, 3.2, tx, 2.75, tz);
   });
   const board = plane(3.4, 1.9, opts.board, MEETING.table[0], 2.08, z0 + 0.075);
+  // ---------- the big screen on its stand ----------
+  zone((g) => {
+    const y = 1.05 + TV.h / 2;
+    box(TV.w + 0.09, TV.h + 0.09, 0.05, black, TV.x, y, TV.z, g, 0.02);
+    box(TV.w * 0.5, TV.h * 0.5, 0.06, steel, TV.x, y, TV.z - 0.05, g, 0.02);
+    for (const s of [-1, 1]) {
+      box(0.07, 1.5, 0.06, steel, TV.x + s * 0.7, 0.78, TV.z - 0.06, g, 0.01);
+      box(0.09, 0.05, 0.95, steel, TV.x + s * 0.7, 0.07, TV.z, g, 0.015);
+      for (const dz of [-0.42, 0.42]) ball(0.035, black, TV.x + s * 0.7, 0.035, TV.z + dz, g);
+    }
+    box(1.4, 0.03, 0.34, oak, TV.x, 0.72, TV.z + 0.02, g, 0.01);
+    box(0.5, 0.05, 0.16, black, TV.x, 0.76, TV.z + 0.06, g, 0.012);
+  });
+  const tv = plane(TV.w, TV.h, opts.tv, TV.x, 1.05 + TV.h / 2, TV.z + 0.028);
   const scribbles = (() => {
     const c = document.createElement("canvas");
     c.width = 1024;
@@ -749,5 +764,5 @@ export function buildWorld(scene, THREE, opts) {
     minuteHand.rotation.z = -(mm / 60) * Math.PI * 2;
   }
 
-  return { handles: { hands: [hourHand, minuteHand], board, setTime } };
+  return { handles: { hands: [hourHand, minuteHand], tv, board, setTime } };
 }

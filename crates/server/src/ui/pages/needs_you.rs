@@ -13,7 +13,6 @@ use crate::snapshot::{self, Paths};
 use crate::ui::badge::default_badge;
 use crate::ui::pages::loops_common::{flash_html, relative_time, relative_time_dt};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
-use crate::ui::panes::{self, PaneList};
 use crate::ui::shell::{render_shell, ShellOpts};
 use crate::ui::state::UiState;
 use crate::ui::{icons, pyfmt};
@@ -496,10 +495,10 @@ fn item_href(id: &str) -> String {
     format!("{PATH}?item={}", pyfmt::quote(id, ""))
 }
 
-/// The end of a failed run's own output: from where the run started writing in
+/// The end of a run's own output: from where the run started writing in
 /// the day's shared history log, at most the last 64 KB. `None` when the status
 /// names no log, or one that is not a plain file name in `outputs/history`.
-fn failed_run_output(state: &UiState, status: &Value) -> Option<(String, String)> {
+pub(super) fn run_output(state: &UiState, status: &Value) -> Option<(String, String)> {
     use std::io::{Read, Seek, SeekFrom};
     const TAIL: u64 = 64 * 1024;
     let name = status["last_log"].as_str()?;
@@ -545,7 +544,7 @@ fn loop_log(ctx: &UiCtx, item: &Value) -> String {
         let inner: String = entries.iter().map(|e| crate::ui::pages::runs::log_entry_html(e, &prefixes)).collect();
         format!("<div class='log-entries'>{inner}</div>")
     };
-    let output = match failed_run_output(ctx.state, &status) {
+    let output = match run_output(ctx.state, &status) {
         Some((path, out)) if !out.is_empty() => format!(
             "<p class='ny-sheet-path'><code>{}</code></p><pre class='ny-sheet-output'>{}</pre>",
             pyfmt::escape(&path),
@@ -555,7 +554,7 @@ fn loop_log(ctx: &UiCtx, item: &Value) -> String {
     };
     let facts = if facts.is_empty() { String::new() } else { format!("<p class='muted'>{facts}</p>") };
     format!(
-        "{facts}<section class='ny-log'><h2>{}</h2>{output}</section><section class='ny-log'><h2>{}</h2>{entries}</section>\
+        "{facts}<section class='ny-log'><h4>{}</h4>{output}</section><section class='ny-log'><h4>{}</h4>{entries}</section>\
 <script>(function(){{var o=document.querySelector('.ny-sheet-output');if(o)o.scrollTop=o.scrollHeight;}})();</script>",
         pyfmt::escape(&ctx.t("Run output")),
         pyfmt::escape(&ctx.t("Log entries")),
@@ -589,25 +588,30 @@ fn item_html(ctx: &UiCtx, item: &Value) -> String {
     // A failed run's log is long, so what to do about it comes first.
     let actions = format!("<div class='needs-you-actions'>{actions}{}</div>", snooze_form(ctx, item));
     let (first, second) = if item["kind"] == "loop_failed" { (actions, details) } else { (details, actions) };
+    let id = text(item, "id");
     format!(
-        "<article class='needs-you-item needs-you-{}'><header>{}<div><h1>{}</h1>{when}</div></header>{first}{second}</article>",
+        "<article class='needs-you-item needs-you-{}' id='{}'><header>{}<div><h3><a href='{}' aria-current='true'>{}</a></h3>{when}</div></header>\
+<div class='needs-you-body'>{first}{second}</div></article>",
         pyfmt::escape(&text(item, "kind")),
+        pyfmt::escape(&anchor_id(&id)),
         icons::icon(icon_for(item["kind"].as_str().unwrap_or(""))),
+        pyfmt::escape(&item_href(&id)),
         pyfmt::escape(&headline(ctx, item)),
     )
 }
 
-fn list_row(ctx: &UiCtx, item: &Value, open: bool) -> String {
+/// An item that is not open: one line that opens it.
+fn list_row(ctx: &UiCtx, item: &Value) -> String {
     let id = text(item, "id");
-    panes::row(&panes::Row {
-        id: &anchor_id(&id),
-        href: &item_href(&id),
-        open,
-        lead: &icons::icon(icon_for(item["kind"].as_str().unwrap_or(""))),
-        title: &headline(ctx, item),
-        state: "",
-        about: &ago(item),
-    })
+    format!(
+        "<a class='ny-row' id='{}' href='{}'>{}<span>{}</span><small>{}</small>{}</a>",
+        pyfmt::escape(&anchor_id(&id)),
+        pyfmt::escape(&item_href(&id)),
+        icons::icon(icon_for(item["kind"].as_str().unwrap_or(""))),
+        pyfmt::escape(&headline(ctx, item)),
+        pyfmt::escape(&ago(item)),
+        icons::icon("expand_more"),
+    )
 }
 
 fn snooze_form(ctx: &UiCtx, item: &Value) -> String {
@@ -667,10 +671,12 @@ fn hidden_html(ctx: &UiCtx) -> String {
     )
 }
 
-/// An old address names an item after `#`, which only the page can read.
-const HASH: &str = "<script>(function(){if(location.hash.indexOf('#ny-'))return;var a=document.getElementById(location.hash.slice(1));\
-if(!a)return;if(a.hasAttribute('aria-current')){document.getElementById('panes').classList.add('has-open');return;}\
-location.replace(a.href);})();</script>";
+/// An old address names an item after `#`, which only the page can read. An item the
+/// address asks for is brought into view.
+const HASH: &str = "<script>(function(){var old=location.hash.indexOf('#ny-')===0&&document.getElementById(location.hash.slice(1));\
+if(old&&old.href){location.replace(old.href);return;}\
+var open=old||/[?&](item|log)=/.test(location.search)&&document.querySelector('.needs-you-item');\
+if(open)open.scrollIntoView({block:'nearest'});})();</script>";
 
 /// The item the address asks for (`?item=<id>`, or `?log=<loop>` for a failed loop).
 fn asked<'a>(ctx: &UiCtx, items: &'a [Value]) -> Option<&'a Value> {
@@ -692,48 +698,48 @@ fn page(ctx: &UiCtx) -> UiResponse {
     let open = asked.or_else(|| tiers().flat_map(|(_, rows)| rows).next());
     let rows: String = tiers()
         .map(|(tier, rows)| {
-            let rows: String = rows.map(|i| list_row(ctx, i, open.is_some_and(|o| o["id"] == i["id"]))).collect();
+            let rows: Vec<String> = rows
+                .map(|i| if open.is_some_and(|o| o["id"] == i["id"]) { item_html(ctx, i) } else { list_row(ctx, i) })
+                .collect();
             let heading = match tier {
                 "decide" => ctx.t("Decide"),
                 "fix" => ctx.t("Fix"),
                 _ => ctx.t("When you have a moment"),
             };
-            if rows.is_empty() { rows } else { panes::group(&heading) + &rows }
+            if rows.is_empty() {
+                return String::new();
+            }
+            format!(
+                "<section class='ny-tier'><h2>{} <span>{}</span></h2><div class='ny-list'>{}</div></section>",
+                pyfmt::escape(&heading),
+                rows.len(),
+                rows.concat()
+            )
         })
         .collect();
-    let rows = if rows.is_empty() {
-        format!("<p class='pane-empty'>{}</p>", pyfmt::escape(&ctx.t("Nothing needs you right now.")))
-    } else {
-        rows
-    };
     let (flash, ok) = ctx.flash();
-    let main = open.map_or_else(
-        || {
-            format!(
-                "<div class='empty-state'><div class='empty-state-icon'>{}</div><h1>{}</h1><p>{}</p></div>",
-                icons::icon("check_circle"),
-                pyfmt::escape(&ctx.t("Nothing needs you right now.")),
-                pyfmt::escape(&ctx.t(
-                    "What is waiting on you: approvals, escalated issues, review threads on the automation's merge requests, broken sign-ins and failed automations. Each one alerted you once; it stays here until it is dealt with."
-                )),
-            )
-        },
-        |item| item_html(ctx, item),
-    );
-    let pane = PaneList {
-        title: ctx.t("Needs you"),
-        rows: format!("<div class='pane-rows'>{rows}{}</div>", hidden_html(ctx)),
-        up: Some(("/?view=overview".into(), ctx.t("Home"))),
-        first: asked.is_none(),
-        ..Default::default()
+    let about = pyfmt::escape(&ctx.t(
+        "What is waiting on you: approvals, escalated issues, review threads on the automation's merge requests, broken sign-ins and failed automations. Each one alerted you once; it stays here until it is dealt with."
+    ));
+    let main = if rows.is_empty() {
+        format!(
+            "<div class='empty-state'><div class='empty-state-icon'>{}</div><h1>{}</h1><p>{about}</p></div>",
+            icons::icon("check_circle"),
+            pyfmt::escape(&ctx.t("Nothing needs you right now.")),
+        )
+    } else {
+        format!(
+            "<div class='page-title'><h1>{}</h1><p class='subtitle'>{about}</p></div>{rows}",
+            pyfmt::escape(&ctx.t("Needs you")),
+        )
     };
     UiResponse::html(render_shell(
         ctx,
         "Needs you · LoopX Engineering",
         "needs-you",
         &default_badge(ctx),
-        &format!("{}{main}{HASH}", flash_html(flash.as_deref(), ok)),
-        ShellOpts { pane: Some(pane), ..Default::default() },
+        &format!("{}<div class='ny-page'>{main}{}</div>{HASH}", flash_html(flash.as_deref(), ok), hidden_html(ctx)),
+        ShellOpts::default(),
     ))
 }
 
@@ -1797,12 +1803,26 @@ mod tests {
         })
         .unwrap();
         let html = get(&st, "/needs-you");
-        let decide = html.find("<h2 class='pane-group'>Decide</h2>").expect(&html);
-        let fix = html.find("<h2 class='pane-group'>Fix</h2>").expect(&html);
+        let decide = html.find("<h2>Decide <span>1</span></h2>").expect(&html);
+        let fix = html.find("<h2>Fix <span>1</span></h2>").expect(&html);
         let escalated = html.find("href='/needs-you?item=escalated%3Aweb%2Fapp%237'").expect(&html);
         let failed = html.find("Profile sync failed for web").expect(&html);
         assert!(decide < escalated && escalated < fix && fix < failed, "{html}");
         assert!(!html.contains("When you have a moment"), "an empty tier has no heading");
+    }
+
+    #[test]
+    fn the_page_keeps_homes_list_beside_it() {
+        let d = tempfile::tempdir().unwrap();
+        let st = state(d.path());
+        escalated_with_session(d.path());
+        for path in ["/needs-you", "/needs-you?item=escalated%3Aweb%2Fapp%237"] {
+            let html = get(&st, path);
+            let (_, list) = html.split_once("<nav class='sidebar-nav nav-list'").expect(&html);
+            let list = list.split_once("</nav>").unwrap().0;
+            assert!(list.contains("view=overview") && list.contains("view=activity"), "{path}: {list}");
+            assert!(!html.contains("class='pane-up'"), "{path}");
+        }
     }
 
     #[test]
@@ -2025,7 +2045,7 @@ mod tests {
         let st = state(d.path());
         autofix_event(d.path(), "abc", "https://gl.example/mr/7", "fix_failed");
         let html = get(&st, "/needs-you");
-        assert!(html.contains(" id='ny-mr_5Fautofix_3Awork_3A9_217_3Aabc' href='/needs-you?item=mr_autofix%3Awork%3A9%217%3Aabc'"), "{html}");
+        assert!(html.contains(" id='ny-mr_5Fautofix_3Awork_3A9_217_3Aabc'>") && html.contains("href='/needs-you?item=mr_autofix%3Awork%3A9%217%3Aabc'"), "{html}");
         assert_eq!(super::anchor_id("spec:web:12"), "ny-spec_3Aweb_3A12");
         assert_ne!(super::anchor_id("a_b"), super::anchor_id("a:b"));
         assert_ne!(super::anchor_id("a-b"), super::anchor_id("a b"));
@@ -2210,12 +2230,11 @@ mod tests {
         let html = get(&st, "/needs-you?log=rss-loop");
         assert!(html.contains("<article") && !html.contains("TOP SECRET"), "{html}");
         assert!(html.contains("The output of this run was not recorded."), "{html}");
-        // An item that is gone gives way to the first one, and a narrow window to the list.
+        // An item that is gone gives way to the first one.
         for gone in ["/needs-you?log=topic-loop", "/needs-you?item=spec%3Aweb%3A1"] {
             let html = get(&st, gone);
-            assert!(html.contains("<article") && html.contains("<div class='panes' id='panes'>"), "{gone}");
+            assert!(html.contains("<article"), "{gone}");
         }
-        assert!(get(&st, "/needs-you?log=rss-loop").contains("<div class='panes has-open' id='panes'>"));
     }
 
     #[test]
@@ -2226,7 +2245,7 @@ mod tests {
         std::fs::write(st.loops_config_path(), loops.to_string()).unwrap();
         failed_rss_loop(d.path(), "x.log");
         let html = get(&st, "/needs-you?log=rss-loop");
-        assert_eq!(html.matches("Morning &lt;feeds&gt; failed its last run").count(), 2, "{html}");
+        assert_eq!(html.matches("Morning &lt;feeds&gt; failed its last run").count(), 1, "{html}");
         assert!(!html.contains("rss-loop failed its last run"), "{html}");
         // As the Mac app and the Office get it.
         assert_eq!(super::items(&st)[0]["title"], "Morning <feeds> failed its last run");

@@ -44,6 +44,7 @@ pub mod profile_jobs;
 pub mod pyfmt;
 pub mod release;
 pub mod routes;
+pub mod rows;
 pub mod search;
 #[cfg(test)]
 mod secrets_tests;

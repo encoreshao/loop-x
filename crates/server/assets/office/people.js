@@ -28,7 +28,7 @@ function headShape(THREE, grow, jaw = true) {
 }
 /// How low the hair comes (forehead, sides, nape) and how thick it is, per style.
 const HAIRLINE = { short: [0.06, 0.018, -0.05], bun: [0.066, 0.012, -0.075], bob: [0.052, -0.1, -0.112], long: [0.06, -0.1, -0.115] };
-const VOLUME = { short: 0.011, bun: 0.01, bob: 0.02, long: 0.015 };
+const VOLUME = { short: 0.018, bun: 0.014, bob: 0.027, long: 0.021 };
 function hairShape(THREE, style) {
   const [front, side, back] = HAIRLINE[style], vol = VOLUME[style], full = style === "bob" || style === "long";
   return headShape(THREE, (y, f) => {
@@ -47,7 +47,7 @@ export function buildPerson(THREE, look) {
   const tint = (c, k) => new THREE.Color(c).multiplyScalar(k).getHex();
   const cloth = M(look.shirt, { roughness: 0.92, envMapIntensity: 0.25 }), skin = M(look.skin, { roughness: 0.55 });
   const trim = M(tint(look.shirt, 1.25), { roughness: 0.9 });
-  const trousers = M(look.pants, { roughness: 0.95, envMapIntensity: 0.2 }), hair = M(look.hair, { roughness: 0.5 });
+  const trousers = M(look.pants, { roughness: 0.95, envMapIntensity: 0.2 }), hair = M(look.hair, { roughness: 0.78, envMapIntensity: 0.4 });
   const dark = M(0x1b1d22, { roughness: 0.35 }), white = M(0xf6f6f4, { roughness: 0.4 });
   const at = (parent, x, y, z) => node(x, y, z, 0, parent);
   const s = look.slim ? 0.9 : 1;
@@ -66,26 +66,44 @@ export function buildPerson(THREE, look) {
     for (const side of [-1, 1]) box(0.058, 0.012, 0.05, trim, side * 0.035, 1.468, -0.066, trunk, 0.005).rotation.set(0.75, side * 0.5, side * -0.25);
     for (let y = 1.4; y > (look.top === "polo" ? 1.32 : 1); y -= 0.075) ball(0.0055, white, 0, y, y > 1.38 ? -0.098 : y > 1.2 ? -0.121 : -0.108, trunk);
   }
+  // A staff badge on its lanyard.
+  if (look.badge !== false) {
+    const strap = M(look.strap ?? 0x2f6fde, { roughness: 0.8 });
+    for (const side of [-1, 1]) tube([[side * 0.06, 1.455, -0.062], [side * 0.045, 1.34, -0.124], [side * 0.012, 1.215, -0.126]], 0.0045, strap, trunk);
+    box(0.058, 0.08, 0.005, white, 0, 1.17, -0.124, trunk, 0.004);
+    box(0.058, 0.016, 0.006, strap, 0, 1.2, -0.1245, trunk, 0.002);
+    box(0.024, 0.026, 0.006, skin, 0, 1.172, -0.1245, trunk, 0.003);
+  }
   bake(THREE, trunk);
 
   // ---------- head ----------
-  const head = at(body, 0, 1.625, 0);
+  const head = at(body, 0, 1.635, 0);
+  // A touch larger than life, so a face still reads from across the room.
+  head.scale.setScalar(1.13);
   add(headShape(THREE, () => 0), skin, 0, 0, 0, head);
   add(hairShape(THREE, look.style), hair, 0, 0, 0, head);
   const iris = M(0x3a2416, { roughness: 0.2 }), lip = M(new THREE.Color(look.skin).multiply(new THREE.Color(0xc87a70)).getHex(), { roughness: 0.5 });
+  const glint = M(0xffffff, { emissive: 0xffffff, emissiveIntensity: 0.8 });
+  const blush = M(new THREE.Color(look.skin).lerp(new THREE.Color(0xd9776a), 0.13).getHex(), { roughness: 0.7 });
   for (const side of [-1, 1]) {
-    ball(0.0135, white, side * 0.031, 0.012, -0.0765, head);
-    ball(0.0075, iris, side * 0.0305, 0.0115, -0.0835, head);
-    ball(0.004, dark, side * 0.0305, 0.0115, -0.0878, head);
+    ball(0.0165, white, side * 0.032, 0.011, -0.0745, head);
+    ball(0.0105, iris, side * 0.0312, 0.0105, -0.0826, head);
+    ball(0.0062, dark, side * 0.031, 0.0105, -0.0878, head);
+    ball(0.0023, glint, side * 0.031 - 0.0025, 0.0145, -0.0934, head);
+    // A little colour in the cheeks.
+    const cheek = ball(1, blush, side * 0.0455, -0.026, -0.0705, head);
+    cheek.scale.set(0.0145, 0.0095, 0.0045);
+    cheek.rotation.y = side * -0.5;
     // The upper lid and the brow.
-    tube([[side * 0.017, 0.015, -0.0885], [side * 0.031, 0.0255, -0.0885], [side * 0.046, 0.0155, -0.0805]], 0.0024, dark, head);
-    tube([[side * 0.015, 0.037, -0.0925], [side * 0.032, 0.0435, -0.0885], [side * 0.05, 0.037, -0.0775]], 0.0036, hair, head);
+    tube([[side * 0.0155, 0.015, -0.0885], [side * 0.031, 0.0285, -0.0895], [side * 0.049, 0.0155, -0.0795]], 0.0026, dark, head);
+    tube([[side * 0.016, 0.0445, -0.092], [side * 0.032, 0.0485, -0.0885], [side * 0.051, 0.0405, -0.0765]], 0.003, hair, head);
     const ear = ball(1, skin, side * 0.079, 0, 0.008, head);
     ear.scale.set(0.011, 0.028, 0.018);
     ear.rotation.y = side * 0.3;
   }
   shape([[-0.032, 0.007, 0.008, 0, -0.092], [-0.024, 0.0145, 0.0135, 0, -0.096], [-0.01, 0.009, 0.0125, 0, -0.094], [0.02, 0.0055, 0.007, 0, -0.09]], skin, 0, 0, 0, head, 14);
-  tube([[-0.024, -0.05, -0.0815], [-0.01, -0.0555, -0.0895], [0.01, -0.0555, -0.0895], [0.024, -0.05, -0.0815]], 0.0042, lip, head);
+  // A small smile.
+  tube([[-0.027, -0.0475, -0.08], [-0.011, -0.0565, -0.089], [0.011, -0.0565, -0.089], [0.027, -0.0475, -0.08]], 0.004, lip, head);
   if (look.style === "long") shape([[-0.29, 0.05, 0.016, 0, 0.088], [-0.24, 0.083, 0.032, 0, 0.082], [-0.12, 0.099, 0.05, 0, 0.066], [0, 0.092, 0.058, 0, 0.05], [0.05, 0.06, 0.04, 0, 0.045]], hair, 0, 0, 0, head);
   if (look.style === "bun") {
     ball(0.047, hair, 0, 0.075, 0.112, head);
@@ -110,9 +128,9 @@ export function buildPerson(THREE, look) {
   const placed = (x, y, z, rx = 0, rz = 0) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, 0, rz)).setPosition(x, y, z);
   function handShape(side) {
     const finger = (len, r) => new THREE.CapsuleGeometry(r, len, 4, 8);
-    const palm = loft(THREE, [[-0.345, 0.034, 0.011], [-0.31, 0.037, 0.0145], [-0.265, 0.025, 0.018], [-0.235, 0.021, 0.02]], 16);
-    const fingers = [[-0.0265, 0.04], [-0.009, 0.05], [0.0085, 0.046], [0.0255, 0.034]].map(([x, len]) => [finger(len, 0.0082), placed(x, -0.352 - len / 2, -0.004, 0.22)]);
-    return mergeParts(THREE, [[palm, placed(0, 0, 0)], ...fingers, [finger(0.042, 0.0092), placed(-side * 0.043, -0.305, -0.008, 0.3, -side * 0.55)]]);
+    const palm = loft(THREE, [[-0.342, 0.033, 0.014], [-0.31, 0.037, 0.0175], [-0.265, 0.028, 0.02], [-0.235, 0.023, 0.022]], 16);
+    const fingers = [[-0.0255, 0.026], [-0.0087, 0.034], [0.0085, 0.031], [0.025, 0.021]].map(([x, len]) => [finger(len, 0.0103), placed(x, -0.35 - len / 2, -0.007, 0.42)]);
+    return mergeParts(THREE, [[palm, placed(0, 0, 0)], ...fingers, [finger(0.03, 0.011), placed(-side * 0.04, -0.303, -0.01, 0.35, -side * 0.5)]]);
   }
   const arm = (side) => {
     const upper = at(body, side * 0.192 * s, 1.382, 0);

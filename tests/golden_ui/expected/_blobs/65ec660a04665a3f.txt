@@ -26,6 +26,12 @@
 .pane-page:has(>.bot-page>.bot-chat){min-height:100%;box-sizing:border-box;display:flex;flex-direction:column;padding-bottom:0}
 .bot-page:has(>.bot-chat){flex:1 0 auto;width:100%;max-width:760px;margin:0 auto}
 .bot-chat{display:flex;flex-direction:column;min-height:100%}
+/* With no messages there is nothing to scroll: the greeting takes the room that is left. */
+.pane-page:has(.bot-start):has([data-bot-live][hidden]){overflow:hidden}
+.pane-page:has(.bot-start):has([data-bot-live][hidden]) .bot-page{flex:1 1 0;min-height:0;grid-template-rows:minmax(0,1fr)}
+.pane-page:has(.bot-start):has([data-bot-live][hidden]) .bot-chat{min-height:0;height:100%}
+.pane-page:has(.bot-start):has([data-bot-live][hidden]) .bot-thread{flex:1 1 0;min-height:0;display:grid;overflow:auto;padding:0}
+.bot-chat>:is(.bot-head,.bot-dock){flex:none}
 .bot-head{display:flex;align-items:center;gap:.85rem;padding-bottom:1rem;border-bottom:1px solid var(--md-outline-variant)}
 .bot-head>.bot-avatar{width:44px;height:44px}
 .bot-title{flex:1 1 auto;min-width:0}
@@ -60,7 +66,7 @@
 /* The tools say themselves that work goes on. */
 .bot-live:not(.is-stopping) .bot-said:has(.tool-chips) .bot-working{display:none}
 .bot-live[hidden],.bot-working[hidden],.bot-send[hidden]{display:none}
-.bot-start{display:flex;flex-direction:column;align-items:center;gap:.9rem;padding:14vh 1rem 2rem;text-align:center;color:var(--md-on-surface-variant)}
+.bot-start{display:flex;flex-direction:column;align-items:center;gap:.9rem;margin:auto;padding:.5rem 1rem;text-align:center;color:var(--md-on-surface-variant)}
 .bot-start .bot-avatar{width:64px;height:64px}
 .bot-start p{max-width:26rem;margin:0;line-height:1.5}
 

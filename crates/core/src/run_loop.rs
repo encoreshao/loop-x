@@ -459,7 +459,12 @@ pub fn run_loop_now(opts: &RunLoopOpts, loop_name: &str, extra_args: &[String]) 
     if let Err(e) = status::write_status(
         &status_path,
         "running",
-        &[("pid", json!(std::process::id()))],
+        &[
+            ("pid", json!(std::process::id())),
+            // The dashboard shows what a run wrote so far.
+            ("last_log", json!(log_name)),
+            ("last_log_offset", json!(log_start.get())),
+        ],
     ) {
         eprintln!("loopx: could not write status: {e}");
         return fail(1);

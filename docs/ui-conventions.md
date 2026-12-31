@@ -79,11 +79,14 @@ sheets of a page inside it. The sidebar has the main views only.
 
 - Home, Projects, Bots, Automations, Insights and Settings: `render_shell` adds the view's list (`nav::pane_list`) by
   itself. A page only writes its own content.
-- A page with a list of its own (Runs, Needs you) passes `ShellOpts::pane`, with rows from
+- A page with a list of its own (Runs) passes `ShellOpts::pane`, with rows from
   `panes::row` and a link back to its view (`up`). A page that covers the window sets `full`.
 - A form is rows: label left, control and hint right ("Form rows" in `_STYLE`). Use
   `.stack-form`, `.proj-field` or `.connector-field` markup and the rows come by themselves;
   they stack in a narrow pane and in a sheet.
+- A settings page that lists things (accounts, automations, skills) uses `ui/rows.rs`: a group with a
+  count, one row each with its name, one line about it, its status as a dot and words, at most one
+  main button, and the rest in a "…" menu or behind Edit.
 - Tasks builds `panes::html` itself, for its details pane. A page that swaps its open item
   calls `loopxPanes.details()` afterwards and keeps the scroll position of each
   `[data-pane-scroll]`.

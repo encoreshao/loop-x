@@ -9,6 +9,7 @@ use crate::ui::hub::{self, render_hub_page};
 use crate::ui::i18n::Lang;
 use crate::ui::logos::{brand_color, brand_logo_svg};
 use crate::ui::pyfmt::{self, escape as h};
+use crate::ui::rows;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::state::UiState;
 use crate::ui::{consts, icons};
@@ -210,42 +211,50 @@ pub fn google_oauth_client_id(state: &UiState) -> Option<String> {
 
 // ---- accounts view ------------------------------------------------------------------
 
-fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&Value>, dead: bool) -> String {
+/// What an account is for, which is how the list is grouped.
+fn purpose(account: &Account) -> usize {
+    let has = |caps: &[&str]| type_or_none(&account.kind).is_some_and(|t| t.capabilities.iter().any(|c| caps.contains(c)));
+    if has(&[connectors::NOTIFY]) {
+        0
+    } else if has(&[connectors::MAIL, connectors::CALENDAR]) {
+        1
+    } else if has(&[connectors::ISSUES]) {
+        2
+    } else if has(&[connectors::DOCS, connectors::GDOCS, connectors::SHEETS, connectors::SLIDES]) {
+        3
+    } else {
+        4
+    }
+}
+
+/// One account and whether it needs the user: how it is doing in words, the one thing to do
+/// next as a button, and the rest in its menu.
+fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&Value>, dead: bool) -> (bool, String) {
     let safe_id = h(&account.id);
     let quoted_id = pyfmt::quote(&account.id, "");
     let cls = type_or_none(&account.kind);
-    let caps = cls.map(|c| chips(ctx, c.capabilities)).unwrap_or_default();
     let managed_by = account.managed_by.as_str();
-    let badge = match owner_href(managed_by) {
+    let owner = match owner_href(managed_by) {
         _ if managed_by == gitlab::OWNER => gitlab::instance_badge(ctx, &account.id),
-        Some(href) => format!(
-            "<a class='pill pill-link' href=\"{}\">{}</a>",
-            h(href),
-            h(&owner_badge_text(ctx, managed_by))
-        ),
-        None => format!(
-            "<span class='pill pill-blue'>{}</span>",
-            h(&owner_badge_text(ctx, managed_by))
-        ),
+        Some(href) => format!(" · <a href=\"{}\">{}</a>", h(href), h(&owner_badge_text(ctx, managed_by))),
+        None => String::new(),
     };
-    let result_html = result_pill(result);
     let notify = cls.is_some_and(|c| c.has_capability("notify"));
     let test_label = if notify {
         ctx.t("Send test message")
     } else {
         ctx.t("Test")
     };
-    let mut oauth_html = String::new();
+    let mut signed_in: Option<bool> = None;
     let mut connect_html = String::new();
-    let connected_pill = |connected: bool| sign_in_pill(ctx, connected, dead);
     let btn = |connected: bool| if connected { "btn-neutral" } else { "btn-primary" };
     if is_google(cls) && managed_by == "native" {
         let connected = account.oauth_connected;
-        oauth_html = connected_pill(connected);
+        signed_in = Some(connected);
         connect_html = google_form(ctx, csrf, &account.id, connected, "");
     } else if account.kind == "mailbox" && managed_by == "inboxes" && account.setting("provider") == "gmail" {
         let connected = super::inbox_loop::gmail_connected(&account.id);
-        oauth_html = connected_pill(connected);
+        signed_in = Some(connected);
         connect_html = format!(
             "<form method='post' action='/inbox/inboxes/{quoted_id}/connect' class='daemon-action-form'>{csrf}\
 <input type='hidden' name='back' value='connectors'>\
@@ -260,7 +269,7 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
         );
     } else if is_linkedin(cls) && managed_by == "native" {
         let connected = linkedin_connected(ctx.state, &account.id);
-        oauth_html = connected_pill(connected);
+        signed_in = Some(connected);
         connect_html = format!(
             "<form method='post' action='/connectors/linkedin/connect' class='daemon-action-form'>{csrf}\
 <input type='hidden' name='id' value=\"{safe_id}\">\
@@ -283,6 +292,7 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
             ));
         }
     }
+    let mut links = String::new();
     if managed_by == "native" {
         let templates = match account.kind.as_str() {
             "google_slides" => Some(("/connectors/slides", "slideshow", ctx.t("Templates and decks"))),
@@ -291,7 +301,7 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
             _ => None,
         };
         if let Some((route, icon, label)) = templates {
-            connect_html.push_str(&format!(
+            links.push_str(&format!(
                 "<a class='btn btn-neutral' href='{route}?id={}'>{} {}</a>",
                 h(&quoted_id),
                 icons::icon(icon),
@@ -299,10 +309,15 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
             ));
         }
     }
-    let mut buttons = format!(
-        "{connect_html}{}",
-        test_form(csrf, &account.id, if notify { "send" } else { "check_circle" }, &test_label, "")
-    );
+    let test = test_form(csrf, &account.id, if notify { "send" } else { "check_circle" }, &test_label, "");
+    // Signing in comes first when that is what it lacks; else its test is the useful button.
+    let sign_in_first = !connect_html.is_empty() && (signed_in == Some(false) || dead);
+    let (first, mut buttons) = if sign_in_first {
+        (connect_html.replace("btn-neutral", "btn-primary"), test)
+    } else {
+        (test, connect_html)
+    };
+    buttons.push_str(&links);
     if managed_by == "native" {
         let confirm = h(&ctx.tf("Delete connector {id}?", &[("id", &account.id)]));
         buttons.push_str(&format!(
@@ -321,19 +336,38 @@ fn account_row_html(ctx: &UiCtx, account: &Account, csrf: &str, result: Option<&
     if managed_by == gitlab::OWNER {
         buttons.push_str(&gitlab::instance_actions(ctx, &account.id));
     }
-    let disabled = if account.enabled {
-        String::new()
+    let failed = result.and_then(Value::as_object).filter(|r| !r.get("ok").is_some_and(loopx_core::loops_config::py_truthy));
+    let said = |key: &str| result.and_then(|r| r.get(key)).map_or(String::new(), loopx_core::pydumps::py_str);
+    let bad = dead || failed.is_some();
+    let status = if !account.enabled {
+        rows::status("none", &ctx.t("Disabled"), "")
+    } else if dead && signed_in != Some(false) {
+        rows::status("bad", &ctx.t("Needs re-auth"), &said("at"))
+    } else if signed_in == Some(false) {
+        rows::status("none", &ctx.t("Not connected"), "")
+    } else if failed.is_some() {
+        rows::status("bad", &ctx.t("Not working"), &said("at"))
+    } else if signed_in == Some(true) || result.is_some() {
+        rows::status("ok", &ctx.t("Connected"), &said("at"))
     } else {
-        format!(" <span class='pill pill-grey'>{}</span>", h(&ctx.t("Disabled")))
+        rows::status("none", &ctx.t("Not tested yet"), "")
     };
-    format!(
-        "<div class='project-block account-row'><div class='account-main'>\
-<div class='connector-row-title'>{}<strong>{}</strong> <code>{safe_id}</code>{disabled}</div>\
-<div class='pill-row'>{caps}{badge}{oauth_html}{result_html}</div></div>\
-<div class='account-actions'>{buttons}</div></div>",
-        brand_logo_svg(&brand_key(account), &account.label, "24", "brand-logo"),
-        h(&account.label)
-    )
+    let message = said("message");
+    let message = match (message.is_empty(), failed.is_some()) {
+        (true, _) => String::new(),
+        (_, true) => format!("<p class='is-bad'>{}</p>", h(&message)),
+        (_, false) => format!("<p>{}</p>", h(&message)),
+    };
+    let kind = cls.map_or_else(|| account.kind.clone(), |c| ctx.t(c.label));
+    let html = rows::row(&rows::Row {
+        lead: &brand_logo_svg(&brand_key(account), &account.label, "24", "brand-logo"),
+        title: &account.label,
+        about: &format!("<p>{} · {safe_id}{owner}</p>{message}", h(&kind)),
+        status: &status,
+        actions: &format!("{first}{}", rows::menu(ctx, &account.label, &buttons)),
+        ..Default::default()
+    });
+    (account.enabled && (bad || signed_in == Some(false)), html)
 }
 
 fn result_pill(result: Option<&Value>) -> String {
@@ -479,48 +513,54 @@ fn accounts_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
     let results = cc::read_test_results(&results_path(ctx.state));
     let auth = loopx_core::auth_health::read_state(Some(&auth_state(ctx.state)));
     let checks = auth.get("checks").and_then(Value::as_object).cloned().unwrap_or_default();
-    let mut order: Vec<String> = Vec::new();
+    let mut waiting = 0;
+    let mut groups: [Vec<(bool, String)>; 5] = Default::default();
     for a in &accounts {
-        if !order.contains(&a.kind) {
-            order.push(a.kind.clone());
+        let (result, dead) = effective_result(a, results.get(&a.id), &checks);
+        let row = account_row_html(ctx, a, &csrf, result.as_ref(), dead);
+        waiting += usize::from(row.0);
+        groups[purpose(a)].push(row);
+    }
+    let has_gitlab = accounts.iter().any(|a| a.kind == "gitlab");
+    let names = [
+        ctx.t("Messages and alerts"),
+        ctx.t("Mail and calendar"),
+        ctx.t("Issues and code"),
+        ctx.t("Documents"),
+        ctx.t("Other sources"),
+    ];
+    let mut cards = String::new();
+    for (i, (name, mut rows)) in names.iter().zip(groups).enumerate() {
+        let gitlab = i == 2 && has_gitlab;
+        if !rows.is_empty() {
+            // What needs the user comes first in its group.
+            rows.sort_by_key(|(waits, _)| !waits);
+            let list: String = rows.iter().map(|(_, html)| html.as_str()).collect();
+            let add = if gitlab { gitlab::add_instance_link(ctx) } else { String::new() };
+            cards.push_str(&rows::group(name, rows.len(), &add, &list));
+        }
+        if gitlab {
+            cards.push_str(&gitlab::bundles_card(ctx));
         }
     }
-    let mut cards = Vec::new();
-    for type_name in &order {
-        let cls = type_or_none(type_name);
-        let label = cls.map_or_else(|| type_name.clone(), |c| ctx.t(c.label));
-        let icon = cls.map_or("hub", |c| c.icon);
-        let rows: String = accounts
-            .iter()
-            .filter(|a| &a.kind == type_name)
-            .map(|a| {
-                let (result, dead) = effective_result(a, results.get(&a.id), &checks);
-                account_row_html(ctx, a, &csrf, result.as_ref(), dead)
-            })
-            .collect();
-        cards.push(format!(
-            "<div class='card'><div class='section-header'>\
-{}\
-<h2>{}</h2>{}</div>{rows}</div>{}",
-            icons::icon(icon),
-            h(&label),
-            if type_name == "gitlab" { gitlab::add_instance_link(ctx) } else { String::new() },
-            if type_name == "gitlab" { gitlab::bundles_card(ctx) } else { String::new() }
-        ));
-    }
     if cards.is_empty() && error_html.is_empty() {
-        cards.push(format!(
-            "<div class='card'><p class='section-subtitle'>{} <a href='/connectors?view=add'>{}</a></p></div>",
+        cards = format!(
+            "<p class='section-subtitle'>{} <a href='/connectors?view=add'>{}</a></p>",
             h(&ctx.t("No connectors yet.")),
             h(&ctx.t("Add a connector"))
-        ));
+        );
     }
+    let summary = match waiting {
+        0 => ctx.t("Accounts the automations can read from or notify through."),
+        1 => ctx.t("1 account needs your attention."),
+        n => ctx.tf("{count} accounts need your attention.", &[("count", &n.to_string())]),
+    };
     format!(
-        "{}{}<p class='section-subtitle'>{}</p><div class='grid connector-accounts'>{}</div>",
+        "{}{}<div class='set-page connector-accounts'><p class='section-subtitle'>{}</p>{cards}</div>{}",
         flash_html(flash, flash_ok),
         error_html,
-        h(&ctx.t("Accounts the automations can read from or notify through.")),
-        cards.join("")
+        h(&summary),
+        rows::SCRIPT
     )
 }
 

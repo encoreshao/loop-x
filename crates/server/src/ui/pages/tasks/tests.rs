@@ -176,11 +176,11 @@ fn automations_are_listed_by_where_they_stand() {
     let (list, _) = f.fragment("");
     let (_, now) = list.split_once("<h2>In progress</h2><span>1</span>").expect(&list);
     let now = now.split_once("</section>").unwrap().0;
-    assert!(now.contains("class='work-task work-auto' href='/loops/topic-loop'") && now.contains("is-active"), "{now}");
+    assert!(now.contains("class='work-task work-auto' href='/tasks?task=auto%3Atopic-loop'") && now.contains("is-active"), "{now}");
     let planned = under(&list, "planned");
-    assert!(planned.contains("/loops/inbox-triage-loop") && planned.contains(">Waiting<"), "{list}");
+    assert!(planned.contains("auto%3Ainbox-triage-loop") && planned.contains(">Waiting<"), "{list}");
     let closed = under(&list, "closed");
-    assert!(closed.contains("/loops/mr-review-loop") && closed.contains("is-failed"), "{list}");
+    assert!(closed.contains("auto%3Amr-review-loop") && closed.contains("is-failed"), "{list}");
     assert!(!list.contains("rss-watch-loop"), "a run that went well is not listed: {list}");
 }
 
@@ -190,17 +190,17 @@ fn the_issues_loop_has_a_row_only_without_issues() {
     f.running(me());
     for query in ["", "?show=issues", "?show=automations"] {
         let (list, _) = f.fragment(query);
-        assert!(list.contains("/loops/issue-loop") && !list.contains("Nothing in progress"), "{query}: {list}");
+        assert!(list.contains("auto%3Aissue-loop") && !list.contains("Nothing in progress"), "{query}: {list}");
     }
     f.queued("web", 41, "Fix Pay button");
     for query in ["", "?show=issues"] {
-        assert!(!f.fragment(query).0.contains("/loops/issue-loop"), "{query}");
+        assert!(!f.fragment(query).0.contains("auto%3Aissue-loop"), "{query}");
     }
     let (list, _) = f.fragment("?show=automations");
-    assert!(list.contains("/loops/issue-loop"), "its issues are not listed here: {list}");
+    assert!(list.contains("auto%3Aissue-loop"), "its issues are not listed here: {list}");
     let f = Fx::new();
     f.ends("issue-loop", "failed");
-    assert!(!f.fragment("").0.contains("/loops/issue-loop"));
+    assert!(!f.fragment("").0.contains("auto%3Aissue-loop"));
 }
 
 #[test]
@@ -211,7 +211,7 @@ fn a_run_with_only_planned_issues_is_in_progress() {
     f.event(json!({"event_type": "run.planned", "run_id": "r1", "data": {"issues": issues}}), 29);
     let (list, _) = f.fragment("");
     assert!(under(&list, "planned").contains("Fix Pay button"), "{list}");
-    assert!(list.contains("/loops/issue-loop") && !list.contains("Nothing in progress"), "{list}");
+    assert!(list.contains("auto%3Aissue-loop") && !list.contains("Nothing in progress"), "{list}");
 }
 
 #[test]
@@ -222,6 +222,29 @@ fn a_project_lists_no_automations_and_has_no_filter() {
     assert!(!page.contains("class='work-task work-auto'") && !page.contains("class='work-show'"), "{page}");
     let page = f.page("/tasks");
     assert!(page.contains("class='work-show'") && page.contains("<a href='/tasks' aria-current='true'>All</a>"), "{page}");
+}
+
+#[test]
+fn a_running_automation_opens_beside_the_list() {
+    let f = Fx::new();
+    let entry = f.starts("topic-loop");
+    std::fs::create_dir_all(f.d.path().join("logs")).unwrap();
+    let log = "[2026-12-25 11:55:00] ---- topic-loop ---- run started ----\n[2026-12-25 11:55:01] ---- rss-loop ---- <b>other</b> ----\n";
+    std::fs::write(f.d.path().join("logs/loop-engineering.log"), log).unwrap();
+    let (list, detail) = f.fragment("?task=auto%3Atopic-loop");
+    assert!(list.contains("data-work-task='auto:topic-loop' aria-current='true'"), "{list}");
+    assert!(detail.contains("class='work-live'") && detail.contains("pane-details"), "{detail}");
+    assert!(detail.contains("run started") && !detail.contains("other"), "only its own log: {detail}");
+    assert!(detail.contains("href='/loops/topic-loop'"), "{detail}");
+    // Stop needs the token, ends the run and comes back to the automation.
+    let body = format!("id={entry}&task=auto%3Atopic-loop");
+    assert_eq!(f.post("/tasks/stop-automation", &body).status, 403);
+    let r = f.post("/tasks/stop-automation", &format!("csrf_token=tok&{body}"));
+    let to = r.header("location").unwrap_or_default().to_string();
+    assert!(to.starts_with("/tasks?task=auto%3Atopic-loop") && to.contains("ok=1"), "{to}");
+    // One that never was says so.
+    let (_, gone) = f.fragment("?task=auto%3Anope");
+    assert!(gone.contains("no longer listed"), "{gone}");
 }
 
 #[test]
@@ -245,9 +268,9 @@ fn the_filter_shows_one_kind() {
     f.starts("topic-loop");
     let (tasks, _) = f.fragment("?show=issues");
     assert!(tasks.contains("Fix Pay button") && tasks.contains("Add a CSV export"), "{tasks}");
-    assert!(!tasks.contains("/loops/topic-loop"), "{tasks}");
+    assert!(!tasks.contains("auto%3Atopic-loop"), "{tasks}");
     let (autos, _) = f.fragment("?show=automations");
-    assert!(autos.contains("/loops/topic-loop") && !autos.contains("data-work-task"), "{autos}");
+    assert!(autos.contains("auto%3Atopic-loop") && !autos.contains("Fix Pay button"), "{autos}");
     assert_eq!(f.fragment(&format!("?show={XSS}")).0, f.fragment("").0);
     assert!(!f.page(&format!("/tasks?show={XSS}")).contains(XSS));
 }

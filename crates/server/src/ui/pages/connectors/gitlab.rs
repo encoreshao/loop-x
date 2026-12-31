@@ -5,6 +5,7 @@
 
 use super::{form_row, h, icons, pyfmt, str_of, UiCtx};
 use crate::ui::pages::issue_loop::{delete_form, read_gitlab_config, read_slack_config};
+use crate::ui::rows;
 use crate::ui::voice::secret_status;
 use serde_json::{Map, Value};
 
@@ -32,11 +33,11 @@ fn is_default(config: &Value, name: &str) -> bool {
 /// Where an instance comes from, and whether it is the default one.
 pub(super) fn instance_badge(ctx: &UiCtx, name: &str) -> String {
     let default = if is_default(&read_gitlab_config(ctx), name) {
-        format!("<span class='pill pill-blue'>{}</span>", h(&ctx.t("Default")))
+        format!(" · {}", h(&ctx.t("Default")))
     } else {
         String::new()
     };
-    format!("<span class='pill pill-grey'>{}</span>{default}", h(&ctx.t("GitLab config file")))
+    format!(" · {}{default}", h(&ctx.t("GitLab config file")))
 }
 
 /// Edit, Set default (unless it is) and Delete.
@@ -46,9 +47,10 @@ pub(super) fn instance_actions(ctx: &UiCtx, name: &str) -> String {
     } else {
         format!(
             "<form method='post' action='/settings/gitlab/default' class='daemon-action-form'>{}\
-<input type='hidden' name='instance' value=\"{}\"><button type='submit' class='btn btn-neutral'>{}</button></form>",
+<input type='hidden' name='instance' value=\"{}\"><button type='submit' class='btn btn-neutral'>{} {}</button></form>",
             ctx.csrf_input(),
             h(name),
+            icons::icon("check"),
             h(&ctx.t("Set default"))
         )
     };
@@ -74,38 +76,43 @@ pub(super) fn bundles_card(ctx: &UiCtx) -> String {
         return String::new();
     }
     let webhooks = section(&read_slack_config(ctx), "bundle_webhooks");
-    let rows: String = section(&config, "bundles")
+    let list: String = section(&config, "bundles")
         .iter()
         .map(|(name, bundle)| {
-            let webhook = if webhooks.contains_key(name) {
-                format!("<span class='pill pill-grey'>{}</span>", h(&ctx.t("Slack webhook")))
-            } else {
-                String::new()
-            };
+            let webhook =
+                if webhooks.contains_key(name) { format!(" · {}", h(&ctx.t("Slack webhook"))) } else { String::new() };
             let confirm = ctx.tf(
                 "Delete access bundle {name}? Any project alias using it will need to be reassigned first.",
                 &[("name", name)],
             );
-            format!(
-                "<div class='project-block account-row'><div class='account-main'>\
-<div class='connector-row-title'><strong>{}</strong></div>\
-<div class='pill-row'><span class='pill pill-grey'>{}</span>{webhook}</div></div>\
-<div class='account-actions'>{}{}</div></div>",
-                h(name),
-                h(&str_of(bundle.get("instance"))),
-                link(ctx, "", &form_href("bundle", name), "edit", "Edit"),
-                delete_form(ctx, &format!("/settings/access-bundles/{}/delete", pyfmt::quote(name, "")), &confirm, &ctx.csrf_input())
-            )
+            let delete = delete_form(
+                ctx,
+                &format!("/settings/access-bundles/{}/delete", pyfmt::quote(name, "")),
+                &confirm,
+                &ctx.csrf_input(),
+            );
+            rows::row(&rows::Row {
+                title: name,
+                about: &format!("<p>{}{webhook}</p>", h(&str_of(bundle.get("instance")))),
+                actions: &format!("{}{}", link(ctx, "", &form_href("bundle", name), "edit", "Edit"), rows::menu(ctx, name, &delete)),
+                ..Default::default()
+            })
         })
         .collect();
-    let rows = if rows.is_empty() { format!("<p>{}</p>", h(&ctx.t("(no access bundles configured)"))) } else { rows };
-    format!(
-        "<div class='card'><div class='section-header'>{}<h2>{}</h2>{}</div><p class='section-subtitle'>{}</p>{rows}</div>",
-        icons::icon("group"),
-        h(&ctx.t("GitLab access bundles")),
-        link(ctx, " connector-card-add", &form_href("bundle", ""), "add", "Add bundle"),
-        h(&ctx.t("A project-specific GitLab token (and optional Slack webhook) for projects whose default instance token doesn't have full access."))
-    )
+    let count = section(&config, "bundles").len();
+    let list = if list.is_empty() {
+        format!("<div class='set-row'><p class='set-about'>{}</p></div>", h(&ctx.t("(no access bundles configured)")))
+    } else {
+        list
+    };
+    let group = rows::group(
+        &ctx.t("GitLab access bundles"),
+        count,
+        &link(ctx, " connector-card-add", &form_href("bundle", ""), "add", "Add bundle"),
+        &list,
+    );
+    let note = h(&ctx.t("A project-specific GitLab token (and optional Slack webhook) for projects whose default instance token doesn't have full access."));
+    group.replacen("<div class='set-list'>", &format!("<p class='set-note'>{note}</p><div class='set-list'>"), 1)
 }
 
 /// Under the form of a new GitLab connector: the other kind of GitLab account.

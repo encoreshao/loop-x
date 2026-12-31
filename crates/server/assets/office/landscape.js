@@ -6,14 +6,14 @@
 const V = new URL(import.meta.url).search;
 const [{ rng }, { ROOM }, { mergeParts }] = await Promise.all([import("./world.js" + V), import("./floor.js" + V), import("./kit.js" + V)]);
 
-const HAZE = 0xcfe0ea, WATER_Y = -1.15, GROUND_Y = -0.27;
+const HAZE = 0xe2ecf2, WATER_Y = -1.15, GROUND_Y = -0.27;
 /// The river's centre line `[x, z]`, upstream first.
 const RIVER = [[-330, -150], [-190, -92], [-105, -58], [-55, -33], [-18, -26], [14, -29], [33, -23], [39, -6], [33, 11], [21, 25], [6, 38], [-6, 62], [-4, 110], [30, 200], [60, 330]];
 const LEAF_SHAPES = {
-  oak: { blobs: [[0, 4.6, 0, 1.9], [1.4, 4, 0.5, 1.4], [-1.3, 4.1, -0.4, 1.5], [0.2, 3.7, 1.4, 1.3], [-0.2, 3.9, -1.4, 1.3], [0.3, 6, 0.1, 1.3]], trunk: [0.24, 3.6], cards: 330, size: 1.3, hue: [0x3c6636, 0x8fb56a] },
-  birch: { blobs: [[0, 4, 0, 1.15], [0.35, 5.3, 0.2, 1.1], [-0.25, 6.5, -0.1, 0.9], [0.05, 7.4, 0, 0.6]], trunk: [0.13, 4.2], cards: 210, size: 0.95, hue: [0x55834a, 0xa9c882], bark: 0xd9d4c8 },
-  pine: { blobs: [[0, 1.9, 0, 1.75], [0, 3, 0, 1.45], [0, 4.1, 0, 1.15], [0, 5.2, 0, 0.8], [0, 6.2, 0, 0.45]], trunk: [0.2, 2], cards: 260, size: 1, hue: [0x2b5040, 0x6a9470], flat: 0.55 },
-  shrub: { blobs: [[0, 0.45, 0, 0.6], [0.5, 0.35, 0.2, 0.45], [-0.45, 0.35, -0.1, 0.45]], cards: 90, size: 0.55, hue: [0x44713c, 0x93b56e] },
+  oak: { blobs: [[0, 4.6, 0, 1.9], [1.4, 4, 0.5, 1.4], [-1.3, 4.1, -0.4, 1.5], [0.2, 3.7, 1.4, 1.3], [-0.2, 3.9, -1.4, 1.3], [0.3, 6, 0.1, 1.3]], trunk: [0.24, 3.6], cards: 330, size: 1.3, hue: [0x55795a, 0xa3bf8c] },
+  birch: { blobs: [[0, 4, 0, 1.15], [0.35, 5.3, 0.2, 1.1], [-0.25, 6.5, -0.1, 0.9], [0.05, 7.4, 0, 0.6]], trunk: [0.13, 4.2], cards: 210, size: 0.95, hue: [0x6d9270, 0xb8cf9f], bark: 0xd9d4c8 },
+  pine: { blobs: [[0, 1.9, 0, 1.75], [0, 3, 0, 1.45], [0, 4.1, 0, 1.15], [0, 5.2, 0, 0.8], [0, 6.2, 0, 0.45]], trunk: [0.2, 2], cards: 260, size: 1, hue: [0x446a5a, 0x86a98c], flat: 0.55 },
+  shrub: { blobs: [[0, 0.45, 0, 0.6], [0.5, 0.35, 0.2, 0.45], [-0.45, 0.35, -0.1, 0.45]], cards: 90, size: 0.55, hue: [0x5f8560, 0xa6c08c] },
 };
 
 const smooth = (a, b, v) => {
@@ -120,7 +120,7 @@ export function buildLandscape(scene, THREE) {
       return 62 * u + 318 * u ** 5;
     };
     const pos = [], col = [], uv = [], idx = [];
-    const lush = new THREE.Color(0x64935a), meadow = new THREE.Color(0x8cb074), dry = new THREE.Color(0xaeb98a), sand = new THREE.Color(0xd2c29c), bed = new THREE.Color(0x6d7a5e);
+    const lush = new THREE.Color(0x86a67c), meadow = new THREE.Color(0xa6bd97), dry = new THREE.Color(0xc2c9ab), sand = new THREE.Color(0xd2c29c), bed = new THREE.Color(0x6d7a5e);
     const shade = [...taken.map((t) => ({ ...t, r: 2.6 })), ...spots.shrub.map((s) => ({ x: s.x, z: s.z, r: s.s * 0.9 }))];
     for (let j = 0; j <= N; j++) {
       for (let i = 0; i <= N; i++) {
@@ -354,9 +354,9 @@ export function buildLandscape(scene, THREE) {
     return g;
   };
   const bladeMat = foliage(bladeMap, false), flowerMat = foliage(flowerMap, false);
-  plant(cross(), bladeMat, spots.tuft, () => tint.set(0x8fb874).multiplyScalar(0.85 + R() * 0.3));
+  plant(cross(), bladeMat, spots.tuft.filter((_, i) => i % 3 === 0), () => tint.set(0xa9c096).multiplyScalar(0.85 + R() * 0.3));
   plant(cross(), bladeMat, spots.reed, () => tint.set(0x8fa868).multiplyScalar(0.75 + R() * 0.4));
-  plant(cross(), flowerMat, spots.flower, () => tint.set([0xffffff, 0xf6dd7c, 0xd9b8e8, 0xf3b9b0][Math.floor(R() * 4)]));
+  plant(cross(), flowerMat, spots.flower.filter((_, i) => i % 2 === 0), () => tint.set([0xffffff, 0xf6dd7c, 0xd9b8e8, 0xf3b9b0][Math.floor(R() * 4)]));
   const stone = new THREE.IcosahedronGeometry(1, 1);
   stone.scale(1.2, 0.65, 0.9);
   plant(stone, new THREE.MeshLambertMaterial({ color: 0xb9b5ab, flatShading: true }), spots.rock, varied);

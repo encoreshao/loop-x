@@ -290,6 +290,7 @@ fn every_view_has_its_list_beside_the_page_and_not_in_the_sidebar() {
         "/projects?project=nope",
         "/?view=overview",
         "/?view=activity",
+        "/needs-you",
         "/insights",
         "/runs?view=logs",
         "/harness",
@@ -312,7 +313,6 @@ fn every_view_has_its_list_beside_the_page_and_not_in_the_sidebar() {
     }
     // The Office covers the window.
     assert!(!get(&state, "/office").contains("class='panes-room'"));
-    assert!(get(&state, "/needs-you").contains("<a class='pane-up' href='/?view=overview'>"));
 }
 
 #[test]

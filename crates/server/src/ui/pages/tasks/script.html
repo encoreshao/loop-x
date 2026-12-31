@@ -6,6 +6,15 @@
   if (!root || !list || !detail) return;
   var marks = document.getElementById('nav-tasks-marks');
   var last = { list: null, detail: null };
+  var seen = {};
+  list.querySelectorAll('[data-work-fold] [data-work-task]').forEach(function(a) {
+    seen[a.closest('[data-work-fold]').dataset.workFold + ' ' + a.dataset.workTask] = true;
+  });
+  // Only opening one by hand plays it: a refresh of the list must not.
+  list.addEventListener('click', function(ev) {
+    var fold = ev.target.closest('summary') && ev.target.closest('.work-fold');
+    if (fold) fold.classList.toggle('is-opening', !fold.open);
+  });
   var turn = 0;
   var waiting = 0;
 
@@ -32,12 +41,21 @@
   function swapList(html) {
     if (html === last.list) return;
     last.list = html;
-    var folds = {}, was = focused(list);
+    var folds = {}, had = {}, was = focused(list);
     list.querySelectorAll('[data-work-fold]').forEach(function(d) { folds[d.dataset.workFold] = d.open; });
     list.innerHTML = html;
     list.querySelectorAll('[data-work-fold]').forEach(function(d) {
       if (d.dataset.workFold in folds) d.open = folds[d.dataset.workFold];
+      // Work that just landed here lights up once, and so does the fold it is in.
+      d.querySelectorAll('[data-work-task]').forEach(function(a) {
+        var key = d.dataset.workFold + ' ' + a.dataset.workTask;
+        had[key] = true;
+        if (seen[key]) return;
+        a.classList.add('is-new');
+        d.classList.add('is-new');
+      });
     });
+    seen = had;
     refocus(list, was);
   }
   function tops() {

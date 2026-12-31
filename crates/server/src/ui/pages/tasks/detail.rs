@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 const STEPS_SHOWN: usize = 100;
 
-fn section(title: &str, body: &str) -> String {
+pub(super) fn section(title: &str, body: &str) -> String {
     if body.is_empty() {
         return String::new();
     }
@@ -44,7 +44,7 @@ fn link(url: &str, label: &str) -> String {
 }
 
 /// Back to the list, seen where only one pane fits. Escape follows it at any width.
-fn close_link(ctx: &UiCtx, place: &Place) -> String {
+pub(super) fn close_link(ctx: &UiCtx, place: &Place) -> String {
     format!(
         "<a class='pane-tool pane-back' href='{}' data-work-close>{}{}</a>",
         h(&place.href("")),
