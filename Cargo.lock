@@ -906,7 +906,7 @@ checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
 name = "loopx"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "chrono",
  "clap",
@@ -922,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "loopx-core"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "base64",
  "calamine",
@@ -945,7 +945,7 @@ dependencies = [
 
 [[package]]
 name = "loopx-server"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "axum",
  "bytes",

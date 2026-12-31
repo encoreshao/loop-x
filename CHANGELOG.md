@@ -11,6 +11,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-31
+
 ### Added
 
 - `loopx mr create`: open a GitLab merge request from a pushed branch, with its description on standard input. It is for you and your skills; Claude agents in the loops are denied it.
@@ -46,23 +48,23 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 - The encore-skills that use GitLab need their latest version, and LoopX installed, once your token is in the Keychain. Update encore-skills before LoopX.
 - The GitLab, Notifications, Voice and Inbox Setup pages say whether each secret is in the Keychain, and no longer show its last characters.
 - The chat panel on the right follows the theme you picked: its background, the replies, your messages and the suggested prompts are no longer gray.
-- An open task takes most of the Tasks page, with the list in a narrow column beside it. Its stages, what the agent is doing now and its steps are together under Progress, with the details and changes beside them.
+- An open task shows its stages, what the agent is doing now and its steps together under Progress.
 - The Office looks like a real one: colleagues with faces, hands and bending elbows, and detailed desks, chairs, computers, printer, water dispenser, kitchen and rooms. Each colleague's monitor shows the automation they are on, with its stage, issue and current step, and a board in the meeting room lists everything running, waiting for you or failed. Click a colleague at their desk to read their screen, or click the board.
 - The Office stands in a landscape: a river, woods, meadow and hills surround it and show through its windows, in place of the dark background. Its floor and rugs have soft, pale tones.
 - The project graph draws fewer wrong links: a reference to another group's repository is no longer taken for your project of the same name, and ordinary words and file names in a profile no longer count as shared services. References to submodules follow once a profile is rebuilt.
-- The sidebar changes with what you are doing: Home, Tasks, Projects, Automations, Insights and Settings are always one click away, and the list below them shows what belongs to the one you are in. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you. The Mac app's menus follow the same grouping.
+- The sidebar changes with what you are doing: Home, Tasks, Projects, Automations, Insights and Settings are always one click away, and each opens its own list beside the page. Each automation shows its state or next run, and a dot marks Tasks or Automations when something there needs you.
 - With the sidebar collapsed, or in a narrow window, point at a view's icon to see its name and its list beside it. Right Arrow goes into the list, Escape comes back, and on a touch screen the first tap opens it.
 - Home no longer repeats Overview and Activity as tabs.
 - Chat history opens inside the main view instead of covering the whole window.
 - Dashboard is now called Home, the Tasks tab on Issues is now Assigned, and Connectors is under Settings.
 - The progress pill in the top bar shows only when something is running, waiting or has failed.
-- The Agents page is gone. Tasks lists only issues, orchestrations and Fix now jobs, in one In progress list; running and waiting automations are under "Running now" on Automations, with Stop, Move to front and Remove. `/queue` leads to Tasks.
+- The Agents page is gone. Running and waiting automations are under "Running now" on Automations, with Stop, Move to front and Remove. `/queue` leads to Tasks.
 - The progress pill in the top bar opens the issue or Fix now job it describes, or Automations when an automation is running.
 - Turning a project's Tracked switch off keeps its settings, so turning it on again restores them. Before, they were erased.
 - Deleting a project removes it from LoopX completely, whatever its source. The repository, the folder and its saved memory stay.
 - Memory asks the AI once, not at every sync, about a section it already found up to date.
 - The Issues automation's Projects tab is gone. Each project's own settings are on its page under Projects, and what they share is under Projects › Setup.
-- Mac app: the Projects menu replaces Memory under Insights and keeps its ⌥⌘7 shortcut.
+- Mac app: Projects replaces Memory and keeps its ⌥⌘7 shortcut.
 - Mac app: "Check for Updates…" now comes after "Settings…" in the LoopX menu.
 - LoopX lets the Mac sleep when macOS reports serious heat, even with "Always stay awake on power" on or a run in progress, and keeps it awake again after 5 cooler minutes. This covers the app, automation runs and the Slack listener.
 - Scheduled and event-triggered automations wait while the Mac is seriously hot, in Low Power Mode or on battery below 20%, also when the app is closed. Run now always starts.
@@ -1077,7 +1079,8 @@ later releases list only what changed since the previous one.
 - `install.sh`, `uninstall.sh` and `setup.sh` with launchd agents and an
   optional nginx front end.
 
-[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.26.0...HEAD
+[Unreleased]: https://github.com/encoreshao/loop-x/compare/v0.27.0...HEAD
+[0.27.0]: https://github.com/encoreshao/loop-x/compare/v0.26.0...v0.27.0
 [0.26.0]: https://github.com/encoreshao/loop-x/compare/v0.25.0...v0.26.0
 [0.25.0]: https://github.com/encoreshao/loop-x/compare/v0.24.0...v0.25.0
 [0.24.0]: https://github.com/encoreshao/loop-x/compare/v0.23.0...v0.24.0
