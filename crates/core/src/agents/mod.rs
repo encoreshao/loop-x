@@ -10,6 +10,7 @@ pub mod acp;
 pub mod capabilities;
 pub mod claude;
 pub mod codex;
+pub mod codex_chat;
 pub mod cursor;
 pub mod gemini;
 pub mod grok;
@@ -314,6 +315,35 @@ pub(crate) mod testutil {
         std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         p
+    }
+
+    /// The body of a fake `codex app-server` with one MCP server, `users`, in its
+    /// settings. It says everything at once, `reply` in two parts, then keeps what
+    /// it is sent in `dir/codex-stdin` until its stdin closes.
+    pub fn codex_app_server(dir: &Path, reply: [&str; 2]) -> String {
+        use serde_json::json;
+        let delta = |text: &str| {
+            json!({"method": "item/agentMessage/delta",
+                   "params": {"itemId": "m", "delta": text}})
+        };
+        let lines = [
+            json!({"id": 1, "result": {}}),
+            json!({"id": 2, "result": {"config": {"mcp_servers": {"users": {"command": "x"}}}}}),
+            json!({"id": 3, "result": {"data": []}}),
+            json!({"id": 4, "result": {"thread": {"id": "t"}}}),
+            json!({"id": 5, "result": {"data": []}}),
+            json!({"id": 6, "result": {}}),
+            delta(reply[0]),
+            delta(reply[1]),
+            json!({"method": "item/completed", "params": {"item":
+                {"type": "agentMessage", "phase": "final_answer", "text": reply.concat()}}}),
+            json!({"method": "turn/completed", "params": {"turn": {"status": "completed"}}}),
+        ];
+        let lines = lines.map(|l| format!("{l}\n")).concat();
+        format!(
+            "[ \"$1\" = app-server ] || exit 1\ncat <<'END'\n{lines}END\ncat > '{}'",
+            dir.join("codex-stdin").display()
+        )
     }
 }
 

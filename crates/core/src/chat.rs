@@ -11,6 +11,7 @@
 //! With `LOOPX_CHAT_TOOL_COMMAND` set to Python's prefix the generated prompt and
 //! argv are byte-identical to Python's.
 
+use crate::agents::codex_chat;
 use crate::messages::{MessageStore, LEGACY_CHAT_SESSION_ID};
 use regex::Regex;
 use serde_json::{json, Map, Value};
@@ -18,7 +19,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{channel, sync_channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -95,11 +96,11 @@ impl ChatMode {
     }
 }
 
-/// Claude, Cursor and Kimi stream JSON lines; Gemini's and Grok's JSON is one
-/// object and `codex exec` prints its last message at the end.
+/// Claude, Cursor and Kimi stream JSON lines, and Codex does through its app
+/// server; Gemini's and Grok's JSON is one object.
 pub fn chat_mode(cli: &str) -> ChatMode {
     match cli {
-        "gemini" | "codex" | "grok" => ChatMode::SingleReply,
+        "gemini" | "grok" => ChatMode::SingleReply,
         _ => ChatMode::Streaming,
     }
 }
@@ -129,32 +130,34 @@ pub(crate) fn codex_tool_args(
     command: &str,
     server: &[&str],
     env_vars: &[String],
-    workspace: Option<&str>,
     prompt: &str,
 ) -> Vec<String> {
+    let mut args = crate::agents::codex::locked_args("disabled");
+    for (key, value) in codex_tool_server(server, env_vars) {
+        args.push("-c".into());
+        args.push(format!("mcp_servers.loopx.{key}={value}"));
+    }
+    args.push(codex_prompt(command, prompt));
+    args
+}
+
+/// Codex's settings of the MCP server that `server` (program, then arguments) is.
+fn codex_tool_server(server: &[&str], env_vars: &[String]) -> [(&'static str, Value); 5] {
     let (program, rest) = server
         .split_first()
         .map_or(("loopx", &[][..]), |(p, r)| (*p, r));
     let server_args: Vec<&str> = rest.iter().copied().chain(["mcp"]).collect();
-    let mut args = crate::agents::codex::locked_args("disabled");
-    if let Some(dir) = workspace {
-        args.extend(["--cd".to_string(), dir.to_string()]);
-    }
-    for (key, value) in [
+    [
         ("command", json!(program)),
         ("args", json!(server_args)),
         ("env_vars", json!(env_vars)),
         ("default_tools_approval_mode", json!("approve")),
         ("tool_timeout_sec", json!(CHAT_SUBPROCESS_TIMEOUT_SECONDS)),
-    ] {
-        args.push("-c".into());
-        args.push(format!("mcp_servers.loopx.{key}={value}"));
-    }
-    args.push(format!(
-        "{}\n\n{prompt}",
-        CODEX_TOOL_NOTE.replace("@CMD@", command)
-    ));
-    args
+    ]
+}
+
+fn codex_prompt(command: &str, prompt: &str) -> String {
+    format!("{}\n\n{prompt}", CODEX_TOOL_NOTE.replace("@CMD@", command))
 }
 
 /// How the assistant reaches the chat tools, and how its shell is wrapped.
@@ -234,15 +237,14 @@ impl ChatCommand {
     /// `build_chat_command` for the selected CLI. Only Claude can be held to
     /// the one chat-tool command (`--allowedTools`); the others get the
     /// strongest fence their headless mode offers and the system prompt ahead
-    /// of the user's prompt, since none takes an appended system prompt.
+    /// of the user's prompt, since none takes an appended system prompt. Codex
+    /// gets its prompt from [`Self::codex_session`] instead.
     pub fn build_command(&self, prompt: &str, tools_description: &str) -> Vec<String> {
         if !self.is_claude() {
             let prompt = format!("{}\n\n{prompt}", self.system_prompt(tools_description));
             let mut args = self.chat_args(&prompt);
-            if let Some(model) = &self.model {
-                // Codex's options follow its `exec` subcommand.
-                let at = usize::from(self.cli == "codex");
-                args.splice(at..at, crate::models::args(model));
+            if let Some(model) = self.model.as_ref().filter(|_| self.cli != "codex") {
+                args.splice(0..0, crate::models::args(model));
             }
             return self.wrap(CHAT_SUBPROCESS_TIMEOUT_SECONDS, &args);
         }
@@ -387,20 +389,32 @@ impl ChatCommand {
                 CURSOR_CHAT_WORKSPACE,
                 prompt,
             ]),
-            // No shell at all: the chat tool is an MCP server Codex starts
-            // outside its sandbox, so settings actions work as with Claude.
-            _ => {
-                let words = shlex::split(&self.chat_tool).unwrap_or_default();
-                let server: Vec<&str> = words.iter().map(String::as_str).collect();
-                codex_tool_args(
-                    "chat-tool",
-                    &server,
-                    &self.mcp_env,
-                    Some(CODEX_CHAT_WORKSPACE),
-                    prompt,
-                )
-            }
+            _ => crate::agents::codex_chat::args(),
         }
+    }
+
+    /// The Codex chat turn in `repo_root`, for the process [`Self::build_command`]
+    /// starts. It has no shell at all: the chat tool is an MCP server Codex starts
+    /// outside its sandbox, so settings actions work as with Claude.
+    fn codex_session(
+        &self,
+        repo_root: &Path,
+        prompt: &str,
+        tools_description: &str,
+    ) -> codex_chat::Session {
+        let words = shlex::split(&self.chat_tool).unwrap_or_default();
+        let server: Vec<&str> = words.iter().map(String::as_str).collect();
+        let server: Map<String, Value> = codex_tool_server(&server, &self.mcp_env)
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect();
+        let prompt = format!("{}\n\n{prompt}", self.system_prompt(tools_description));
+        codex_chat::Session::new(
+            repo_root.join(CODEX_CHAT_WORKSPACE).display().to_string(),
+            Value::Object(server),
+            self.model.clone(),
+            codex_prompt("chat-tool", &prompt),
+        )
     }
 
     /// The title call's argv after the program: each CLI's read-only one-shot.
@@ -948,8 +962,30 @@ fn cursor_tool(event: &Value) -> Option<&Value> {
     event.get("tool_call")?.as_object()?.values().next()
 }
 
+/// The events of a chat-tool call Codex made through MCP.
+fn codex_tool_events(line: &str) -> Vec<Value> {
+    let Some(call) = codex_chat::tool_call(line) else {
+        return Vec::new();
+    };
+    if let Some((text, is_error)) = call.answer {
+        return tool_result_events(&call.id, &text, is_error);
+    }
+    let words: Vec<&str> = call.words.iter().map(String::as_str).collect();
+    let (name, summary) = match words[..] {
+        ["call", tool, ref args @ ..] => {
+            (tool, tool_args_summary(args.first().copied().unwrap_or("")))
+        }
+        [action, ..] => (action, String::new()),
+        [] => return Vec::new(),
+    };
+    vec![json!({"kind": "start", "id": call.id, "name": name, "summary": summary})]
+}
+
 /// [`chat_tool_events_in_stream_line`] for the stream of `cli`.
 pub fn chat_tool_events_for(cli: &str, line: &str) -> Vec<Value> {
+    if cli == "codex" {
+        return codex_tool_events(line);
+    }
     if !matches!(cli, "cursor" | "kimi") {
         return chat_tool_events_in_stream_line(line);
     }
@@ -988,6 +1024,13 @@ pub fn chat_tool_events_for(cli: &str, line: &str) -> Vec<Value> {
 
 /// [`chat_tool_actions_in_stream_line`] for the stream of `cli`.
 pub fn chat_tool_actions_for(cli: &str, line: &str) -> Vec<String> {
+    if cli == "codex" {
+        return codex_chat::tool_call(line)
+            .filter(|c| c.answer.is_none())
+            .and_then(|c| c.words.into_iter().next())
+            .into_iter()
+            .collect();
+    }
     if !matches!(cli, "cursor" | "kimi") {
         return chat_tool_actions_in_stream_line(line);
     }
@@ -1568,7 +1611,11 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
         None => chat_cli(&command.cli),
     };
     let name = chat_cli_name(cli);
-    let record = ChatJobRecord::for_cli(cli);
+    let mut record = ChatJobRecord::for_cli(cli);
+    if turn.is_some() && cli == "codex" {
+        // A Bot runs on `codex exec`, which prints its last message at the end.
+        record.chat_mode = ChatMode::SingleReply;
+    }
     let mode = record.chat_mode;
     append_unified_log(
         root,
@@ -1610,6 +1657,8 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
         Some(t) => t.argv.clone(),
         None => command.build_command(prompt, &(rt.tools_description)()),
     };
+    let mut codex = (turn.is_none() && cli == "codex")
+        .then(|| command.codex_session(root, prompt, &(rt.tools_description)()));
     let bot_tool = turn.map(|t| ToolCommand::new(&regex::escape(&t.tool_command)));
     let (program, rest) = argv.split_first().expect("non-empty argv");
     use std::os::unix::process::CommandExt;
@@ -1618,9 +1667,9 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
     chat.args(rest)
         .process_group(0)
         .current_dir(turn.map_or(root, |t| &t.cwd))
-        .stdin(match stdin {
-            Some(_) => Stdio::piped(),
-            None => Stdio::null(),
+        .stdin(match stdin.is_some() || codex.is_some() {
+            true => Stdio::piped(),
+            false => Stdio::null(),
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1636,10 +1685,28 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
     if !rt.jobs.set_pid(reply_key, child.id()) {
         kill_process_tree(child.id());
     }
-    // On the side: a CLI that does not read it must not hold up the turn.
-    if let (Some(bytes), Some(mut pipe)) = (stdin, child.stdin.take()) {
-        std::thread::spawn(move || std::io::Write::write_all(&mut pipe, &bytes));
+    // On the side: a CLI that does not read it must not hold up the turn. A
+    // failed write ends the thread; the CLI's exit says what went wrong. The
+    // pipe closes when the sender is dropped, which ends Codex's app server.
+    let (to_cli, input) = channel::<Vec<u8>>();
+    if let Some(mut pipe) = child.stdin.take() {
+        std::thread::spawn(move || {
+            use std::io::Write;
+            input
+                .iter()
+                .try_for_each(|bytes| pipe.write_all(&bytes).and_then(|()| pipe.flush()))
+        });
     }
+    let send = |to: &Sender<Vec<u8>>, message: &Value| {
+        let _ = to.send(format!("{message}\n").into_bytes());
+    };
+    if let Some(bytes) = stdin {
+        let _ = to_cli.send(bytes);
+    }
+    if let Some(session) = &codex {
+        send(&to_cli, &session.start());
+    }
+    let mut to_codex = codex.is_some().then_some(to_cli);
     // Read stderr on the side (only failures show it); a process the CLI left
     // running may hold the pipe open, so the turn never waits long for it.
     let stderr = child.stderr.take();
@@ -1674,6 +1741,10 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
                 unparsed.push_str(&line);
                 continue;
             }
+            // Nothing after the end of a Codex turn counts.
+            if codex.is_some() && to_codex.is_none() {
+                continue;
+            }
             let events = match &bot_tool {
                 Some(tool) => tool_events_in_stream_line(&line, tool),
                 None => chat_tool_events_for(cli, &line),
@@ -1698,7 +1769,17 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
                 rt.jobs.mark_changed(reply_key);
             }
             over_budget |= turn.is_some() && is_cost_limit_line(&line);
-            match parse_stream_line_for(cli, &line) {
+            let parsed = match &mut codex {
+                Some(session) => {
+                    let step = session.step(&line);
+                    if let Some(to) = &to_codex {
+                        step.send.iter().for_each(|m| send(to, m));
+                    }
+                    step.line
+                }
+                None => parse_stream_line_for(cli, &line),
+            };
+            match parsed {
                 Some(StreamLine::Delta(t)) => rt.jobs.append(reply_key, &t),
                 Some(StreamLine::Message(t)) => {
                     rt.jobs.append(reply_key, &t);
@@ -1707,6 +1788,10 @@ pub fn run_chat_job(rt: &ChatRuntime, reply_key: &str, prompt: &str, session_id:
                 Some(StreamLine::Result { text, is_error }) => {
                     final_text = Some(text);
                     final_is_error = is_error;
+                    if to_codex.take().is_some() && is_error {
+                        // It may be in the middle of a turn that must not go on.
+                        kill_process_tree(child.id());
+                    }
                 }
                 None if serde_json::from_str::<Value>(line.trim()).is_err() => {
                     unparsed.push_str(&line);
@@ -2051,17 +2136,13 @@ mod tests {
 
     #[test]
     fn a_chosen_model_reaches_every_cli_and_none_keeps_its_default() {
-        for cli in ["claude", "codex", "gemini", "grok", "kimi", "cursor"] {
+        // Codex gets it on stdin: `codex_streams_its_reply_and_shows_its_tool_calls`.
+        for cli in ["claude", "gemini", "grok", "kimi", "cursor"] {
             let mut c = ChatCommand::new("loopx chat-tool");
             c.cli = cli.into();
             let model = |c: &ChatCommand| {
                 let words = shlex::split(c.build_command("hi", "T").last().unwrap()).unwrap();
                 let i = words.iter().position(|a| a == "--model")?;
-                // Codex's `exec` must come before its options.
-                assert!(
-                    words.iter().position(|a| a == "exec").is_none_or(|e| e < i),
-                    "{cli}"
-                );
                 Some(words[i + 1].clone())
             };
             let default = (cli == "claude").then(|| crate::models::GENERAL.to_string());
@@ -2384,7 +2465,7 @@ mod tests {
             ("cursor", ChatMode::Streaming),
             ("kimi", ChatMode::Streaming),
             ("gemini", ChatMode::SingleReply),
-            ("codex", ChatMode::SingleReply),
+            ("codex", ChatMode::Streaming),
             ("grok", ChatMode::SingleReply),
         ] {
             assert_eq!(chat_mode(cli), mode, "{cli}");
@@ -2407,17 +2488,12 @@ mod tests {
             let argv = c.build_command("it's me", "T");
             assert_eq!(&argv[..4], ["zsh", "-i", "-l", "-c"], "{cli}");
             let words = inner_argv(&argv);
-            let prompt = words.last().unwrap();
-            let system = c.system_prompt("T");
-            if cli == "codex" {
-                assert!(
-                    prompt.starts_with(&CODEX_TOOL_NOTE.replace("@CMD@", "chat-tool"))
-                        && prompt.contains(&system)
-                );
-            } else {
-                assert!(prompt.starts_with(&system), "{cli}: {prompt}");
+            // Codex's comes on stdin: `codex_streams_its_reply_and_shows_its_tool_calls`.
+            if cli != "codex" {
+                let prompt = words.last().unwrap();
+                assert!(prompt.starts_with(&c.system_prompt("T")), "{cli}: {prompt}");
+                assert!(prompt.ends_with("it's me"), "{cli}");
             }
-            assert!(prompt.ends_with("it's me"), "{cli}");
             for unsafe_flag in [
                 "--yolo",
                 "--force",
@@ -2491,18 +2567,15 @@ mod tests {
             ]
         );
         let x = cmd("codex");
+        assert_eq!(x[1], "app-server");
         for pair in [
-            ["--sandbox", "read-only"],
+            ["-c", "approval_policy=never"],
+            ["-c", r#"web_search="disabled""#],
+            ["-c", "notify=[]"],
             ["--disable", "shell_tool"],
             ["--disable", "unified_exec"],
-            ["--cd", CODEX_CHAT_WORKSPACE],
-            ["-c", r#"mcp_servers.loopx.command="loopx""#],
-            ["-c", r#"mcp_servers.loopx.args=["chat-tool","mcp"]"#],
-            ["-c", r#"mcp_servers.loopx.env_vars=["LOOP_CHAT_SESSION"]"#],
-            [
-                "-c",
-                r#"mcp_servers.loopx.default_tools_approval_mode="approve""#,
-            ],
+            ["--disable", "hooks"],
+            ["--disable", "plugins"],
         ] {
             assert!(x.windows(2).any(|w| w == pair), "{pair:?}: {x:?}");
         }
@@ -2688,27 +2761,113 @@ mod tests {
         assert!(!log.contains("Claude Code"), "{log}");
     }
 
+    /// A fake `codex` whose app server runs `before`, then gives `reply` in two parts.
+    fn fake_codex(dir: &Path, before: &str, reply: [&str; 2]) -> PathBuf {
+        let script = crate::agents::testutil::codex_app_server(dir, reply);
+        fake_cli(dir, "codex", &format!("{before}\n{script}"))
+    }
+
     #[test]
-    fn codex_gives_its_stdout_as_one_reply() {
+    fn codex_streams_its_reply_and_shows_its_tool_calls() {
         let d = tempfile::tempdir().unwrap();
-        let bin = fake_cli(d.path(), "codex", "echo 'all done'");
+        let call = |method: &str, status: &str, result: Value| {
+            json!({"method": method, "params": {"item": {
+                "type": "mcpToolCall", "id": "c1", "server": "loopx", "status": status,
+                "arguments": {"args": ["run-now", "gitlab"]}, "result": result}}})
+        };
+        let ran = json!({"content": [{"type": "text", "text": "{\"ok\": true}"}]});
+        let calls = format!(
+            "cat <<'END'\n{}\n{}\nEND",
+            call("item/started", "inProgress", Value::Null),
+            call("item/completed", "completed", ran)
+        );
+        let mut rt = runtime_for(
+            d.path(),
+            &fake_codex(d.path(), &calls, ["all ", "done"]),
+            "codex",
+        );
+        rt.command.model = Some("gpt-x".into());
+        let (key, items) = run_turn(&rt);
+        assert_eq!(
+            items,
+            [
+                StreamItem::Chunk("all ".into()),
+                StreamItem::Chunk("done".into()),
+                StreamItem::Tool(
+                    json!({"kind": "start", "id": "c1", "name": "run-now", "summary": ""})
+                ),
+                StreamItem::Tool(json!({"kind": "result", "id": "c1", "ok": true})),
+                StreamItem::Changed,
+                StreamItem::Done {
+                    error: None,
+                    final_text: Some("all done".into())
+                },
+            ]
+        );
+        assert_eq!(rt.jobs.record(&key).unwrap().chat_mode, ChatMode::Streaming);
+        // The fake kept reading until LoopX closed its stdin after the turn.
+        let sent: Vec<Value> = std::fs::read_to_string(d.path().join("codex-stdin"))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        let params = |method: &str| {
+            let m = sent.iter().find(|m| m["method"] == method);
+            &m.unwrap_or_else(|| panic!("no {method}: {sent:?}"))["params"]
+        };
+        let thread = params("thread/start");
+        assert_eq!(thread["model"], "gpt-x");
+        let workspace = d.path().join(CODEX_CHAT_WORKSPACE);
+        assert_eq!(thread["cwd"], workspace.display().to_string());
+        let servers = &thread["config"]["mcp_servers"];
+        assert_eq!(servers["users"], json!({"enabled": false}));
+        assert_eq!(servers["loopx"]["command"], "loopx");
+        assert_eq!(servers["loopx"]["args"], json!(["chat-tool", "mcp"]));
+        assert_eq!(servers["loopx"]["default_tools_approval_mode"], "approve");
+        let env = servers["loopx"]["env_vars"].as_array().unwrap();
+        assert!(env.contains(&json!("LOOP_CHAT_SESSION")), "{env:?}");
+        let prompt = params("turn/start")["input"][0]["text"].as_str().unwrap();
+        assert!(prompt.starts_with(&CODEX_TOOL_NOTE.replace("@CMD@", "chat-tool")));
+        assert!(prompt.contains(&rt.command.system_prompt("tools")));
+        assert!(prompt.ends_with("hi"), "{prompt}");
+    }
+
+    #[test]
+    fn a_codex_turn_with_another_mcp_server_is_stopped() {
+        let d = tempfile::tempdir().unwrap();
+        let started = json!({"method": "mcpServer/startupStatus/updated",
+                             "params": {"name": "users", "status": "starting"}});
+        // It would hang; what it says next must not become the reply.
+        let bin = fake_codex(d.path(), &format!("echo '{started}'"), ["not ", "this"]);
         let rt = runtime_for(d.path(), &bin, "codex");
         let (_, items) = run_turn(&rt);
-        assert_eq!(
-            items.last().unwrap(),
-            &StreamItem::Done {
-                error: None,
-                final_text: Some("all done".into())
-            }
+        let e = done_error(&items);
+        assert!(e.starts_with("Codex CLI: the MCP server \"users\""), "{e}");
+        assert_eq!(items.len(), 1, "{items:?}");
+    }
+
+    #[test]
+    fn a_codex_without_an_app_server_is_a_visible_error() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = fake_cli(
+            d.path(),
+            "codex",
+            "echo \"unrecognized subcommand 'app-server'\" >&2; exit 2",
         );
+        let e = done_error(&run_turn(&runtime_for(d.path(), &bin, "codex")).1);
+        assert!(e.contains("exited with code 2: unrecognized"), "{e}");
     }
 
     #[test]
     fn a_successful_turn_does_not_wait_for_a_stderr_a_child_keeps_open() {
         let d = tempfile::tempdir().unwrap();
         // The backgrounded sleep inherits stderr and holds it for 4 s.
-        let bin = fake_cli(d.path(), "codex", "echo 'all done'\nsleep 4 >/dev/null &");
-        let rt = runtime_for(d.path(), &bin, "codex");
+        let bin = fake_cli(
+            d.path(),
+            "gemini",
+            "echo '{\"response\":\"all done\"}'\nsleep 4 >/dev/null &",
+        );
+        let rt = runtime_for(d.path(), &bin, "gemini");
         let started = std::time::Instant::now();
         let (_, items) = run_turn(&rt);
         assert!(
@@ -2723,6 +2882,20 @@ mod tests {
                 final_text: Some("all done".into())
             }
         );
+    }
+
+    #[test]
+    fn a_codex_bot_still_gives_one_reply() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = fake_cli(d.path(), "codex", "echo 'all done'");
+        let mut rt = bot_runtime(d.path(), HELLO);
+        rt.env = runtime_for(d.path(), &bin, "codex").env;
+        let turn = rt.turn.as_mut().unwrap();
+        turn.cli = "codex".into();
+        turn.argv = vec!["codex".into(), "exec".into()];
+        let items = run_bot_turn(&rt);
+        assert_eq!(items[0], StreamItem::Chunk("all done".into()));
+        assert!(matches!(&items[1], StreamItem::Done { error: None, .. }));
     }
 
     #[test]
@@ -2876,7 +3049,7 @@ echo '{"role":"assistant","content":"All green."}'"#,
     #[test]
     fn a_codex_turn_runs_in_its_scratch_workspace() {
         let d = tempfile::tempdir().unwrap();
-        let bin = fake_cli(d.path(), "codex", "echo ok");
+        let bin = fake_codex(d.path(), "", ["o", "k"]);
         let rt = runtime_for(d.path(), &bin, "codex");
         run_turn(&rt);
         assert!(d.path().join(CODEX_CHAT_WORKSPACE).is_dir());
@@ -3120,11 +3293,8 @@ printf '{{"tool": "gitlab.comment", "args": {{"body": "hi"}}, "session": "%s", "
         let ws = d.path().join(CODEX_CHAT_WORKSPACE);
         std::os::unix::fs::symlink(home.path(), &ws).unwrap();
         // Codex writes into its workspace (the fake runs from the repo root).
-        let bin = fake_cli(
-            d.path(),
-            "codex",
-            &format!("echo x > {CODEX_CHAT_WORKSPACE}/written\necho done"),
-        );
+        let write = format!("echo x > {CODEX_CHAT_WORKSPACE}/written");
+        let bin = fake_codex(d.path(), &write, ["do", "ne"]);
         let rt = runtime_for(d.path(), &bin, "codex");
         let (_, items) = run_turn(&rt);
         assert_eq!(
@@ -3145,7 +3315,7 @@ printf '{{"tool": "gitlab.comment", "args": {{"body": "hi"}}, "session": "%s", "
         std::fs::create_dir_all(d.path().join("outputs")).unwrap();
         let ws = d.path().join(CODEX_CHAT_WORKSPACE);
         std::fs::write(&ws, "planted").unwrap();
-        let bin = fake_cli(d.path(), "codex", "echo done");
+        let bin = fake_codex(d.path(), "", ["do", "ne"]);
         let rt = runtime_for(d.path(), &bin, "codex");
         run_turn(&rt);
         assert!(is_real_dir(&ws));
@@ -3668,18 +3838,14 @@ echo '{"type":"result","result":"Hello there","is_error":false}'"#,
 
     #[test]
     fn the_main_chats_command_is_the_one_it_was_before_bots() {
-        for (cli, want) in [("claude", CLAUDE_BEFORE_BOTS), ("codex", CODEX_BEFORE_BOTS)] {
-            let mut c = ChatCommand::new("loopx chat-tool");
-            c.cli = cli.into();
-            c.mcp_env = vec!["LOOP_CHAT_SESSION".into()];
-            let words = inner_argv(&c.build_command("- hi 'there' {{x}}", "T"));
-            let system = c.system_prompt("T");
-            let words: Vec<String> = words
-                .iter()
-                .map(|w| w.replace(&system, "<system prompt>"))
-                .collect();
-            assert_eq!(words.join("\n"), want, "{cli}");
-        }
+        let c = ChatCommand::new("loopx chat-tool");
+        let words = inner_argv(&c.build_command("- hi 'there' {{x}}", "T"));
+        let system = c.system_prompt("T");
+        let words: Vec<String> = words
+            .iter()
+            .map(|w| w.replace(&system, "<system prompt>"))
+            .collect();
+        assert_eq!(words.join("\n"), CLAUDE_BEFORE_BOTS);
     }
 
     /// Captured before Bots were added; the prompt text itself is left out.
@@ -3699,56 +3865,5 @@ sonnet
 --append-system-prompt
 <system prompt>
 --
-- hi 'there' {{x}}"#;
-    const CODEX_BEFORE_BOTS: &str = r#"codex
-exec
---ephemeral
---ignore-user-config
---ignore-rules
---skip-git-repo-check
---sandbox
-read-only
--c
-approval_policy=never
---web-search
-disabled
---disable
-shell_tool
---disable
-unified_exec
---disable
-apps
---disable
-plugins
---disable
-multi_agent
---disable
-hooks
---disable
-view_image
---disable
-image_generation
---disable
-browser_use
---disable
-computer_use
---disable
-goals
---cd
-outputs/chat-codex
--c
-mcp_servers.loopx.command="loopx"
--c
-mcp_servers.loopx.args=["chat-tool","mcp"]
--c
-mcp_servers.loopx.env_vars=["LOOP_CHAT_SESSION"]
--c
-mcp_servers.loopx.default_tools_approval_mode="approve"
--c
-mcp_servers.loopx.tool_timeout_sec=90
-You have no shell. Wherever the instructions below say to run the chat-tool command, call the MCP tool `chat_tool` of the `loopx` server instead: pass the words after `chat-tool` as `args`, one array item per word, without shell quoting.
-
-<system prompt>
-
 - hi 'there' {{x}}"#;
 }

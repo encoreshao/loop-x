@@ -1786,8 +1786,7 @@ mod tests {
     #[test]
     fn a_single_reply_cli_says_its_reply_arrives_in_one_piece() {
         assert!(overview_for("gemini", None).contains("Gemini CLI replies in one piece"));
-        assert!(overview_for("codex", None).contains("Codex CLI replies in one piece"));
-        for streaming in ["claude", "kimi", "cursor"] {
+        for streaming in ["claude", "codex", "kimi", "cursor"] {
             assert!(!overview_for(streaming, None).contains("replies in one piece"), "{streaming}");
         }
     }

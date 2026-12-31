@@ -779,7 +779,6 @@ mod tests {
         ];
         let mut c = crate::chat::ChatCommand::new("loopx chat-tool");
         c.cli = "codex".into();
-        all.push(c.build_command("q", "T"));
         all.push(c.build_title_command("u", "r"));
         for argv in all {
             let line = argv.join(" ");

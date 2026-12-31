@@ -479,7 +479,12 @@ mod tests {
             "{footer}"
         );
         assert!(footer.contains("href='/settings?tab=ai-cli'"), "{footer}");
-        assert!(!panel_for("claude").contains("flash-warning"));
+        for streaming in ["claude", "codex"] {
+            assert!(
+                !panel_for(streaming).contains("flash-warning"),
+                "{streaming}"
+            );
+        }
     }
 
     #[test]

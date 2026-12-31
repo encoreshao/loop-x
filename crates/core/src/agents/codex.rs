@@ -22,7 +22,7 @@ impl Default for CodexAgent {
 }
 
 /// Codex features that hand the model a tool or run the user's own hooks.
-const TOOL_FEATURES: [&str; 11] = [
+pub(super) const TOOL_FEATURES: [&str; 11] = [
     "shell_tool",
     "unified_exec",
     "apps",

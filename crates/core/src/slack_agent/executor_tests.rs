@@ -633,15 +633,12 @@ fn assert_private_delivery(ex: &Executor<Recorder>, reply: &str, secret: &str) {
 }
 
 #[test]
-fn a_single_reply_cli_that_read_mail_answers_by_dm() {
+fn codex_that_read_mail_answers_by_dm() {
     let d = tempfile::tempdir().unwrap();
-    let bin = fake_cli_bin(
-        d.path(),
-        "codex",
-        &ledger_write(d.path(), "mail.read"),
-        "Codex says SECRET-CODEX\n",
-        0,
-    );
+    let server =
+        crate::agents::testutil::codex_app_server(d.path(), ["Codex says ", "SECRET-CODEX"]);
+    let before = format!("{}\n{server}", ledger_write(d.path(), "mail.read"));
+    let bin = fake_cli_bin(d.path(), "codex", &before, "", 0);
     let mut rt = runtime(d.path(), &bin);
     rt.command.cli = "codex".into();
     let ex = Executor::new(

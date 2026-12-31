@@ -181,7 +181,6 @@ pub fn locked_argv(
             &format!("{exe} {action} {name}"),
             &[exe, action, name],
             &codex_env(),
-            None,
             &format!("{system}\n\n{prompt}"),
         );
         if let Some(model) = session.model {
