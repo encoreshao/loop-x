@@ -43,19 +43,20 @@ fn link(url: &str, label: &str) -> String {
     )
 }
 
+/// Back to the list, seen where only one pane fits. Escape follows it at any width.
 fn close_link(ctx: &UiCtx, place: &Place) -> String {
-    let label = h(&ctx.t("Close"));
     format!(
-        "<a class='work-close' href='{}' data-work-close aria-label='{label}' title='{label}'>{}</a>",
+        "<a class='pane-tool pane-back' href='{}' data-work-close>{}{}</a>",
         h(&place.href("")),
-        icons::icon("close")
+        icons::icon("arrow_back"),
+        h(&ctx.t("List"))
     )
 }
 
 /// A link to a task that finished long ago, or never was.
 pub fn gone(ctx: &UiCtx, place: &Place) -> String {
     format!(
-        "{}<p class='work-gone'>{}</p>",
+        "<div class='pane-item'><div class='pane-scroll work-body' data-pane-scroll='main' tabindex='0'>{}<p class='work-gone'>{}</p></div></div>",
         close_link(ctx, place),
         h(&ctx.t("This task is no longer listed."))
     )
@@ -238,7 +239,7 @@ fn steps(ctx: &UiCtx, src: &Sources, t: &Task) -> String {
     if rows.is_empty() {
         return note;
     }
-    format!("<ol class='work-log' data-work-scroll='log' tabindex='0'>{rows}</ol>{note}")
+    format!("<ol class='work-log'>{rows}</ol>{note}")
 }
 
 /// The planner's plan of the newest run that kept one.
@@ -452,22 +453,29 @@ pub fn html(ctx: &UiCtx, src: &Sources, t: &Task, all: &[Task], place: &Place) -
     ]
     .concat();
     [
-        close_link(ctx, place),
         format!(
-            "<header class='work-head'><p class='work-crumb'>{}</p><h2>{number}{}</h2><p class='work-standing'><span class='work-mark is-{mark}' aria-hidden='true'></span>{}</p><p class='work-links'>{links}</p>{reason}</header>",
+            "<div class='pane-item'><header class='pane-head work-head'><div class='work-bar'>{}<p class='work-crumb'>{}</p>\
+             <button type='button' class='pane-tool' data-pane-details aria-controls='pane-details' aria-expanded='false'>{}</button></div><h2>{number}{}</h2><p class='work-standing'><span class='work-mark is-{mark}' aria-hidden='true'></span>{}</p><p class='work-links'>{links}</p>{reason}</header><div class='pane-scroll work-body' data-pane-scroll='main' tabindex='0'>",
+            close_link(ctx, place),
             h(t.project.as_deref().unwrap_or_default()),
+            h(&ctx.t("Details")),
             h(&title(ctx, t)),
             h(&words),
         ),
         section(&ctx.t("Needs you"), &needs(ctx, t)),
         actions(ctx, t, all, place),
-        "<div class='work-cols'><div class='work-main'>".into(),
         section(&ctx.t("Progress"), &so_far),
         section(&if t.record.is_some() { ctx.t("Subtasks") } else { ctx.t("Plan") }, &plan),
-        "</div><div class='work-side'>".into(),
+        format!(
+            "</div></div><aside class='pane-details' id='pane-details' data-pane-scroll='details' tabindex='-1' aria-label='{}'>\
+             <button type='button' class='pane-tool pane-shut' data-pane-details aria-controls='pane-details' aria-label='{}'>{}</button>",
+            h(&ctx.t("Details")),
+            h(&ctx.t("Close")),
+            icons::icon("close"),
+        ),
         section(&ctx.t("Details"), &facts(ctx, t, &repo, worktree)),
         section(&if t.record.is_some() { ctx.t("Branches") } else { ctx.t("Changes") }, &changes(ctx, t, &repo)),
-        "</div></div>".into(),
+        "</aside>".into(),
     ]
     .concat()
 }

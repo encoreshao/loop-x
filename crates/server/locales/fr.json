@@ -2828,5 +2828,6 @@
   "Access bundles and the GitLab skills use an instance from the GitLab config file instead.": "Les lots d'accès et les skills GitLab utilisent plutôt une instance du fichier de configuration GitLab.",
   "Leave blank to keep the current one.": "Laissez vide pour conserver la valeur actuelle.",
   "Slack webhook URL": "URL du webhook Slack",
-  "Clear Slack webhook": "Effacer le webhook Slack"
+  "Clear Slack webhook": "Effacer le webhook Slack",
+  "Select a task": "Sélectionnez une tâche"
 }

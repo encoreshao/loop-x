@@ -73,6 +73,7 @@ Details and reasons: [`docs/ui-conventions.md`](docs/ui-conventions.md).
 - Look like Apple's apps and website: system fonts, hairline separators, 12-16px radii, soft shadows, blurred material, one system-blue accent, pill buttons, eased 200-350ms transitions, light/dark parity. Colors come from the `--md-*` tokens. Prefer a sheet or right-hand inspector over a new tab or popup.
 - Not done until rendered: run the sandbox, open every state (collapsed/expanded, empty/filled, light/dark), take a headless Chrome screenshot (`--headless=new --screenshot=...`) and read it.
 - Never reuse a layout-coupled class in another layout (`.daemon-action-form`'s `flex: 1 1 160px` is a height in a column). Write the layout's own classes; every input, select, textarea and button has an explicit height.
+- Pages fill the window, edge to edge. A list with an open item uses the panes in `ui/panes.rs`; a list is in the sidebar or in a pane, never both.
 - One form, one Save; one control per setting.
 - New icon: append `<symbol id="i-NAME" viewBox="0 0 24 24">` to `crates/server/assets/icons/sprite.svg`, add `NAME` to `icons::NAMES`, bless the golden snapshots.
 - `.md-spinner`'s animation is deliberately NOT behind `prefers-reduced-motion`; decorative animations are.

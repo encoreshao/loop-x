@@ -2828,5 +2828,6 @@
   "Access bundles and the GitLab skills use an instance from the GitLab config file instead.": "访问包和 GitLab 技能改用 GitLab 配置文件中的实例。",
   "Leave blank to keep the current one.": "留空则保留当前值。",
   "Slack webhook URL": "Slack Webhook URL",
-  "Clear Slack webhook": "清除 Slack Webhook"
+  "Clear Slack webhook": "清除 Slack Webhook",
+  "Select a task": "选择一个任务"
 }

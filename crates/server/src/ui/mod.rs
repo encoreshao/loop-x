@@ -39,6 +39,7 @@ pub mod nav;
 mod nav_tests;
 pub mod office;
 pub mod pages;
+pub mod panes;
 pub mod profile_jobs;
 pub mod pyfmt;
 pub mod release;

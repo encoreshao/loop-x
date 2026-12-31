@@ -591,4 +591,15 @@ mod tests {
         let off = render_shell(&ctx, "Logs · X", "logs", "", "", ShellOpts::default());
         assert!(!off.contains("location.reload();"));
     }
+
+    #[test]
+    fn the_page_meets_the_window_edge() {
+        let css = consts::ds("_STYLE");
+        assert!(css.contains("--shell-gap: 0px;") && css.contains("--shell-radius: 0px;"));
+        assert!(
+            !css.contains("--app-grid-lines"),
+            "no pattern behind the page"
+        );
+        assert!(css.contains(".wrap { max-width: none;"));
+    }
 }

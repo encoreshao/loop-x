@@ -33,7 +33,8 @@ pub fn row(ctx: &UiCtx, a: &Activity) -> String {
     };
     format!(
         "<a class='work-task work-auto' href='{}'><span class='work-mark is-{mark}' aria-hidden='true'></span>\
-         <span class='work-title'>{}</span><span class='work-state is-{mark}' title='{2}'>{2}</span><span class='work-age'>{3}</span></a>",
+         <span class='work-line'><span class='work-title'>{}</span><span class='work-age'>{3}</span></span>\
+         <span class='work-line work-sub'><span class='work-state is-{mark}' title='{2}'>{2}</span></span></a>",
         h(&a.href),
         h(&a.name),
         h(&a.text),

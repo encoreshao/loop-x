@@ -1,12 +1,11 @@
 <script>
 (function() {
-  var root = document.getElementById('work');
+  var root = document.getElementById('panes');
   var list = document.getElementById('work-list');
   var detail = document.getElementById('work-detail');
   if (!root || !list || !detail) return;
-  var nav = document.getElementById('nav-list');
   var marks = document.getElementById('nav-tasks-marks');
-  var last = { list: null, detail: null, nav: null };
+  var last = { list: null, detail: null };
   var turn = 0;
   var waiting = 0;
 
@@ -41,26 +40,24 @@
     });
     refocus(list, was);
   }
-  function swapDetail(html, fresh) {
+  function tops() {
+    var at = {};
+    detail.querySelectorAll('[data-pane-scroll]').forEach(function(el) { at[el.dataset.paneScroll] = el.scrollTop; });
+    return at;
+  }
+  function swapDetail(html, open, fresh) {
     if (html === last.detail && !fresh) return;
     last.detail = html;
-    var was = focused(detail), top = detail.scrollTop;
-    var log = detail.querySelector('[data-work-scroll]'), logTop = log ? log.scrollTop : 0;
+    var was = focused(detail), at = tops();
     detail.innerHTML = html;
-    root.classList.toggle('has-detail', !!html);
-    detail.scrollTop = fresh ? 0 : top;
-    log = detail.querySelector('[data-work-scroll]');
-    if (log && !fresh) log.scrollTop = logTop;
-    if (!fresh) refocus(detail, was);
+    root.classList.toggle('has-open', open);
+    window.loopxPanes.details(fresh ? false : undefined);
+    if (fresh) return;
+    detail.querySelectorAll('[data-pane-scroll]').forEach(function(el) { el.scrollTop = at[el.dataset.paneScroll] || 0; });
+    refocus(detail, was);
   }
   function swapNav(v) {
     if (marks) marks.innerHTML = v.nav_marks;
-    if (!nav || v.nav === last.nav) return;
-    last.nav = v.nav;
-    var was = focused(nav), top = nav.scrollTop;
-    nav.innerHTML = v.nav;
-    nav.scrollTop = top;
-    refocus(nav, was);
   }
   // `fresh`: the reader opened something. Only that overtakes an earlier request; a
   // refresh leaves one under way alone.
@@ -76,14 +73,14 @@
         if (mine !== turn || (!fresh && dialog && dialog.open)) return;
         swapNav(v);
         swapList(v.list);
-        swapDetail(v.detail, fresh);
+        swapDetail(v.detail, v.open, fresh);
       })
       .finally(function() { waiting--; });
   }
   function go(url, push) {
     if (push) history.pushState(null, '', url);
     var open = taskOf(url);
-    return load(true).then(function() { if (open) detail.focus({ preventScroll: true }); }, function() { location.href = url; });
+    return load(true).then(function() { var body = detail.querySelector('.pane-scroll'); if (open && body) body.focus({ preventScroll: true }); }, function() { location.href = url; });
   }
   function close() {
     var id = taskOf(location.href);
@@ -97,6 +94,9 @@
     var row = ev.target.closest('[data-work-task]');
     if (row) { ev.preventDefault(); go(row.href, true); return; }
     if (ev.target.closest('[data-work-close]')) { ev.preventDefault(); close(); }
+  });
+  document.querySelector('.work-project').addEventListener('change', function() {
+    location.href = '/tasks' + (this.value ? '?project=' + encodeURIComponent(this.value) : '');
   });
   root.addEventListener('submit', function(ev) {
     var button = ev.target.querySelector('button[type=submit]');

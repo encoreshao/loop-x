@@ -65,6 +65,19 @@ toggle button competing for a 64px rail); if a collapsed/narrow layout ever "los
 element that has `display` set correctly, check the flex-shrink math on its container
 before touching `display` again.
 
+## Panes: a list beside the open item
+
+A page about a collection uses `ui/panes.rs`: a 300px list, the open item, and optionally 280px
+of details. The page meets the window edge: no outer gap, no centred column, hairlines between
+panes, and each pane scrolls on its own. Inside a pane, content is headed sections with
+hairlines, not cards.
+
+What fits is decided by container queries on the room between the sidebar and the chat panel,
+never by window width: three panes from 1100px, details slid in from 700px, one pane below that.
+A list lives in the sidebar or in a list pane, never both. A page that swaps its open item calls
+`loopxPanes.details()` afterwards and keeps the scroll position of each `[data-pane-scroll]`.
+Tasks is the example.
+
 ## Page sections: let the shared card spacing do it
 
 `.card` has no margin by design. Sibling cards at page level (direct children of

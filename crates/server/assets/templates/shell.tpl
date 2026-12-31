@@ -1920,8 +1920,9 @@
     link.setAttribute('aria-expanded', 'true');
     title.textContent = link.dataset.name;
     box.hidden = false;
-    // The open view's list is on the page, kept current there.
-    if (link.classList.contains('active')) { fill(document.getElementById('nav-list').innerHTML); return; }
+    // The open view's list is on the page, unless the page shows it in a pane.
+    var own = link.classList.contains('active') && document.getElementById('nav-list');
+    if (own) { fill(own.innerHTML); return; }
     var href = link.getAttribute('href');
     fill(lists[href] || '');
     fetch('/nav/list?of=' + encodeURIComponent(href))

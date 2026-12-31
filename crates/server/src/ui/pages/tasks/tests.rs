@@ -110,7 +110,7 @@ fn issues_are_listed_under_their_project_with_the_step_they_are_on() {
     assert!(list.contains("<h2>In progress</h2><span>2</span>"), "{list}");
     assert!(list.contains("<span class='work-of'>web</span>") && list.contains("<span class='work-of'>api</span>"), "{list}");
     assert!(list.contains(">Understand<"), "{list}");
-    assert_eq!(detail, "");
+    assert!(detail.contains("Select a task") && !detail.contains("pane-item"), "{detail}");
     let (only, _) = f.fragment("?project=api");
     assert!(only.contains("Slow search") && !only.contains("Fix Pay button"), "{only}");
     assert!(!only.contains("work-of"), "the page's title says the project: {only}");
@@ -296,7 +296,7 @@ fn an_issue_opens_with_its_steps_facts_and_the_stop_that_covers_the_whole_run() 
     f.queued("web", 41, "Fix Pay button");
     f.queued("api", 7, "Slow search");
     let page = f.page("/tasks?project=web&task=issue%3Aweb%3A41");
-    assert!(page.contains("work has-detail") && page.contains("aria-current='true'"), "{page}");
+    assert!(page.contains("panes has-open") && page.contains("aria-current='true'"), "{page}");
     let (_, d) = f.fragment("?project=web&task=issue%3Aweb%3A41");
     for want in ["Understand", "Merge request", "Open issue", "Started", "Stop run"] {
         assert!(d.contains(want), "{want}: {d}");
@@ -317,7 +317,7 @@ fn progress_holds_the_stages_and_the_log_with_the_facts_beside_it() {
     let (_, rest) = d.split_once("<h3>Progress</h3>").expect(&d);
     let (progress, after) = rest.split_once("</section>").unwrap();
     assert!(progress.contains("class='work-steps'") && progress.contains("class='work-log'"), "{progress}");
-    let (_, side) = after.split_once("class='work-side'").expect(after);
+    let (_, side) = after.split_once("class='pane-details'").expect(after);
     assert!(side.contains("<h3>Details</h3>"), "{side}");
 }
 
@@ -461,4 +461,55 @@ fn a_fix_names_its_merge_request() {
     let (list, d) = f.fragment(&format!("?task=fix:{id}"));
     assert!(list.contains("Fix now · web"), "{list}");
     assert!(d.contains("work:42!7") && d.contains("href='/loops/mr-review-loop'"), "{d}");
+}
+
+#[test]
+fn the_page_is_a_list_beside_the_open_task() {
+    let f = Fx::new();
+    f.running(me());
+    f.queued("web", 41, "Fix Pay button");
+    let page = f.page("/tasks");
+    assert!(page.contains("<div class='panes'") && page.contains("id='work-list'"), "{page}");
+    let main = page.split_once("id='work-detail'").unwrap().1;
+    assert!(main.contains("Select a task") && !main.contains("id='pane-details'"), "{main}");
+    let page = f.page("/tasks?task=issue%3Aweb%3A41");
+    assert!(page.contains("<div class='panes has-open'"), "{page}");
+    let main = page.split_once("id='work-detail'").unwrap().1;
+    let (item, side) = main.split_once("<aside class='pane-details' id='pane-details'").expect("details");
+    assert!(item.contains("class='pane-item'") && item.contains("data-pane-details aria-controls='pane-details'"), "{item}");
+    assert!(side.contains("class='work-facts'"), "{side}");
+}
+
+#[test]
+fn the_project_menu_lists_every_project_and_marks_the_open_one() {
+    let f = Fx::new();
+    f.running(me());
+    // It has a task, but is no longer configured.
+    f.queued("old", 7, "Left over");
+    let menu = |page: &str| {
+        let at = page.split_once("<select class='work-project'").expect("a menu").1;
+        at.split_once("</select>").unwrap().0.to_string()
+    };
+    let all = menu(&f.page("/tasks"));
+    for p in ["api", "old", "web"] {
+        assert!(all.contains(&format!("<option value='{p}'>{p}</option>")), "{all}");
+    }
+    assert!(all.contains("<option value='' selected>All projects</option>"), "{all}");
+    let one = menu(&f.page("/tasks?project=web"));
+    assert!(one.contains("<option value='web' selected>web</option>") && !one.contains("value='' selected"), "{one}");
+    let odd = menu(&f.page(&format!("/tasks?project={XSS}")));
+    assert!(odd.contains(" selected>&lt;img") && !odd.contains(XSS), "{odd}");
+}
+
+#[test]
+fn the_sidebar_does_not_repeat_the_list() {
+    let f = Fx::new();
+    f.running(me());
+    f.queued("web", 41, "Fix Pay button");
+    f.issue("web", 41, "issue.agent_started", json!({}), 10);
+    let page = f.page("/tasks");
+    let side = page.split_once("<aside class=\"sidebar\">").unwrap().1.split_once("</aside>").unwrap().0;
+    assert!(!side.contains("Fix Pay button") && !side.contains("id='nav-list'"), "{side}");
+    assert!(side.contains("id='nav-tasks-marks'"), "{side}");
+    assert!(f.page("/nav/list?of=%2Ftasks").contains("Fix Pay button"), "the collapsed sidebar still has it");
 }

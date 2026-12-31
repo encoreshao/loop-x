@@ -261,7 +261,7 @@ fn task_state(ctx: &UiCtx, task: &Task) -> String {
     }
 }
 
-fn task_row(ctx: &UiCtx, task: &Task, open: &str) -> String {
+fn task_row(ctx: &UiCtx, task: &Task) -> String {
     let title = pages::tasks::title(ctx, task);
     let label = match &task.iid {
         Some(iid) if !task.title.trim().is_empty() => format!("#{iid} {title}"),
@@ -277,7 +277,7 @@ fn task_row(ctx: &UiCtx, task: &Task, open: &str) -> String {
         &pages::tasks::href("", &task.id),
         &label,
         &format!("<span class='nav-mark is-{mark}'></span>"),
-        task.id == open,
+        false,
         &format!(
             "<span class='nav-state is-{mark}'>{}</span>",
             pyfmt::escape(&task_state(ctx, task))
@@ -285,23 +285,15 @@ fn task_row(ctx: &UiCtx, task: &Task, open: &str) -> String {
     )
 }
 
-/// The Tasks view's list: each project with its tasks under way. `on_page` is false
-/// when another page shows it, where nothing in it is open.
-pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks, on_page: bool) -> String {
-    let q = ctx.query();
-    let open = q.first("task").unwrap_or_default();
-    let project = q.first("project").unwrap_or_default();
-    // An open task without a row here leaves its project marked, or else All tasks.
-    let listed = || active.projects.iter().take(PROJECTS);
-    let open_listed = listed().any(|(_, tasks)| tasks.iter().take(TASKS).any(|t| t.id == open));
-    let project_open = |alias: &str| !open_listed && project == alias;
-    let any_project_open = listed().any(|(a, _)| a.as_deref().is_some_and(project_open));
+/// The Tasks view's list: each project with its tasks under way. Only the collapsed
+/// sidebar shows it: the Tasks page has a list of its own.
+pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks) -> String {
     let mut out = row(
         "",
         "/tasks",
         &t(ctx.lang, "All tasks"),
         &icons::icon("task_alt"),
-        on_page && !open_listed && !any_project_open,
+        false,
         "",
     );
     if active.count == 0 {
@@ -310,7 +302,7 @@ pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks, on_page: bool) -> Stri
             pyfmt::escape(&t(ctx.lang, "Nothing in progress"))
         ));
     }
-    for (alias, tasks) in listed() {
+    for (alias, tasks) in active.projects.iter().take(PROJECTS) {
         let href = pages::tasks::href(alias.as_deref().unwrap_or_default(), "");
         out.push_str(&match alias {
             // An alias is a name, never a phrase to translate.
@@ -319,7 +311,7 @@ pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks, on_page: bool) -> Stri
                 &href,
                 a,
                 &icons::icon("folder"),
-                project_open(a),
+                false,
                 &count(tasks.len()),
             ),
             None => format!(
@@ -327,12 +319,7 @@ pub fn tasks_list_html(ctx: &UiCtx, active: &ActiveTasks, on_page: bool) -> Stri
                 pyfmt::escape(&t(ctx.lang, "No project"))
             ),
         });
-        out.extend(
-            tasks
-                .iter()
-                .take(TASKS)
-                .map(|task| task_row(ctx, task, open)),
-        );
+        out.extend(tasks.iter().take(TASKS).map(|task| task_row(ctx, task)));
         if tasks.len() > TASKS {
             let more = i18n::t(
                 ctx.lang,
@@ -588,7 +575,7 @@ pub fn list_html(ctx: &UiCtx, href: &str) -> Option<String> {
     let needs = || pages::needs_you::items(ctx.state);
     Some(match view {
         View::Home => items_html(ctx, "", HOME, needs().len()),
-        View::Tasks => tasks_list_html(ctx, &super::tasks::active(ctx.state, &needs()), false),
+        View::Tasks => tasks_list_html(ctx, &super::tasks::active(ctx.state, &needs())),
         View::Projects => {
             let needs = needs();
             projects_list_html(ctx, &needs, &super::tasks::active(ctx.state, &needs), false)
@@ -649,7 +636,8 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
     let shown = view.unwrap_or(View::Home);
     let list = match shown {
         View::Home => items_html(ctx, page, HOME, needs.len()),
-        View::Tasks => tasks_list_html(ctx, &active, true),
+        // The page lists them itself.
+        View::Tasks => String::new(),
         View::Projects => projects_list_html(ctx, &needs, &active, true),
         View::Bots => bots_html(ctx, true),
         View::Automations => automations_html(ctx, page, &loops),
@@ -668,7 +656,11 @@ pub fn sidebar_html(ctx: &UiCtx, page: &str) -> String {
         format!(
             "{}{}{}",
             nav("nav-views", "", "Pages", &views),
-            nav("nav-list", " id='nav-list'", shown.parts().1, &list),
+            if list.is_empty() {
+                String::new()
+            } else {
+                nav("nav-list", " id='nav-list'", shown.parts().1, &list)
+            },
             nav("nav-foot", "", "Settings", &link(View::Settings)),
         ),
     );

@@ -1,8 +1,8 @@
 //! Tasks: `/tasks` lists every task (`loopx_core::work`) and every automation that runs,
 //! waits or just failed (`automations`): what needs you, then what is being worked on,
 //! with the planned and closed ones folded below. `?project=` shows one project's tasks;
-//! `?show=issues` or `?show=automations` one kind; `?task=` opens a task's details beside
-//! the list (`detail`). The page asks `/tasks/fragment` again every 3 seconds.
+//! `?show=issues` or `?show=automations` one kind; `?task=` opens a task beside the list
+//! (`detail`), in the panes of `ui/panes.rs`. The page asks `/tasks/fragment` again every 3 seconds.
 
 #[path = "tasks/automations.rs"]
 mod automations;
@@ -14,7 +14,7 @@ use super::runs::stop_message;
 use crate::ui::badge::default_badge;
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
 use crate::ui::shell::{render_shell, ShellOpts};
-use crate::ui::{icons, nav, pyfmt, tasks};
+use crate::ui::{icons, nav, panes, pyfmt, tasks};
 use chrono::{DateTime, Utc};
 use loopx_core::orchestrate::{control, record};
 use loopx_core::work::{self, Group, Kind, Outcome, StepState, Task};
@@ -207,12 +207,13 @@ fn task_row(ctx: &UiCtx, t: &Task, place: &Place, open: &str) -> String {
     };
     format!(
         "<a class='work-task' href='{}' data-work-task='{}'{selected}><span class='work-mark is-{mark}' aria-hidden='true'></span>\
-         {number}<span class='work-title'>{}</span>{of}<span class='work-state is-{mark}'>{}</span><span class='work-age'>{}</span></a>",
+         <span class='work-line'>{number}<span class='work-title'>{}</span><span class='work-age'>{}</span></span>\
+         <span class='work-line work-sub'><span class='work-state is-{mark}'>{}</span>{of}</span></a>",
         h(&place.href(&t.id)),
         h(&t.id),
         h(&title(ctx, t)),
-        h(&words),
         h(&age(ctx, &t.updated_at)),
+        h(&words),
     )
 }
 
@@ -242,12 +243,12 @@ fn next_run(ctx: &UiCtx) -> Option<String> {
         .then(|| format!("{} · {at}", loopx_core::loops_config::display_name(NAME)))
 }
 
-fn group_card(title: &str, rows: &[String]) -> String {
+fn group(title: &str, rows: &[String]) -> String {
     if rows.is_empty() {
         return String::new();
     }
     format!(
-        "<section class='card work-group'><div class='work-group-head'><h2>{}</h2><span>{}</span></div>{}</section>",
+        "<section class='work-group'><div class='work-group-head'><h2>{}</h2><span>{}</span></div>{}</section>",
         h(title),
         rows.len(),
         rows.concat()
@@ -277,12 +278,9 @@ fn list_html(ctx: &UiCtx, all: &[Task], place: &Place, open: &str) -> String {
     let closed = [autos(ActivityState::Failed), tasks(Group::Closed)].concat();
     let idle = needs.is_empty() && now.is_empty();
     let top = if idle {
-        let next = next_run(ctx)
-            .map(|n| format!("<p>{}</p>", h(&ctx.tf("Next: {run}", &[("run", &n)]))))
-            .unwrap_or_default();
-        format!("<section class='card work-empty'><h2>{}</h2>{next}</section>", h(&ctx.t("Nothing in progress")))
+        format!("<p class='work-idle'>{}</p>", h(&ctx.t("Nothing in progress")))
     } else {
-        group_card(&ctx.t("Needs you"), &needs) + &group_card(&ctx.t("In progress"), &now)
+        group(&ctx.t("Needs you"), &needs) + &group(&ctx.t("In progress"), &now)
     };
     // Both labels are spelled out for the translation check.
     let _ = (ctx.t("Planned"), ctx.t("Closed"));
@@ -314,8 +312,41 @@ fn filter_html(ctx: &UiCtx, place: &Place) -> String {
     format!("<nav class='work-show' aria-label='{}'>{links}</nav>", h(&ctx.t("Show")))
 }
 
+/// Picks the project the list shows: the configured ones, those that still have tasks,
+/// and the one in the address whatever it is.
+fn project_menu(ctx: &UiCtx, all: &[Task], place: &Place) -> String {
+    let configured = tasks::projects(ctx.state);
+    let mut names: Vec<&str> = configured["projects"].as_object().into_iter().flatten().map(|(k, _)| k.as_str()).collect();
+    names.extend(all.iter().filter_map(|t| t.project.as_deref()));
+    names.extend([place.project.as_str()].into_iter().filter(|p| !p.is_empty()));
+    names.sort_by_key(|n| (n.to_lowercase(), n.to_string()));
+    names.dedup();
+    let option = |value: &str, label: &str| {
+        let selected = if value == place.project { " selected" } else { "" };
+        format!("<option value='{}'{selected}>{}</option>", h(value), h(label))
+    };
+    format!(
+        "<span class='work-pick'><select class='work-project' aria-label='{}'>{}{}</select>{}</span>",
+        h(&ctx.t("Project")),
+        option("", &ctx.t("All projects")),
+        names.iter().map(|n| option(n, n)).collect::<String>(),
+        icons::icon("unfold_more"),
+    )
+}
+
+/// What the main pane says when no task is open.
+fn nothing_open(ctx: &UiCtx, any: bool) -> String {
+    let title = if any { ctx.t("Select a task") } else { ctx.t("Nothing in progress") };
+    let next = next_run(ctx)
+        .map(|n| format!("<p>{}</p>", h(&ctx.tf("Next: {run}", &[("run", &n)]))))
+        .unwrap_or_default();
+    format!("<div class='pane-none'><h2>{}</h2>{next}</div>", h(&title))
+}
+
 struct View {
+    menu: String,
     list: String,
+    open: bool,
     detail: String,
     active: tasks::ActiveTasks,
 }
@@ -325,35 +356,36 @@ fn view(ctx: &UiCtx) -> View {
     let open = ctx.query().first("task").unwrap_or_default().to_string();
     tasks::with_sources(ctx.state, &super::needs_you::items(ctx.state), |src| {
         let all = work::tasks(src);
+        let list = list_html(ctx, &all, &place, &open);
         let detail = match (open.as_str(), all.iter().find(|t| t.id == open)) {
-            ("", _) => String::new(),
+            ("", _) => nothing_open(ctx, list.contains("data-work-task")),
             (_, Some(t)) => detail::html(ctx, src, t, &all, &place),
             (_, None) => detail::gone(ctx, &place),
         };
-        View { list: list_html(ctx, &all, &place, &open), detail, active: tasks::group(&all) }
+        View { menu: project_menu(ctx, &all, &place), list, open: !open.is_empty(), detail, active: tasks::group(&all) }
     })
 }
 
 fn body_html(ctx: &UiCtx) -> String {
     let v = view(ctx);
     let place = Place::of(ctx);
-    let project = place.project.as_str();
-    let back = if project.is_empty() {
-        String::new()
-    } else {
-        format!("<a class='work-all' href='/tasks'>{}{}</a>", icons::icon("arrow_back"), h(&ctx.t("All projects")))
-    };
-    let open = if v.detail.is_empty() { "" } else { " has-detail" };
-    format!(
-        "{STYLE}{back}<h1>{}</h1>{}{}<div class='work-room'><div id='work' class='work{open}'><div class='work-list' id='work-list'>{}</div>\
-         <aside class='card work-detail' id='work-detail' tabindex='-1' aria-label='{}'>{}</aside></div></div>{SCRIPT}",
-        h(&if project.is_empty() { ctx.t("Tasks") } else { project.to_string() }),
-        filter_html(ctx, &place),
-        ctx.csrf_input(),
-        v.list,
-        h(&ctx.t("Task details")),
-        v.detail,
-    )
+    let head = format!(
+        "<div class='work-top'><h1>{}</h1>{}</div>{}",
+        h(&ctx.t("Tasks")),
+        v.menu,
+        filter_html(ctx, &place)
+    );
+    let panes = panes::html(&panes::Panes {
+        list_label: &ctx.t("Tasks"),
+        main_label: &ctx.t("Task details"),
+        list_head: &head,
+        list_id: "work-list",
+        list: &v.list,
+        main_id: "work-detail",
+        main: &v.detail,
+        open: v.open,
+    });
+    format!("{STYLE}{}{panes}{SCRIPT}", ctx.csrf_input())
 }
 
 fn page(ctx: &UiCtx) -> UiResponse {
@@ -372,7 +404,7 @@ fn fragment(ctx: &UiCtx) -> UiResponse {
     UiResponse::json(200, &json!({
             "list": v.list,
             "detail": v.detail,
-            "nav": nav::tasks_list_html(ctx, &v.active, true),
+            "open": v.open,
             "nav_marks": nav::tasks_marks_html(ctx.lang, &v.active),
         }))
 }

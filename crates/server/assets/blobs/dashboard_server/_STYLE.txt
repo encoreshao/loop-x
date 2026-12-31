@@ -221,7 +221,7 @@
 
 * { box-sizing: border-box; }
 
-/* The window never scrolls - #main-scroll (the rounded main card) is the
+/* The window never scrolls - #main-scroll (the main area) is the
    only page-level scroller, so the scrollbar lives inside the main view
    and the sidebar/topbar frame stays put, Gmail-style. */
 html, body { height: 100%; overflow: hidden; }
@@ -238,7 +238,50 @@ body {
   letter-spacing: -0.011em;
 }
 
-.wrap { max-width: clamp(1080px, 90%, 2400px); margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+.wrap { max-width: none; margin: 0; padding: 1.5rem 1.5rem 3rem; }
+
+/* Panes (ui/panes.rs): a list, the open item and its details, edge to edge. Each pane
+   scrolls on its own, so the page itself does not. What fits is measured on the room
+   between the sidebar and the chat panel, not on the window. */
+.main-scroll:has(> .wrap > .panes-room) { overflow: hidden; }
+.wrap:has(> .panes-room) { height: 100%; padding: 0; display: flex; flex-direction: column; }
+.wrap:has(> .panes-room) > :not(.panes-room, style, script) { flex: none; margin: 0.75rem 1rem; }
+.panes-room { flex: 1 1 auto; min-height: 0; container: panes / inline-size; }
+.panes { height: 100%; display: grid; grid-template: minmax(0, 1fr) / 300px minmax(0, 1fr); }
+.pane-list, .pane-item { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pane-list { background: color-mix(in srgb, var(--md-nav-accent) 4%, var(--md-surface-dim)); border-right: 1px solid var(--md-outline-variant); }
+.pane-main { position: relative; min-width: 0; min-height: 0; overflow: hidden; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--md-surface-dim); }
+.pane-main:has(> .pane-details) { grid-template-columns: minmax(0, 1fr) 280px; }
+.pane-head { flex: none; padding: 0.9rem 1rem; border-bottom: 1px solid var(--md-outline-variant); }
+.pane-head h1 { margin: 0; font-size: 1.25rem; line-height: 1.75rem; }
+.pane-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.pane-scroll:focus-visible, .pane-details:focus-visible { outline: 2px solid var(--md-primary); outline-offset: -2px; }
+.pane-details { min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 1rem; border-left: 1px solid var(--md-outline-variant); }
+.pane-tool { display: inline-flex; align-items: center; gap: 0.3rem; flex: none; height: 28px; box-sizing: border-box; padding: 0 0.7rem; border: 0; border-radius: 999px; background: var(--md-surface-container-high); color: var(--md-on-surface); font: inherit; font-size: 0.8rem; cursor: pointer; text-decoration: none; }
+.pane-tool:hover { background: var(--md-surface-container-highest); color: var(--md-on-surface); text-decoration: none; }
+.pane-tool:focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
+.pane-tool .icon { width: 14px; height: 14px; }
+.pane-back, .pane-shut { display: none; }
+.pane-shut { float: right; width: 28px; padding: 0; justify-content: center; }
+.pane-none { align-self: center; justify-self: center; padding: 2rem; text-align: center; color: var(--md-on-surface-variant); }
+.pane-none h2 { margin: 0; font-size: 1.05rem; color: var(--md-on-surface); }
+.pane-none p { margin: 0.35rem 0 0; }
+@container panes (min-width: 1100px) { [data-pane-details] { display: none; } }
+@container panes (max-width: 1099.98px) {
+  .pane-main:has(> .pane-details) { grid-template-columns: minmax(0, 1fr); }
+  .pane-details { position: absolute; inset: 0 0 0 auto; z-index: 2; width: min(320px, 88%); box-sizing: border-box; visibility: hidden; transform: translateX(100%);
+    background: color-mix(in srgb, var(--md-surface-dim) 88%, transparent); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+    transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1), visibility 0s 260ms; }
+  .show-details .pane-details { visibility: visible; transform: none; box-shadow: var(--shadow-2); transition-delay: 0s; }
+  .pane-shut { display: inline-flex; }
+}
+@container panes (max-width: 699.98px) {
+  .panes { grid-template-columns: minmax(0, 1fr); }
+  .panes.has-open > .pane-list, .panes:not(.has-open) > .pane-main { display: none; }
+  .pane-list { border-right: 0; }
+  .pane-back { display: inline-flex; }
+}
+@media (prefers-reduced-motion: reduce) { .pane-details { transition: none !important; } }
 
 h1, h2, h3 { font-family: var(--font-family-stack); color: var(--md-on-surface); font-weight: 500; margin: 0 0 0.5rem; }
 /* Page titles (h1) get a size step up from h2/h3 - gets 700 weight
@@ -306,6 +349,7 @@ button:focus-visible,
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  border-right: 1px solid var(--shell-line);
   transition: width 150ms ease;
   z-index: 100;
 }
@@ -383,7 +427,7 @@ button:focus-visible,
 .nav-views { flex-shrink: 0; padding-top: 1rem; }
 .nav-list { flex: 1 1 auto; min-height: 6rem; overflow-y: auto; margin: 0 0.75rem; padding: 0.6rem 0; border: 0 solid color-mix(in srgb, var(--md-nav-on-surface) 14%, transparent); border-width: 1px 0; }
 #queue-pill[hidden] { display: none; }
-.nav-foot { flex-shrink: 0; padding-bottom: 0.75rem; }
+.nav-foot { flex-shrink: 0; margin-top: auto; padding-bottom: 0.75rem; }
 .sidebar-nav a {
   display: flex;
   align-items: center;
@@ -466,7 +510,8 @@ button:focus-visible,
   z-index: 90;
   flex: 0 0 auto;
   height: var(--shell-top);
-  padding: 0 calc(var(--shell-gap) + 0.5rem) 0 0.5rem;
+  padding: 0 0.75rem;
+  border-bottom: 1px solid var(--shell-line);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -602,7 +647,7 @@ html.ai-panel-open .ai-panel-trigger {
   background: color-mix(in srgb, var(--md-nav-accent) 16%, var(--md-nav-surface));
 }
 
-/* The AI side panel: a second rounded card to the right of the main one,
+/* The AI side panel: a pane to the right of the main one,
    below the topbar, like Gmail's Gemini panel. Open/closed and width
    live on <html> (html.ai-panel-open, --ai-panel-width) so the head
    script can restore both before first paint, and the main card simply
@@ -622,7 +667,7 @@ html.ai-panel-open { --shell-right: calc(var(--ai-panel-width) + var(--shell-gap
   --ai-mine: var(--md-primary);
   --ai-line: color-mix(in srgb, var(--md-primary) 18%, transparent);
   background: var(--ai-wash);
-  border-radius: var(--shell-radius);
+  border-left: 1px solid var(--shell-line);
   color: var(--md-on-surface);
   overflow: hidden;
 }
@@ -1015,35 +1060,24 @@ html.collapsed .sidebar-top {
   flex-direction: column;
   align-items: center;
 }
-/* Soft blurred color fields plus a faint grid behind every page (rendered
-   once by _render_shell), derived from the theme's own primary color so
-   every palette and dark mode get a matching wash instead of hardcoded
-   blues. z-index -1 paints it above the body's own background but below
-   all page content without giving .content-area a stacking context of its
-   own (which would trap the chat history drawer beneath the sidebar). It
-   only fills the rounded main card - the sidebar and topbar sit
-   transparently on the body's plain nav wash around it. */
-/* Grid tokens defined on :root so --md-outline-variant resolves per
-   color mode. */
+/* The main area's plain surface. z-index -1 paints it above the body's own background but
+   below all page content without giving .content-area a stacking context of its own (which
+   would trap the chat history drawer beneath the sidebar). */
 :root {
-  /* Gmail-style shell: the sidebar and topbar share the body's nav wash
-     with no borders between them, and the page sits in a rounded card
-     (.app-bg, scrolled by .main-scroll) inset by these from the viewport
-     edges. */
+  /* The frame: sidebar, topbar and status bar around the main area (.app-bg, scrolled by
+     .main-scroll), which meets them and the window edge with a hairline and no gap. */
   --shell-top: 64px;
   --shell-left: 240px;
-  --shell-gap: 16px;
-  /* The status bar under the main card (see .status-bar). */
+  --shell-gap: 0px;
+  /* Between the frame's parts; on the frame's own tint, whatever the theme. */
+  --shell-line: color-mix(in srgb, var(--md-nav-on-surface) 14%, transparent);
+  /* The status bar under the main area (see .status-bar). */
   --shell-bottom: 32px;
-  /* Right inset of the main card: just the gap, or the gap plus the AI
-     side panel (see .ai-panel) while html.ai-panel-open. */
+  /* Right inset of the main area: the AI side panel (see .ai-panel) while
+     html.ai-panel-open. */
   --shell-right: var(--shell-gap);
   --ai-panel-width: 400px;
-  --shell-radius: 16px;
-  --app-grid-size: 16px;
-  --app-grid-lines:
-    linear-gradient(color-mix(in srgb, var(--md-outline-variant) 22%, transparent) 1px, transparent 1px),
-    linear-gradient(90deg, color-mix(in srgb, var(--md-outline-variant) 22%, transparent) 1px, transparent 1px);
+  --shell-radius: 0px;
 }
 .app-bg {
   position: fixed;
@@ -1056,18 +1090,7 @@ html.collapsed .sidebar-top {
   transition: left 150ms ease;
   z-index: -1;
   overflow: hidden;
-  background:
-    radial-gradient(40% 35% at 70% 12%, color-mix(in srgb, var(--md-primary) 22%, transparent), transparent 70%),
-    radial-gradient(35% 30% at 22% 42%, color-mix(in srgb, var(--md-primary) 14%, transparent), transparent 70%),
-    radial-gradient(45% 40% at 90% 60%, color-mix(in srgb, var(--md-primary) 10%, transparent), transparent 70%),
-    var(--md-surface-dim);
-}
-.app-bg::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image: var(--app-grid-lines);
-  background-size: var(--app-grid-size) var(--app-grid-size);
+  background: var(--md-surface-dim);
 }
 .chat-page > .flash, .chat-hero, .chat-thread, .chat-hero-links { position: relative; z-index: 1; width: 100%; max-width: var(--chat-width); }
 .chat-hero, .chat-hero-links { display: none; }
@@ -1579,7 +1602,7 @@ html.doc-panel-open .activity-composer-inner { margin: 0; }
 .doc-panel {
   position: fixed; top: var(--shell-top); right: var(--shell-gap); bottom: var(--shell-bottom);
   width: var(--doc-panel-width); z-index: 90; display: none; flex-direction: column;
-  border-radius: var(--shell-radius); border: 1px solid var(--md-outline-variant);
+  border-left: 1px solid var(--md-outline-variant);
   background: var(--md-surface); overflow: hidden;
 }
 html.doc-panel-open .doc-panel { display: flex; }
@@ -1602,7 +1625,7 @@ html.doc-panel-open .doc-panel { display: flex; }
 :root { --file-panel-width: min(44vw, 720px); }
 .file-panel {
   display: none; flex-direction: column; z-index: 90;
-  border-radius: var(--shell-radius); border: 1px solid var(--md-outline-variant);
+  border-left: 1px solid var(--md-outline-variant);
   background: var(--md-surface); overflow: hidden;
 }
 html.file-panel-open .file-panel { display: flex; }
@@ -2367,7 +2390,7 @@ table.plugins td:first-child strong { white-space: nowrap; }
 .pill-red { background: var(--md-error-container); color: var(--md-on-error-container); }
 .pill-grey { background: var(--md-surface-container-highest); color: var(--md-on-surface-variant); }
 /* The status bar under the main card: the selected AI CLI and how much of its plan is used. */
-.status-bar { flex: 0 0 var(--shell-bottom); min-width: 0; overflow: hidden; padding: 0 var(--shell-right) 0 0.5rem; font-size: 0.8rem; display: flex; align-items: center; gap: 1rem; }
+.status-bar { flex: 0 0 var(--shell-bottom); min-width: 0; overflow: hidden; padding: 0 var(--shell-right) 0 0.5rem; border-top: 1px solid var(--shell-line); font-size: 0.8rem; display: flex; align-items: center; gap: 1rem; }
 /* How often this page reloads: at the right end of the status bar. */
 .refresh-note { flex: none; margin-left: auto; padding-right: 0.5rem; font-size: 0.75rem; color: var(--md-nav-on-surface); opacity: 0.75; white-space: nowrap; }
 .refresh-note::first-letter { text-transform: uppercase; }
@@ -2393,7 +2416,7 @@ table.plugins td:first-child strong { white-space: nowrap; }
 @media (max-width: 720px) { /* narrow topbar */
   /* A phone leaves the topbar ~330px: let its controls shrink and scroll
      sideways instead of being clipped off the right edge. */
-  .topbar { gap: 0.4rem; padding-right: var(--shell-gap); }
+  .topbar { gap: 0.4rem; padding-right: 0.5rem; }
   /* flex-start + an auto margin, not flex-end: content overflowing on the
      start side of a flex-end row can never be scrolled into view. */
   .topbar .header-right { flex-shrink: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; gap: 0.4rem;

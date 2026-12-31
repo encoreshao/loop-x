@@ -245,7 +245,6 @@ fn the_collapsed_sidebar_can_fetch_the_list_of_any_view() {
     fixing(&state, 1);
     for (view, page) in [
         ("/?view=overview", "/?view=overview"),
-        ("/tasks", "/tasks"),
         ("/projects", "/projects"),
         ("/bots", "/bots"),
         ("/loops", "/loops"),
@@ -310,16 +309,14 @@ fn the_automations_list_says_how_each_one_stands() {
 #[test]
 fn the_tasks_list_shows_each_projects_tasks() {
     let (_d, state) = sandbox();
-    let empty = get(&state, "/tasks");
-    assert!(
-        list(&empty).contains("Nothing in progress"),
-        "{}",
-        list(&empty)
-    );
-    assert!(!views(&empty).contains("nav-count"));
+    let fetch = || get(&state, "/nav/list?of=%2Ftasks");
+    let empty = fetch();
+    assert!(empty.contains("Nothing in progress"), "{empty}");
+    assert!(!views(&get(&state, "/tasks")).contains("nav-count"));
     fixing(&state, 8);
     let html = get(&state, "/tasks");
-    let side = list(&html);
+    let fetched = fetch();
+    let side = fetched.as_str();
     assert!(
         side.contains("href='/tasks?project=web%3Cb%3E'")
             && side.contains("web&lt;b&gt;")
@@ -333,30 +330,18 @@ fn the_tasks_list_shows_each_projects_tasks() {
     );
     assert!(side.contains("2 more"), "{side}");
     assert!(between(&views(&html), "href='/tasks'", "</a>").contains("nav-count'>8<"));
-    assert_eq!(current(side), ["/tasks"]);
-    let task = hrefs(side)
-        .into_iter()
-        .find(|h| h.starts_with("/tasks?task="))
-        .unwrap()
-        .to_string();
-    assert_eq!(current(list(&get(&state, &task))), [task.as_str()]);
-    assert_eq!(
-        current(list(&get(&state, "/tasks?project=web%3Cb%3E"))),
-        ["/tasks?project=web%3Cb%3E"]
-    );
+    assert!(current(side).is_empty(), "{side}");
     // Other views keep the number and not the list.
     let other = get(&state, "/settings");
     assert!(views(&other).contains("nav-count'>8<") && !list(&other).contains("/tasks"));
 }
 
 #[test]
-fn the_tasks_refresh_carries_the_sidebar() {
+fn the_tasks_refresh_carries_the_sidebars_number() {
     let (_d, state) = sandbox();
     fixing(&state, 1);
     let v: Value =
         serde_json::from_str(&get(&state, "/tasks/fragment?project=web%3Cb%3E")).unwrap();
-    let page = get(&state, "/tasks?project=web%3Cb%3E");
-    assert!(list(&page).ends_with(v["nav"].as_str().unwrap()), "{v}");
     assert!(
         v["nav_marks"].as_str().unwrap().contains("nav-count'>1<"),
         "{v}"
@@ -453,18 +438,6 @@ fn the_open_automation_is_listed_even_when_it_would_not_be() {
 }
 
 #[test]
-fn an_open_task_that_is_not_listed_marks_the_list_it_came_from() {
-    let (_d, state) = sandbox();
-    fixing(&state, 1);
-    assert_eq!(
-        current(list(&get(&state, "/tasks?task=issue%3Agone%3A1"))),
-        ["/tasks"]
-    );
-    let html = get(&state, "/tasks?project=web%3Cb%3E&task=issue%3Agone%3A1");
-    assert_eq!(current(list(&html)), ["/tasks?project=web%3Cb%3E"]);
-}
-
-#[test]
 fn a_get_never_writes_the_pins_file() {
     let (_d, state) = sandbox();
     assert!(
@@ -557,7 +530,6 @@ fn projects_go_by_newest_activity_and_what_needs_you_leads_each() {
     let html = nav::tasks_list_html(
         &super::routes::UiCtx::new(&state, &req),
         &tasks::group(&all),
-        true,
     );
     assert_eq!(html.matches("nav-project").count(), 5, "{html}");
 }

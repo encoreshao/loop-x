@@ -24,6 +24,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Changed
 
+- Pages now fill the window like a Mac app: no gaps, no grid background, thin lines between the sidebar, the page and the chat panel. Tasks is a list, the open task and its details side by side, each scrolling on its own, with a project menu above the list. In a smaller window the details slide in from a Details button. In Tasks the sidebar shows only the main views, since the list is on the page.
 - The Mac app's reminder card follows the theme color you picked in the dashboard, and a meeting's card shows its start and end time.
 - Tasks also shows automations that are running, waiting or failed in the last day, with a filter for issues or automations. What needs you has its own section at the top.
 - Worktrees and Setup moved from Issues to Projects, next to Graph. Old links lead there.
@@ -58,6 +59,7 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ### Fixed
 
+- Tasks: a long title no longer pushes the list underneath the open task.
 - Settings › Skills says that a plugin was installed, removed or a marketplace added once, not on every visit.
 - Needs you and the Office name a failed automation by the name you gave it, not by its internal one.
 - The progress pill in the top bar no longer says "Last run failed" about an automation you deleted.

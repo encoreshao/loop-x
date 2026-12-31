@@ -2828,5 +2828,6 @@
   "Access bundles and the GitLab skills use an instance from the GitLab config file instead.": "アクセスバンドルと GitLab スキルは、代わりに GitLab 設定ファイルのインスタンスを使用します。",
   "Leave blank to keep the current one.": "空欄のままにすると現在の値を保持します。",
   "Slack webhook URL": "Slack Webhook URL",
-  "Clear Slack webhook": "Slack Webhook を消去"
+  "Clear Slack webhook": "Slack Webhook を消去",
+  "Select a task": "タスクを選択"
 }

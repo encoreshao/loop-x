@@ -1,0 +1,61 @@
+<script>
+(function() {
+  var root = document.getElementById('panes');
+  if (!root) return;
+  var KEY = 'loopx-panes';
+  function details() { return document.getElementById('pane-details'); }
+  function slides() { var d = details(); return !!d && getComputedStyle(d).position === 'absolute'; }
+  function show(on) {
+    root.classList.toggle('show-details', on);
+    root.querySelectorAll('[data-pane-details]').forEach(function(b) { b.setAttribute('aria-expanded', String(on)); });
+  }
+  // A page that swaps the open item calls this: `show(false)` for another item, no
+  // argument after a refresh of the same one.
+  window.loopxPanes = { details: function(on) { show(on === undefined ? root.classList.contains('show-details') : on); } };
+
+  root.addEventListener('click', function(ev) {
+    if (ev.target.closest('[data-pane-details]')) {
+      show(!root.classList.contains('show-details'));
+      var other = root.querySelector(root.classList.contains('show-details') ? '.pane-shut' : '.pane-item [data-pane-details]');
+      if (other) other.focus({ preventScroll: true });
+      return;
+    }
+    if (root.classList.contains('show-details') && slides() && !ev.target.closest('.pane-details')) show(false);
+  });
+  document.addEventListener('keydown', function(ev) {
+    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || document.querySelector('dialog[open]')) return;
+    if (ev.key === 'Escape' && root.classList.contains('show-details') && slides()) {
+      ev.preventDefault();
+      show(false);
+      var button = root.querySelector('[data-pane-details]');
+      if (button) button.focus();
+      return;
+    }
+    var step = { ArrowDown: 1, ArrowUp: -1 }[ev.key];
+    var list = root.querySelector('.pane-list .pane-scroll');
+    if (!step || !list || !list.contains(document.activeElement)) return;
+    var stops = Array.prototype.filter.call(list.querySelectorAll('a,summary'), function(el) { return el.getClientRects().length; });
+    var next = stops[stops.indexOf(document.activeElement) + step];
+    if (next) { ev.preventDefault(); next.focus(); }
+  });
+
+  // The address without the one-time message a finished action adds to it.
+  function here() {
+    var q = new URLSearchParams(location.search);
+    q.delete('flash'); q.delete('ok');
+    return location.pathname + '?' + q;
+  }
+  function scrollers() { return Array.prototype.slice.call(root.querySelectorAll('[data-pane-scroll]')); }
+  window.addEventListener('pagehide', function() {
+    var at = {};
+    scrollers().forEach(function(el) { at[el.dataset.paneScroll] = el.scrollTop; });
+    try { sessionStorage.setItem(KEY, JSON.stringify({ page: here(), at: at })); } catch (e) {}
+  });
+  try {
+    var current = root.querySelector('.pane-list [aria-current]');
+    if (current) current.scrollIntoView({ block: 'nearest' });
+    var saved = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+    if (saved && saved.page === here()) scrollers().forEach(function(el) { el.scrollTop = saved.at[el.dataset.paneScroll] || 0; });
+  } catch (e) {}
+})();
+</script>
