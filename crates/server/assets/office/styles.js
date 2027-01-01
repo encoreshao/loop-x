@@ -3,7 +3,7 @@
 
 const V = new URL(import.meta.url).search, KEY = "loopx_office_style";
 
-export const STYLES = ["riverside", "orchard", "campus"];
+export const STYLES = ["riverside", "orchard", "campus", "skyline", "greenhouse", "loft", "kyoto"];
 
 /// The style kept in this browser; anything unknown is the first one.
 export function savedStyle() {

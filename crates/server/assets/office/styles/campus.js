@@ -3,8 +3,9 @@
 // table, games); a tree, beanbags and a swing seat fill the corner. Polished concrete, bright
 // patterned carpets, desks in clusters at angles. Outside, lawns with paths, bicycles, palms.
 
-const V = new URL(import.meta.url).search.replace(/&?try=\d+/, "");
-const [{ toWorld, line }, { terrazzo, drawn }] = await Promise.all([import("../floor.js" + V), import("../kit.js" + V)]);
+// A retry after a failed download asks for parts.js anew too: browsers remember a failed address.
+const Q = new URL(import.meta.url).search, V = Q.replace(/&?try=\d+/, "");
+const [{ toWorld, line }, { terrazzo, drawn }, { disc, near, ribbon, step }] = await Promise.all([import("../floor.js" + V), import("../kit.js" + V), import("./parts.js" + Q)]);
 
 const X0 = -23, X1 = 24, Z0 = -13, MID = 0, INNER = -8, Z1 = 14, CUT = 7, H = 3.4, TALL = 4.6, HALF = Math.PI / 2;
 /// The L, its back-left corner cut off by the glass corner.
@@ -121,7 +122,7 @@ export default {
     { kind: "collab", at: [-13.2, 8.2] },
     { kind: "games", at: [-12.2, 11.9, 0.15] },
     { kind: "printer", at: [X0 + 0.75, 3.4, HALF] },
-    ...[[-10.6, -12.2, 0], [23.1, -1.2, 0], [-22.2, 1.2, 1], [-9, 1.2, 2], [5.6, -7.2, 2], [-9, 13, 1], [16, -1, 1]].map(([x, z, variant]) => ({ kind: "plant", at: [x, z], variant })),
+    ...[[-12.4, -12, 0], [23.1, -1.2, 0], [-22.2, 1.2, 1], [-9, 1.2, 2], [5.6, -7.2, 2], [-9, 13, 1], [16, -1, 1]].map(([x, z, variant]) => ({ kind: "plant", at: [x, z], variant })),
   ],
   // Daniel, Priya and Maya round the three desks, Sofia at the pair, Kenji by the studio.
   desks: [
@@ -169,7 +170,6 @@ export default {
         map.repeat.set(1 / size, 1 / size);
         flat(add(slab(poly, 0.022, 0.02), M(0xffffff, { map, roughness: 1, envMapIntensity: 0.1 }), 0, 0, 0, g));
       });
-    const disc = (x, z, r, n = 48) => Array.from({ length: n }, (_, i) => [x + Math.cos((i / n) * 6.2832) * r, z + Math.sin((i / n) * 6.2832) * r]);
     carpet([[-3.6, -7.2], [5.6, -6.4], [6.4, -0.9], [-2.6, -0.5]], 2, ["#2f6fd2", "#3f7de0", "#5b95ee", "#2456ab", "#8db8f7"], 4);
     carpet([[HUDDLE.x0 + 0.15, Z0 + 0.1], [HUDDLE.x1 - 0.15, Z0 + 0.1], [HUDDLE.x1 - 0.15, HUDDLE.z1 - 0.1], [HUDDLE.x0 + 0.15, HUDDLE.z1 - 0.1]], 0, ["#2aa5a0", "#23918c", "#47bdb7", "#1f7f7b", "#f6bd3b"], 5);
     carpet(disc(-15.6, -4.2, 4.1), 1, ["#4aa96c", "#f6bd3b", "#ffffff", "#2f8a52", "#f0705a"], 4.5);
@@ -345,11 +345,6 @@ export default {
   },
 };
 
-function step(a, b, v) {
-  const t = Math.max(0, Math.min(1, (v - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-}
-
 /// The paths' centre lines.
 const PATHS = [
   [[-80, -30], [-46, -26], [-22, -19], [4, -20], [30, -21], [52, -30], [85, -52]],
@@ -357,37 +352,6 @@ const PATHS = [
   [[30, -21], [31, -6], [27, 8], [10, 16], [2, 34], [6, 80]],
   [[-1, 1.45], [0.6, 6], [10, 16]],
 ];
-/// Metres from `(x, z)` to a path's line.
-function near(course, x, z) {
-  let best = Infinity;
-  for (let i = 1; i < course.length; i++) {
-    const [ax, az] = course[i - 1], [bx, bz] = course[i], dx = bx - ax, dz = bz - az;
-    const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
-    best = Math.min(best, Math.hypot(x - ax - dx * t, z - az - dz * t));
-  }
-  return best;
-}
-/// A paved strip along `course`, laid on the ground.
-function ribbon(THREE, course, half, heightAt, material) {
-  const pts = new THREE.CatmullRomCurve3(course.map(([x, z]) => new THREE.Vector3(x, 0, z))).getSpacedPoints(120);
-  const pos = [], idx = [];
-  pts.forEach((p, i) => {
-    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], len = Math.hypot(b.x - a.x, b.z - a.z);
-    for (const s of [1, -1]) {
-      const x = p.x + ((b.z - a.z) / len) * half * s, z = p.z - ((b.x - a.x) / len) * half * s;
-      pos.push(x, heightAt(x, z) + 0.05, z);
-    }
-    if (i) idx.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2, i * 2 + 1, i * 2 - 1);
-  });
-  const g = new THREE.BufferGeometry();
-  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  material.side = THREE.DoubleSide;
-  const m = new THREE.Mesh(g, material);
-  m.receiveShadow = true;
-  return m;
-}
 /// Tall palms in loose rows: a ringed trunk under a crown of drooping fronds.
 function palms(THREE, root, heightAt, R) {
   const at = [[-29, -9], [-30, 2], [-29, 12], [-14, -23.5], [-5, -24], [13, -24.5], [22, -25], [35, -14], [36, -2], [-38, -20], [44, -20], [-24, -27], [33, 13]];

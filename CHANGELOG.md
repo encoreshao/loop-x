@@ -15,9 +15,11 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 - Office: a bar of quick buttons. Zoom in and out, reset the office in one click, go to an area (desks, meeting room, kitchen, studio, lounge, library), step through what needs you, and see how to move around. Each has a key; press `?` for the list.
 - Office styles: switch the whole office in one click. **Riverside** is the office you know; **Orchard** is a calm, curved glass building among fruit trees; **Campus** is a bright, playful one with palms and lawns. Each has its own building, layout, furniture, clothes and view, and LoopX remembers your choice in this browser.
+- Four more Office styles: **Skyline**, a high floor of a city tower in walnut and brass; **Greenhouse**, three glass domes full of plants; **Loft**, a brick warehouse on a harbor; and **Kyoto**, a timber pavilion round a raked garden.
 
 ### Changed
 
+- The Office's controls now sit in the middle of the left edge, and Orchard is larger: taller glass, stone and oak walls, a third shared table, roofed wings on both sides, and paths, hills and a pond outside.
 - The Office's desks have realistic computers: laptops, small desktops, docks, phones, headsets and cables, thinner monitors and a thinner big screen. The opening view now fits the whole floor beside the chat.
 
 - Chat on Codex shows the reply as it is written, and the tools it uses, like Claude. It no longer says that Codex replies in one piece.

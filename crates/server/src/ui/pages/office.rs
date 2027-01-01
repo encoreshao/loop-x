@@ -419,8 +419,12 @@ const LOAD_FAILED_JS: &str = "var r=document.getElementById('office'),l=document
 
 // A small drawing of each style's floor and what lies round it, for its card.
 const RIVERSIDE_PLAN: &str = "<rect width='96' height='60' fill='#a9c39a'/><path d='M0 11C24 1 52 15 72 9s18 14 24 34' fill='none' stroke='#8fc0dc' stroke-width='8'/><rect x='14' y='17' width='62' height='33' rx='1' fill='#e9dcc8'/><rect x='14' y='17' width='17' height='13' fill='#b3bbc4'/><rect x='20' y='34' width='26' height='11' rx='1' fill='#a9b6c2'/><g fill='#b98f5e'><rect x='23' y='38' width='8' height='3'/><rect x='35' y='38' width='8' height='3'/><rect x='50' y='41' width='10' height='4'/></g><rect x='36' y='18' width='18' height='2.5' fill='#66745f'/>";
-const ORCHARD_PLAN: &str = "<rect width='96' height='60' fill='#9cc083'/><g fill='#5f8f50'><circle cx='10' cy='12' r='4'/><circle cx='24' cy='7' r='4'/><circle cx='39' cy='4' r='4'/><circle cx='54' cy='4' r='4'/></g><g fill='#f0cfd2'><circle cx='5' cy='25' r='4'/><circle cx='91' cy='27' r='4'/></g><circle cx='77' cy='8' r='8' fill='#8fc0dc'/><path d='M8 28Q48 4 88 28L72 55Q48 42 24 55Z' fill='#f4f3ef'/><path d='M8 28Q48 4 88 28' fill='none' stroke='#c3ccd3' stroke-width='1.6'/><g fill='none' stroke='#d8b98c' stroke-width='3.4'><path d='M27 32Q35 28 44 27'/><path d='M52 27Q61 28 69 32'/></g><circle cx='41' cy='38' r='3' fill='#7f9b72'/>";
+const ORCHARD_PLAN: &str = "<rect width='96' height='60' fill='#9cc083'/><g fill='#5f8f50'><circle cx='10' cy='12' r='4'/><circle cx='24' cy='7' r='4'/><circle cx='39' cy='4' r='4'/><circle cx='54' cy='4' r='4'/></g><g fill='#f0cfd2'><circle cx='5' cy='25' r='4'/><circle cx='91' cy='27' r='4'/></g><circle cx='77' cy='8' r='8' fill='#8fc0dc'/><path d='M8 28Q48 4 88 28L72 55Q48 42 24 55Z' fill='#f4f3ef'/><path d='M8 28Q48 4 88 28' fill='none' stroke='#c3ccd3' stroke-width='1.6'/><g fill='none' stroke='#d8b98c' stroke-width='3.4'><path d='M23 35L32 30'/><path d='M41 27H55'/><path d='M64 30L73 35'/></g><g fill='#5b7c9e' stroke='#eceae4' stroke-width='1.4'><path d='M8 28L0 35V60H21L24 55Z'/><path d='M88 28L96 35V60H75L72 55Z'/></g><circle cx='41' cy='38' r='3' fill='#7f9b72'/>";
 const CAMPUS_PLAN: &str = "<rect width='96' height='60' fill='#a5cc7c'/><path d='M40 60C58 46 78 50 96 34' fill='none' stroke='#e3d9c6' stroke-width='5'/><path d='M20 8H88V29H38V53H10V18Z' fill='#e6e3dc'/><circle cx='23' cy='22' r='7.5' fill='#4aa96c'/><rect x='41' y='16' width='16' height='11' fill='#3f7de0'/><rect x='62' y='9' width='12' height='12' fill='#2aa5a0'/><rect x='12' y='37' width='9' height='14' fill='#f6bd3b'/><circle cx='29' cy='37' r='5.5' fill='#f0705a'/>";
+const SKYLINE_PLAN: &str = "<rect width='96' height='60' fill='#8fa3b5'/><g fill='#b9c6d2'><rect x='2' y='3' width='11' height='13'/><rect x='18' y='0' width='9' height='8'/><rect x='66' y='0' width='13' height='7'/><rect x='84' y='5' width='10' height='14'/><rect x='1' y='24' width='8' height='12'/><rect x='88' y='28' width='8' height='14'/><rect x='2' y='46' width='13' height='12'/><rect x='80' y='50' width='14' height='10'/></g><path d='M24 12H72L81 21V50H15V21Z' fill='#4a3a30'/><rect x='34' y='18' width='22' height='4' fill='#e8e6e1'/><path d='M62 12H72L81 21V28H62Z' fill='#7d8f9f'/><g fill='#a5794f'><rect x='30' y='29' width='5' height='12'/><rect x='45' y='29' width='5' height='12'/><rect x='60' y='32' width='5' height='12'/></g><rect x='17' y='38' width='4' height='9' fill='#2f6b55'/>";
+const GREENHOUSE_PLAN: &str = "<rect width='96' height='60' fill='#9ac487'/><g fill='#5d9455'><circle cx='8' cy='9' r='5'/><circle cx='30' cy='5' r='4'/><circle cx='88' cy='9' r='5'/><circle cx='70' cy='5' r='4'/><circle cx='6' cy='53' r='4'/><circle cx='91' cy='54' r='4'/></g><g fill='#f0ece1' stroke='#ffffff' stroke-width='1.5'><circle cx='23' cy='33' r='15'/><circle cx='73' cy='33' r='15'/><circle cx='48' cy='30' r='20'/></g><circle cx='48' cy='32' r='6.5' fill='#c99c66'/><circle cx='48' cy='32' r='2.5' fill='#3f8a4a'/><circle cx='22' cy='27' r='5' fill='#c99c66'/><g fill='#4b9a55'><circle cx='34' cy='22' r='2.5'/><circle cx='62' cy='40' r='2.5'/><circle cx='13' cy='40' r='2.5'/><circle cx='83' cy='38' r='2.5'/><circle cx='55' cy='45' r='2.5'/></g>";
+const LOFT_PLAN: &str = "<rect width='96' height='60' fill='#b9b6ae'/><rect width='96' height='13' fill='#6fa3bd'/><g fill='#ffffff'><path d='M12 9L16 2V9ZM34 9L38 2V9ZM78 9L82 2V9Z'/></g><rect x='14' y='18' width='68' height='37' fill='#9c5340'/><rect x='17' y='21' width='62' height='34' fill='#b98d63'/><rect x='20' y='22' width='18' height='4' fill='#3b4248'/><rect x='61' y='21' width='18' height='12' fill='#8fa0a8'/><rect x='24' y='36' width='11' height='6' fill='#6d4a30'/><rect x='41' y='36' width='11' height='6' fill='#6d4a30'/><rect x='60' y='37' width='10' height='6' fill='#2f7d6a'/><rect x='18' y='46' width='4' height='8' fill='#c77f3c'/>";
+const KYOTO_PLAN: &str = "<rect width='96' height='60' fill='#a9b98a'/><g fill='#c7523a'><circle cx='8' cy='10' r='5'/><circle cx='27' cy='5' r='4'/><circle cx='90' cy='25' r='4'/><circle cx='6' cy='48' r='4'/></g><ellipse cx='74' cy='6' rx='16' ry='6' fill='#8cb6c4'/><rect x='13' y='13' width='70' height='42' fill='#4b4a4c'/><rect x='15' y='18' width='66' height='37' fill='#dcc49a'/><rect x='17' y='19' width='18' height='11' fill='#b9c187'/><rect x='17' y='42' width='13' height='11' fill='#b9c187'/><rect x='40' y='30' width='16' height='12' fill='#ece7da'/><circle cx='45' cy='35' r='2.5' fill='#c7523a'/><circle cx='52' cy='38' r='1.6' fill='#8a8a86'/><rect x='23' y='33' width='10' height='5' fill='#8d6740'/><rect x='64' y='35' width='10' height='5' fill='#8d6740'/>";
 
 /// The control bar `bar.js` puts at the left of the scene: zoom, reset, the areas (in the order
 /// of office.js `AREAS`), the office styles, what needs you, and help.
@@ -448,6 +452,10 @@ fn control_bar(ctx: &UiCtx) -> String {
         ("riverside", ctx.t("Riverside"), ctx.t("Oak and glass by a river"), RIVERSIDE_PLAN),
         ("orchard", ctx.t("Orchard"), ctx.t("Calm, pale and curved, among fruit trees"), ORCHARD_PLAN),
         ("campus", ctx.t("Campus"), ctx.t("Bright and playful, on sunny lawns"), CAMPUS_PLAN),
+        ("skyline", ctx.t("Skyline"), ctx.t("Dark wood and brass, high above a city"), SKYLINE_PLAN),
+        ("greenhouse", ctx.t("Greenhouse"), ctx.t("Three glass domes full of plants"), GREENHOUSE_PLAN),
+        ("loft", ctx.t("Loft"), ctx.t("A brick warehouse on the harbor"), LOFT_PLAN),
+        ("kyoto", ctx.t("Kyoto"), ctx.t("Timber and paper round a quiet garden"), KYOTO_PLAN),
     ]
     .iter()
     .map(|(id, name, about, plan)| {
@@ -558,7 +566,7 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 .office-panel[aria-busy='true']{{cursor:progress}}\
 .office-stale{{position:absolute;left:50%;top:12px;transform:translateX(-50%);margin:0;padding:.25rem .8rem;border-radius:999px;background:rgba(120,70,0,.88);color:#fff;font-size:.8rem}}\
 .office-stale[hidden]{{display:none}}\
-.office-bar{{position:absolute;top:12px;left:12px;z-index:5;display:flex;flex-direction:column;gap:8px}}\
+.office-bar{{position:absolute;top:50%;left:12px;transform:translateY(-50%);z-index:5;display:flex;flex-direction:column;gap:8px}}\
 .office-bar-group{{display:flex;flex-direction:column;border-radius:18px;background:rgba(20,22,28,.78)}}\
 .office-bar button{{position:relative;box-sizing:border-box;font:inherit;border:0;color:#e6e8ee;cursor:pointer;transition:background .2s ease,color .2s ease}}\
 .office-bar button[data-act]{{display:flex;align-items:center;justify-content:center;width:36px;height:36px;padding:0;border-radius:18px;background:none}}\
@@ -571,16 +579,16 @@ pub fn office_view_html(ctx: &UiCtx) -> String {
 .office-bar button[data-tip]:hover::after,.office-bar button[data-tip]:focus-visible::after{{opacity:1;visibility:visible}}\
 .office-bar button[aria-expanded='true']::after{{display:none}}\
 .office-bar button:focus-visible{{outline:2px solid #8ab4f8;outline-offset:2px}}\
-.office-pop{{position:absolute;left:46px;top:0;box-sizing:border-box;padding:6px;border-radius:14px;background:rgba(30,32,38,.94);color:#e6e8ee;font-size:.85rem;box-shadow:0 8px 28px rgba(0,0,0,.35),inset 0 0 0 .5px rgba(255,255,255,.14)}}\
+.office-pop{{position:absolute;left:46px;top:50%;transform:translateY(-50%);max-height:min(460px,calc(100vh - 40px));overflow-y:auto;box-sizing:border-box;padding:6px;border-radius:14px;background:rgba(30,32,38,.94);color:#e6e8ee;font-size:.85rem;box-shadow:0 8px 28px rgba(0,0,0,.35),inset 0 0 0 .5px rgba(255,255,255,.14)}}\
 .office-pop[hidden]{{display:none}}\
 .office-areas{{width:200px}}\
 .office-areas button{{display:flex;align-items:center;justify-content:space-between;width:100%;height:32px;padding:0 10px;border-radius:8px;background:none;text-align:left}}\
 .office-areas button:hover,.office-areas button:focus-visible{{background:#0a84ff;color:#fff}}\
 .office-areas kbd{{font:inherit;font-size:.78rem;opacity:.6}}\
 .office-styles{{width:min(300px,calc(100vw - 80px))}}\
-.office-styles button{{display:flex;align-items:center;gap:12px;width:100%;height:72px;padding:6px 10px 6px 6px;border-radius:10px;background:none;text-align:left}}\
+.office-styles button{{display:flex;align-items:center;gap:12px;width:100%;height:60px;padding:5px 10px 5px 6px;border-radius:10px;background:none;text-align:left}}\
 .office-styles button:hover{{background:rgba(255,255,255,.12)}}\
-.office-styles svg{{flex:none;width:96px;height:60px;border-radius:7px}}\
+.office-styles svg{{flex:none;width:77px;height:48px;border-radius:7px}}\
 .office-styles button[aria-pressed='true'] svg{{box-shadow:0 0 0 2px #20232a,0 0 0 4px #0a84ff}}\
 .office-styles span{{display:flex;flex-direction:column;gap:2px;min-width:0}}\
 .office-styles b{{font-size:.9rem;font-weight:600}}.office-styles small{{color:#aab0bb;font-size:.78rem;line-height:1.3}}\
@@ -955,7 +963,7 @@ mod tests {
             for act in ["in", "out", "reset", "areas", "styles", "next", "help"] {
                 assert!(bar.contains(&format!("data-act='{act}'")), "{act}");
             }
-            assert_eq!(bar.matches("<button").count(), 16, "seven controls, six areas and three styles");
+            assert_eq!(bar.matches("<button").count(), 20, "seven controls, six areas and seven styles");
             assert_eq!(bar.matches("<button").count(), bar.matches("<button type='button'").count());
             assert_eq!(bar.matches("aria-label=\"").count(), 16, "every control and area, and the three popovers");
             // A style's card is named by its text.
@@ -1266,7 +1274,7 @@ mod tests {
         let start = list.find("STYLES = [").unwrap() + "STYLES = [".len();
         let ids: Vec<&str> = list[start..start + list[start..].find(']').unwrap()].split(',').map(|s| s.trim().trim_matches('"')).collect();
         let body = page(&fx(four()), "/office", None, None).body_text();
-        assert_eq!(ids, ["riverside", "orchard", "campus"]);
+        assert_eq!(ids, ["riverside", "orchard", "campus", "skyline", "greenhouse", "loft", "kyoto"]);
         assert_eq!(body.matches("data-style='").count(), ids.len());
         for id in ids {
             assert!(body.contains(&format!("data-style='{id}'")), "{id} has no card");

@@ -2,7 +2,7 @@
 # Checks the Office's styles. For each one: every colleague's seat and every stop is on the floor and
 # clear of furniture (but for what it sits on), a route joins every pair of them through no wall or
 # furniture, it draws within its budget, and the test hooks work. Then switching: by clicking a
-# card, twice in a row, with a card open and the chat answering, ten times without holding more
+# card, twice in a row, with a card open and the chat answering, every style three times without holding more
 # memory, across a reload, under reduced motion, and to a style that fails to load.
 #
 # Usage: tests/office/styles_check.sh [out-dir] [port]
@@ -37,7 +37,7 @@ sys.path.insert(0, sys.argv[1])
 from cdp import Chrome
 
 url, out, part = sys.argv[2:5]
-STYLES = ["riverside", "orchard", "campus"]
+STYLES = ["riverside", "orchard", "campus", "skyline", "greenhouse", "loft", "kyoto"]
 AREAS = ["desks", "meeting", "kitchen", "studio", "lounge", "library"]
 # What Riverside may cost to draw; the others may use 1.25 times what it measured with the new
 # equipment (787,014 triangles, 626 calls).
@@ -129,7 +129,7 @@ LOOP = {"name": "one", "title": "One", "enabled": True, "state": "working", "rea
         "toggle_url": "", "pending_approvals": 0, "needs_you": []}
 
 def still(c):
-    for s in STYLES:
+    for s in part.split(","):
         ready(c, f"&style={s}")
         ok(f"{s}: shown", style(c) == s)
         r = c.evaluate(PLAN)
@@ -154,6 +154,9 @@ def still(c):
         c.evaluate("window.__office.reset()")
         c.pump(0.3)
         ok(f"{s}: reset", max(abs(a - b) for a, b in zip(home, c.evaluate("window.__office.camera().position"))) < 0.01)
+    if "riverside" not in part:
+        ok("no errors, still", not c.errors, c.errors)
+        return
     # No fade under reduced motion, and a style from the address is not remembered.
     ok("the address does not change the saved style", c.evaluate("localStorage.getItem('loopx_office_style')") is None)
     pick(c, "orchard")
@@ -203,10 +206,10 @@ def moving(c):
         ok("campus: a colleague gets a coffee", False)
     ready(c)
     ok("the choice survives a reload", style(c) == "campus")
-    # Every style once, then ten more switches: nothing piles up.
+    # Every style once, then all of them twice more: nothing piles up.
     held = []
-    for i in range(15):
-        s = STYLES[i % 3]
+    for i in range(3 * len(STYLES)):
+        s = STYLES[i % len(STYLES)]
         c.evaluate(f"window.__office.setStyle('{s}')")
         settled(c, s)
         c.pump(0.25)
@@ -223,15 +226,26 @@ def moving(c):
     pick(c, "orchard")
     c.wait_for("document.body.innerText.includes('This office style could not be shown')", timeout=15)
     c.screenshot(f"{out}/failed.png")
-    ok("a style that fails leaves the old one", style(c) == "campus" and c.evaluate("getComputedStyle(document.querySelector('#office canvas')).opacity") == "1" and c.evaluate("localStorage.getItem('loopx_office_style')") == "campus")
-    ok("the old one is still marked", c.evaluate("document.querySelector(\".office-styles [aria-pressed='true']\").dataset.style") == "campus")
+    ok("a style that fails leaves the old one", style(c) == STYLES[-1] and c.evaluate("getComputedStyle(document.querySelector('#office canvas')).opacity") == "1" and c.evaluate("localStorage.getItem('loopx_office_style')") == STYLES[-1])
+    ok("the old one is still marked", c.evaluate("document.querySelector(\".office-styles [aria-pressed='true']\").dataset.style") == STYLES[-1])
     c.call("Network.setBlockedURLs", {"urls": []}, session=c.session)
     pick(c, "orchard")
     settled(c, "orchard")
     ok("and it can be tried again", style(c) == "orchard")
     c.pump(0.6)
     ok("which takes the notice away", "could not be shown" not in c.evaluate("document.body.innerText"))
+    # The file the styles share failing: a retry asks for it again too.
+    c.evaluate("localStorage.setItem('loopx_office_style', 'riverside')")
+    c.call("Network.setBlockedURLs", {"urls": ["*styles/parts*"]}, session=c.session)
+    ready(c)
+    pick(c, "loft")
+    c.wait_for("document.body.innerText.includes('This office style could not be shown')", timeout=15)
+    c.call("Network.setBlockedURLs", {"urls": []}, session=c.session)
+    pick(c, "loft")
+    settled(c, "loft")
+    ok("a shared file that failed is fetched again", style(c) == "loft")
     # The saved one failing at the start: Riverside, with the notice, and still able to switch.
+    c.evaluate("localStorage.setItem('loopx_office_style', 'orchard')")
     c.call("Network.setBlockedURLs", {"urls": ["*styles/orchard*"]}, session=c.session)
     ready(c)
     c.wait_for("document.body.innerText.includes('This office style could not be shown')", timeout=15)
@@ -243,19 +257,21 @@ def moving(c):
     c.pump(0.5)
     c.screenshot(f"{out}/menu.png")
 
-with Chrome(reduced_motion=part == "still") as c:
-    (still if part == "still" else moving)(c)
+with Chrome(reduced_motion=part != "moving") as c:
+    (moving if part == "moving" else still)(c)
 if fails:
     print("FAILED:\n  " + "\n  ".join(fails))
     sys.exit(1)
 PY
-# The two halves share nothing, so they run side by side.
+# The parts share nothing, so they run side by side.
 FAILED=0
-python3 -I "$OUT/check.py" "$REPO/tests/office" "$OFFICE_URL" "$OUT" still > "$OUT/still.log" 2>&1 & STILL=$!
-python3 -I "$OUT/check.py" "$REPO/tests/office" "$OFFICE_URL" "$OUT" moving > "$OUT/moving.log" 2>&1 & MOVING=$!
-wait "$STILL" || FAILED=1
-wait "$MOVING" || FAILED=1
-cat "$OUT/still.log" "$OUT/moving.log"
+PARTS=(riverside,orchard campus,skyline,greenhouse loft,kyoto moving)
+PIDS=()
+for p in "${PARTS[@]}"; do
+  python3 -I "$OUT/check.py" "$REPO/tests/office" "$OFFICE_URL" "$OUT" "$p" > "$OUT/$p.log" 2>&1 & PIDS+=($!)
+done
+for pid in "${PIDS[@]}"; do wait "$pid" || FAILED=1; done
+for p in "${PARTS[@]}"; do cat "$OUT/$p.log"; done
 echo "screenshots in $OUT"
 [ "$FAILED" = 0 ] || { echo "FAIL"; exit 1; }
 echo "PASS: every style's plan, looks and cost, and switching between them"
