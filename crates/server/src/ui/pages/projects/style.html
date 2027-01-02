@@ -5,7 +5,7 @@
 .prj h1{margin:0;overflow-wrap:anywhere}
 .prj .subtitle{margin:.25rem 0 0;font-size:.92rem;color:var(--md-on-surface-variant);overflow-wrap:anywhere}
 .prj>.subtitle{margin:0}
-.prj-back{display:inline-flex;align-items:center;gap:.35rem;justify-self:start;font-size:.88rem;color:var(--md-primary);text-decoration:none}
+.prj-back{display:inline-flex;align-items:center;min-height:24px;gap:.35rem;justify-self:start;font-size:.88rem;color:var(--md-primary);text-decoration:none}
 .prj-back .icon{width:16px;height:16px}
 .prj-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.75rem 1.25rem}
 .prj-title{flex:1 1 260px;min-width:0}
@@ -13,6 +13,10 @@
 .prj-add,.prj-refresh{height:36px;box-sizing:border-box}
 .prj-refresh:disabled{opacity:.55;cursor:default}
 .prj-empty{padding:2.5rem 1.5rem;text-align:center}
+.pane-page:has(>.prj>.prj-empty){display:flex;flex-direction:column}
+.prj:has(>.prj-empty){flex:1;display:flex;flex-direction:column}
+.prj:has(>.prj-empty)>:is(.hub-tabs,.prj-back){align-self:flex-start}
+.prj>.prj-empty{margin:auto;border:0}
 .prj-empty h1,.prj-empty h2{margin:0;font-size:1.15rem}
 .prj-empty p{margin:.4rem 0 0;color:var(--md-on-surface-variant)}
 .prj .prj-list{padding:.5rem 0;container-type:inline-size}
@@ -35,7 +39,7 @@
 .prj .prj-section{margin:0;padding:1rem 0}
 .prj-section-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:.25rem 1rem;margin:0 0 .5rem}
 .prj-section-head h2{margin:0;font-size:1rem;font-weight:600}
-.prj-section-head>a{font-size:.85rem;color:var(--md-primary)}
+.prj-section-head>a{display:inline-flex;align-items:center;min-height:24px;font-size:.85rem;color:var(--md-primary)}
 .prj-line{display:flex;align-items:center;gap:.6rem;min-height:40px;box-sizing:border-box;margin:0 -.5rem;padding:.35rem .5rem;border-radius:10px;color:var(--md-on-surface);text-decoration:none;font-size:.92rem}
 .prj-line:hover{background:var(--md-surface-container-high);text-decoration:none}
 .prj-line-title{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

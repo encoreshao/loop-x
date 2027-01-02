@@ -192,8 +192,7 @@ fn live_body(ctx: &UiCtx, config: &Value) -> String {
     let inboxes = inboxes_of(config);
     let setup = format!("{BASE}?view=setup");
     let head = format!(
-        "<div class='page-title'><h1>{}</h1><p class='subtitle'>{} <a href='{setup}'>{}</a> &middot; <a href='{BASE}?view=history'>{}</a></p></div>",
-        e(&ctx.t("Inbox Triage")),
+        "<p class='section-subtitle'>{} <a href='{setup}'>{}</a> &middot; <a href='{BASE}?view=history'>{}</a></p>",
         e(&ctx.t("Status for every connected inbox. Drafts are saved to your mailbox and never delivered automatically - nothing is archived, deleted, or sent on your behalf.")),
         e(&ctx.t("Setup")),
         e(&ctx.t("History")),

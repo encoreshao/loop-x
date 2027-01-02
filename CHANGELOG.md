@@ -14,6 +14,8 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 ### Changed
 
 - Pages use the full width of the window: text, logs, lists, forms and long fields no longer stop partway across. Chat conversations keep their centred column.
+- Notification popups take your theme's colour, shrink to fit their message, and sit above the status bar instead of covering it.
+- Every page is laid out for a maximized window: sections side by side line up, empty pages are centred, tabs and filters share one style, all themes fit one row, and Memory sync is a list with one setting per row.
 
 ## [0.28.0] - 2027-01-01
 

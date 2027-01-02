@@ -104,6 +104,11 @@ fn flash_toast_script(lang: Lang) -> String {
     li.addEventListener('animationend', gone, { once: true });
     setTimeout(gone, 400);
   }
+  function glyph(href) {
+    var box = document.createElement('span');
+    box.innerHTML = "<svg class='icon' aria-hidden='true'><use href='" + href + "'></use></svg>";
+    return box.firstChild;
+  }
   // `window.loopxToast(message, ok)` or `(message, {kind, key, onOpen, ttlMs, max})`: a card at
   // the bottom left, newest at the bottom. `kind` is done, failed, waiting, started or step;
   // failed and waiting stay until dismissed, the rest fade after `ttlMs`. A card with a `key`
@@ -138,9 +143,8 @@ fn flash_toast_script(lang: Lang) -> String {
     if (opts.key) card.dataset.key = opts.key;
     card.tabIndex = 0;
     if (onOpen) card.classList.add('is-link');
-    var dot = document.createElement('span');
-    dot.className = 'app-toast-dot';
-    dot.setAttribute('aria-hidden', 'true');
+    var icon = glyph(kind === 'done' ? '#i-check_circle' : STICKY[kind] ? '#i-warning' : '#i-autorenew');
+    icon.classList.add('app-toast-icon');
     var body = document.createElement('span');
     body.className = 'app-toast-body';
     var title = document.createElement('span');
@@ -157,8 +161,8 @@ fn flash_toast_script(lang: Lang) -> String {
     close.className = 'app-toast-close';
     close.setAttribute('aria-label', __DISMISS__);
     close.title = __DISMISS__;
-    close.textContent = '\u00d7';
-    card.append(dot, body, close);
+    close.append(glyph('#i-close'));
+    card.append(icon, body, close);
     function arm() {
       clearTimeout(timers.get(card));
       if (STICKY[kind]) return;
@@ -517,7 +521,11 @@ mod tests {
         let at = css.find(".app-toasts{").expect("toast stack styled");
         assert!(
             css[at..].contains("left:calc(var(--shell-left,0px) + 12px)")
-                && css[at..].contains("bottom:12px")
+                && css[at..].contains("bottom:calc(var(--shell-bottom,0px) + 12px)")
+        );
+        assert!(
+            css.contains(":is(.main-scroll, .app-bg, .topbar, .app-toasts)"),
+            "the stack sits outside the page, so it must take the theme's tokens itself"
         );
         assert!(css.contains(".app-toast[data-kind='done']"));
     }

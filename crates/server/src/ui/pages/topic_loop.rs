@@ -140,8 +140,7 @@ fn live_body(ctx: &UiCtx, flash: Option<&str>, flash_ok: bool) -> String {
         &[("link", &history_link)],
     );
     format!(
-        "\n<div class=\"page-title\">\n<h1>{}</h1>\n<p class=\"subtitle\">{subtitle}</p>\n</div>\n\n{}\n\n<div class=\"grid\">\n<section class=\"card\">\n<div class='status-head'><div class=\"section-header\">{icon}<h2>{}</h2></div>{run_now_form}</div>\n{warning_html}{topics_html}\n</section>\n</div>\n{latest_section}\n",
-        esc_t(ctx, "Topic Monitor"),
+        "\n<p class=\"section-subtitle\">{subtitle}</p>\n\n{}\n\n<div class=\"grid\">\n<section class=\"card\">\n<div class='status-head'><div class=\"section-header\">{icon}<h2>{}</h2></div>{run_now_form}</div>\n{warning_html}{topics_html}\n</section>\n</div>\n{latest_section}\n",
         flash_html(flash, flash_ok),
         esc_t(ctx, "Topics"),
     )

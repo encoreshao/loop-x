@@ -194,8 +194,8 @@ fn days_selector(ctx: &UiCtx, prefix: &str, days: i64) -> String {
         .iter()
         .map(|n| {
             format!(
-                "<a href='/insights?{prefix}days={n}' class=\"{}\">{}</a>",
-                if *n == days { "active" } else { "" },
+                "<a href='/insights?{prefix}days={n}' class='hub-tab{}'>{}</a>",
+                if *n == days { " active" } else { "" },
                 escape(&ctx.tf("{n}d", &[("n", &n.to_string())]))
             )
         })
@@ -654,7 +654,7 @@ fn analytics_body(ctx: &UiCtx) -> String {
         health::compute_health_score(&metrics_report, Some(&runs), Some(&outcomes)).to_value();
     let metrics_value = metrics_report.to_value();
     format!(
-        "\n{}\n<div class=\"analytics-days-selector\">{}</div>\n\n<div class=\"analytics-sections\">\n\
+        "\n{}\n<div class=\"hub-tabs\">{}</div>\n\n<div class=\"analytics-sections\">\n\
          {}\n{}\n{}\n{}\n{}\n{}\n{}\n</div>\n",
         page_title(ctx, "Analytics", "How the automation is performing - no logs required."),
         days_selector(ctx, "", days),
@@ -753,7 +753,7 @@ fn cost_body(ctx: &UiCtx) -> String {
         escape(&ctx.t("Automation Runtime Cost"))
     );
     format!(
-        "\n{}\n<div class=\"analytics-days-selector\">{}</div>\n\n<div class=\"analytics-sections\">\n{cost_section}\n{context_section}\n{runtime_section}\n</div>\n",
+        "\n{}\n<div class=\"hub-tabs\">{}</div>\n\n<div class=\"analytics-sections\">\n{cost_section}\n{context_section}\n{runtime_section}\n</div>\n",
         page_title(ctx, "Cost", "What the automation is spending, from both cost sources it tracks."),
         days_selector(ctx, "view=cost&", days)
     )

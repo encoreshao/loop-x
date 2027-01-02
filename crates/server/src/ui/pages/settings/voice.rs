@@ -76,7 +76,7 @@ pub fn panel(ctx: &UiCtx, csrf: &str) -> String {
         "<h3>{title}</h3><p class='section-subtitle'>{subtitle}</p>\
 <div class='voice-status' data-lazy-load='/settings/voice/status'>{loading}</div>\
 <form method='post' action='/settings/voice' class='stack-form'>{csrf}{engine}{model}{language}{python}{key}\
-<div><button type='submit' class='btn btn-neutral'>{save}</button></div></form>",
+<div><button type='submit' class='btn btn-primary'>{save}</button></div></form>",
         title = escape(&ctx.t("Voice input")),
         subtitle = escape(&ctx.t("Click the microphone in any chat box and speak. The recording is turned into text on this Mac with Whisper when it is installed, otherwise by OpenAI, and lands in the box for you to check before sending.")),
         loading = crate::ui::live_cache::placeholder(ctx, None, &ctx.t("Checking this Mac")),

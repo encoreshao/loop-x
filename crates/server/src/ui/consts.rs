@@ -177,7 +177,7 @@ mod tests {
         // One map for every page: the default theme keeps the plain tokens (mapping its
         // --md-primary to a value made from --md-primary would be circular).
         let a = css
-            .find(":root[data-accent]:not([data-accent=\"default\"]) :is(.main-scroll, .app-bg, .topbar) {")
+            .find(":root[data-accent]:not([data-accent=\"default\"]) :is(.main-scroll, .app-bg, .topbar, .app-toasts) {")
             .unwrap();
         let map = &css[a..a + css[a..].find('}').unwrap()];
         for token in [

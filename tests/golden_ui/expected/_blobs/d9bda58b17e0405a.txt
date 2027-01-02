@@ -18,6 +18,8 @@
 .bot-row-state{flex:none;font-size:.8rem;color:var(--md-on-surface-variant);font-variant-numeric:tabular-nums}
 .bot-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--md-error)}
 .bot-none{padding:3rem 1.5rem;text-align:center}
+.pane-page:has(>.bot-page>.bot-none){display:flex;flex-direction:column}
+.bot-page:has(>.bot-none){flex:1;align-content:center}
 .bot-none>.icon{font-size:32px;color:var(--md-on-surface-variant)}
 .bot-none h1{margin:.6rem 0 0;font-size:1.2rem}
 .bot-none p{max-width:30rem;margin:.4rem auto 1.25rem;color:var(--md-on-surface-variant);line-height:1.5}
@@ -31,6 +33,7 @@
 .pane-page:has(.bot-start):has([data-bot-live][hidden]) .bot-page{flex:1 1 0;min-height:0;grid-template-rows:minmax(0,1fr)}
 .pane-page:has(.bot-start):has([data-bot-live][hidden]) .bot-chat{min-height:0;height:100%}
 .pane-page:has(.bot-start):has([data-bot-live][hidden]) .bot-thread{flex:1 1 0;min-height:0;display:grid;overflow:auto;padding:0}
+.pane-page:has(.bot-start):has([data-bot-live][hidden]) .bot-thread-body{display:grid}
 .bot-chat>:is(.bot-head,.bot-dock){flex:none}
 .bot-head{display:flex;align-items:center;gap:.85rem;padding-bottom:1rem;border-bottom:1px solid var(--md-outline-variant)}
 .bot-head>.bot-avatar{width:44px;height:44px}

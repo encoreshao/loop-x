@@ -261,25 +261,25 @@ fn bulk_done(ctx: &UiCtx) -> UiResponse {
 
 const STYLE: &str = "<style>
 .todo-bar{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem 1rem;margin-bottom:1rem}
-.card.todo-settings{padding:.6rem 1rem}
+.card.todo-settings{padding:.6rem 0}
 .todo-settings .todo-bar{margin-bottom:0}
 .todo-btn{display:inline-flex;align-items:center;gap:.4rem;height:32px;box-sizing:border-box;padding:0 .9rem;border:1px solid var(--md-outline-variant,rgba(128,128,128,.35));border-radius:999px;background:var(--md-surface,transparent);color:inherit;font:inherit;font-size:.85rem;cursor:pointer;transition:background .2s cubic-bezier(.32,.72,0,1)}
-.todo-btn:hover{background:var(--md-surface-variant,rgba(128,128,128,.15))}
+.todo-btn:hover{background:var(--md-surface-container-high)}
 .todo-btn .icon{width:16px;height:16px}
 .todo-form{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem}
 .todo-field{height:34px;box-sizing:border-box;padding:0 .75rem;border:1px solid var(--md-outline-variant,rgba(128,128,128,.3));border-radius:10px;background:var(--md-surface,transparent);color:inherit;font:inherit}
 .todo-check{display:inline-flex;align-items:center;gap:.5rem;height:34px}
-.todo-seg{display:inline-flex;padding:2px;border-radius:999px;background:var(--md-surface-variant,rgba(128,128,128,.12))}
-.todo-seg a,.todo-seg button{border:0;background:transparent;font:inherit;cursor:pointer;height:30px;line-height:30px;padding:0 .9rem;border-radius:999px;text-decoration:none;color:inherit;font-size:.85rem}
-.todo-seg a.is-active,.todo-seg button.is-active{background:var(--md-surface,#fff);box-shadow:0 1px 2px rgba(0,0,0,.18);color:var(--md-primary,#0a84ff)}
+.todo-seg{display:inline-flex;gap:2px;padding:2px;border-radius:9px;background:color-mix(in srgb,var(--seg-thumb) 14%,transparent)}
+.todo-seg a,.todo-seg button{border:0;background:transparent;font:inherit;cursor:pointer;height:28px;line-height:28px;padding:0 .9rem;border-radius:7px;text-decoration:none;color:var(--md-on-surface-variant);font-size:.85rem}
+.todo-seg a.is-active,.todo-seg button.is-active{background:var(--seg-thumb);box-shadow:0 1px 2px rgba(0,0,0,.25);color:#fff}
 .todo-list{display:flex;flex-direction:column}
 .todo-row{display:flex;gap:1rem;align-items:flex-start;justify-content:space-between;padding:.9rem 0;border-top:1px solid var(--md-outline-variant,rgba(128,128,128,.25))}
 .todo-row:first-child{border-top:0}
 .todo-main{min-width:0;flex:1 1 auto}
 .todo-title{font-weight:600;text-decoration:none;color:inherit}
 .todo-meta{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;margin-top:.25rem;font-size:.8rem;opacity:.75}
-.todo-chip{display:inline-flex;align-items:center;height:20px;padding:0 .55rem;border-radius:999px;background:var(--md-surface-variant,rgba(128,128,128,.15));font-size:.72rem}
-.todo-chip.is-new{background:var(--md-primary,#0a84ff);color:#fff}
+.todo-chip{display:inline-flex;align-items:center;height:20px;padding:0 .55rem;border-radius:999px;background:var(--md-surface-container-high);font-size:.72rem}
+.todo-chip.is-new{background:var(--md-primary);color:var(--md-on-primary)}
 .todo-body{margin:.4rem 0 0;font-size:.9rem;opacity:.9;overflow-wrap:anywhere}
 .todo-actions{display:flex;flex-wrap:wrap;gap:.5rem;flex:0 0 auto}
 .todo-actions form{margin:0}
@@ -429,7 +429,7 @@ fn draft_button(ctx: &UiCtx, t: &Todo, filter: &str) -> String {
         return String::new();
     }
     format!(
-        "<form method='post' action='/todos/{}/{}/draft'>{}<button class='btn' type='submit' style='height:34px'>{}</button></form>",
+        "<form method='post' action='/todos/{}/{}/draft'>{}<button class='btn btn-neutral' type='submit' style='height:34px'>{}</button></form>",
         pyfmt::escape(&t.instance),
         t.id,
         ctx.csrf_input() + &filter_input(filter),
@@ -469,8 +469,8 @@ fn draft_html(ctx: &UiCtx, t: &Todo, filter: &str) -> String {
 <dialog id='{dialog}' class='todo-dialog'><form method='post' action='/todos/{inst}/{id}/approve'>{csrf}{filter}\
 <h2>{heading}</h2><div class='todo-meta'>{about}</div>\
 <textarea class='todo-field todo-draft-text' name='text' rows='9'>{text}</textarea>\
-<div class='todo-actions'><button class='btn' type='button' onclick=\"this.closest('dialog').close()\" style='height:34px'>{cancel}</button>\
-<button class='btn' type='submit' formaction='/todos/{inst}/{id}/discard' style='height:34px'>{discard}</button>\
+<div class='todo-actions'><button class='btn btn-neutral' type='button' onclick=\"this.closest('dialog').close()\" style='height:34px'>{cancel}</button>\
+<button class='btn btn-neutral' type='submit' formaction='/todos/{inst}/{id}/discard' style='height:34px'>{discard}</button>\
 <button class='btn btn-primary' type='submit' style='height:34px'>{post}</button></div></form></dialog>",
                 inst = pyfmt::escape(&t.instance),
                 id = t.id,

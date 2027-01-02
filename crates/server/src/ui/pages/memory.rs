@@ -27,6 +27,7 @@ use crate::ui::icons::icon;
 use crate::ui::markdown::{self, GitlabPrefixes};
 use crate::ui::pyfmt::{escape, escape_text};
 use crate::ui::routes::{Registry, UiCtx, UiResponse};
+use crate::ui::rows::{self, Row};
 use crate::ui::state::ProfileAgent;
 use chrono::{DateTime, Duration, Local, Utc};
 use loopx_core::profile_graph::{self, Edge, EdgeKind, Graph, Hints};
@@ -128,7 +129,7 @@ pub(super) fn graph_html(ctx: &UiCtx) -> String {
 pub(super) fn list_controls(ctx: &UiCtx) -> String {
     let store = sync_store(ctx);
     format!(
-        "<section class='card mem-stack'><div class='prj-section-head'><h2>{}</h2>{}</div><div class='mem-actions'>{}</div></section>",
+        "<section class='card'><div class='prj-section-head'><h2>{}</h2>{}</div>{}</section>",
         escape(&ctx.t("Memory sync")),
         sync_line(ctx, &store),
         overview_controls(ctx, &store)
@@ -3259,6 +3260,15 @@ fn sync_settings(ctx: &UiCtx) -> UiResponse {
     }
 }
 
+/// A switch that saves on click. `fields` carry the opposite of what it shows.
+fn switch_form(csrf: &str, action: &str, label: &str, on: bool, fields: &str) -> String {
+    let (class, label) = (if on { " is-on" } else { "" }, escape(label));
+    format!(
+        "<form method='post' action='{action}' class='mem-switch'>{csrf}{fields}\
+         <button type='submit' class='switch{class}' role='switch' aria-checked='{on}' aria-label='{label}' title='{label}'><span class='switch-thumb'></span></button></form>"
+    )
+}
+
 /// The "Slack messages for profile jobs" switch: `notify=on` or `notify=0`,
 /// anything else is refused. Only that setting changes.
 fn slack_settings(ctx: &UiCtx) -> UiResponse {
@@ -3524,7 +3534,7 @@ fn weekday_label(ctx: &UiCtx, d: chrono::Weekday) -> String {
 /// without JavaScript), "Sync now" and "Build all profiles".
 fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
     let csrf = ctx.csrf_input();
-    let mut out = String::new();
+    let (mut list, mut sync_now) = (String::new(), String::new());
     if let Ok(s) = store {
         let set = &s.settings;
         let day = match set.is_daily() {
@@ -3532,21 +3542,16 @@ fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
             false => WEEKDAYS.iter().find(|(_, d)| *d == set.weekday).map_or("mon", |(c, _)| c),
         };
         let hour = set.hour.min(23).to_string();
-        let label = escape(&ctx.t("Memory sync"));
+        let label = ctx.t("Memory sync");
         // The switch posts the opposite of what it shows; the schedule keeps it.
-        let (class, checked, next, keep) = if set.enabled {
-            (" is-on", "true", "0", "on")
-        } else {
-            ("", "false", "on", "0")
-        };
-        out.push_str(&format!(
-            "<form method='post' action='/insights/memory/sync/settings' class='mem-switch'>{csrf}{}{}{}\
-             <button type='submit' class='switch{class}' role='switch' aria-checked='{checked}' aria-label='{label}' title='{label}'><span class='switch-thumb'></span></button>\
-             <span>{label}</span></form>",
-            hidden("enabled", next),
-            hidden("weekday", day),
-            hidden("hour", &hour)
-        ));
+        let (next, keep) = if set.enabled { ("0", "on") } else { ("on", "0") };
+        let toggle = switch_form(
+            &csrf,
+            "/insights/memory/sync/settings",
+            &label,
+            set.enabled,
+            &format!("{}{}{}", hidden("enabled", next), hidden("weekday", day), hidden("hour", &hour)),
+        );
         let option = |code: &str, label: String| {
             let selected = if code == day { " selected" } else { "" };
             format!("<option value='{code}'{selected}>{}</option>", escape(&label))
@@ -3562,7 +3567,7 @@ fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
                 )
             })
             .collect();
-        out.push_str(&format!(
+        let schedule = format!(
             "<form method='post' action='/insights/memory/sync/settings' class='mem-schedule'>{csrf}{}\
              <select class='mem-select' name='weekday' aria-label='{}' onchange='this.form.requestSubmit()'>{days}</select>\
              <select class='mem-select' name='hour' aria-label='{}' onchange='this.form.requestSubmit()'>{hours}</select>\
@@ -3571,16 +3576,20 @@ fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
             escape(&ctx.t("Sync day")),
             escape(&ctx.t("Sync hour")),
             escape(&ctx.t("Save"))
-        ));
-        out.push_str(&format!(
+        );
+        sync_now = format!(
             "<form method='post' action='/insights/memory/sync/now' class='mem-inline'>{csrf}\
              <button class='mem-btn' type='submit' title='{}'>{}{}</button></form>",
             escape(&ctx.t("Run the memory sync once, within a minute")),
             icon("autorenew"),
             escape(&ctx.t("Sync now"))
-        ));
-        out.push_str(&slack_switch(ctx, set.notify_slack));
-        out.push_str(&clone_switch(ctx, set.clone_for_memory));
+        );
+        let first = rows::row(&Row { title: &label, actions: &format!("{schedule}{toggle}"), ..Default::default() });
+        list = format!(
+            "<div class='set-list'>{first}{}{}</div>",
+            slack_switch(ctx, set.notify_slack),
+            clone_switch(ctx, set.clone_for_memory)
+        );
     }
     let build = if build_all_running(&ctx.state.home_dir) {
         format!(
@@ -3616,15 +3625,13 @@ fn overview_controls(ctx: &UiCtx, store: &Result<SyncStore, String>) -> String {
             )
         )
     };
-    out.push_str(&build);
-    out
+    format!("{list}<div class='mem-actions mem-sync-foot'>{sync_now}{build}</div>")
 }
 
 /// The "Slack messages for profile jobs" switch (saves on click, like the
 /// weekly one), and a hint pointing to Connectors when no webhook is set up.
 fn slack_switch(ctx: &UiCtx, on: bool) -> String {
-    let label = escape(&ctx.t("Slack messages for profile jobs"));
-    let (class, checked, next) = if on { (" is-on", "true", "0") } else { ("", "false", "on") };
+    let label = ctx.t("Slack messages for profile jobs");
     let hint = if profile_notify::webhook_configured(&slack_config(ctx)) {
         String::new()
     } else {
@@ -3633,26 +3640,17 @@ fn slack_switch(ctx: &UiCtx, on: bool) -> String {
             escape(&ctx.t("No Slack webhook configured — set it up in Connectors"))
         )
     };
-    format!(
-        "<div class='mem-slack'><form method='post' action='/insights/memory/sync/slack' class='mem-switch'>{}{}\
-         <button type='submit' class='switch{class}' role='switch' aria-checked='{checked}' aria-label='{label}' title='{label}'><span class='switch-thumb'></span></button>\
-         <span>{label}</span></form>{hint}</div>",
-        ctx.csrf_input(),
-        hidden("notify", next)
-    )
+    let next = if on { "0" } else { "on" };
+    let toggle = switch_form(&ctx.csrf_input(), "/insights/memory/sync/slack", &label, on, &hidden("notify", next));
+    rows::row(&Row { title: &label, about: &hint, actions: &toggle, ..Default::default() })
 }
 
 /// The "Clone projects without a local checkout" switch (saves on click).
 fn clone_switch(ctx: &UiCtx, on: bool) -> String {
-    let label = escape(&ctx.t("Clone projects without a local checkout"));
-    let (class, checked, next) = if on { (" is-on", "true", "0") } else { ("", "false", "on") };
-    format!(
-        "<div class='mem-slack'><form method='post' action='/insights/memory/sync/clone' class='mem-switch'>{}{}\
-         <button type='submit' class='switch{class}' role='switch' aria-checked='{checked}' aria-label='{label}' title='{label}'><span class='switch-thumb'></span></button>\
-         <span>{label}</span></form></div>",
-        ctx.csrf_input(),
-        hidden("clone", next)
-    )
+    let label = ctx.t("Clone projects without a local checkout");
+    let next = if on { "0" } else { "on" };
+    let toggle = switch_form(&ctx.csrf_input(), "/insights/memory/sync/clone", &label, on, &hidden("clone", next));
+    rows::row(&Row { title: &label, actions: &toggle, ..Default::default() })
 }
 
 /// What a managed project's header adds: that Memory reads its own clone, and a
@@ -4310,11 +4308,11 @@ a.mem-card:focus-visible{outline:2px solid var(--md-primary);outline-offset:2px}
 .mem-diff-sum{margin:0;font-size:.88rem;font-weight:500;overflow-wrap:anywhere}
 .mem-actions{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .6rem;min-width:0}
 .mem-actions form{margin:0}
+.mem-sync-foot{justify-content:flex-end;margin-top:.9rem}
 .mem-bar .mem-actions{margin-left:auto}
 .mem-inline{display:inline-flex;align-items:center;gap:.5rem}
 .mem-switch{display:inline-flex;align-items:center;gap:.5rem;height:32px;font-size:.85rem;font-weight:500;color:var(--md-on-surface)}
 .mem-schedule{display:inline-flex;align-items:center;gap:.4rem}
-.mem-slack{display:inline-flex;flex-wrap:wrap;align-items:center;gap:.15rem .6rem;min-width:0}
 .mem-slack-hint{display:inline-flex;align-items:center;min-height:24px;font-size:.78rem;line-height:1.3;color:var(--md-on-surface-variant);text-decoration:none;border-radius:6px;transition:color .25s cubic-bezier(0.32,0.72,0,1)}
 .mem-slack-hint:hover,.mem-slack-hint:focus-visible{color:var(--md-primary);text-decoration:underline}
 .mem-select{width:auto;height:32px;box-sizing:border-box;flex:0 0 auto;margin:0;padding:0 .6rem;border:1px solid var(--md-outline-variant);border-radius:10px;background:var(--md-surface);color:var(--md-on-surface);font:inherit;font-size:.85rem;cursor:pointer}
