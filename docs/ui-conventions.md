@@ -104,5 +104,6 @@ rule per theme for a component. White text on a theme fill needs `--seg-thumb`; 
 
 `.card` is a section of a page: a hairline above, its heading and its content, no box. Stack
 them without a gap or margin; the padding is the space. Only separate objects in a grid keep a
-box (`.activity-loops > .card`). A page is as wide as the window, but a line of text stops at
-75 characters and a field at 640px.
+box (`.activity-loops > .card`). A page, its text, lists, forms and long fields
+fill the pane: never cap their width. Only a chat conversation and a centred empty state keep
+a narrower column.

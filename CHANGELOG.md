@@ -11,6 +11,10 @@ or PR. To cut a release, see "Changelog and releases" in `CLAUDE.md`.
 
 ## [Unreleased]
 
+### Changed
+
+- Pages use the full width of the window: text, logs, lists, forms and long fields no longer stop partway across. Chat conversations keep their centred column.
+
 ## [0.28.0] - 2027-01-01
 
 ### Added

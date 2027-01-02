@@ -70,6 +70,17 @@ mod tests {
     }
 
     #[test]
+    fn page_content_fills_its_pane() {
+        let css = ds("_STYLE");
+        for cap in ["max-width: 75ch", "max-width: 640px; }", "max-width: 46rem"] {
+            assert!(!css.contains(cap), "{cap} leaves the pane half empty");
+        }
+        for page in [".ny-page {", ".set-page {"] {
+            assert!(!css.contains(page), "{page} caps a whole page");
+        }
+    }
+
+    #[test]
     fn stylesheet_uses_the_macos_palette_and_system_font() {
         let css = ds("_STYLE");
         assert!(

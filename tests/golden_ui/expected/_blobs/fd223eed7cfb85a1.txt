@@ -1462,10 +1462,6 @@ html .chat-page.is-empty .activity-composer {
    stacks use elsewhere. */
 .block-kit-card, .learned-preferences-card { margin-top: 0; }
 
-/* The page is as wide as the window; a line of text or a field is not. */
-.main-scroll :is(.subtitle, .section-subtitle, .loop-section-hint), .card > p, .markdown > :is(p, ul, ol, blockquote) { max-width: 75ch; }
-.main-scroll form :is(input[type="text"], input[type="url"], input[type="password"], input[type="email"], input[type="number"], input:not([type]), select, .custom-select), .main-scroll :is(.card, .needs-you-item) textarea { max-width: 640px; }
-
 /* The page in the theme's colors. Everything on a page reads the plain --md-* tokens,
    so mapping them here once gives every pane, button, field and selection the theme.
    "Default" needs none: its own tokens are the plain ones (and mapping --md-primary to
@@ -3153,7 +3149,7 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
    horizontal row of inline controls. Same input/textarea/select
    treatment as .block-builder-field, just not scoped to the block
    builder. */
-.stack-form { display: flex; flex-direction: column; gap: 0.75rem; max-width: 32rem; }
+.stack-form { display: flex; flex-direction: column; gap: 0.75rem; }
 .stack-form label, .stack-form .stack-field { display: flex; flex-direction: column; gap: 0.3rem; font-size: 0.85rem; }
 /* A .custom-select's own flex: 1 1 160px is meant for a row; in this
    column it would become a 160px-tall basis. .stack-field (not <label>)
@@ -3208,9 +3204,8 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
   display: flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 0.78rem; font-weight: 500;
   background: var(--md-primary-container, var(--md-surface-container-high)); color: var(--md-on-primary-container, var(--md-on-surface)); }
 .wizard-steps code { font-size: 0.78rem; overflow-wrap: anywhere; }
-/* Inbox Setup forms: wider than a single 32rem column. Short fields pair up
+/* Inbox Setup forms: short fields pair up
    two-to-a-row, long ones (textareas, hints) span the full width. */
-.stack-form { max-width: 46rem; }
 .stack-form h3 { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 1rem; }
 .inbox-section .section-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); gap: 1rem 1.25rem; align-items: start; }
 .inbox-section.is-wide .section-fields { grid-template-columns: 1fr; }
@@ -3540,7 +3535,6 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 /* Needs-you bell (pages/needs_you.rs): a count badge on the topbar icon. */
 .needs-you-bell { position: relative; }
 .needs-you-count { position: absolute; top: 2px; right: 2px; min-width: 1.1rem; height: 1.1rem; padding: 0 0.25rem; border-radius: 999px; background: var(--md-error); color: var(--md-on-error); font-size: 0.68rem; font-weight: 600; line-height: 1.1rem; text-align: center; }
-.ny-page { max-width: 860px; }
 .ny-tier + .ny-tier { margin-top: 1.5rem; }
 .ny-tier > h2 { margin: 0 0 0.5rem; font-size: 0.88rem; font-weight: 600; color: var(--md-on-surface-variant); }
 .ny-tier > h2 span { font-weight: 400; }
@@ -3554,7 +3548,6 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .ny-row > span { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ny-row > small { flex: none; font-size: 0.8rem; color: var(--md-on-surface-variant); }
 /* Settings lists (ui/rows.rs): what it is, how it is doing, one button and a menu. */
-.set-page { max-width: 920px; }
 .set-group { margin-top: 1.5rem; }
 .set-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 32px; margin-bottom: 0.4rem; }
 .set-head h2 { margin: 0; font-size: 0.95rem; font-weight: 600; }
@@ -3599,7 +3592,7 @@ svg.brand-logo[fill="currentColor"] { color: #181717; }
 .set-field > span:first-child { color: var(--md-on-surface-variant); }
 .set-field > div { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; min-width: 0; }
 .set-field input[type='time'] { height: 34px; box-sizing: border-box; }
-.set-field input.precheck-input { flex: 1 1 14rem; width: 100%; max-width: 30rem; height: 34px; box-sizing: border-box; }
+.set-field input.precheck-input { flex: 1 1 14rem; width: 100%; height: 34px; box-sizing: border-box; }
 .set-field .custom-select { width: auto; min-width: 10rem; }
 .set-field input:not([type='checkbox']), .set-find input[type='search'] { padding: 0 0.75rem; border: 1px solid var(--md-outline-variant); border-radius: 8px; background: var(--md-surface-container-lowest); color: var(--md-on-surface); font: inherit; font-size: 0.86rem; -webkit-appearance: none; appearance: none; }
 .set-field input:not([type='checkbox']):focus-visible, .set-find input[type='search']:focus-visible { border-color: var(--md-primary); outline: 2px solid color-mix(in srgb, var(--md-primary) 60%, transparent); outline-offset: 0; }
@@ -3976,7 +3969,7 @@ body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 5
 .auto-starters { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; font-size: 0.82rem; color: var(--md-on-surface-variant); }
 .auto-starter { display: inline-flex; align-items: center; height: 30px; padding: 0 0.8rem; border: 1px solid var(--md-outline-variant); border-radius: 999px; color: var(--md-on-surface); text-decoration: none; transition: background-color 200ms ease; }
 .auto-starter:hover, .auto-starter:focus-visible { background: var(--md-surface-container-high); }
-.auto-form { display: flex; flex-direction: column; gap: 1.15rem; margin: 0; max-width: 40rem; }
+.auto-form { display: flex; flex-direction: column; gap: 1.15rem; margin: 0; }
 .auto-field { display: flex; flex-direction: column; gap: 0.45rem; min-width: 0; }
 .auto-label { font-size: 0.85rem; font-weight: 600; color: var(--md-on-surface); }
 .auto-hint { margin: 0; font-size: 0.78rem; line-height: 1.45; color: var(--md-on-surface-variant); }
@@ -4051,7 +4044,7 @@ body:has(#office .office-motion) .app-toasts{bottom:calc(var(--shell-bottom) + 5
   display: grid; grid-template-columns: 13rem minmax(0, 1fr); align-items: center; gap: 0.3rem 1.25rem; padding: 0.65rem 0; border-bottom: 1px solid var(--md-outline-variant); font-size: 0.875rem; color: var(--md-on-surface); }
 .panes:not([data-fit="one"]) .pane-page :is(.stack-form > label, .stack-form .stack-field, .stack-form .section-fields > label, .proj-field, .connector-field):not(dialog *) > * { grid-column: 2; min-width: 0; }
 .panes:not([data-fit="one"]) .pane-page :is(.stack-form > label, .stack-form .stack-field, .stack-form .section-fields > label, .proj-field, .connector-field):not(dialog *) > :first-child { grid-column: 1; grid-row: 1; font-size: 0.875rem; font-weight: 500; color: var(--md-on-surface); }
-.panes:not([data-fit="one"]) .pane-page :is(.stack-form, .proj-form, .connector-form, .utility-model-form, .claude-acct-add, .concurrency-form):not(dialog *) { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; max-width: 46rem; }
+.panes:not([data-fit="one"]) .pane-page :is(.stack-form, .proj-form, .connector-form, .utility-model-form, .claude-acct-add, .concurrency-form):not(dialog *) { display: flex; flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; }
 .panes:not([data-fit="one"]) .pane-page :is(.proj-fields, .connector-fields, .inbox-section .section-fields):not(dialog *) { display: block; }
 .panes:not([data-fit="one"]) .pane-page :is(.stack-form, .proj-form, .connector-form, .utility-model-form, .claude-acct-add, .concurrency-form):not(dialog *) > :is(.btn, div:last-child:not(.stack-field)) { align-self: flex-end; margin-top: 0.9rem; }
 .panes:not([data-fit="one"]) .pane-page .daemon-action-form.concurrency-form:not(dialog *) input[type='number'] { justify-self: end; }
